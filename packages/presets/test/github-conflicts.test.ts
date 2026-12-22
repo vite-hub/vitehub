@@ -1,32 +1,19 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
+import { git, gitCommit as commit, tempDir, writeFiles as write } from "./support/git.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 const exec = promisify(execFile);
-const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
-const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd })).stdout.trim();
-const commit = async (cwd: string, message: string) => {
-  await git(cwd, "add", "-A");
-  await git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", message);
-  return await git(cwd, "rev-parse", "HEAD");
-};
 const json = (value: unknown, indent: string | number = 2) => `${JSON.stringify(value, null, indent)}\n`;
 type Files = Record<string, string>;
-const write = async (root: string, files: Files) => {
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), content);
-  }
-};
 
 async function conflict(base: Files, pr: Files, main: Files, setup?: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-")); roots.push(root);
+  const root = await tempDir("vitehub-host-conflicts-");
   await git(root, "init", "-q", "-b", "repair");
   await write(root, base);
   await setup?.(root);
@@ -267,14 +254,11 @@ it.runIf(pnpm)("regenerates a conflicted pnpm lockfile through the protected ins
     { "packages/a/package.json": pkg("a", { dependencies: { d: "workspace:*" }, license: "MIT", devDependencies: { c: "workspace:*" } }) },
     lock,
   );
-  const bin = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-bin-")); roots.push(bin);
+  const bin = await tempDir("vitehub-host-conflicts-bin-");
   await writeFile(join(bin, "corepack"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${bin}/args.txt"\nshift\nCOREPACK_HOME="${process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack")}" exec "${pnpm}" "$@"\n`, { mode: 0o755 });
-  const previousPath = process.env.PATH;
-  let result;
-  try {
-    process.env.PATH = `${bin}:${previousPath}`;
-    result = await prepareGitHubRepairBase(root, { expectedHead, base });
-  } finally { process.env.PATH = previousPath; }
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const result = await prepareGitHubRepairBase(root, { expectedHead, base });
   expect(result).toEqual({ conflicted: ["pnpm-lock.yaml"], resolved: [{ path: "pnpm-lock.yaml", rule: "pnpm-lockfile" }], remaining: [] });
   expect((await readFile(join(bin, "args.txt"), "utf8")).split("\n")).toEqual(expect.arrayContaining(["install", "--lockfile-only", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"]));
   const lockText = await readFile(join(root, "pnpm-lock.yaml"), "utf8");

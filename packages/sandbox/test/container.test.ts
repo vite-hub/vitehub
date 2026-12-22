@@ -1,27 +1,24 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
-import { type SandboxSession } from "../src/index.ts";
 import type { ContainerSandboxOptions } from "../src/drivers/container.ts";
+import { writeExecutable } from "./support/fs.ts";
+import { openSession } from "./support/sandbox.ts";
+import { tempRoot } from "./support/temp-root.ts";
 
-const temporary: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map(path => rm(path, { force: true, recursive: true })));
-});
+const openContainer = (runtime: ContainerSandboxOptions) =>
+  openSession({ runtime: { kind: "container", ...runtime } });
 
 async function fakeDocker(options: { processes?: boolean; failSignals?: boolean; serverVersion?: string; serverInfo?: Record<string, unknown>; ps?: string; networks?: string } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-container-"));
-  temporary.push(root);
+  const root = await tempRoot("vitehub-container-");
   const log = join(root, "calls.jsonl");
-  const docker = join(root, "docker");
-  await writeFile(docker, `#!/usr/bin/env node
+  const docker = await writeExecutable(root, "docker", `#!/usr/bin/env node
 const { appendFileSync, mkdirSync, writeSync } = require("node:fs")
 const { spawn } = require("node:child_process")
 const argv = process.argv.slice(2)
@@ -60,7 +57,6 @@ if (${!!options.processes} && ((pidIndex >= 0 && argv[pidIndex + 1].includes("sl
   process.stdin.on("end", () => process.exit(0))
 }
 `);
-  await chmod(docker, 0o755);
   return {
     docker,
     async calls() {
@@ -144,17 +140,14 @@ describe("container Sandbox runtime", () => {
     const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy: "allow-all" } }, {});
     expect(sandbox.plan.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted" });
     const session = await sandbox.open();
-    try {
-      expect((await session.exec("true")).ok).toBe(true);
-    } finally {
-      await session.close();
-    }
+    onTestFinished(() => session.close());
+    expect((await session.exec("true")).ok).toBe(true);
+    await session.close();
     expect((await fake.calls()).map(call => call.argv[0])).not.toContain("info");
   });
 
   it("names the fix when the Docker CLI is missing", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-container-"));
-    temporary.push(root);
+    const root = await tempRoot("vitehub-container-");
     const sandbox = await resolveSandbox({ runtime: { docker: join(root, "docker"), image: "node:24", kind: "container", networkPolicy: { allow: ["*"] } } }, {});
     await expect(sandbox.open()).rejects.toMatchObject({
       code: "SANDBOX_DOCKER_UNAVAILABLE",
@@ -164,11 +157,8 @@ describe("container Sandbox runtime", () => {
   });
 
   it("names the fix when the Docker daemon is not reachable", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-container-"));
-    temporary.push(root);
-    const docker = join(root, "docker");
-    await writeFile(docker, "#!/bin/sh\necho 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2\nexit 1\n");
-    await chmod(docker, 0o755);
+    const root = await tempRoot("vitehub-container-");
+    const docker = await writeExecutable(root, "docker", "echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2\nexit 1");
     const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container", networkPolicy: { allow: ["*"] } } }, {});
     await expect(sandbox.open()).rejects.toMatchObject({
       code: "SANDBOX_DOCKER_UNAVAILABLE",
@@ -186,13 +176,8 @@ describe("container Sandbox runtime", () => {
         SecurityOptions: ["name=seccomp,profile=builtin", "name=cgroupns"],
       },
     });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy } }, {});
-    const session = await sandbox.open();
-    try {
-      expect((await session.exec("true")).ok).toBe(true);
-    } finally {
-      await session.close();
-    }
+    const session = await openContainer({ docker: fake.docker, image: "node:24", networkPolicy });
+    expect((await session.exec("true")).ok).toBe(true);
   });
 
   it("gives networkPolicy allow-all a bridge network with no broker and no proxy", async () => {
@@ -276,54 +261,42 @@ describe("container Sandbox runtime", () => {
 
   it.each(["kill", "abort"])("waits for PID registration on immediate %s", async (action) => {
     const fake = await fakeDocker({ processes: true });
-    const session = await (await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container" } }, {})).open();
-    try {
-      const controller = new AbortController();
-      const child = await session.spawn!("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
-      if (action === "kill") {
-        await child.kill();
-        expect((await child.wait()).code).not.toBe(0);
-      } else {
-        const reason = new Error("cancel spawn");
-        controller.abort(reason);
-        await expect(child.wait()).rejects.toBe(reason);
-      }
-      const calls = await fake.calls();
-      expect(calls.filter(call => call.argv[0] === "signal-result").at(-1)?.argv[1]).toBe("0");
-    } finally {
-      await session.close();
+    const session = await openContainer({ docker: fake.docker, image: "node:24" });
+    const controller = new AbortController();
+    const child = await session.spawn!("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
+    if (action === "kill") {
+      await child.kill();
+      expect((await child.wait()).code).not.toBe(0);
+    } else {
+      const reason = new Error("cancel spawn");
+      controller.abort(reason);
+      await expect(child.wait()).rejects.toBe(reason);
     }
+    const calls = await fake.calls();
+    expect(calls.filter(call => call.argv[0] === "signal-result").at(-1)?.argv[1]).toBe("0");
   });
 
   it("waits for registration when exec is aborted immediately", async () => {
     const fake = await fakeDocker({ processes: true });
-    const session = await (await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container" } }, {})).open();
-    try {
-      const controller = new AbortController();
-      const result = session.exec("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
-      controller.abort(new Error("cancel exec"));
-      await expect(result).rejects.toThrow("cancel exec");
-      expect((await fake.calls()).filter(call => call.argv[0] === "signal-result").at(-1)?.argv[1]).toBe("0");
-    } finally {
-      await session.close();
-    }
+    const session = await openContainer({ docker: fake.docker, image: "node:24" });
+    const controller = new AbortController();
+    const result = session.exec("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
+    controller.abort(new Error("cancel exec"));
+    await expect(result).rejects.toThrow("cancel exec");
+    expect((await fake.calls()).filter(call => call.argv[0] === "signal-result").at(-1)?.argv[1]).toBe("0");
   });
 
   it.each(["kill", "abort"])("reports a failed signal command on %s", async (action) => {
     const fake = await fakeDocker({ processes: true, failSignals: true });
-    const session = await (await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container" } }, {})).open();
-    try {
-      const controller = new AbortController();
-      const child = await session.spawn!("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
-      if (action === "kill") {
-        await expect(child.kill()).rejects.toThrow(/signal exec failed/);
-        await child.wait();
-      } else {
-        controller.abort();
-        await expect(child.wait()).rejects.toThrow(/signal exec failed/);
-      }
-    } finally {
-      await session.close();
+    const session = await openContainer({ docker: fake.docker, image: "node:24" });
+    const controller = new AbortController();
+    const child = await session.spawn!("sh", ["-c", "sleep 1; true"], { signal: controller.signal });
+    if (action === "kill") {
+      await expect(child.kill()).rejects.toThrow(/signal exec failed/);
+      await child.wait();
+    } else {
+      controller.abort();
+      await expect(child.wait()).rejects.toThrow(/signal exec failed/);
     }
   });
 });
@@ -339,126 +312,103 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
       server.once("error", reject);
       server.listen(0, "0.0.0.0", resolve);
     });
+    onTestFinished(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing host listener address");
-    let session: SandboxSession | undefined;
-    try {
-      session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy } }, {})).open();
-      const container = execFileSync("docker", ["ps", "--filter", "label=dev.vitehub.sandbox", "--format", "{{.Names}}"], { encoding: "utf8" })
-        .trim().split("\n").find(name => !name.endsWith("-broker"))!;
-      const network = execFileSync("docker", ["inspect", container, "--format", "{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}"], { encoding: "utf8" }).trim();
-      const subnet = execFileSync("docker", ["network", "inspect", network, "--format", "{{(index .IPAM.Config 0).Subnet}}"], { encoding: "utf8" }).trim();
-      const gateway = subnet.split("/")[0]!.replace(/\.\d+$/, ".1");
-      const defaultGateway = execFileSync("docker", ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"], { encoding: "utf8" }).trim();
-      for (const host of new Set([gateway, defaultGateway, "host.docker.internal"])) {
-        const result = await session.exec("node", ["-e", `
-          const socket = require('node:net').connect(${address.port}, ${JSON.stringify(host)});
-          socket.on('connect', () => process.exit(1));
-          socket.on('error', () => process.exit(0));
-          socket.setTimeout(2000, () => process.exit(0));
-        `]);
-        expect(result.code).toBe(0);
-      }
-    } finally {
-      await session?.close();
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    const session = await openContainer({ image, networkPolicy });
+    const container = execFileSync("docker", ["ps", "--filter", "label=dev.vitehub.sandbox", "--format", "{{.Names}}"], { encoding: "utf8" })
+      .trim().split("\n").find(name => !name.endsWith("-broker"))!;
+    const network = execFileSync("docker", ["inspect", container, "--format", "{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}"], { encoding: "utf8" }).trim();
+    const subnet = execFileSync("docker", ["network", "inspect", network, "--format", "{{(index .IPAM.Config 0).Subnet}}"], { encoding: "utf8" }).trim();
+    const gateway = subnet.split("/")[0]!.replace(/\.\d+$/, ".1");
+    const defaultGateway = execFileSync("docker", ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"], { encoding: "utf8" }).trim();
+    for (const host of new Set([gateway, defaultGateway, "host.docker.internal"])) {
+      const result = await session.exec("node", ["-e", `
+        const socket = require('node:net').connect(${address.port}, ${JSON.stringify(host)});
+        socket.on('connect', () => process.exit(1));
+        socket.on('error', () => process.exit(0));
+        socket.setTimeout(2000, () => process.exit(0));
+      `]);
+      expect(result.code).toBe(0);
     }
   });
 
   it("lets networkPolicy allow-all open raw TCP connections", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: "allow-all" } }, {})).open();
-    try {
-      const result = await session.exec("node", ["-e", `
-        const socket = require('node:net').connect(53, '1.1.1.1');
-        socket.on('connect', () => { process.stdout.write('connected'); socket.destroy() });
-        socket.on('error', error => { console.error(error.message); process.exit(1) });
-        socket.setTimeout(5000, () => process.exit(2));
-      `]);
-      expect(result.stdout).toBe("connected");
-      expect((await session.exec("sh", ["-c", "env | grep -ci proxy || true"])).stdout.trim()).toBe("0");
-    } finally {
-      await session.close();
-    }
+    const session = await openContainer({ image, networkPolicy: "allow-all" });
+    const result = await session.exec("node", ["-e", `
+      const socket = require('node:net').connect(53, '1.1.1.1');
+      socket.on('connect', () => { process.stdout.write('connected'); socket.destroy() });
+      socket.on('error', error => { console.error(error.message); process.exit(1) });
+      socket.setTimeout(5000, () => process.exit(2));
+    `]);
+    expect(result.stdout).toBe("connected");
+    expect((await session.exec("sh", ["-c", "env | grep -ci proxy || true"])).stdout.trim()).toBe("0");
   });
 
   it("has no network exit with networkPolicy deny-all", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: "deny-all" } }, {})).open();
-    try {
-      const result = await session.exec("sh", ["-c", "curl -sS -m 5 https://example.com -o /dev/null"]);
-      expect(result.ok).toBe(false);
-      await session.fs.writeFile("input.bin", new Uint8Array([0, 1, 255]));
-      expect(await session.fs.readFile("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
-      expect(await session.fs.readFile("missing.bin")).toBeNull();
-    } finally {
-      await session.close();
-    }
+    const session = await openContainer({ image, networkPolicy: "deny-all" });
+    const result = await session.exec("sh", ["-c", "curl -sS -m 5 https://example.com -o /dev/null"]);
+    expect(result.ok).toBe(false);
+    await session.fs.writeFile("input.bin", new Uint8Array([0, 1, 255]));
+    expect(await session.fs.readFile("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
+    expect(await session.fs.readFile("missing.bin")).toBeNull();
   });
 
   it("allows an HTTPS IP address without a server name", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: { allow: ["1.1.1.1"] } } }, {})).open();
-    try {
-      const result = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://1.1.1.1/"]);
-      expect(result.stdout).not.toBe("403");
-      expect(result.stdout).toMatch(/^[23]\d\d$/);
-    } finally {
-      await session.close();
-    }
+    const session = await openContainer({ image, networkPolicy: { allow: ["1.1.1.1"] } });
+    const result = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://1.1.1.1/"]);
+    expect(result.stdout).not.toBe("403");
+    expect(result.stdout).toMatch(/^[23]\d\d$/);
   });
 
   it("brokers the networkPolicy and credentials", { timeout: 180_000 }, async () => {
-    const session = await (await resolveSandbox({
-      runtime: {
-        credentials: { NPM_TOKEN: { hosts: ["registry.npmjs.org"], value: "real-value" } },
-        image,
-        kind: "container",
-        networkPolicy: { allow: ["registry.npmjs.org"] },
-      },
-    }, {})).open();
-    try {
-      const placeholder = await session.exec("sh", ["-c", "printf %s \"$NPM_TOKEN\""]);
-      expect(placeholder.stdout).toMatch(/^vitehub-NPM_TOKEN-[0-9a-f]{32}$/);
+    const session = await openContainer({
+      credentials: { NPM_TOKEN: { hosts: ["registry.npmjs.org"], value: "real-value" } },
+      image,
+      networkPolicy: { allow: ["registry.npmjs.org"] },
+    });
+    const placeholder = await session.exec("sh", ["-c", "printf %s \"$NPM_TOKEN\""]);
+    expect(placeholder.stdout).toMatch(/^vitehub-NPM_TOKEN-[0-9a-f]{32}$/);
 
-      const allowed = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://registry.npmjs.org/vite-hub"]);
-      expect(allowed.stdout).toBe("200");
+    const allowed = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://registry.npmjs.org/vite-hub"]);
+    expect(allowed.stdout).toBe("200");
 
-      const denied = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://example.com; true"]);
-      expect(`${denied.stdout}${denied.stderr}`).toContain("403");
+    const denied = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://example.com; true"]);
+    expect(`${denied.stdout}${denied.stderr}`).toContain("403");
 
-      const ssh = await session.exec("sh", ["-c", "curl -sS -m 5 --proxytunnel https://registry.npmjs.org:22; true"]);
-      expect(`${ssh.stdout}${ssh.stderr}`).toContain("403");
+    const ssh = await session.exec("sh", ["-c", "curl -sS -m 5 --proxytunnel https://registry.npmjs.org:22; true"]);
+    expect(`${ssh.stdout}${ssh.stderr}`).toContain("403");
 
-      const host = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' -H 'Host: example.com' -H \"Authorization: Bearer $NPM_TOKEN\" https://registry.npmjs.org/vite-hub"]);
-      expect(host.stdout).toBe("403");
-      const sni = await session.exec("sh", ["-c", "printf 'GET / HTTP/1.1\\r\\nHost: registry.npmjs.org\\r\\nConnection: close\\r\\n\\r\\n' | openssl s_client -quiet -proxy vitehub-broker:8080 -connect registry.npmjs.org:443 -servername example.com -CAfile /vitehub/broker-ca.pem 2>/dev/null | head -1"]);
-      expect(sni.stdout).toContain("403");
+    const host = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' -H 'Host: example.com' -H \"Authorization: Bearer $NPM_TOKEN\" https://registry.npmjs.org/vite-hub"]);
+    expect(host.stdout).toBe("403");
+    const sni = await session.exec("sh", ["-c", "printf 'GET / HTTP/1.1\\r\\nHost: registry.npmjs.org\\r\\nConnection: close\\r\\n\\r\\n' | openssl s_client -quiet -proxy vitehub-broker:8080 -connect registry.npmjs.org:443 -servername example.com -CAfile /vitehub/broker-ca.pem 2>/dev/null | head -1"]);
+    expect(sni.stdout).toContain("403");
 
-      const fetched = await session.exec("node", ["-e", "fetch('https://registry.npmjs.org/vite-hub').then(r => console.log(r.status))"]);
-      expect(fetched.stdout.trim()).toBe("200");
+    const fetched = await session.exec("node", ["-e", "fetch('https://registry.npmjs.org/vite-hub').then(r => console.log(r.status))"]);
+    expect(fetched.stdout.trim()).toBe("200");
 
-      const broker = execFileSync("docker", ["ps", "--filter", "label=dev.vitehub.sandbox", "--filter", "name=-broker", "--format", "{{.Names}}"], { encoding: "utf8" }).trim().split("\n")[0]!;
-      await session.exec("sh", ["-c", "curl -sS -o /dev/null -H \"Authorization: Bearer $NPM_TOKEN\" https://registry.npmjs.org/vite-hub"]);
-      expect(execFileSync("docker", ["logs", broker], { encoding: "utf8" })).toContain("\"injected\": [\"NPM_TOKEN\"]");
+    const broker = execFileSync("docker", ["ps", "--filter", "label=dev.vitehub.sandbox", "--filter", "name=-broker", "--format", "{{.Names}}"], { encoding: "utf8" }).trim().split("\n")[0]!;
+    await session.exec("sh", ["-c", "curl -sS -o /dev/null -H \"Authorization: Bearer $NPM_TOKEN\" https://registry.npmjs.org/vite-hub"]);
+    expect(execFileSync("docker", ["logs", broker], { encoding: "utf8" })).toContain("\"injected\": [\"NPM_TOKEN\"]");
 
-      const child = await session.spawn!("cat", [], { stdin: true });
-      const writer = child.stdin!.getWriter();
-      await writer.write(new TextEncoder().encode("ping"));
-      await writer.close();
-      expect(await new Response(child.stdout).text()).toBe("ping");
-      expect((await child.wait()).code).toBe(0);
+    const child = await session.spawn!("cat", [], { stdin: true });
+    const writer = child.stdin!.getWriter();
+    await writer.write(new TextEncoder().encode("ping"));
+    await writer.close();
+    expect(await new Response(child.stdout).text()).toBe("ping");
+    expect((await child.wait()).code).toBe(0);
 
-      const sleeper = await session.spawn!("sh", ["-c", "sleep 301; true"]);
-      await sleeper.kill();
-      expect((await sleeper.wait()).code).not.toBe(0);
-      expect((await session.exec("sh", ["-c", "ps -eo args | grep -c '[s]leep 301' || true"])).stdout.trim()).toBe("0");
+    const sleeper = await session.spawn!("sh", ["-c", "sleep 301; true"]);
+    await sleeper.kill();
+    expect((await sleeper.wait()).code).not.toBe(0);
+    expect((await session.exec("sh", ["-c", "ps -eo args | grep -c '[s]leep 301' || true"])).stdout.trim()).toBe("0");
 
-      const controller = new AbortController();
-      const aborted = await session.spawn!("sh", ["-c", "sleep 302; true"], { signal: controller.signal });
-      controller.abort();
-      expect((await aborted.wait()).code).not.toBe(0);
-      expect((await session.exec("sh", ["-c", "ps -eo args | grep -c '[s]leep 302' || true"])).stdout.trim()).toBe("0");
-    } finally {
-      await session.close();
-    }
+    const controller = new AbortController();
+    const aborted = await session.spawn!("sh", ["-c", "sleep 302; true"], { signal: controller.signal });
+    controller.abort();
+    expect((await aborted.wait()).code).not.toBe(0);
+    expect((await session.exec("sh", ["-c", "ps -eo args | grep -c '[s]leep 302' || true"])).stdout.trim()).toBe("0");
+    await session.close();
     expect(execFileSync("docker", ["ps", "-aq", "--filter", "label=dev.vitehub.sandbox"], { encoding: "utf8" }).trim()).toBe("");
     expect(execFileSync("docker", ["network", "ls", "-q", "--filter", "label=dev.vitehub.sandbox"], { encoding: "utf8" }).trim()).toBe("");
   });

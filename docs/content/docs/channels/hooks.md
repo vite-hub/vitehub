@@ -229,18 +229,4 @@ A throw, a `Response` of 400 or above, or a failed admission writes nothing and 
 | A custom State with `commitWebhookState()` | Its own transaction, with the same contract. |
 | Other States, such as Cloudflare Durable Objects | ViteHub extends the locks, queues the delivery, then writes the values. A crash between these steps keeps the delivery and loses the write. The retry decides again, and the delivery ID removes the duplicate. Without a webhook queue, only `ignored()` and inline deliveries commit. |
 
-## Next steps
-
-::card-group
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
-Paths, signatures, and early answers.
-:::
-
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
-Run an Agent on past messages.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages#control-admission-and-delivery"}
-Control admission and replies.
-:::
-::
+See [Webhook routes](/docs/channels/webhooks) and [Admission and delivery](/docs/channels/messages#control-admission-and-delivery).

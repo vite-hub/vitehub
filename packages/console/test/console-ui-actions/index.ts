@@ -6,6 +6,7 @@ import { browserUiActions } from "./browser.ts"
 import { keysUiActions } from "./keys.ts"
 import { membersUiActions } from "./members.ts"
 import { teamsUiActions } from "./teams.ts"
+import { trashUiActions } from "./trash.ts"
 
 import type { ConsoleUiActions } from "./types.ts"
 
@@ -19,5 +20,6 @@ export const consoleUiActions: ConsoleUiActions = {
   ...keysUiActions,
   ...appEnvUiActions,
   ...accessUiActions,
+  ...trashUiActions,
   ...browserUiActions,
 }

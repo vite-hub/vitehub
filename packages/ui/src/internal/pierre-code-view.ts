@@ -19,6 +19,8 @@ import {
   h,
   onBeforeUnmount,
   shallowRef,
+  type SlotsType,
+  type VNode,
   toRaw,
   type VNodeRef,
   watchEffect,
@@ -228,12 +230,17 @@ const pierreDiffProps = {
   selectedLines: selectedLinesProp,
 };
 export type PierreDiffProps = ExtractPublicPropTypes<typeof pierreDiffProps>;
+export interface PierreDiffSlots {
+  default?: () => VNode[];
+}
 
 export const PierreDiff = defineComponent({
   name: "ViteHubPierreDiff",
   inheritAttrs: false,
   props: pierreDiffProps,
-  setup(props, { attrs, expose }) {
+  // SAFETY: Vue uses Object as its runtime slots marker.
+  slots: Object as SlotsType<PierreDiffSlots>,
+  setup(props, { attrs, expose, slots }) {
     let host: HTMLElement | null = null;
     let instance: SelectionDiffModel | undefined;
     const selectionScroll = createSelectionScroll(
@@ -298,7 +305,8 @@ export const PierreDiff = defineComponent({
       instance?.cleanUp();
     });
     expose({ getInstance: () => instance });
-    return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-diff", ...attrs, ref: setHost });
+    return () =>
+      h(DIFFS_TAG_NAME, { "data-slot": "pierre-diff", ...attrs, ref: setHost }, slots.default?.());
   },
 });
 

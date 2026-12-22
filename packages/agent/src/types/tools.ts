@@ -36,7 +36,8 @@ export interface AgentToolDefinition<TInput = unknown, TOutput = unknown> {
   outputSchema?: AgentToolSchema<TOutput>
   policy?: AgentToolPolicyDecision | ((context: AgentToolPolicyContext) => MaybePromise<AgentToolPolicyDecision>)
   /**
-   * What a Workflow retry does with a call that an interrupted attempt started and did not finish.
+   * What a retry does with a call that an interrupted attempt started and did not finish. The retry is a
+   * Workflow retry, or the retry of an inline Chat turn after a restart.
    * `"safe"`: the call runs again. Set it only when a second run with the same input does no harm, such as a read.
    * `"never"`: the call does not run again, and the model gets `AGENT_TOOL_CALL_INTERRUPTED` as its result. Default.
    * Applies when the Invocations journal sets `stepLog`.

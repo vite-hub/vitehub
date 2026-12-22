@@ -50,6 +50,7 @@ interface ResumableChatProcessRun {
 }
 
 export interface ResumableChatClaim {
+  sharedId?: string
   kind: "claimed"
   signal?: AbortSignal
   complete(response: Response, completion: ResumableChatProcessCompletion): Response | Promise<Response>

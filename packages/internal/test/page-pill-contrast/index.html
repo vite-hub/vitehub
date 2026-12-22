@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collapsed page pill contrast</title>
+<style>html,body{margin:0;height:100%}</style>
+<script type="module">
+  import { forceReducedMotion } from "@vite-hub/ui/motion/core"
+  import { loadViteHubPageTools } from "../../src/runtime/page-tools-loader.ts"
+
+  const query = new URLSearchParams(location.search)
+  const state = query.get("state")
+  const page = query.get("page")
+  if (page === "canvas") document.documentElement.style.colorScheme = "light dark"
+  else if (page?.startsWith("meta:")) document.head.append(Object.assign(document.createElement("meta"), { name: "color-scheme", content: page.slice(5) }))
+  else document.documentElement.style.background = page
+  forceReducedMotion(true)
+  localStorage.clear()
+  localStorage.setItem("vitehub-tools-collapsed", "1")
+  if (state === "off") localStorage.setItem("vitehub-tools-off", "1")
+  if (state === "mark") document.documentElement.setAttribute("data-vitehub-pill", "mark")
+  if (state === "expanded") localStorage.removeItem("vitehub-tools-collapsed")
+  window.hostPage = { head: document.head.innerHTML, html: document.documentElement.getAttributeNames().join(), body: document.body.outerHTML }
+  await loadViteHubPageTools({
+    session: async () => ({ tools: [{ id: "content", label: "Content", icon: "", script: "/content.js" }] }),
+    load: async () => ({ default() {} }),
+  })
+  document.documentElement.setAttribute("data-ready", "")
+</script>

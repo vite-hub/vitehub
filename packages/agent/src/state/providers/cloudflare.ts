@@ -3,7 +3,7 @@ import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AgentS
 import type { Lock, QueueEntry, StateAdapter } from "chat"
 
 import { parseAgentStateQueueEntry } from "../../internal/state-queue.ts"
-import { agentDiagnostics } from "../../agent-diagnostics.ts"
+import { stateDiagnostics } from "../../state-diagnostics.ts"
 
 export interface ViteHubAgentStateDurableObjectStub {
   acquireLock(threadId: string, ttlMs: number): Promise<Lock | null> | Lock | null
@@ -51,7 +51,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
 
   constructor(options: CloudflareAgentStateOptions) {
     if (!options.namespace) {
-      throw agentDiagnostics.AGENT_R0847({ message: "[vitehub] Cloudflare Agent State requires the CHAT_STATE Durable Object binding." })
+      throw stateDiagnostics.AGENT_R0847({ message: "[vitehub] Cloudflare Agent State requires the CHAT_STATE Durable Object binding." })
     }
     this.namespace = options.namespace
     this.defaultName = options.name || "default"
@@ -196,7 +196,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
 
   private ensureConnected(): void {
     if (!this.connected) {
-      throw agentDiagnostics.AGENT_R0848({ message: "[vitehub] Cloudflare Agent State is not connected. Call connect() before using state." })
+      throw stateDiagnostics.AGENT_R0848({ message: "[vitehub] Cloudflare Agent State is not connected. Call connect() before using state." })
     }
   }
 

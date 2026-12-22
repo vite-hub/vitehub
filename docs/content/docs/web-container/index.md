@@ -32,15 +32,7 @@ Every `vite-hub/web-container/*` path re-exports the matching path from `@vite-h
 
 ## Use without ViteHub
 
-A page without `vite-hub` installs `@vite-hub/web-container` on its own and imports every path from it:
-
-```bash pm [commands/install-alone]
-pnpm add @vite-hub/web-container
-```
-
-```ts [alone/src/playground.ts] fragment
-import { bootWebContainer } from "@vite-hub/web-container"
-```
+Without `vite-hub`, install `@vite-hub/web-container` alone and import every path from it.
 
 ## How it works
 
@@ -51,20 +43,9 @@ import { bootWebContainer } from "@vite-hub/web-container"
 
 Everything runs in the reader's tab, and any secrets you pass to a process stay in that tab. Read `container.status` for boot stages and step timings.
 
-::card-group
-  :::card{title="Get started" icon="i-lucide-rocket" to="/docs/web-container/get-started"}
-  Make a page cross-origin isolated, boot an app, and show its preview.
-  :::
+## Next
 
-  :::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/web-container/configure"}
-  Set production isolation headers, pass secrets, and describe accounts.
-  :::
-
-  :::card{title="Skip the install" icon="i-lucide-package" to="/docs/web-container/snapshots"}
-  Prebuild `node_modules` once and mount it in every container.
-  :::
-
-  :::card{title="API reference" icon="i-lucide-book-open" to="/docs/web-container/reference"}
-  Every export, option, and return value.
-  :::
-::
+- [Get started](/docs/web-container/get-started): make a page cross-origin isolated, boot an app, and show its preview.
+- [Configure](/docs/web-container/configure): set isolation headers, pass secrets, and describe accounts.
+- [Skip the install](/docs/web-container/snapshots): prebuild `node_modules` once and mount it in every container.
+- [API reference](/docs/web-container/reference): every export, option, and return value.

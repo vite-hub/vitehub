@@ -27,7 +27,7 @@ import {
   createGitHubPullRequestOperations,
 } from "../github/index.ts";
 import type { GitHubHost } from "../github/index.ts";
-import { PullRequestInbox, normalizePullRequest, type Claim, type Snapshot } from "./inbox/store.ts";
+import { PullRequestInbox, normalizePullRequest, type Claim, type ClaimCandidate, type Snapshot } from "./inbox/store.ts";
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
 import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
@@ -45,13 +45,14 @@ import { createProviderHeadReader } from "./checkout-watch.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
 import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
+import { codeReviewContext, recordCodeReview } from "./code-review.ts";
 import { repairCapability, repairEnvironment } from "./repair.ts";
 import { changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
@@ -250,7 +251,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     budgets: { ...noProgressBudget === false ? {} : { noProgress: noProgressBudget }, ...reviewPushBudget === false ? {} : { reviewPushes: reviewPushBudget },
       ...reviewPushBudget === false || minorReviewRounds === false ? {} : { minorReviewRounds },
       ...dailyPassBudget === false ? {} : { dailyPasses: dailyPassBudget } },
-    priorityLabels: presetOptions.priorityLabels ?? [],
+    issuePriorityOwner: presetOptions.issuePriorityOwner, priorityLabels: presetOptions.priorityLabels ?? [],
     mainRepairBranchPrefix: presetOptions.mainRepairBranchPrefix,
     claimStackChildren: repairStackChildren || foldStacks,
     invalidRow: ({ repository, number, error }) => options.error?.("babysitter.inbox.invalid_row", error, { repository, pullRequest: number }),
@@ -339,10 +340,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** `eligible()` with the approval evidence that admits a PR through `lifecycle.approval`. */
-  async function eligibleNow(repository: string, pr: Snapshot["pr"], snapshot: Snapshot | undefined, signal?: AbortSignal): Promise<boolean> {
+  async function eligibleNow(repository: string, pr: Snapshot["pr"], readSnapshot: () => Snapshot | Promise<Snapshot | undefined>, signal?: AbortSignal): Promise<boolean> {
     if (pullRequestInbox.eligible(repository, pr)) return true;
-    if (!approvalAdmission || !snapshot) return false;
-    return pullRequestInbox.eligible(repository, pr, snapshot, await verifiedWriters(snapshot, signal));
+    const snapshot = approvalAdmission ? await readSnapshot() : undefined;
+    return !!snapshot && pullRequestInbox.eligible(repository, pr, snapshot, await verifiedWriters(snapshot, signal));
   }
   const freshnessReader: BaseFreshnessReader = {
     rest: (path, signal, key) => readRest(path, key ? `.${key}[]` : ".[]", signal),
@@ -720,7 +721,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const match = /^fork-head-push:(.+)#(\d+)$/.exec(key);
       if (!match || !isRuntimeRecord(value) || !hasRuntimeType(value.branch, "string") || !hasRuntimeType(value.sha, "string")) continue;
       const [, repository, number] = match;
-      if ((await pullRequestInbox.get(repository, Number(number)))?.status !== "terminal") continue;
+      if ((await pullRequestInbox.claimState(repository, Number(number)))?.status !== "terminal") continue;
       const reopen = await pullRequestInbox.meta(forkReopenKey(repository, Number(number)));
       if (isRuntimeRecord(reopen) && reopen.closing === true) continue;
       try {
@@ -1398,7 +1399,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const base = snapshot.pr?.base?.ref ?? "";
     const defaultBranch = snapshot.pr?.base?.repo?.default_branch;
     if (!fold || !defaultBranch) return await requiredChecks.read(snapshot.repository, base);
-    return { ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base };
+    return foldCheckPolicy({ ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base }, snapshot, merge);
   }
 
   async function requiredCheckEvaluation(snapshot: Snapshot, signal: AbortSignal = AbortSignal.timeout(120_000), fold = false) {
@@ -1634,7 +1635,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       step("waits", `${snapshot.repository}#${snapshot.number}`);
       const parentMerged = await stackParentMerged(snapshot, signal);
       signal.throwIfAborted();
-      if (!parentMerged && snapshot.generation <= snapshot.handled && (snapshot.wait?.retryAt ?? Infinity) > Date.now() && !snapshot.wait?.wake) continue;
+      const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
+      const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
+      if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (snapshot.wait?.retryAt ?? Infinity) > Date.now()) continue;
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
       const checks = await requiredCheckState(snapshot, checkSignal);
       signal.throwIfAborted();
@@ -1656,17 +1659,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const diagnosis = reasons.length ? undefined : await recheckDiagnosis(snapshot, waitPolicy, readOnePage, checkSignal);
       if (diagnosis === "changed") reasons.push("ci-diagnosis-changed");
       if (!diagnosis && snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
-      if (snapshot.wait?.wake) {
+      if (probeDue && snapshot.wait?.wake) {
         const dependencyKey = `dependency:${snapshot.repository}#${snapshot.number}`;
-        const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
-        if (((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now()) {
-          signal.throwIfAborted();
-          await pullRequestInbox.setMeta(nextReadKey, Date.now() + 60_000, signal);
-          signal.throwIfAborted();
-          const next = await dependencyEvidence(snapshot.wait.wake, signal);
-          signal.throwIfAborted();
-          if (next !== await pullRequestInbox.meta(dependencyKey)) reasons.push("external-dependency-changed");
-        }
+        signal.throwIfAborted();
+        await pullRequestInbox.setMeta(nextReadKey, Date.now() + 60_000, signal);
+        signal.throwIfAborted();
+        const next = await dependencyEvidence(snapshot.wait.wake, signal);
+        signal.throwIfAborted();
+        if (next !== await pullRequestInbox.meta(dependencyKey)) reasons.push("external-dependency-changed");
       }
       signal.throwIfAborted();
       const owner = { pullRequest: snapshot.number, repository: snapshot.repository };
@@ -1676,6 +1676,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           && snapshot.generation > snapshot.handled
           && await retestOnCurrentBase(snapshot, owner, checkSignal);
         const update = diagnosis === "changed" ? undefined : diagnosis;
+        if (probeDue && snapshot.generation <= snapshot.handled && !update && decision === true) continue;
         if (!await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision, update)) continue;
         if (update?.action) schedulerEvent("babysitter.ci.tarball_available", { ...owner, head_sha: snapshot.wait?.headSha });
         schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
@@ -1731,7 +1732,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   const hostOnlyChecked = new Map<string, string>();
-  const hostOnlyStamp = (s: Snapshot) => `${s.generation}:${s.revision ?? 0}`;
+  const hostOnlyStamp = (s: Pick<Snapshot, "generation" | "revision">) => `${s.generation}:${s.revision ?? 0}`;
 
   /**
    * What the running reconcile waits on: its step, the PR of that step, and since when. The process host runs
@@ -1991,23 +1992,21 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const paused = options.localPaused?.() === true;
     const placementAdmitted = presetOptions.placement?.admitted ? await presetOptions.placement.admitted(signal, paused) : Number.POSITIVE_INFINITY;
     const placementLimit = typeof placementAdmitted === "number" && placementAdmitted >= 0 ? placementAdmitted : 0;
-    const hostOnly = paused && (!presetOptions.placement || Boolean(agentSettings(baseAgent)?.sandbox) || placementLimit <= hostActive);
+    const hostOnly = placementLimit <= hostActive || (paused && (!presetOptions.placement || Boolean(agentSettings(baseAgent)?.sandbox)));
     if (hostOnly) modelAdmission = false;
     const remainingCapacity = Math.max(0, (hostOnly ? claimLimit : Math.min(claimLimit, placementLimit)) - hostActive);
     step("claim");
     const jobs: Claim[] = [];
-    const skip = (snapshot: Snapshot) => !modelAdmission && hostOnlyChecked.get(`${snapshot.repository}#${snapshot.number}`) === hostOnlyStamp(snapshot);
+    const skipCandidate = (candidate: ClaimCandidate) => !modelAdmission && hostOnlyChecked.get(`${candidate.repository}#${candidate.number}`) === hostOnlyStamp(candidate);
     try {
       jobs.push(...await pullRequestInbox.claim(Math.min(5, remainingCapacity), {
-        only: snapshot => Boolean(snapshot.recoveryHead && snapshot.recoveryHead === snapshot.pr?.head?.sha),
-        includeBlocked: true, skip, signal,
+        recoveryOnly: true, includeBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
-      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skip, signal }));
+      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skipCandidate, signal }));
       signal.throwIfAborted();
       jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, {
-        includeBlocked: true, skip, signal,
-        only: snapshot => snapshot.progressBudget?.exhausted === true && snapshot.progressBudget.head === snapshot.pr?.head?.sha,
+        onlyBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
     } catch (error) {
@@ -2270,7 +2269,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             await pullRequestInbox.release(inboxClaim);
             return;
           }
-          if (!await eligibleNow(repository, inboxClaim.snapshot.pr, inboxClaim.snapshot, passSignal)) {
+          if (!await eligibleNow(repository, inboxClaim.snapshot.pr, () => inboxClaim.snapshot, passSignal)) {
             await pullRequestInbox.finish(inboxClaim, {
               text: statusProjectionText({ ...inboxClaim.snapshot, status: "terminal" }),
               terminal: true,
@@ -2580,16 +2579,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               let observePendingPush: ((current: Snapshot) => void) | undefined;
               const pendingInboxHeads = new Set([pullRequest.headRefOid]);
               const readOperation = new AsyncLocalStorage<boolean>();
-              const assertLeaseHeld = async () => {
+              const assertLeaseHeld = async <T extends Pick<Snapshot, "lease" | "leaseUntil">>(read: () => Promise<T | undefined>) => {
                 abortSignal.throwIfAborted();
-                const current = await pullRequestInbox.get(repository, number);
-                if (current?.lease !== inboxClaim.token || current.leaseUntil <= pullRequestInbox.now()) {
-                  throw new DOMException("Pull request lease lost.", "AbortError");
-                }
+                const current = await read();
+                if (current?.lease !== inboxClaim.token || current.leaseUntil <= pullRequestInbox.now()) throw new DOMException("Pull request lease lost.", "AbortError");
                 return current;
               };
+              const readSnapshotWithLease = () => assertLeaseHeld(() => pullRequestInbox.get(repository, number));
               const assertLease = async () => {
-                const current = await assertLeaseHeld();
+                const current = await readSnapshotWithLease();
                 observePendingPush?.(current);
                 for (const [id, reopens] of ownedResolutions) {
                   if ((current.threadReopens?.[id] ?? 0) !== reopens) throw new DOMException("An addressed review thread was reopened.", "AbortError");
@@ -2665,6 +2663,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                     preparedMergeBase = base;
                     if (preparedConflicts) {
                       const { conflicted, resolved, remaining, lockfile } = preparedConflicts;
+                      if (hostConflictPush && remaining.length) await place();
                       schedulerEvent("babysitter.conflict.prepared", {
                         ...owner, head_sha: pullRequest.headRefOid, base_sha: base,
                         conflicted: conflicted.length, resolved: resolved.length, remaining: remaining.length,
@@ -2693,7 +2692,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               };
               const operationHost: Pick<GitHubHost, "forge"> = {
                 forge: async (input) => {
-                  await (readOperation.getStore() ? assertLeaseHeld() : assertLease());
+                  await (readOperation.getStore() ? assertLeaseHeld(() => pullRequestInbox.claimState(repository, number)) : assertLease());
                   return await github.forge(input);
                 },
               };
@@ -2730,7 +2729,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 signal: abortSignal,
                 autoMerge: merge.mode === "auto" && stackParent === undefined,
                 eligible: async (current) =>
-                  await eligibleNow(repository, normalizePullRequest(current), await pullRequestInbox.get(repository, number), abortSignal),
+                  await eligibleNow(repository, normalizePullRequest(current), () => pullRequestInbox.get(repository, number), abortSignal),
                 checkDependencies: async () => {
                   await assertLease();
                   if (presetOptions.install === false) return { current: true, changedInputs: [], reason: "Host dependency installation is disabled." };
@@ -2943,7 +2942,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   dependencyRefreshes++;
                   return () => { dependencyRefreshes--; };
                 },
-                readFeedback: async input => readBabysitterFeedback(await assertLeaseHeld(), input),
+                readFeedback: async input => readBabysitterFeedback(await readSnapshotWithLease(), input),
                 readState: async () => {
                   let current = await assertLease();
                   const directory = providerDirectory ?? checkout;
@@ -3092,7 +3091,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
               const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
-              const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}`;
+              const reviewContext = presetOptions.codeReview ? await codeReviewContext(presetOptions.codeReview, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, head: pullRequest.headRefOid }) : "";
+              const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}${reviewContext}`;
               assertPromptFits((turn?.history ?? "") + userMessage);
               schedulerEvent("babysitter.context.prepared", {
                 repository,
@@ -3168,6 +3168,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
               passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
+              if (passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview) });
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
               resultText = passResult.text;
@@ -3263,7 +3264,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
             ...owner,
           });
-          if (pushedHead && (await pullRequestInbox.get(repository, number))?.status !== "terminal") {
+          if (pushedHead && (await pullRequestInbox.claimState(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
             await noteForgeQuota(error, "owner-pushed");
@@ -3276,7 +3277,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 ? "Repair pushed; waiting for new webhook evidence."
                 : "Pass interrupted; current webhook state retained.",
               retry: !pushSucceeded,
-              terminal: (await pullRequestInbox.get(repository, number))?.status === "terminal",
+              terminal: (await pullRequestInbox.claimState(repository, number))?.status === "terminal",
               ...modelDispatch && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
             });
           } else if (error instanceof RateLimitedError) {

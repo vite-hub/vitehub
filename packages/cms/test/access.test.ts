@@ -29,7 +29,7 @@ const commentCases = Object.entries(allowed).flatMap(([role, { comments }]) =>
 describe("CMS roles", () => {
   it.each(contentCases)("$role may $action content: $expected", ({ role, action, expected }) => {
     const user = { id: "u1", role }
-    expect(cmsContentAuthorize(action === "read" ? { user, action } : { user, collection: "posts", action })).toBe(expected)
+    expect(cmsContentAuthorize(action === "read" ? { user, action, tenant: null } : { user, collection: "posts", action, tenant: null })).toBe(expected)
     expect(cmsCan({ role }, { content: [action] })).toBe(expected)
   })
 

@@ -2,11 +2,60 @@ import { invariant } from '@vite-hub/internal/invariant'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
+import { isRuntimeString } from '../../internal/runtime-type.ts'
 
 import type { SqliteAgentStateExtension, SqliteAgentStateExtensionExecutor, SqliteAgentStateRow } from '@vite-hub/agent/state'
 
 export type PullRequestInboxRow = SqliteAgentStateRow
 export type PullRequestInboxExecutor = SqliteAgentStateExtensionExecutor
+export interface PullRequestInboxTables { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
+
+/** Creates inbox tables on a fresh database and upgrades schema v2 databases to v3 with derived claim columns. */
+export async function initPullRequestInboxSchema(tx: PullRequestInboxExecutor, t: PullRequestInboxTables): Promise<void> {
+  await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.schemaVersion} (version INTEGER PRIMARY KEY)`)
+  const [row] = await tx.execute(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.schemaVersion}`)
+  const version = Number(row?.version ?? 0)
+  if (version >= 3) return
+  if (version < 2) {
+    const columns = `scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
+      generation INTEGER NOT NULL, handled INTEGER NOT NULL, dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT,
+      lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
+      head_ref TEXT, base_ref TEXT, wait_head TEXT, lease_heads TEXT,
+      revision INTEGER NOT NULL DEFAULT 0, recovery_head TEXT, head_repo TEXT, base_repo TEXT, labels TEXT,
+      summary TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY(scope, repository, number)`
+    await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.pullRequests} (${columns})`)
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_head ON ${t.pullRequests}(scope, repository, state, head_sha)`)
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_refs ON ${t.pullRequests}(scope, repository, state, head_ref, base_ref)`)
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_base ON ${t.pullRequests}(scope, repository, state, base_ref)`)
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_queue ON ${t.pullRequests}(scope, status, dirty_at)`)
+    await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.deliveries} (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
+      payload TEXT, result TEXT, PRIMARY KEY(scope, id))`)
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.deliveries}_received ON ${t.deliveries}(scope, received)`)
+    await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.meta} (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key))`)
+    await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (2)`)
+    await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (3)`)
+    return
+  }
+  const existing = new Set((await tx.execute(`PRAGMA table_info(${t.pullRequests})`)).map(col => isRuntimeString(col.name) ? col.name : String(col.name)))
+  if (!existing.has('revision')) await tx.execute(`ALTER TABLE ${t.pullRequests} ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`)
+  if (!existing.has('recovery_head')) await tx.execute(`ALTER TABLE ${t.pullRequests} ADD COLUMN recovery_head TEXT`)
+  if (!existing.has('head_repo')) await tx.execute(`ALTER TABLE ${t.pullRequests} ADD COLUMN head_repo TEXT`)
+  if (!existing.has('base_repo')) await tx.execute(`ALTER TABLE ${t.pullRequests} ADD COLUMN base_repo TEXT`)
+  if (!existing.has('labels')) await tx.execute(`ALTER TABLE ${t.pullRequests} ADD COLUMN labels TEXT`)
+  await tx.execute(`UPDATE ${t.pullRequests} SET
+    revision = COALESCE(CASE WHEN json_valid(value) AND json_type(value, '$.revision') IN ('integer', 'real') THEN CAST(json_extract(value, '$.revision') AS INTEGER) END, 0),
+    recovery_head = CASE WHEN json_valid(value) AND json_type(value, '$.recoveryHead') = 'text' THEN json_extract(value, '$.recoveryHead') END,
+    head_repo = CASE WHEN json_valid(value) AND json_type(value, '$.pr.head.repo.full_name') = 'text' THEN json_extract(value, '$.pr.head.repo.full_name') END,
+    base_repo = CASE WHEN json_valid(value) AND json_type(value, '$.pr.base.repo.full_name') = 'text' THEN json_extract(value, '$.pr.base.repo.full_name') END,
+    labels = CASE WHEN json_valid(value) AND json_type(value, '$.pr.labels') = 'array' THEN NULLIF((
+      SELECT json_group_array(lower(CASE WHEN l.type='text' THEN l.value ELSE json_extract(l.value, '$.name') END))
+      FROM json_each(${t.pullRequests}.value, '$.pr.labels') l
+      WHERE l.type='text' OR (l.type='object' AND json_type(l.value, '$.name') = 'text')
+    ), '[]') END`)
+  await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_base ON ${t.pullRequests}(scope, repository, state, base_ref)`)
+  await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (3)`)
+}
 
 /**
  * SQL access for the PR inbox. `agentState.extension("babysitter")` from

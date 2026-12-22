@@ -8,7 +8,7 @@ icon: i-lucide-code-2
 
 ## Public imports
 
-Import framework APIs from `vite-hub` paths. Pick `resend`, `cloudflare`, or `log` in the Vite config. `email.canSend` is `false` with `log` or without Email. With a provider it checks the runtime options unless the message is only captured in the development outbox or test mailbox. See [Run without a provider](/docs/email/configure#run-without-a-provider).
+Import framework APIs from `vite-hub` paths. See [Run without a provider](/docs/email/configure#run-without-a-provider) for driver selection and `email.canSend`.
 
 | Import | Runtime values | Public types |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Import framework APIs from `vite-hub` paths. Pick `resend`, `cloudflare`, or `lo
 | `vite-hub/runtime` | `Result`, `ResultError` | Shared `[error, data]` contract of runtime operations. |
 | `vite-hub/email/markdown` | `renderEmailMarkdown` | `RenderEmailMarkdownOptions`, `RenderedEmail` |
 | `vite-hub/email/vue` | `EmailSubject` | `EmailVueContext` |
-| `@vite-hub/email/drivers/*` | Programmatic provider drivers | Built-in Resend, Cloudflare Email, and log drivers. |
+| `@vite-hub/email/drivers/*` | Programmatic provider drivers | Built-in Resend, PostHog, SMTP, Cloudflare Email, and log drivers. |
 | `@vite-hub/email/test` | `createTestEmail`, `createMemoryEmailDriver` | `TestEmailClient`, `MemoryEmailDriver` |
 | `@vite-hub/email/vite` | `hubEmail`, `emailConsoleSection` | `EmailOptions`, `EmailOutboxOptions`, `EmailVitePlugin`, `EmailVitePluginAPI` |
 | `@vite-hub/email/runtime/console` | `listEmailOutbox`, `getEmailOutboxMessage`, `clearEmailOutbox`, `readEmailOutboxConsoleRecords` | `EmailOutboxMessage`, `EmailOutboxList`, `EmailOutboxDelivery`, `EmailOutboxAttachment` |
@@ -38,9 +38,10 @@ The direct `@vite-hub/email` and `@vite-hub/email/markdown` paths remain stable 
 | `headers` | `Record<string, string>` | No | Custom headers. |
 | `attachments` | `readonly EmailAttachment[]` | No | In-memory string or `Uint8Array` content with a non-empty filename. |
 | `unsubscribe` | `{ url?, mailto?, oneClick? }` | No | Adds the `List-Unsubscribe` headers. |
-| `tags`, `metadata` | `readonly { name, value }[]`, `Record<string, string>` | No | Resend only. |
-| `delay` | `Duration` | No | Sends the message after a duration such as `'1h'`. Resend only. |
-| `idempotencyKey` | `string` | No | Sends one message for each key. Resend, or any driver when the app has a Database. |
+| `tags` | `readonly { name, value }[]` | No | Labels the message. Resend and PostHog. |
+| `metadata` | `Record<string, string>` | No | Custom key-value data. Resend only. |
+| `delay` | `Duration` | No | Sends the message after a duration such as `'1h'`. Resend (up to 30 days) and PostHog Cloud (up to 7 days). |
+| `idempotencyKey` | `string` | No | Sends one message for each key. Resend, PostHog, or any driver when the app has a Database. |
 
 `EmailAttachment` also takes optional `contentType`, `cid`, and `disposition: 'attachment' | 'inline'`. A driver that lacks an option returns `EMAIL_OPERATION_UNSUPPORTED`. See [what each driver can do](/docs/email/hosts#what-each-driver-can-do). `scheduledAt` is now `delay`: pass a duration such as `'1h'`, not a date.
 
@@ -276,12 +277,7 @@ ViteHub writes the template types to `.vitehub/types/email-templates.d.ts` and
 
 ## Test without delivery
 
-The framework distribution does not re-export test utilities. Keep the Email
-owner package as a runtime dependency when tests use its in-memory client.
-
-```bash [Terminal]
-pnpm add @vite-hub/email
-```
+The framework distribution does not re-export test utilities. Keep `@vite-hub/email` as a runtime dependency when tests use its in-memory client.
 
 ```ts [welcome.test.ts]
 import { expect, it } from 'vitest'

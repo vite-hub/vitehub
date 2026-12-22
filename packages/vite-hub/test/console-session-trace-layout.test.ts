@@ -4,23 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@vite-hub/ui", () => ({ CopyButton: { render: () => null } }));
 
-import type { ResizableStorage } from "@ui-sdk/vue/resizable";
 import { rekaLayoutStorage } from "../src/console/runtime/components/console-session-trace-layout";
 import Trace from "../src/console/runtime/components/console-session-trace.vue";
 import type { AgentInvocationView } from "../src/console/runtime/components/invocation/types";
-
-function memoryStorage(entries: Record<string, string> = {}) {
-  const values = new Map(Object.entries(entries));
-  const storage: ResizableStorage = {
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, value),
-  };
-  return { storage, values };
-}
+import { memoryStorage } from "./support/console-harness.ts";
 
 describe("Console session trace layout", () => {
   it("reads the layout that Nuxt UI saved, in panel order", () => {
-    const { storage } = memoryStorage({
+    const storage = memoryStorage({
       "reka:vitehub-session-trace-layout": JSON.stringify({
         "detail,waterfall": { expandToSizes: {}, layout: [58.2, 41.8] },
         waterfall: { expandToSizes: {}, layout: [100] },
@@ -36,15 +27,15 @@ describe("Console session trace layout", () => {
   });
 
   it("writes the Nuxt UI key and format, and keeps other entries", () => {
-    const { storage, values } = memoryStorage({
+    const storage = memoryStorage({
       "reka:vitehub-session-trace-layout": JSON.stringify({ waterfall: { expandToSizes: {}, layout: [100] } }),
     });
     const layouts = rekaLayoutStorage("vitehub-session-trace-layout", ["waterfall", "detail"], () => storage);
 
     layouts.setItem("ui-sdk-resizable:vitehub-session-trace-layout", JSON.stringify({ "waterfall,detail": [70, 30] }));
 
-    expect([...values.keys()]).toEqual(["reka:vitehub-session-trace-layout"]);
-    expect(JSON.parse(values.get("reka:vitehub-session-trace-layout") ?? "")).toEqual({
+    expect([...storage.values.keys()]).toEqual(["reka:vitehub-session-trace-layout"]);
+    expect(JSON.parse(storage.values.get("reka:vitehub-session-trace-layout") ?? "")).toEqual({
       waterfall: { expandToSizes: {}, layout: [100] },
       "detail,waterfall": { expandToSizes: {}, layout: [70, 30] },
     });
@@ -52,7 +43,7 @@ describe("Console session trace layout", () => {
   });
 
   it("ignores saved values that are not layouts", () => {
-    const { storage } = memoryStorage({ "reka:trace": "not json" });
+    const storage = memoryStorage({ "reka:trace": "not json" });
     const layouts = rekaLayoutStorage("trace", ["waterfall", "detail"], () => storage);
 
     expect(layouts.getItem("")).toBe("{}");

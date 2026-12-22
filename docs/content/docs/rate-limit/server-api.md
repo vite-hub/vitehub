@@ -107,7 +107,13 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
 ```
 
-`algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `durable-object` counts `fixed-window` and exact `sliding-window`. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Cloudflare binding counts `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
+`keyLimit` sets the limit of the key for one call, such as a quota that each tenant or webhook sets. The static `limit` stays the default for calls without it, and the build reads only the static policy, so `keyLimit` can be a runtime value. Calls with another `keyLimit` share the counter of the key. `useRateLimit(name).check(key, { limit })` and `limiter.consume({ key, limit })` take the same value as `limit`. The Cloudflare binding holds its limit in the Wrangler config, so a call with another limit throws `RATE_LIMIT_KEY_LIMIT_UNSUPPORTED` there.
+
+```ts fragment
+await requireRateLimit(event, 'webhook', { key: hook.id, keyLimit: hook.maxPerHour, limit: 60, window: '1h' })
+```
+
+`algorithm` sets how the Rate Limit counts: `fixed-window` (default), `sliding-window` (stops edge bursts across windows), or `token-bucket` (burst up to `limit`, then `limit` per `window`). See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers) for driver support.
 
 ```ts fragment
 const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
@@ -140,7 +146,7 @@ export async function runSync(accountId: string) {
 
 | Member | Use |
 | --- | --- |
-| `check(key, { cost })` | Consume the request. Returns `[error, decision]` like `checkRateLimit()`. |
+| `check(key, { cost, limit })` | Consume the request, with the limit of the call when you pass `limit`. Returns `[error, decision]` like `checkRateLimit()`. |
 | `peek(key)` | Read the counter without a token. Returns `[error, counter]`. |
 | `reset(key)` | Delete the counter. Returns `[error, undefined]`. |
 | `capabilities` | What the driver supports. It never throws. |
@@ -254,10 +260,6 @@ A request with only successful limiter checks gets no `rateLimit` field. Without
 ## Use a direct driver
 
 Use `createRateLimiter()` when you choose the policy or driver yourself, outside managed Provider Output. With `vite-hub` installed, import from `vite-hub/rate-limit` as below. For standalone use without `vite-hub`, install `@vite-hub/rate-limit` (and `@vite-hub/kv` for `kvRateLimitDriver`) and import from `@vite-hub/rate-limit/*` and `@vite-hub/kv`:
-
-```bash [Terminal]
-pnpm add vite-hub
-```
 
 ```ts
 import { createRateLimiter } from 'vite-hub/rate-limit'

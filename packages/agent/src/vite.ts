@@ -64,6 +64,7 @@ import { resolveProviderRuntimePackages } from "./internal/provider-runtime-pack
 import { isPortableAgentWorkflowCapability } from "./internal/final-channel-output.ts"
 import { agentTurnQueueName } from "./internal/turn-queue.ts"
 import { contributeAgentTurnQueue } from "./vite/turn-queue.ts"
+import { webhookQueuePluginSource } from "./vite/webhook-queue-plugin.ts"
 import { agentRouteUsesParam, defaultAgentChatRoute, normalizeAgentRoute } from "./internal/routes.ts"
 import { readColocatedAgentInstructions } from "./vite/colocated-agent-instructions.ts"
 import { readColocatedAgentSkills, resolveColocatedAgentSkillsRoot } from "./vite/colocated-agent-skills.ts"
@@ -206,6 +207,7 @@ const generatedAgentPreparationPlugin = "agent/preparation-plugin.ts"
 const generatedAgentPreparationHandler = "agent/preparation-route.ts"
 const generatedAgentReadyHandler = "agent/ready-route.ts"
 const agentReadyRoute = "/_vitehub/ready"
+const generatedAgentWebhookQueue = "agent/webhook-queue.ts"
 const generatedAgentWebhookQueuePlugin = "agent/webhook-queue-plugin.ts"
 const webhookQueueStartDelayMs = 1000
 const generatedAgentProcessHosts = "agent/process-hosts.ts"
@@ -304,6 +306,7 @@ interface InternalAgentModuleOptions extends AgentOptions {
 export interface AgentWorkflowModules {
   index: string
   queue?: string
+  turnQueueHost?: "netlify"
   state: string
 }
 
@@ -647,7 +650,8 @@ function generatedAgentWorkflowRuntime(options: AgentGeneratedImportOptions) {
     setup: options.workflowModules === false ? ["vitehubSetAgentWorkflowRuntimeLoaders(false)", ""] : [
       "vitehubSetAgentWorkflowRuntimeLoaders({",
       `  state: () => import(${JSON.stringify(options.workflowModules.state)}),`,
-      ...(options.workflowModules.queue ? [`  turnQueue: async (message, options) => (await import(${JSON.stringify(options.workflowModules.queue)})).useQueue(${JSON.stringify(agentTurnQueueName)}).send(message, options),`] : []),
+      ...(options.workflowModules.turnQueueHost ? ['  turnQueueHost: "netlify",'] : []),
+      ...(options.workflowModules.queue ? [`  turnQueue: async (message, options) => (await import(${JSON.stringify(options.workflowModules.queue)})).useQueue(${JSON.stringify(agentTurnQueueName)}).send(message, ${options.workflowModules.turnQueueHost ? "options.delay ? { delay: options.delay } : {}" : "options"}),`] : []),
       `  workflow: () => import(${JSON.stringify(options.workflowModules.index)}),`,
       "})",
       "",
@@ -668,6 +672,18 @@ function generatedAgentWorkspaceDependencyRuntime(options: AgentGeneratedImportO
       "})",
       "",
     ],
+  }
+}
+
+function generatedAgentRouteRuntime(options: AgentGeneratedImportOptions & { runtime?: "vite" }) {
+  const routeCapabilities = generatedAgentRouteCapabilities(options)
+  const workflow = generatedAgentWorkflowRuntime(options)
+  const workspace = generatedAgentWorkspaceDependencyRuntime(options)
+  return {
+    routeCapabilities,
+    runtimeImports: [...workflow.imports, ...workspace.imports, ...routeCapabilities.imports],
+    runtimeRouteOption: options.runtime === "vite" ? ", runtime: 'vite'" : "",
+    runtimeSetup: ["", ...workflow.setup, ...workspace.setup],
   }
 }
 
@@ -1511,6 +1527,17 @@ function unwrapTypeScriptExpression(node: PositionedNode): PositionedNode {
   return expression
 }
 
+function generatedRoutePathHelper(): string[] {
+  return [
+    "function routePath(route, values) {",
+    "  return route",
+    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
+    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
+    "}",
+    "",
+  ]
+}
+
 function generatedRuntimeHelpers(): string[] {
   return [
     "type ViteHubGeneratedCloudflare = { context?: unknown, env?: Record<string, unknown> }",
@@ -1633,7 +1660,7 @@ function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: s
     `  const queueOpens = ${libsqlState ? "viteHubChatStateQueueOpens()" : "false"}`,
     "  if (!queueOpens && !recoverySweep) return async () => undefined",
     "  const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)",
-    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
+    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
     "  return async () => await Promise.all(stops.map(stop => stop()))",
     "}",
     "",
@@ -1992,10 +2019,7 @@ async function generateAgentWebhookRouteHandler(
   handlerPath: string,
   options: { webhookAliases?: ResolvedAgentModuleOptions["routes"]["aliases"], preparation?: AgentOptions["preparation"], cloudflareState?: boolean, inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, processDiscordGateway?: boolean, runtime?: "vite", explicitWebhookAliasPaths?: readonly string[], standaloneChannels?: readonly StandaloneChannel[], webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
     standaloneChannels: options.standaloneChannels,
@@ -2021,13 +2045,9 @@ async function generateAgentWebhookRouteHandler(
     ...(options.processDiscordGateway ? [`import { createDiscordGatewayHandler, hasDiscordGatewayChannel, runDiscordGatewayListeners } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     ...(options.libsqlState ? [`import { createAgentWebhookWarmup, installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     ...(options.cloudflareState && !options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
+    ...runtimeImports,
     `import { getStandardContext } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     "function toWebhookRequest(request: Request): Request {",
     "  const { headers, method, signal, url } = request",
@@ -2163,10 +2183,7 @@ async function generateAgentNetlifyFunctionRouteHandler(
   handlerPath: string,
   options: { discordGatewayRoute?: false | string, inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, runtime?: "vite", webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
   })
@@ -2178,18 +2195,9 @@ async function generateAgentNetlifyFunctionRouteHandler(
     ...(options.libsqlState ? [`import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`] : []),
     ...(options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     `import { createDiscordGatewayRouteHandler, isViteHubBearerSecretEqual } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
-    "function routePath(route, values) {",
-    "  return route",
-    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
-    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
-    "}",
-    "",
+    ...runtimeImports,
+    ...runtimeSetup,
+    ...generatedRoutePathHelper(),
     ...deploymentCatalog.setup,
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState) : []),
     ...generatedNetlifyRuntimeHelpers(),
@@ -2410,89 +2418,30 @@ async function writeAgentWebhookRouteHandler(
   else {
     await Promise.all(processHostFiles.map(file => rm(file, { force: true })))
   }
+  const queuePath = join(root, generatedAgentWebhookQueue)
   const queuePluginPath = join(root, generatedAgentWebhookQueuePlugin)
   if (options.libsqlState || options.recoverySweep) {
     const persistent = !options.libsqlState?.ephemeralHosting
     const shutdown = persistent && options.shutdown !== false ? options.shutdown ?? {} : undefined
     const recoveryLeases = options.recoverySweep
-    const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
-    await writeFileIfChanged(queuePluginPath, [
-      `import { resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"} } from ${JSON.stringify(`./${generatedAgentWebhookRouteHandler.split("/").at(-1)!.replace(/\.ts$/, "")}`)}`,
-      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown } from ${internalImport}`,
-      `import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`,
-      ...(recoveryLeases ? [`import { agentRecoveryLeases } from ${JSON.stringify(agentRuntimeModule("runtime/recovery-leases"))}`] : []),
-      "",
-      "export default function viteHubWebhookQueuePlugin(nitroApp) {",
-      "  let stop",
-      "  let stopping",
-      "  let closed = false",
-      "  let waitUntil",
-      "  let startTimer",
-      ...(persistent ? ["  let unregisterTaskQueueStarter"] : []),
-      "  function shutdownWebhookQueues() {",
-      "    closed = true",
-      "    clearTimeout(startTimer)",
-      ...(persistent ? ["    unregisterTaskQueueStarter?.()"] : []),
-      "    if (!stopping) stopping = stop?.()",
-      "    if (stopping) waitUntil?.(stopping)",
-      "    return stopping",
-      "  }",
-      "  function startWebhookQueues(recoverInterruptedBefore) {",
-      "    if (closed || stop || stopping) return",
-      `    stop = resumeWebhookQueues(waitUntil, recoverInterruptedBefore${recoveryLeases ? ", agentRecoveryLeases()" : ""})`,
-      "  }",
-      ...(persistent
-        ? [
-            "  const startedAt = performance.timeOrigin",
-            "  // Start one second after the server starts, so the Agent routes do not compile while the server answers its",
-            "  // first requests, or at once when a request loads them. Invocations that started before this process are",
-            "  // interrupted unless a queued delivery runs them again or a live run in another process holds their claim.",
-            "  // The warm-up builds registrations, secrets, and State before the first delivery needs them.",
-            "  // /_vitehub/ready starts it at once and answers 503 until it finishes.",
-            "  function startNow() {",
-            "    clearTimeout(startTimer)",
-            "    if (closed || stop) return",
-            ...(options.libsqlState ? ["    void warmWebhookRoutes()"] : []),
-            "    startWebhookQueues(startedAt)",
-            "  }",
-            "  if (!import.meta.prerender) {",
-            "    unregisterTaskQueueStarter = registerChannelTaskQueueStarter(startNow)",
-            `    startTimer = setTimeout(startNow, ${JSON.stringify(webhookQueueStartDelayMs)})`,
-            "    onAgentRoutesLoad(startNow)",
-            "  }",
-            ...(shutdown
-              ? [
-                  "  // Inline Chat invocations post a restart notice when the drain interrupts them, and the",
-                  "  // next process retries them once. The queue replays the deliveries that it aborts.",
-                  "  if (!import.meta.dev && !import.meta.prerender) {",
-                  ...(shutdown.drainMs !== undefined
-                    ? [`    if (typeof process === 'object' && process?.env && !process.env.VITEHUB_SHUTDOWN_DRAIN_MS) process.env.VITEHUB_SHUTDOWN_DRAIN_MS = ${JSON.stringify(String(shutdown.drainMs))}`]
-                    : []),
-                  "    onShutdown(nitroApp, 'agent.chat', ({ timeoutMs }) => drainInlineChatInvocations({ timeoutMs }))",
-                  "  }",
-                ]
-              : []),
-          ]
-        : [
-            `  const webhookRoutePattern = new RegExp(${JSON.stringify(routeRegexSource(options.webhookRoute))});`,
-            `  const webhookAliases = ${JSON.stringify(Object.fromEntries(Object.entries(options.webhookAliases || {}).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, '') || '/', target])))};`,
-            "  nitroApp.hooks.hook('request', event => {",
-            "    const pathname = new URL(event?.path || '/', 'http://vitehub.local').pathname.replace(/\\/+$/, '') || '/';",
-            "    if (stop || !(webhookAliases[pathname] || webhookRoutePattern.test(pathname))) return;",
-            "    waitUntil ||= waitUntilFromContext(event)",
-            "    void warmWebhookRoutes()",
-            "    startWebhookQueues()",
-            "  })",
-          ]),
-      "  onShutdown(nitroApp, 'agent.webhook-queues', async () => {",
-      "    await shutdownWebhookQueues()",
-      "    await webhookQueueShutdown()",
-      "  })",
-      "}",
-      "",
-    ].join("\n"))
+    const queueExports = `resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"}`
+    await writeFileIfChanged(queuePath, `export { ${queueExports} } from "./chat-webhook-route"\n`)
+    await writeFileIfChanged(queuePluginPath, webhookQueuePluginSource({
+      queueExports,
+      libsqlState: Boolean(options.libsqlState),
+      persistent,
+      recoveryLeases: recoveryLeases ? agentRuntimeModule("runtime/recovery-leases") : undefined,
+      shutdown,
+      startDelayMs: webhookQueueStartDelayMs,
+      webhook: persistent ? undefined : {
+        aliases: Object.fromEntries(Object.entries(options.webhookAliases || {}).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, '') || '/', target])),
+        routePattern: routeRegexSource(options.webhookRoute),
+      },
+      imports: { channels: channelsRuntimeModule("server"), internal: agentRuntimeModule("server/internal") },
+    }))
   }
   else {
+    await rm(queuePath, { force: true })
     await rm(queuePluginPath, { force: true })
   }
 }
@@ -2502,10 +2451,7 @@ async function generateAgentDiscordGatewayRouteHandler(
   handlerPath: string,
   options: { discordGatewayRoute?: false | string, runtime?: "vite", webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     channelHandlers: false,
     typescript: true,
@@ -2515,12 +2461,8 @@ async function generateAgentDiscordGatewayRouteHandler(
     ...deploymentCatalog.imports,
     `import { createDiscordGatewayRouteHandler } from ${JSON.stringify(agentRuntimeModule("server"))}`,
     `import { getStandardContext, isViteHubBearerSecretEqual } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeImports,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     ...generatedRuntimeHelpers(),
     "",
@@ -2528,12 +2470,7 @@ async function generateAgentDiscordGatewayRouteHandler(
     "  return cloudflare?.env?.[key] ?? (typeof process === 'object' ? process.env[key] : undefined)",
     "}",
     "",
-    "function routePath(route, values) {",
-    "  return route",
-    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
-    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
-    "}",
-    "",
+    ...generatedRoutePathHelper(),
     ...routeCapabilities.setup,
     `const webhookRoute = ${JSON.stringify(generatedWebhookRoute(options.webhookRoute))}`,
     `const defaultDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
@@ -2582,9 +2519,7 @@ async function generateAgentDenoServer(
   handlerPath: string,
   options: { inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
+  const { routeCapabilities, runtimeImports, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
     typescript: true,
@@ -2594,12 +2529,8 @@ async function generateAgentDenoServer(
     ...deploymentCatalog.imports,
     ...(options.libsqlState ? [`import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`] : []),
     ...(options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeImports,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState, true) : []),
     ...generatedNamedChannelRoutes(options.standaloneChannels, true),
@@ -3321,6 +3252,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           generatedAgentNetlifyFunction,
           generatedAgentWebhookRouteHandler,
           generatedAgentDeclaredWebhookRouteHandler,
+          generatedAgentWebhookQueue,
           generatedAgentWebhookQueuePlugin,
         ].map(handler => join(root, handler).replace(/\\/g, "/")))
       }
@@ -3375,7 +3307,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
       async queues(context) {
         const workflowModules = getWorkflowModules(agent, frameworkOptions)
-        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal")) : []
+        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal"), workflowModules.turnQueueHost) : []
       },
       async daemons(context) {
         const channelRoot = frameworkOptions?.channelProjectRoot

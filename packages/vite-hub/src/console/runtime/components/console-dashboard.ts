@@ -2,13 +2,14 @@ import { inject, type InjectionKey, provide, type Ref, ref } from "vue";
 
 /**
  * The state that a Console dashboard group shares with its panels, sidebars, and navbars: where sidebars keep their size,
- * the size unit, and whether the sidebar is open on a small screen or collapsed. A navbar toggle opens every sidebar of
- * the group, and a collapse button collapses them.
+ * the size unit, whether the sidebar is a drawer on a small screen, and whether it is open or collapsed. A navbar toggle
+ * opens every sidebar of the group, and a collapse button collapses them.
  */
 export interface ConsoleDashboard {
   storageKey: string;
   unit: "rem" | "%" | "px";
   sidebarOpen: Ref<boolean>;
+  sidebarDrawer: Ref<boolean>;
   sidebarCollapsed: Ref<boolean>;
   toggleSidebar: () => void;
   collapseSidebar: (collapsed: boolean) => void;
@@ -29,6 +30,7 @@ function createConsoleDashboard(storageKey: string, unit: ConsoleDashboard["unit
     storageKey,
     unit,
     sidebarOpen: ref(false),
+    sidebarDrawer: ref(false),
     sidebarCollapsed: ref(false),
     toggleSidebar: () => sidebars.forEach(sidebar => sidebar.toggle()),
     collapseSidebar: collapsed => sidebars.forEach(sidebar => sidebar.collapse(collapsed)),

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { createClient } from "@libsql/client"
 import { defineBlocks } from "comark-blocks"
+import * as m from "markshape"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -248,19 +249,21 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("shows the Comark pattern and prop choices to a schema reader", async () => {
+    const route = m.block("route", { fragments: { body: m.richText() } })
     const note = {
       label: "Note",
       description: "Start with a heading.",
       template: "## **New** routes",
-      content: { headline: { from: "heading", required: true, unwrap: true } },
-      children: { route: { required: false } },
       slots: { headline: "Route name" },
+    }
+    const schema = m.block("field-note", {
       props: {
-        tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" },
-        href: { type: "string", format: "url" },
+        tone: m.optional(m.picklist(["info", "quiet"]), "info"),
+        href: m.optional(m.pipe(m.string(), m.url())),
       },
-    } as const
-    const notes = defineBlocks({ "field-note": note })
+      fragments: { headline: m.heading(), routes: m.optional(m.array(route)), body: m.richText() },
+    })
+    const notes = defineBlocks({ "field-note": { ...note, schema, props: { tone: { description: "Emphasis" } } } })
     const content = defineContent({
       markdown: { plugins: [notes.plugin] },
       workspace: await historyWorkspace(),
@@ -295,7 +298,16 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       ":badge",
     ].join("\n"))
     expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual({
-      "field-note": { kind: "block", ...note },
+      "field-note": {
+        kind: "block",
+        ...note,
+        content: { headline: { from: "heading", required: true, unwrap: true } },
+        children: { route: { required: false } },
+        props: {
+          tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" },
+          href: { type: "string", format: "url" },
+        },
+      },
       badge: { kind: "inline" },
     })
   })

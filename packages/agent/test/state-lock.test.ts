@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../src/internal/state-lock.ts"
+import { updateInterruptedChatIndex } from "../src/server/interrupted-chat.ts"
 import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
@@ -54,6 +55,44 @@ describe("atomic State cache lease mutations", () => {
       await expect(acquireLockWith(state, "mail", 60_000, [{ key: "pending", type: "delete" }], ["cursor"])).rejects.toBe(error)
       await expect(state.acquireLock("mail", 60_000)).resolves.toMatchObject({ threadId: "mail" })
     } finally { await state.disconnect() }
+  })
+
+  it("reads and commits the interrupted chat index in two Cloudflare requests", async () => {
+    const namespace = createFakeCloudflareStateNamespace()
+    const actor = namespace.get(namespace.idFromName("default"))
+    const state = createCloudflareAgentState({ namespace })
+    await state.connect()
+    const acquire = vi.spyOn(actor, "acquireLockWith")
+    const release = vi.spyOn(actor, "releaseLockWith")
+    await state.set("vitehub:interrupted-chat", { turn: { runId: "turn" } })
+    await updateInterruptedChatIndex(state, "", records => {
+      expect(records.turn?.runId).toBe("turn")
+      delete records.turn
+    })
+    expect(acquire).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+    await expect(state.get("vitehub:interrupted-chat")).resolves.toBeNull()
+  })
+
+  it("releases the recovery lock when the index update fails", async () => {
+    const state = createCloudflareAgentState({ namespace: createFakeCloudflareStateNamespace() })
+    await state.connect()
+    const failure = new Error("update failed")
+    await expect(updateInterruptedChatIndex(state, "", () => { throw failure })).rejects.toBe(failure)
+    const lock = await state.acquireLock("vitehub:interrupted-chat:lock", 10_000)
+    expect(lock).not.toBeNull()
+  })
+
+  it("releases the recovery lock when the batched commit fails", async () => {
+    const namespace = createFakeCloudflareStateNamespace()
+    const actor = namespace.get(namespace.idFromName("default"))
+    const state = createCloudflareAgentState({ namespace })
+    await state.connect()
+    const failure = new Error("RPC disconnected")
+    vi.spyOn(actor, "releaseLockWith").mockImplementationOnce(() => { throw failure })
+    await expect(updateInterruptedChatIndex(state, "", () => {})).rejects.toBe(failure)
+    const lock = await state.acquireLock("vitehub:interrupted-chat:lock", 10_000)
+    expect(lock).not.toBeNull()
   })
 
   it("falls back to old Cloudflare RPCs only when the batch method is missing", async () => {

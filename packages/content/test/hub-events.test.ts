@@ -32,7 +32,7 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup() {
+async function setup(tenants?: true) {
   installHubEventEmitter({
     listens: () => true,
     emit: async (name, data) => { emitted.push({ name, data }) },
@@ -46,7 +46,7 @@ async function setup() {
   for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
   const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   registerWorkspace("events-site", { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "events-site" }) })
-  const content = defineContent({ workspace: "events-site", collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false })
+  const content = defineContent({ workspace: "events-site", ...(tenants ? { tenants } : {}), collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false })
   cleanup.push(() => content.dispose())
   return content
 }
@@ -84,7 +84,14 @@ it("emits content.publish once for each published document and nothing for a dra
   expect(emitted).toEqual([])
   await content.publish()
   await content.publish()
-  expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/first.md" } }])
+  expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/first.md", tenant: null, collection: "posts", id: "first" } }])
+})
+
+it("names the tenant, collection, and id of each document a tenant publishes", async () => {
+  const content = await setup(true)
+  await content.tenant("acme").collection("posts").save("nested/first", { data: { title: "In acme" }, body: "x\n" })
+  await content.tenant("acme").publish()
+  expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/nested/first.md", tenant: "acme", collection: "posts", id: "nested/first" } }])
 })
 
 it("emits nothing for a publish that conflicts", async () => {
@@ -129,7 +136,7 @@ it("saves all committed paths when onPublish throws and a save loses its acknowl
   await expect(publishedDocuments([() => { throw failure }], {
     revision: { id: "rev", ref: "published", parentId: null, createdAt: new Date() },
     documents: [{ id: "first", collection: "posts", change: "add" }, { id: "second", collection: "posts", change: "delete" }],
-  }, document => `posts/${document.id}.md`)).rejects.toBe(failure)
+  }, document => `posts/${document.id}.md`, null)).rejects.toBe(failure)
   expect(keys).toEqual(["rev:posts/first.md", "rev:posts/first.md", "rev:posts/second.md"])
   expect(paths).toEqual(["posts/first.md", "posts/second.md"])
   expect(await events.deliveries()).toHaveLength(2)

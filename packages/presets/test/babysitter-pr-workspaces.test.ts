@@ -1,26 +1,26 @@
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitHubHost } from "../src/github/index.ts";
 import { defineAgent } from "@vite-hub/agent";
 import { babysitter } from "../src/babysitter.ts";
 import { createPullRequestWorkspaces, providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaceRecord } from "../src/babysitter/pr-workspaces.ts";
+import { gitAsTest as git, tempDir } from "./support/git.ts";
 
-const exec = promisify(execFile);
-const git = async (cwd: string, ...args: string[]) => (await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd })).stdout.trim();
-const roots: string[] = [];
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
+async function recordEntry(workspaces: ReturnType<typeof createPullRequestWorkspaces>, number: number, record: Partial<PullRequestWorkspaceRecord> = {}, file?: string) {
+  const entry = await workspaces.acquire("acme/app", number);
+  if (file !== undefined) await writeFile(join(entry.work, "file"), file);
+  await entry.record({ head: "a".repeat(40), ok: true, ...record });
+  await entry.release();
+}
+
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-"));
-  roots.push(root);
+  const root = await tempDir("vitehub-pr-workspaces-");
   const base = join(root, "base.git");
   const fork = join(root, "fork.git");
   const source = join(root, "source");
@@ -148,15 +148,9 @@ describe("Babysitter PR workspaces", () => {
 
   it("removes terminal, unknown, idle and over-budget entries but keeps one a pass holds", async () => {
     let now = Date.now();
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-sweep-"));
-    roots.push(root);
-    const workspaces = createPullRequestWorkspaces({ root, idleDays: 1, budgetGb: 0, now: () => now });
-    for (const number of [1, 2, 3, 4]) {
-      const entry = await workspaces.acquire("acme/app", number);
-      await writeFile(join(entry.work, "file"), "x");
-      await entry.record({ head: "a".repeat(40), ok: true });
-      await entry.release();
-    }
+    const root = await tempDir("vitehub-pr-workspaces-sweep-");
+    const workspaces = createPullRequestWorkspaces({ root, idleDays: 1, budgetGb: 0, minFreePercent: 0, now: () => now });
+    for (const number of [1, 2, 3, 4]) await recordEntry(workspaces, number, {}, "x");
     const held = await workspaces.acquire("acme/app", 4);
     now += 2 * 24 * 60 * 60_000;
     const status = async (_repository: string, number: number) => number === 1 ? "terminal" as const : number === 2 ? "unknown" as const : "open" as const;
@@ -169,17 +163,12 @@ describe("Babysitter PR workspaces", () => {
   });
 
   it("deletes every provider session that no pass can continue, and a finished PR's last one", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-sessions-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-sessions-");
     const deleted: string[] = [];
     const workspaces = createPullRequestWorkspaces({ root, resumeThreads: true, deleteSession: async (repository, number, session) => {
       deleted.push(`${repository}#${number}:${session}`);
     } });
-    const pass = async (result: Omit<PullRequestWorkspaceRecord, "head" | "ok">) => {
-      const entry = await workspaces.acquire("acme/app", 7);
-      await entry.record({ head: "a".repeat(40), ok: true, ...result });
-      await entry.release();
-    };
+    const pass = (result: Omit<PullRequestWorkspaceRecord, "head" | "ok">) => recordEntry(workspaces, 7, result);
     await pass({ resumable: true, session: "run-1" });
     expect(deleted).toEqual([]);
     await pass({ resumable: true, session: "run-1" });
@@ -221,5 +210,133 @@ describe("Babysitter PR workspaces", () => {
     for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { unknown: 1 }]) {
       expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: warmWorkspaces as never } })).toThrow(/warmWorkspaces must be/);
     }
+  });
+
+  it("skips disk usage on doomed over-budget, cached and low-disk entries while preserving LRU eviction", async () => {
+    let now = 1_700_000_000_000;
+    const root = await tempDir("vitehub-pr-workspaces-du-");
+    const bin = join(root, "bin");
+    const duLog = join(root, "du.log");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "du"), "#!/bin/sh\nprintf '%s\\n' \"$4\" >> \"$DU_LOG\"\nprintf '1048576\\t%s\\n' \"$4\"\n");
+    await chmod(join(bin, "du"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("DU_LOG", duLog);
+
+    const pool = join(root, "pool");
+    const workspaces = createPullRequestWorkspaces({ root: pool, budgetGb: 2, minFreePercent: 0, idleDays: 7, now: () => now });
+    for (let number = 1; number <= 8; number++) {
+      now += 1000;
+      await recordEntry(workspaces, number, {}, "x");
+    }
+    now += 1000;
+    const first = await workspaces.sweep(async () => "open");
+    expect(first.kept).toBe(2);
+    expect(first.keptBytes).toBe(2 * 1024 ** 3);
+    expect(first.removed).toEqual([1, 2, 3, 4, 5, 6].map(number => ({ name: `acme+app+${number}`, reason: "budget" })));
+    const measured = (await readFile(duLog, "utf8")).trim().split("\n").map(line => basename(line)).sort();
+    expect(measured).toEqual(["acme+app+5", "acme+app+6", "acme+app+7", "acme+app+8"]);
+
+    await writeFile(duLog, "");
+    const second = await workspaces.sweep(async () => "open");
+    expect(second).toEqual({ removed: [], kept: 2, keptBytes: 2 * 1024 ** 3 });
+    expect(await readFile(duLog, "utf8")).toBe("");
+
+    const lowDiskPool = join(root, "low-disk");
+    const deleted: string[] = [];
+    const lowDiskWorkspaces = createPullRequestWorkspaces({
+      root: lowDiskPool,
+      budgetGb: 60,
+      minFreePercent: 100,
+      now: () => now,
+      deleteSession: async (repository, number, session) => { deleted.push(`${repository}#${number}:${session}`); },
+    });
+    for (const number of [1, 2, 3]) {
+      now += 1000;
+      await recordEntry(lowDiskWorkspaces, number, { head: "b".repeat(40), resumable: true, session: `run-${number}` });
+    }
+    const lowDiskResult = await lowDiskWorkspaces.sweep(async () => "open");
+    expect(lowDiskResult).toEqual({
+      removed: [1, 2, 3].map(number => ({ name: `acme+app+${number}`, reason: "low-disk" })),
+      kept: 0,
+      keptBytes: 0,
+    });
+    expect(deleted).toEqual(["acme/app#1:run-1", "acme/app#2:run-2", "acme/app#3:run-3"]);
+    expect(await readFile(duLog, "utf8")).toBe("");
+  });
+
+  it("cleans up a terminal session even if another status lookup fails", async () => {
+    const root = await tempDir("vitehub-pr-workspaces-error-");
+    const deleteSession = vi.fn(async () => {});
+    const pool = createPullRequestWorkspaces({ root, deleteSession });
+    for (const number of [1, 2]) await recordEntry(pool, number, { head: "a", resumable: true, session: `run-${number}` });
+    let signalReady!: () => void;
+    const ready = new Promise<void>(resolve => { signalReady = resolve; });
+    await expect(pool.sweep(async (_repository, number) => {
+      if (number === 1) {
+        signalReady();
+        return "terminal";
+      }
+      await ready;
+      throw new Error("status failed");
+    })).rejects.toThrow("status failed");
+    expect(deleteSession).toHaveBeenCalledWith("acme/app", 1, "run-1");
+    expect((await readdir(root)).filter(name => name.startsWith(".trash-") || name === "acme+app+1")).toEqual([]);
+  });
+
+  it.each([0, 100])("skips a workspace refreshed during eviction with minFreePercent %i", async (minFreePercent) => {
+    let now = Date.now();
+    const root = await tempDir("vitehub-pr-workspaces-refresh-");
+    const pool = createPullRequestWorkspaces({ root, budgetGb: 0, minFreePercent, now: () => now });
+    const pass = () => recordEntry(pool, 1, { head: "a" });
+    await pass();
+    const result = await pool.sweep(async () => {
+      now++;
+      await pass();
+      return "open";
+    });
+    expect(result.removed).toEqual([]);
+    expect(existsSync(join(root, "acme+app+1", "state.json"))).toBe(true);
+    expect((await pool.sweep(async () => "open")).removed).toHaveLength(1);
+  });
+
+  it("preserves cross-process locks, refreshes idle state under lock, and bounds sweep concurrency", async () => {
+    let now = 1_700_000_000_000;
+    const root = await tempDir("vitehub-pr-workspaces-locks-");
+    const workspaces = createPullRequestWorkspaces({ root, idleDays: 1, budgetGb: 60, minFreePercent: 0, now: () => now });
+    for (let number = 1; number <= 12; number++) await recordEntry(workspaces, number, { head: "c".repeat(40) }, "x");
+    await mkdir(join(root, ".trash-acme+app+99-old"), { recursive: true });
+    await writeFile(join(root, ".trash-acme+app+99-old", "leftover"), "x");
+    await writeFile(join(root, "acme+app+1", "lock"), String(process.ppid));
+    await writeFile(join(root, "acme+app+2", "lock"), String(process.pid));
+
+    let inFlight = 0;
+    let peak = 0;
+    let refreshedIdle = false;
+    now += 2 * 24 * 60 * 60_000;
+    const result = await workspaces.sweep(async (_repository, number) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (number === 3 && !refreshedIdle) {
+        refreshedIdle = true;
+        await recordEntry(workspaces, 3, { head: "c".repeat(40) });
+      }
+      inFlight--;
+      return number === 2 ? "terminal" : "open";
+    });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(existsSync(join(root, ".trash-acme+app+99-old"))).toBe(false);
+    expect(existsSync(join(root, "acme+app+1", "work", "file"))).toBe(true);
+    expect(existsSync(join(root, "acme+app+2"))).toBe(false);
+    expect(existsSync(join(root, "acme+app+3", "work", "file"))).toBe(true);
+    expect(result.removed.some(entry => entry.name === "acme+app+2" && entry.reason === "terminal")).toBe(true);
+    expect(result.removed.some(entry => entry.name === "acme+app+3")).toBe(false);
+    expect(result.kept).toBe(1);
+
+    await expect(workspaces.sweep(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    const recovered = await workspaces.sweep(async () => "open");
+    expect(recovered.kept).toBe(1);
   });
 });

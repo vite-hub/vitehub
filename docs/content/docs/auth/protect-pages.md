@@ -90,7 +90,7 @@ async function submit() {
 
 ## Guard pages from one route map
 
-In a Nuxt app, the page guard sends each visitor to a page that they may open. It runs when the server renders a page and on each navigation in the browser. List the pages that it guards in `access.pages` of the Auth Definition:
+List the pages that the page guard protects in `access.pages` of the Auth Definition:
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -120,7 +120,7 @@ To guard a page from its own file, use `definePageMeta({ auth })`. It takes `'us
 > [!NOTE]
 > A wide pattern such as `'/**': 'user'` also covers the sign-in page, and a signed-out visitor could never open it. If `access.pages` applies a `'user'` guard to `access.signIn` or to a `redirectTo` that sends signed-out visitors there, the build stops with `AUTH_PAGE_ROUTES_INVALID`. Set the sign-in page to `'guest'` so signed-out visitors can open it. `definePageMeta({ auth: 'guest' })` on that page works too. A guest-only page can still redirect signed-in users to a `'user'` page.
 
-The page guard decides which page the browser shows. It does not protect data, because a request straight to an API route skips it. Guard API routes with `access.routes` in `server/auth.ts`, for example `'/api/dashboard/**'`. Do not put page paths in `access.routes`. A direct load of the page then gets `401`, or starts the `access.signIn` provider sign-in, while a navigation in the browser goes to the login page.
+The page guard does not protect data; guard API routes separately as shown in [Protect the APIs that the pages call](#protect-the-apis-that-the-pages-call).
 
 Do not cache a guarded page with a route rule such as `swr`, `isr`, or `prerender`. The cached page is rendered for one visitor and served to all visitors. A path whose most specific key is `false` may be cached, and a path whose most specific key is `'guest'` may be prerendered, also inside a `'user'` pattern.
 
@@ -185,27 +185,7 @@ The page guard is for Nuxt only. In a Vite app without Nuxt, `access.signIn` wit
 
 ## Protect the APIs that the pages call
 
-The page guard controls which page the browser shows. The code of the page and the API routes that it calls are still public. A person can send a request to `/api/dashboard/stats` with `curl` and skip the page guard. Protect the data on the server with `access.routes` in the Auth Definition:
-
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-
-export default defineAuth({
-  appName: 'Acme',
-  database: authDatabase(),
-  emailAndPassword: { enabled: true },
-  access: {
-    routes: ['/api/dashboard/**'],
-  },
-})
-```
-
-- A route that ends in `/**` matches its base path and every path below it.
-- All other routes are literal paths. `/api/users/:id` and `/api/admin/*` fail the build. Use `/api/users/**` and check the id in the handler.
-- An API request without a session gets `401` with `{ "status": 401, "statusText": "Unauthorized", "message": "Unauthorized.", "data": { "code": "SIGNED_OUT" } }`. Your handler does not run. See [Read a refusal](/docs/auth/limits-and-errors#read-a-refusal).
-- To check a role, use a route object with `role`, such as `{ route: '/api/admin/**', role: 'admin' }`. A signed-in user without the role gets `403`. For other rules, use `authorize`. See [Authorize access routes](/docs/auth/server-api#authorize-access-routes).
-- To guard one handler, and to read the user in it, wrap the handler in [`withAuth()`](/docs/auth/server-api#use-it-at-runtime).
+The page guard controls which page the browser shows. The code of the page and the API routes that it calls are still public. A person can send a request to `/api/dashboard/stats` with `curl` and skip the page guard. Protect server data with `access.routes` in `server/auth.ts` (for example `routes: ['/api/dashboard/**']`, or with `role` and `authorize` as in [Authorize access routes](/docs/auth/server-api#authorize-access-routes)), or wrap handlers in [`withAuth()`](/docs/auth/server-api#use-it-at-runtime). See [Read a refusal](/docs/auth/limits-and-errors#read-a-refusal) for refusal responses.
 
 Use both guards. The page guard gives the visitor the correct page. The server guard keeps the data safe.
 
@@ -227,25 +207,7 @@ Nuxt imports these composables for you:
 | `useUserSession()` | `user`, `session`, `loggedIn`, `pending`, and `ready` refs, and the `signIn`, `signUp`, `signOut`, and `refresh` actions. `signIn` and `signUp` are Better Auth's, such as `signIn.email()` and `signUp.email()`. |
 | `useAuthClient()` | The Better Auth client that the composables use. |
 
-On a protected page, `signOut()` sends the visitor to the configured sign-in page. If Auth starts a provider directly, Nuxt instead shows a signed-out page so it does not restart OAuth. To open a different page after sign-out, pass a public destination:
-
-```vue [app/components/UserMenu.vue]
-<script setup lang="ts">
-const { loggedIn, user, signOut } = useUserSession()
-
-async function logout() {
-  await signOut({ redirectTo: '/goodbye' })
-}
-</script>
-
-<template>
-  <div v-if="loggedIn">
-    {{ user?.name }}
-    <button @click="logout">Sign out</button>
-  </div>
-  <NuxtLink v-else to="/login">Sign in</NuxtLink>
-</template>
-```
+On a protected page, `signOut()` sends the visitor to the configured sign-in page. If Auth starts a provider directly, Nuxt instead shows a signed-out page so it does not restart OAuth. To open a different page after sign-out, pass a public destination such as `await signOut({ redirectTo: '/goodbye' })`; see [Use it at runtime](/docs/auth/server-api#use-it-at-runtime).
 
 The composables call `/api/auth`, below the Nuxt `app.baseURL`. If your Auth Definition sets another `basePath`, create a client with the same path. See [Server API](/docs/auth/server-api#use-it-at-runtime).
 

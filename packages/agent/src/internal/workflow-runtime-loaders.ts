@@ -13,7 +13,7 @@ type WorkflowRuntimeStateModule = typeof import("@vite-hub/workflow/runtime/stat
 export interface AgentWorkflowRuntimeLoaders {
   state: () => Promise<WorkflowRuntimeStateModule>
   workflow: () => Promise<WorkflowModule>
-  /** Set by the generated Vercel host when Queue is on. */
+  turnQueueHost?: "netlify"
   turnQueue?: AgentTurnQueueSend
 }
 
@@ -60,6 +60,10 @@ export async function loadConfiguredAgentWorkflowCapabilities(
 /** The sender of the Agent turn queue, when the host has one. */
 export function agentTurnQueueSend(): AgentTurnQueueSend | undefined {
   return workflowRuntimeLoaders === false ? undefined : workflowRuntimeLoaders.turnQueue
+}
+
+export function agentTurnQueueHost(): AgentWorkflowRuntimeLoaders["turnQueueHost"] | false {
+  return workflowRuntimeLoaders && workflowRuntimeLoaders.turnQueueHost
 }
 
 export function loadAgentWorkflowModule(): Promise<WorkflowModule> {

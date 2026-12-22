@@ -1,33 +1,22 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createScheduleNitroConfig } from "../src/vite.ts"
+import { scheduleProject } from "./support/setup.ts"
 
 type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[0]> & {
   memoryProcessStores?: boolean
   runDatabase?: { from: string, name: string }
 }
 
-const roots: string[] = []
 const runDatabase = { from: "@vite-hub/database/schedule-storage", name: "default" }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
-async function project(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-history-"))
-  roots.push(root)
-  await mkdir(join(root, "src"), { recursive: true })
-  await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
-  return root
-}
-
 async function generate(options: Partial<InternalOptions> & { nitro?: unknown }, file: string): Promise<string> {
-  const root = await project()
+  const root = await scheduleProject("vitehub-schedule-history-", {
+    "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+  })
   await createScheduleNitroConfig({ command: "build", root, runDatabase, ...options } as InternalOptions)
   return await readFile(join(root, ".vitehub/nitro/schedule", file), "utf8")
 }

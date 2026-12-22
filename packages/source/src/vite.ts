@@ -457,6 +457,8 @@ export interface ContentEntryFeatures {
   live: boolean
   /** `previews` that is set and not literally false: Content serves refs of its `github()` Source at `/tree`, `/blob`, and `/pr` URLs. */
   previews: boolean
+  /** `tenants` set to an object, such as `{ resolve }`: every request runs in the tenant scope of Content. */
+  tenants?: true
   /** The module imports `sqlite` from `vite-hub/content/sqlite`, so SQLite WASM must load when a Worker starts. */
   sqlite: boolean
   /** The module imports `github` from `vite-hub/source`, so a push webhook route can move the head of its Sources. */
@@ -596,6 +598,7 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
   const route = resolveNode(options.get("route"))
   const live = unwrapAst(options.get("live"))
   const previews = resolveNode(options.get("previews"))
+  const tenants = resolveNode(options.get("tenants"))
   const features: Omit<ContentEntryFeatures, "github" | "sqlite"> = {
     route: !(isAstNode(route) && route.type === "Literal" && route.value === false),
     collections: false,
@@ -607,6 +610,7 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
     llms: false,
     live: !(isAstNode(live) && live.type === "Literal" && live.value === false),
     previews: options.has("previews") && !(isAstNode(previews) && previews.type === "Literal" && previews.value === false),
+    ...options.has("tenants") && !(isAstNode(tenants) && tenants.type === "Literal") ? { tenants: true } : {},
   }
   if (options.has("collections")) {
     const value = resolveNode(options.get("collections"))
@@ -683,12 +687,26 @@ async function writeContentArtifact(
   ].join("\n"))
   else await rm(output, { force: true })
   const handlers: GeneratedSourceHandler[] = []
-  await writeFileIfChanged(preview, [
-    `import { defineContentPreviewPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
-    "",
-    `export default defineContentPreviewPlugin(() => import(${contentModule}).then(module => module.default))`,
-    "",
-  ].join("\n"))
+  await writeFileIfChanged(preview, (features.tenants
+    ? [
+        `import { defineContentPreviewPlugin, defineContentTenantsPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+        "",
+        `const content = () => import(${contentModule}).then(module => module.default)`,
+        "const preview = defineContentPreviewPlugin(content)",
+        "const tenants = defineContentTenantsPlugin(content)",
+        "",
+        "export default (nitroApp) => {",
+        "  preview(nitroApp)",
+        "  tenants(nitroApp)",
+        "}",
+        "",
+      ]
+    : [
+        `import { defineContentPreviewPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+        "",
+        `export default defineContentPreviewPlugin(() => import(${contentModule}).then(module => module.default))`,
+        "",
+      ]).join("\n"))
   handlers.push({ handler: preview, plugin: true, position: "start" })
   if (features.sqlite) {
     await writeFileIfChanged(sqlite, [

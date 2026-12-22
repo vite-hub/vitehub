@@ -33,6 +33,20 @@ describe("Console document files", () => {
     expect(consoleDocumentText({ body: "", data: {} }, "yaml")).toBe("{}\n")
   })
 
+  it("keeps starter Markdown, field help and choices on singleton blocks", () => {
+    const home = { kind: "singleton", document: "home", label: "Home", name: "home", path: "home.md", schema: { type: "object" } }
+    const alert = {
+      name: "alert", kind: "block", label: "Alert", description: "A highlighted note.", template: "## Read this",
+      props: { type: { type: "string", default: "info", options: ["info", "warning"], description: "Severity" }, icon: { type: "image", store: "media" } },
+    }
+    expect(parseConsoleDocumentCollections([{ ...home, components: [alert] }])[0]?.components).toEqual([alert])
+
+    const invalid = { ...alert, template: 42, props: { type: { type: "string", options: ["info", false], description: [] } } }
+    const [parsed] = parseConsoleDocumentCollections([{ ...home, components: [invalid] }])
+    expect(parsed?.components?.[0]).not.toHaveProperty("template")
+    expect(parsed?.components?.[0]?.props.type).toEqual({ type: "string" })
+  })
+
   it("reads singletons, formats and the default sort from the collections an owner returns", () => {
     const base = { access: { read: true }, label: "Settings", name: "settings", path: "settings.json", schema: { type: "object" } }
     expect(parseConsoleDocumentCollections([{ ...base, kind: "singleton", document: "settings", format: "json" }])[0]).toMatchObject({ kind: "singleton", document: "settings", format: "json" })

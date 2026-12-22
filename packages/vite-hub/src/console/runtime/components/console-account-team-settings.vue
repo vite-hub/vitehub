@@ -2,7 +2,7 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
-import { deleteConsoleTeam, leaveConsoleTeam, updateConsoleTeam } from "../client/account";
+import { archiveConsoleTeam, leaveConsoleTeam, updateConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAppLogo from "./console-app-logo.vue";
@@ -146,28 +146,28 @@ async function save(): Promise<void> {
   saving.value = false;
 }
 
-const deleting = ref(false);
-const deleteBusy = ref(false);
-const deleteProblem = ref<string>();
+const archiving = ref(false);
+const archiveBusy = ref(false);
+const archiveProblem = ref<string>();
 
-async function deleteTeam(): Promise<void> {
+async function archiveTeam(): Promise<void> {
   const current = team.value;
-  if (!current || deleteBusy.value) return;
-  deleteBusy.value = true;
-  deleteProblem.value = undefined;
+  if (!current || archiveBusy.value) return;
+  archiveBusy.value = true;
+  archiveProblem.value = undefined;
   try {
-    await deleteConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
+    await archiveConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
     reloadConsoleAccount();
   }
   catch (error) {
-    deleteProblem.value = error instanceof Error ? error.message : `${current.name} was not deleted. Try again.`;
-    deleteBusy.value = false;
+    archiveProblem.value = error instanceof Error ? error.message : `${current.name} was not moved to Trash. Try again.`;
+    archiveBusy.value = false;
   }
 }
 
-function closeDelete(): void {
-  deleting.value = false;
-  deleteProblem.value = undefined;
+function closeArchive(): void {
+  archiving.value = false;
+  archiveProblem.value = undefined;
 }
 
 const leaving = ref(false);
@@ -237,13 +237,13 @@ function closeLeave(): void {
     <template v-else-if="section === 'danger'">
       <ConsoleSettingsCard
         v-if="isOwner"
-        title="Delete team"
-        :description="`Delete ${team?.name ?? 'this team'} for good. Its members, invitations and API keys go with it. A team with linked apps or a personal team cannot be deleted.`"
+        title="Archive team"
+        :description="`Move ${team?.name ?? 'this team'} to Trash. It keeps its members, invitations and API keys, and no member can open it. A team with linked apps or a personal team cannot go to Trash.`"
         danger
       >
-        <template #footer>Only owners can delete a team. This cannot be undone.</template>
+        <template #footer>Only owners can archive a team. An owner or admin can restore it from Trash.</template>
         <template #action>
-          <Button data-variant="outline" data-size="sm" @click="deleting = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Delete team</span></Button>
+          <Button data-variant="outline" data-size="sm" @click="archiving = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Archive team</span></Button>
         </template>
       </ConsoleSettingsCard>
       <ConsoleSettingsCard
@@ -260,20 +260,20 @@ function closeLeave(): void {
     </template>
 
     <ConsoleDialog
-      :open="deleting"
-      :title="`Delete ${team?.name ?? 'the team'}?`"
-      description="Its members, invitations and API keys are removed. This cannot be undone."
-      :dismissible="!deleteBusy"
-      :close="{ disabled: deleteBusy }"
-      @update:open="(value: boolean) => { if (!value) closeDelete(); }"
+      :open="archiving"
+      :title="`Move ${team?.name ?? 'the team'} to Trash?`"
+      description="No member can open the team while it is in Trash. It keeps its members, invitations and API keys. An owner or admin can restore it from Trash."
+      :dismissible="!archiveBusy"
+      :close="{ disabled: archiveBusy }"
+      @update:open="(value: boolean) => { if (!value) closeArchive(); }"
     >
-      <template v-if="deleteProblem" #body>
-        <p role="alert" class="text-sm text-error">{{ deleteProblem }}</p>
+      <template v-if="archiveProblem" #body>
+        <p role="alert" class="text-sm text-error">{{ archiveProblem }}</p>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <Button data-variant="outline" data-size="sm" :disabled="deleteBusy" @click="closeDelete"><span data-slot="label">Cancel</span></Button>
-          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="deleteBusy" :aria-busy="deleteBusy || undefined" @click="deleteTeam"><Icon v-if="deleteBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Delete team</span></Button>
+          <Button data-variant="outline" data-size="sm" :disabled="archiveBusy" @click="closeArchive"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-size="sm" :disabled="archiveBusy" :aria-busy="archiveBusy || undefined" @click="archiveTeam"><Icon v-if="archiveBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Move to Trash</span></Button>
         </div>
       </template>
     </ConsoleDialog>

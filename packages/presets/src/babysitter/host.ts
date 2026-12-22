@@ -191,8 +191,8 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const swept = await sweepBabysitterWorkspaces();
   const workspaceStatus = async (repository: string, number: number): Promise<PullRequestWorkspaceStatus> => {
     if (!repositories.known().includes(repository.toLowerCase())) return "unknown";
-    const snapshot = await inbox.get(repository, number);
-    return !snapshot ? "unknown" : snapshot.status === "terminal" ? "terminal" : "open";
+    const claim = await inbox.claimState(repository, number);
+    return !claim ? "unknown" : claim.status === "terminal" ? "terminal" : "open";
   };
   const sweepWorkspaces = (reason: string) => workspaces?.sweep(workspaceStatus).then(
     result => host.event("babysitter.workspaces.pruned", { reason, removed: result.removed.length, reasons: result.removed.map(entry => entry.reason), keptBytes: result.keptBytes, kept: result.kept }),

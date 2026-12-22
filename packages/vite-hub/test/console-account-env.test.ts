@@ -1,4 +1,3 @@
-import { createRenderer, ssrContextKey } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 const opened = vi.hoisted(() => ({ id: "" }))
@@ -22,21 +21,9 @@ vi.mock("../src/console/runtime/client/project-session", async () => {
 })
 import { loadConsoleEnvStage } from "../src/console/runtime/client/account"
 import AccountEnv from "../src/console/runtime/components/console-account-env.vue"
+import { mountHeadless } from "./support/console-harness.ts"
 
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
-
-function selectedApp(): string | undefined {
-  const app = renderer.createApp({ ...AccountEnv, render: () => null })
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  try {
-    return (instance.$ as unknown as { setupState: { appId: string | undefined } }).setupState.appId
-  } finally { app.unmount() }
-}
+const selectedApp = () => mountHeadless<{ appId: string | undefined }>(AccountEnv).state.appId
 
 describe("Env values page", () => {
   it("selects the app that is open, not the first app of the team", () => {
@@ -53,15 +40,10 @@ describe("Env values page", () => {
     opened.id = "first"
     vi.mocked(loadConsoleEnvStage).mockClear()
     vi.mocked(loadConsoleEnvStage).mockResolvedValueOnce({ message: "This Console does not store env values.", off: true })
-    const app = renderer.createApp({ ...AccountEnv, render: () => null })
-    app.provide(ssrContextKey, {})
-    const instance = app.mount({})
-    const setup = (instance.$ as unknown as { setupState: { stage: string } }).setupState
-    try {
-      await new Promise(resolve => setTimeout(resolve))
-      setup.stage = "preview"
-      await new Promise(resolve => setTimeout(resolve))
-      expect(loadConsoleEnvStage).toHaveBeenCalledTimes(1)
-    } finally { app.unmount() }
+    const { state: setup } = mountHeadless<{ stage: string }>(AccountEnv)
+    await new Promise(resolve => setTimeout(resolve))
+    setup.stage = "preview"
+    await new Promise(resolve => setTimeout(resolve))
+    expect(loadConsoleEnvStage).toHaveBeenCalledTimes(1)
   })
 })

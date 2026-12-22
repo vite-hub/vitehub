@@ -1,33 +1,23 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { resolveConfig } from "vite"
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
 import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { buildConsoleApps } from "../src/console/local-apps.ts"
 import { discoverConsoleBuildCatalog } from "../src/console/build.ts"
+import { tempDir, writeFiles } from "./support/temp-dir.ts"
 
-const projects: string[] = []
-afterEach(async () => {
-  await Promise.all(projects.splice(0).map(project => rm(project, { recursive: true, force: true })))
-})
-
-async function app(...pages: string[]) {
-  const root = await mkdtemp(join(import.meta.dirname, ".console-app-"))
-  projects.push(root)
-  for (const page of pages) {
-    const file = join(root, "console", page + ".vue")
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, `<script setup lang="ts">
+const pageTemplate = `<script setup lang="ts">
       import { useConsole } from 'vite-hub/console/vue'
       const { call } = useConsole()
       const data = await call('orders.list')
-    </script><template><p>{{ data }}</p></template><style scoped>p { color: green }</style>`)
-  }
-  return root
+    </script><template><p>{{ data }}</p></template><style scoped>p { color: green }</style>`
+
+function app(...pages: string[]) {
+  return tempDir(".console-app-", Object.fromEntries(pages.map(page => [`console/${page}.vue`, pageTemplate])), { parent: import.meta.dirname })
 }
 
 it("builds Vue pages as a Console group and standalone pages without a plugin", async () => {
@@ -81,28 +71,25 @@ it.each([
 })
 
 it("asks for @vitejs/plugin-vue when the app does not install it", async () => {
-  const root = await mkdtemp(join(tmpdir(), "console-app-"))
-  projects.push(root)
-  await mkdir(join(root, "console"))
-  await writeFile(join(root, "console/orders.vue"), "<template><p>Orders</p></template>")
+  const root = await tempDir("console-app-", { "console/orders.vue": "<template><p>Orders</p></template>" })
   await expect(buildConsoleApps(root, [])).rejects.toThrow("the app has no `@vitejs/plugin-vue`")
 })
 
 it.each([undefined, true] as const)("includes the local Vue page and server operation types in the Nuxt app (console: %s)", async (options) => {
   const { app, root } = await nuxtFixture()
-  projects.push(root)
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   const { nitroConfig, nuxt } = createNuxt(app, true)
   const hooks = vi.spyOn(nuxt, "hook")
   await mkdir(join(root, "node_modules/@vitejs"), { recursive: true })
   await symlink(join(import.meta.dirname, "../node_modules/@vitejs/plugin-vue"), join(root, "node_modules/@vitejs/plugin-vue"), "dir")
-  await mkdir(join(app, "console/shop"), { recursive: true })
-  await mkdir(join(app, "server/operations/shop"), { recursive: true })
-  await writeFile(join(app, "console/shop/orders.vue"), '<template><p>Order history</p></template>')
-  await writeFile(join(app, "server/operations/shop/list.ts"), `
+  await writeFiles(app, {
+    "console/shop/orders.vue": '<template><p>Order history</p></template>',
+    "server/operations/shop/list.ts": `
     import * as v from 'valibot'
     import { defineOperation } from 'vite-hub/operations'
     export default defineOperation({ description: 'List orders.', kind: 'read', mcp: { catalog: true }, input: v.strictObject({}), run: () => [] })
-  `)
+  `,
+  })
   await viteHubNuxt({ console: options, env: false, host: "node" }, nuxt)
   await nitroConfig()
   const generated = await readFile(join(app, ".vitehub/nitro/console/app-dev.mjs"), "utf8")

@@ -4,6 +4,17 @@ on:
   pull_request:
     branches:
       - main
+    paths:
+      - docs/**
+      - packages/docs/**
+      - packages/content/**
+      - packages/mcp/**
+      - packages/internal/src/runtime/mcp*.ts
+      - .github/actions/setup/**
+      - .github/workflows/docs-mcp-size.yml
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 permissions:
   contents: read

@@ -32,25 +32,7 @@ Configuration, build, and schema-drawing checks throw diagnostics: `defineForm()
 
 Runtime and client calls return `[error, data]` tuples instead of throwing: `submitForm()`, `checkForm()`, `readElicitation()`, `readChatModal()`, and the inbox methods (`list()`, `get()`, `setStatus()`).
 
-After `submitForm()`, show messages next to fields and keep the whole-form issues separately. Keep `error.message` for failures with no issues, including some HTTP `400` responses. See [Read errors](/docs/forms/client#read-errors) for the client error contract.
-
-```ts [app/lib/submit-contact.ts]
-import { fieldErrors, submitForm } from 'vite-hub/forms/client'
-
-export async function sendMessage(email: string, message: string) {
-  const [error, data] = await submitForm('contact', { email, message })
-  if (!error) return { id: data.id }
-
-  return {
-    code: error.code,
-    status: error.status,
-    fields: fieldErrors(error),
-    formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
-    message: error.message,
-    fix: error.fix,
-  }
-}
-```
+After `submitForm()`, show messages next to fields and keep the whole-form issues separately. Keep `error.message` for failures with no issues, including some HTTP `400` responses. See [Read errors](/docs/forms/client#read-errors) for the client error contract and example.
 
 ## Errors
 

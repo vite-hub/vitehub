@@ -8,26 +8,16 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { runIdempotent } from "../../database/src/runtime/idempotency.ts"
-import { createDatabaseLeaseStore } from "../../database/src/runtime/leases.ts"
 import { createChannel } from "../src/index.ts"
+import { databaseStore, silenceConsoleInfo, useFakeTimers } from "./support/runtime.ts"
+import { deferred } from "./support/fs.ts"
 
 import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency.ts"
 import type { ChannelStore } from "../src/index.ts"
 
 beforeEach(() => {
-  vi.spyOn(console, "info").mockImplementation(() => {})
+  silenceConsoleInfo()
 })
-
-function databaseStore(db: IdempotencyDatabase): ChannelStore {
-  return { useLeases: () => createDatabaseLeaseStore(db), withIdempotency: (key, fn, options) => runIdempotent(db, key, fn, options) }
-}
-
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>(done => { resolve = done })
-  return { promise, resolve }
-}
 
 describe("send({ idempotencyKey })", () => {
   it("calls the adapter once for one key and returns the first receipt", async () => {
@@ -155,19 +145,14 @@ describe("send({ interval })", () => {
   })
 
   it("sends again after the interval", async () => {
-    vi.useFakeTimers()
-    try {
-      const send = vi.fn(async () => ({ id: "message" }))
-      const posts = createChannel("posts-later", { adapter: { kind: "log", send } })
-      await posts.send("First link.", { interval: "1s" })
-      vi.advanceTimersByTime(1_001)
-      const [error] = await posts.send("Second link.", { interval: "1s" })
-      expect(error).toBeUndefined()
-      expect(send).toHaveBeenCalledTimes(2)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    useFakeTimers()
+    const send = vi.fn(async () => ({ id: "message" }))
+    const posts = createChannel("posts-later", { adapter: { kind: "log", send } })
+    await posts.send("First link.", { interval: "1s" })
+    vi.advanceTimersByTime(1_001)
+    const [error] = await posts.send("Second link.", { interval: "1s" })
+    expect(error).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it("does not use up the interval when the send fails", async () => {

@@ -34,36 +34,13 @@ On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` stores and returns `cacheCon
 
 The Cloudflare column covers R2 bindings. Without a binding, Cloudflare uses the R2 HTTP API (`accountId`, `accessKeyId`, `secretAccessKey`, `bucketName`), where `createOnly`, `ifMatch`, and `nativeRange` are `No` and `multipart` is `Yes`. `S3` refers to AWS; custom S3-compatible `endpoint` stores have no conditional writes (`createOnly` and `ifMatch` are `No`). Run `vitehub inspect capabilities blob` to inspect your store's flags and reasons.
 
-Two reads work on every host:
-
-- `blob.stream(pathname, { range })` works on every host. `blob.capabilities.nativeRange` is `true` when the driver reads only the requested bytes from the provider (R2 binding, S3, MinIO, GCS, and Azure), and `false` when it reads the object and slices the range locally (`fs`, R2 HTTP fallback, Vercel, and Netlify).
-- `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none, so when `blob.serve` serves the store, they return the served URL. Otherwise use `blob.sign()`.
+Two reads work on every host: [`blob.stream(pathname, { range })`](/docs/blob/server-api#stream-a-range-and-read-a-public-url) reads only the requested bytes when `nativeRange` is `true`, and slices locally when `false`. [`blob.url(pathname)`](/docs/blob/server-api#stream-a-range-and-read-a-public-url) returns the public URL or `null`; `fs`, Netlify, an R2 binding, and a private Vercel store have none, so they return the served URL when `blob.serve` is enabled, or use `blob.sign()`.
 
 ## Read and write blobs during development
 
 `vite dev` uses a local store unless the store sets `remote: true`, or an explicit `driver` other than `cloudflare`. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development).
 
-`vitehub({ blob })` adds the `vitehub blob` CLI commands. Start the dev server, then run them from another terminal.
-
-```bash [Terminal]
-pnpm vitehub blob list --prefix avatars/
-pnpm vitehub blob head avatars/ada.png --json
-pnpm vitehub blob put avatars/ada.png ./ada.png
-pnpm vitehub blob get avatars/ada.png --output ./copy.png
-pnpm vitehub blob delete avatars/ada.png
-pnpm vitehub blob media avatars/ada.png
-pnpm vitehub blob variants avatars/ada.png
-```
-
-`media` prints the [media record](/docs/blob/media) of a file, and `variants` lists its cached image variants. The commands use the same storage as the running app:
-
-- Pass `--store <name>` for a named store.
-- Write commands print what they changed.
-- `get` writes the bytes unchanged to a file or stdout.
-- `put` sends the file as base64 JSON, so `put` and `get` handle files up to 8 MiB.
-- The commands do not print blob URLs.
-
-Each command runs a `blob.*` operation through the Console RPC, on the dev server or on a deployed app with `--url`. The Console Blob page uses the same operations. Read [CLI](/docs/cli/primitives#read-and-write-blobs) for every option.
+`vitehub({ blob })` adds the `vitehub blob` CLI commands (`list`, `head`, `put`, `get`, `delete`, `media`, and `variants`), which run the same `blob.*` Console RPC operations as the Console Blob page. `put` sends the file as base64 JSON, so `put` and `get` handle files up to 8 MiB, and the commands do not print blob URLs. Read [CLI](/docs/cli/primitives#read-and-write-blobs) for every command and option.
 
 ## Cloudflare R2 bucket
 
@@ -107,43 +84,7 @@ export default defineConfig({
 
 ### Jurisdictional buckets
 
-Set `jurisdiction` to `eu`, `fedramp`, or `us` when the bucket uses a [Cloudflare R2 jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    blob: {
-      driver: 'cloudflare',
-      bucketName: 'assets',
-      jurisdiction: 'eu',
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        bucketName: 'assets',
-        jurisdiction: 'eu',
-      },
-    }),
-  ],
-})
-```
-:::
-::
+Add `jurisdiction: 'eu'` (or `'fedramp'` or `'us'`) to the Cloudflare `blob` config above when the bucket uses a [Cloudflare R2 jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions).
 
 ViteHub uses it in three places:
 
@@ -170,11 +111,7 @@ R2_BUCKET_NAME=assets
 | `bucketName` | `bucketName` config, or `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, `R2_BUCKET_NAME` read at build time for the generated `r2_buckets`. HTTP fallback can also read them from runtime env. |
 | `jurisdiction` | `jurisdiction` config, or `R2_JURISDICTION`, `CLOUDFLARE_R2_JURISDICTION` read at build time. Runtime env does not change it. |
 
-Install these packages only when you use HTTP fallback.
-
-```bash [Terminal]
-pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
-```
+For HTTP fallback, install the same `@aws-sdk/*` packages listed under [S3-compatible object storage](#s3-compatible-object-storage).
 
 ## S3-compatible object storage
 
@@ -230,33 +167,7 @@ With an R2 binding or R2 HTTP credentials, use Cloudflare R2 instead. To test S3
 
 ## MinIO object storage
 
-Use MinIO to test real object storage, not a mounted folder, in Docker Compose or local staging.
-
-```bash
-pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
-```
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { blob: { driver: 'minio' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ blob: { driver: 'minio' } })],
-})
-```
-:::
-::
+Use MinIO to test real object storage, not a mounted folder, in Docker Compose or local staging. Install the same `@aws-sdk/*` packages as [S3-compatible object storage](#s3-compatible-object-storage), and set `blob: { driver: 'minio' }` in your ViteHub config.
 
 ```env [.env]
 MINIO_ENDPOINT=http://minio:9000
@@ -278,7 +189,4 @@ For a separate preview Worker, set `BLOB_BUCKET_NAME` in its build and leave `bu
 
 On Vercel, a preview uses the Blob store connected in the Preview environment ([Connecting a store to your projects](https://vercel.com/docs/vercel-blob#connecting-a-store-to-your-projects)). `vitehub provision run --host vercel` connects one store to Production, Preview, and Development, so previews share production files. To separate them, connect a second store to Preview in the Vercel dashboard. Read [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data).
 
-## Related guides
-
-Read [Cloudflare R2](/docs/blob/cloudflare-r2) or
-[private Vercel Blob storage](/docs/blob/vercel-blob) for setup and upload checks.
+Read [Cloudflare R2](/docs/blob/cloudflare-r2) or [private Vercel Blob storage](/docs/blob/vercel-blob) for setup and upload checks.

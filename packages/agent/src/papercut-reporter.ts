@@ -1,3 +1,14 @@
+/**
+ * Sends papercut reports and replays the ones that an earlier send left without an acknowledgement.
+ *
+ * The first replay pass after start lists the whole journal. Later passes list only the Invocations that changed since
+ * the pass before, one interval earlier to allow for another instance's clock, and read again the Invocations whose
+ * send failed in this process. Replay reads only the papercut events of a record and gives the event loop a turn
+ * after each Invocation: a record can hold megabytes of other observations, and a local SQLite journal reads them on
+ * the main thread.
+ *
+ * A store that ignores `updatedSince` lists the whole journal on every pass.
+ */
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import * as v from "valibot"
 import { agentInvocationId, type AgentInvocations } from "./invocations.ts"
@@ -59,6 +70,9 @@ export function createPapercutReporter(options: PapercutReporterOptions): Paperc
   let timer: ReturnType<typeof setTimeout> | undefined
   let replay: Promise<void> | undefined
   let cursor: string | undefined
+  let passStartedAt = 0
+  let lastCompletePassStartedAt: number | undefined
+  const invocationsWithFailedSend = new Set<string>()
   let running = false
   const counts = { delivered: 0, failed: 0 }
   const index = createPapercutIndex()
@@ -87,7 +101,7 @@ export function createPapercutReporter(options: PapercutReporterOptions): Paperc
     if (current) return current
     const sending = (async () => {
       const invocationId = delivery.properties.invocation_id
-      const record = await journal.get(invocationId)
+      const record = await journal.get(invocationId, { observationNames: [deliveredEvent] })
       if (record?.observations.some(item => item.name === deliveredEvent && item.attributes?.["papercut.uuid"] === delivery.uuid)) return
       await withExportDeadline(timeoutMs, signal => options.send(delivery, signal))
       const acknowledged = await journal.appendObservation(invocationId, {
@@ -98,7 +112,7 @@ export function createPapercutReporter(options: PapercutReporterOptions): Paperc
         throw agentDiagnostics.AGENT_PAPERCUT_NOT_PERSISTED({ step: "acknowledgement" })
       }
       counts.delivered++
-    })().catch((error: unknown) => { counts.failed++; throw error }).finally(() => active.delete(delivery.uuid))
+    })().catch((error: unknown) => { counts.failed++; invocationsWithFailedSend.add(delivery.properties.invocation_id); throw error }).finally(() => active.delete(delivery.uuid))
     active.set(delivery.uuid, sending)
     return sending
   }
@@ -118,29 +132,48 @@ export function createPapercutReporter(options: PapercutReporterOptions): Paperc
     return deliver(delivery, journal)
   }
 
+  async function replayInvocation(journal: AgentInvocations, id: string) {
+    const invocation = await journal.get(id, { observationNames: [pendingEvent, deliveredEvent] })
+    if (invocation?.status === "running" || invocation?.status === "pending") return
+    invocationsWithFailedSend.delete(id)
+    const acknowledged = new Set(invocation?.observations.filter(item => item.name === deliveredEvent).map(item => item.attributes?.["papercut.uuid"]))
+    for (const observation of invocation?.observations || []) {
+      if (closing) return
+      if (observation.name !== pendingEvent) continue
+      const delivery = parse(observation.payload?.visibility === "public" ? observation.payload.value : observation.attributes?.["papercut.envelope"])
+      if (delivery && delivery.properties.invocation_id === invocation?.id && !acknowledged.has(delivery.uuid)) {
+        try {
+          await deliver(delivery, journal)
+          acknowledged.add(delivery.uuid)
+        }
+        catch (error) { reportError(error) }
+      }
+    }
+  }
+
+  const eventLoopTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+
   async function replayPage() {
     const journal = await options.invocations()
-    const page = await journal.list({ cursor, limit: 100 })
+    if (cursor === undefined) {
+      passStartedAt = Date.now()
+      for (const id of new Set(invocationsWithFailedSend)) {
+        if (closing) return
+        await replayInvocation(journal, id)
+        await eventLoopTurn()
+      }
+    }
+    const changedSince = lastCompletePassStartedAt === undefined ? {} : { updatedSince: new Date(lastCompletePassStartedAt - intervalMs).toISOString() }
+    const page = await journal.list({ cursor, limit: 100, ...changedSince })
     for (const summary of page.invocations) {
       if (closing) return
       if (summary.status === "running" || summary.status === "pending") continue
       if (summary.capabilityIds && !summary.capabilityIds.includes("papercuts")) continue
-      const invocation = await journal.get(summary.id)
-      const acknowledged = new Set(invocation?.observations.filter(item => item.name === deliveredEvent).map(item => item.attributes?.["papercut.uuid"]))
-      for (const observation of invocation?.observations || []) {
-        if (closing) return
-        if (observation.name !== pendingEvent) continue
-        const delivery = parse(observation.payload?.visibility === "public" ? observation.payload.value : observation.attributes?.["papercut.envelope"])
-        if (delivery && delivery.properties.invocation_id === invocation?.id && !acknowledged.has(delivery.uuid)) {
-          try {
-            await deliver(delivery, journal)
-            acknowledged.add(delivery.uuid)
-          }
-          catch (error) { reportError(error) }
-        }
-      }
+      await replayInvocation(journal, summary.id)
+      await eventLoopTurn()
     }
     cursor = page.cursor
+    if (cursor === undefined) lastCompletePassStartedAt = passStartedAt
   }
 
   function schedule(delay: number) {

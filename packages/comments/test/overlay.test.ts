@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../src/client.ts"
@@ -46,6 +46,19 @@ async function site(user: CommentsUser | null = ada, options: Parameters<typeof 
   return { ...server, ...tools, shadow, overlay, cleanup }
 }
 
+async function openThread(surface: string, { shadow, bar, panel }: Pick<Awaited<ReturnType<typeof site>>, "shadow" | "bar" | "panel">) {
+  if (surface === "layer") {
+    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-pin"]')).not.toBeNull())
+    shadow.querySelector<HTMLButtonElement>('[data-slot="comment-pin"]')!.click()
+    return shadow
+  }
+  await openList(bar)
+  const root = panel()!
+  await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-panel-item"]')).not.toBeNull())
+  root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
+  return root
+}
+
 const composer = (root: ParentNode, label: string) => root.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)
 const island = (root: ParentNode) => root.querySelector<HTMLElement>('[data-slot="comment-page-island"]')
 
@@ -64,17 +77,15 @@ describe("the Comments overlay on the comment parts", () => {
     await type(draft, "Keep this hosted draft")
     const app = pageTools({ open: true })
     const stopApp = startAppOverlay(app.context)
-    try {
-      expect(document.querySelector("vitehub-comments")).toBeNull()
-      expect(draft.value).toBe("Keep this hosted draft")
-      press(draft, "Enter")
-      await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
-      await vi.waitFor(async () => expect((await comments.list())[1]?.[0]?.messages[0]?.body).toBe("Keep this hosted draft"))
-    }
-    finally {
+    onTestFinished(() => {
       stopApp?.()
       stopHosted?.()
-    }
+    })
+    expect(document.querySelector("vitehub-comments")).toBeNull()
+    expect(draft.value).toBe("Keep this hosted draft")
+    press(draft, "Enter")
+    await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
+    await vi.waitFor(async () => expect((await comments.list())[1]?.[0]?.messages[0]?.body).toBe("Keep this hosted draft"))
   })
 
   it("posts text with attachments and Highlight disabled by the session", async () => {
@@ -97,18 +108,7 @@ describe("the Comments overlay on the comment parts", () => {
     const { shadow, bar, panel } = await site(ada, {}, async (comments) => {
       await comments.create({ page: "/pricing", anchor, body: "Read this file", attachments: ["files/guide.pdf"], author: ada })
     })
-    let root: ShadowRoot
-    if (surface === "layer") {
-      await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-pin"]')).not.toBeNull())
-      shadow.querySelector<HTMLButtonElement>('[data-slot="comment-pin"]')!.click()
-      root = shadow
-    }
-    else {
-      await openList(bar)
-      root = panel()!
-      await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-panel-item"]')).not.toBeNull())
-      root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
-    }
+    const root = await openThread(surface, { shadow, bar, panel })
     await vi.waitFor(() => expect(root.querySelector('a[href="/_vitehub/comments/attachments/files/guide.pdf"]')).not.toBeNull())
   })
 
@@ -169,18 +169,7 @@ describe("the Comments overlay on the comment parts", () => {
     }, async (comments) => {
       await comments.create({ page: "/pricing", anchor, body: "Read only thread", author: grace })
     })
-    let root: ShadowRoot
-    if (surface === "layer") {
-      await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-pin"]')).not.toBeNull())
-      shadow.querySelector<HTMLButtonElement>('[data-slot="comment-pin"]')!.click()
-      root = shadow
-    }
-    else {
-      await openList(bar)
-      root = panel()!
-      await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-panel-item"]')).not.toBeNull())
-      root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
-    }
+    const root = await openThread(surface, { shadow, bar, panel })
     await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-thread"]')).not.toBeNull())
     expect(composer(root, "Reply")).toBeNull()
     expect(root.querySelector('[aria-label="Resolve"]')).toBeNull()
@@ -211,16 +200,7 @@ describe("the Comments overlay on the comment parts", () => {
     const created = (await comments.list())[1]![0]!
     threadId = created.id
     expect(created.messages[0]!.mentions).toEqual(["grace"])
-    if (surface === "layer") {
-      await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-pin"]')).not.toBeNull())
-      root.querySelector<HTMLButtonElement>('[data-slot="comment-pin"]')!.click()
-    }
-    else {
-      await openList(bar)
-      root = panel()!
-      await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-panel-item"]')).not.toBeNull())
-      root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
-    }
+    root = await openThread(surface, { shadow, bar, panel })
     await vi.waitFor(() => expect(composer(root, "Reply")).not.toBeNull())
     const reply = composer(root, "Reply")!
     await type(reply, "@gra")
@@ -878,15 +858,15 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(() => expect(eye()).toBeNull())
   })
 
-  it("keeps Comments and Copy prompt on the bar and puts the other actions in the pill's menu", async () => {
+  it("starts with Comments on the bar and Copy prompt in the menu", async () => {
     const { bar } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const menu = ["HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
-    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"]))
+    const menu = ["Copy prompt", "HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
+    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open"]))
     await vi.waitFor(() => expect(menuItems(bar)).toEqual(menu))
 
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
-    expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"])
+    expect(barActions(bar)).toEqual(["Comments, 1 open"])
     expect(menuItems(bar)).toEqual(menu)
   })
 

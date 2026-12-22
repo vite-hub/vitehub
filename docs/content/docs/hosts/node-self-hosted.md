@@ -52,16 +52,7 @@ export default defineConfig({
 :::
 ::
 
-Server code calls the Runtime Helper. The config picks the store.
-
-```ts [server/settings.ts]
-import { kv } from 'vite-hub/kv'
-
-export async function saveSettings(settings: Record<string, unknown>) {
-  const [error] = await kv.set('settings', settings)
-  if (error) throw error
-}
-```
+Server code calls Runtime Helpers such as `kv` from `vite-hub/kv`; the config picks the store. See [Keep runtime imports stable](/docs/hosts#keep-runtime-imports-stable).
 
 ## Build and start the server
 
@@ -95,18 +86,7 @@ own `index.mjs` and write no cache entry. If a Nitro build hook emits its own
 `index.mjs` instead of `server.mjs`, ViteHub leaves that entry in place and does
 not set up the cache.
 
-Node.js builds the request URL from the caller's `Host` header, so signed
-Console calls need the public URL of the server. Connections callbacks, Auth,
-and links use it too. Set `vitehub({ publicUrl })` in the build, or set
-`VITEHUB_PUBLIC_URL` when the server starts, so one build, such as a Docker
-image, runs on any URL:
-
-```bash [Terminal]
-VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.mjs
-```
-
-The value must be an `http` or `https` origin without a path. A `publicUrl` in
-the build wins over it.
+Node.js builds the request URL from the caller's `Host` header, so signed Console calls, Connections callbacks, Auth, and links need the server's public origin (`http` or `https` without a path). Set `vitehub({ publicUrl })` at build time, or pass `VITEHUB_PUBLIC_URL=https://shop.example.com` at startup so one build, such as a Docker image, runs on any origin. A build-time `publicUrl` wins over `VITEHUB_PUBLIC_URL`.
 
 When one public origin is configured, production routes see it in `event.url`.
 Auth, Comments, and Forms use it to build URLs and check browser origins. The
@@ -126,13 +106,7 @@ the proxy adds. Auth's rate limiter, `session.ipAddress`, and Rate Limit read
 it. Set `sameOriginWrites: true` to refuse browser writes with cookies that
 come from another origin.
 
-To turn on proxy trust for one deployment without a rebuild, set
-`VITEHUB_TRUST_PROXY=1` when the server starts. It does the same as
-`trustProxy: true`, and Server Env lists it with a description:
-
-```bash [Terminal]
-docker run -e VITEHUB_TRUST_PROXY=1 -e VITEHUB_PUBLIC_URL=https://shop.example.com -p 3000:3000 my-app
-```
+To turn on proxy trust for one deployment without a rebuild, set `VITEHUB_TRUST_PROXY=1` when the server starts, such as `docker run -e VITEHUB_TRUST_PROXY=1 -e VITEHUB_PUBLIC_URL=https://shop.example.com -p 3000:3000 my-app`. It matches `trustProxy: true`, and Server Env lists it with a description.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -231,18 +205,7 @@ HEALTHCHECK --interval=30s --timeout=5s \
   CMD node -e "fetch('http://127.0.0.1:3000/_vitehub/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 ```
 
-To check only some primitives, list them in `checks`. For example, if the app
-already enables Database and KV, but its S3 credential cannot list the bucket,
-add this option to `vitehub` in `nuxt.config.ts` or to the `vitehub()` options
-in `vite.config.ts` for Vite:
-
-```ts fragment
-health: { checks: ['database', 'kv'] },
-```
-
-A Docker build context often has no `.git`. Pass the commit as
-`VITEHUB_BUILD_COMMIT` at build time, or `commit` is `null`. See
-[`health` options](/docs/reference/config-options#vite-integration-options).
+To check only some primitives, such as when an S3 credential cannot list the bucket, set `health: { checks: ['database', 'kv'] }` in `vitehub`. A Docker build context often has no `.git`; pass `VITEHUB_BUILD_COMMIT` at build time, or `commit` is `null`. See [`health` options](/docs/reference/config-options#vite-integration-options).
 
 ## Run the server with systemd
 
@@ -315,12 +278,7 @@ export default defineConfig({
 })
 ```
 
-Each build replaces the unit, so put other settings in a drop-in. A drop-in
-stays when the unit changes:
-
-```bash [Terminal]
-sudo systemctl edit my-app
-```
+Each build replaces the unit, so put extra settings in a drop-in with `sudo systemctl edit my-app`:
 
 ```ini [/etc/systemd/system/my-app.service.d/override.conf]
 [Service]
@@ -407,24 +365,7 @@ own Dockerfile `FROM` the image that you built. Set `docker: false` in
 
 ## Link the server in the Console
 
-The [Console](/docs/console/get-started#link-a-deployed-app) signs each
-call for the origin of the app. A Node.js server builds the request URL from
-the caller's `Host` header, so configure the app origin (scheme, host, and
-port) on the server. For an app at `https://app.example.com/portal`, link the
-full URL in the Console, but set `VITEHUB_PUBLIC_URL=https://app.example.com`
-on the server and restart it. You can instead set `publicUrl` in the build:
-
-```diff
- vitehub({
-   host: 'node',
-+  publicUrl: 'https://app.example.com',
- })
-```
-
-Without either setting, signed Console calls fail with
-`500 CONSOLE_SIGNATURE_ORIGIN`. If the signed origin does not match the
-configured origin, they fail with `401 CONSOLE_SIGNATURE_ORIGIN`. The
-build-time `publicUrl` takes precedence over `VITEHUB_PUBLIC_URL`.
+The [Console](/docs/console/get-started#link-a-deployed-app) signs each call for the app origin. For an app at `https://app.example.com/portal`, link the full URL in the Console, and set `VITEHUB_PUBLIC_URL=https://app.example.com` or build-time `publicUrl` as in [Build and start the server](#build-and-start-the-server). Without either setting, signed Console calls fail with `500 CONSOLE_SIGNATURE_ORIGIN`; a mismatched origin fails with `401 CONSOLE_SIGNATURE_ORIGIN`.
 
 console.vitehub.dev calls the app over HTTPS from the internet, and it refuses
 private addresses, such as `localhost` and `10.0.0.8`. When the server runs
@@ -461,16 +402,7 @@ one disk, so they do not work across several instances.
 | Agent State | The `vitehub_agent_state_*` tables in a Postgres Default Database, else the SQLite file `.vitehub/data/agent-state.sqlite` relative to the server's working directory. `VITEHUB_AGENT_STATE_URL`, an explicit State URL, or a non-`auto` State driver overrides that default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store. | Yes with Postgres or a remote libSQL URL, such as Turso or `sqld`. Every instance then shares Chat History, locks, the Chat queue, and queued webhook deliveries. Expiry uses the database clock, so host clock differences do not change when an entry expires. |
 | Sandbox | A Docker container per Sandbox Task, started through the `docker` CLI on the local daemon or `DOCKER_HOST`. In a Docker deploy, mount `/var/run/docker.sock`; see [Node and Docker deploys](/docs/sandbox/hosts#node-and-docker-deploys). `sandbox: { tasks: { driver: 'vercel' } }` uses Vercel Sandbox with Vercel credentials. | Yes. Each run uses its own container. Instances that share one daemon share its capacity. |
 
-Schedule needs one instance unless the Default Database is Postgres or remote libSQL.
-Queue needs one instance unless it uses Postgres. Workflow needs Postgres to share runs. Realtime needs one
-instance unless it uses Redis or Postgres. Rate Limit needs shared KV to
-share counts. Agent State needs Postgres or remote libSQL to share State. Run features without shared storage on one instance, or run
-the whole app as one instance.
-
-Set `dataDir` in `vitehub()`, for example `dataDir: '/var/lib/app'`, to keep
-local state in one persistent directory. It holds KV `fs-lite` data, Blob `fs`
-data, the Agent State database, the Agent Invocation journal, and Workspace files.
-`dataDir` works only with the `node` host.
+Set `dataDir` in `vitehub()`, for example `dataDir: '/var/lib/app'`, to keep local state in one persistent directory. It holds KV `fs-lite` data, Blob `fs` data, the Agent State database, the Agent Invocation journal, and Workspace files. `dataDir` works only with the `node` host.
 
 ## Mount a server handler
 
@@ -536,19 +468,7 @@ deployment, `--url` works when the app enables the Console, with credentials
 for the `durability` section. Server code can read the report with
 `getDurabilityReport()` from `vite-hub/runtime/durability`.
 
-Tell the server how many instances run this build. Set `VITEHUB_INSTANCES`
-where you start the server, or set `node.instances` in `vitehub()`.
-`VITEHUB_INSTANCES` wins. The default is 1.
-
-```bash [Terminal]
-VITEHUB_INSTANCES=3 node .output/server/index.mjs
-```
-
-When the count is greater than 1 and a primitive is `host` or `process`
-scoped, the server does not start. The error (`RUNTIME_R0017`) lists each
-primitive and how to make it shared. For example, the default `fs-lite` KV store
-fails with 3 instances. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` at build
-time to use Upstash Redis.
+Set the instance count with `VITEHUB_INSTANCES` (for example `VITEHUB_INSTANCES=3 node .output/server/index.mjs`) or `node.instances` in `vitehub()`. `VITEHUB_INSTANCES` wins; the default is 1. When the count is greater than 1 and any primitive is `host` or `process` scoped, the server stops at boot with `RUNTIME_R0017`, listing each primitive and its fix (for example, setting `KV_REST_API_URL` and `KV_REST_API_TOKEN` at build time for Upstash Redis instead of `fs-lite`).
 
 ## Blocked event loop
 
@@ -570,38 +490,8 @@ first line, so it appears while the loop is still blocked. If the server
 cannot start a worker thread, it logs that the watcher could not start and
 continues without it.
 
-Set `node.eventLoopWarning` in `vitehub()` to change the limit, or to `false`
-to turn it off. The dev server never logs it, because a breakpoint or a
-rebuild blocks the loop on purpose.
-
-```ts fragment
-node: { eventLoopWarning: { afterMs: 5000 } },
-```
-
-The log does not restart the server. With one instance, point a liveness
-check at the [health route](#check-health), so that the platform restarts a
-server that stops answering.
+Set `node: { eventLoopWarning: { afterMs: 5000 } }` in `vitehub()` to change the limit, or `false` to turn it off. The dev server never logs it because breakpoints and rebuilds block the loop on purpose. The log does not restart the server; with one instance, point a liveness check at the [health route](#check-health).
 
 ## Production notes
 
-Local files and memory belong to one process on one host. Replicas do not
-share them. Use a persistent volume for `dataDir`, or remote stores when you
-run more than one process. Set `VITEHUB_INSTANCES` so the server checks this
-at boot.
-The [table above](#defaults-on-the-node-host) shows which features have a
-remote store today.
-
-The Schedule Process Runtime runs each occurrence on one server when the app has
-a Postgres or remote libSQL Default Database. The servers claim each occurrence in the
-`vitehub_leases` table. See [Run on more than one server](/docs/schedule/configure#run-on-more-than-one-server).
-
-Keep runtime secrets in [Server Env](/docs/env). Verify the
-deployed application by starting the built server, not only by typechecking
-package code.
-
-## Next steps
-
-- Run the app on several instances with Postgres: [Several Node instances](/docs/hosts/node-instances).
-- Read [Production deployment](/docs/hosts/production) before you serve traffic.
-- See [Runtime and host support](/docs/hosts/support-matrix) for remote providers on Node.
-- See [Config options](/docs/reference/config-options) for local and hosted providers.
+Keep runtime secrets in [Server Env](/docs/env), use a persistent volume for `dataDir` or shared stores with `VITEHUB_INSTANCES` set, and verify the deployed app by starting the built server rather than only typechecking package code. See [Several Node instances](/docs/hosts/node-instances), [Production deployment](/docs/hosts/production), [Runtime and host support](/docs/hosts/support-matrix), and [Config options](/docs/reference/config-options).

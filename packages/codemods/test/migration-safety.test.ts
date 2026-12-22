@@ -1,5 +1,3 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 import { runInNewContext } from "node:vm"
 
@@ -7,7 +5,8 @@ import { env, SecretEnv } from "@vite-hub/env"
 import { resolveServerEnv } from "@vite-hub/env/server"
 import { createRuntimeEnvRegistry } from "@vite-hub/env/vite"
 import { end, parseProgram, start } from "@vite-hub/internal/ast"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { z } from "zod/v3"
 
 import { runCodemod } from "../src/index.ts"
 import { rewriteCallSites } from "../src/nuxt-safe-runtime-config/call-sites.ts"
@@ -15,25 +14,26 @@ import { editNuxtConfig } from "../src/nuxt-safe-runtime-config/config-edit.ts"
 import { readRuntimeConfig } from "../src/nuxt-safe-runtime-config/nuxt-config.ts"
 import { readNuxtConfig } from "../src/shared/nuxt-config.ts"
 import { planFromJsonSchema, schemaIssues, schemaToJsonSchema } from "../src/nuxt-safe-runtime-config/schema.ts"
+import { editAfter } from "./support/codemod.ts"
+import { createApp, readText } from "./support/temp.ts"
 
 import type { EnvRuntimeConfigOptions } from "@vite-hub/env"
 import type { EnumLike } from "zod/v3"
 import type { EnvField } from "../src/nuxt-safe-runtime-config/fields.ts"
 
-const directories: string[] = []
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
-async function app(files: Record<string, string>) {
-  const cwd = await mkdtemp(join(tmpdir(), "vitehub-codemod-safety-"))
-  directories.push(cwd)
-  for (const [file, code] of Object.entries(files)) {
-    await mkdir(join(cwd, file, ".."), { recursive: true })
-    await writeFile(join(cwd, file), code)
-  }
-  return cwd
+function app(files: Record<string, string>) {
+  return createApp(files, { inTmp: true, prefix: "vitehub-codemod-safety-" })
+}
+
+function evalServerEnv<T = EnvRuntimeConfigOptions>(code: string, envHelper: unknown = env): T {
+  const exported = parseProgram(code).program.body.find(node => node.type === "ExportDefaultDeclaration")
+  if (exported?.type !== "ExportDefaultDeclaration") throw new Error("Missing migrated config")
+  const migrated: { vitehub: { env: { server: T } } } = runInNewContext(code.slice(start(exported.declaration), end(exported.declaration)), { defineNuxtConfig: (options: unknown) => options, env: envHelper })
+  return migrated.vitehub.env.server
 }
 
 const publicField: EnvField = {
@@ -49,7 +49,7 @@ const publicField: EnvField = {
 async function rewrite(code: string, file = "composables/title.ts") {
   const cwd = await app({ [file]: code })
   const result = await rewriteCallSites({ cwd, fields: [publicField], unmigrated: [] })
-  expect(await readFile(join(cwd, file), "utf8")).toBe(code)
+  expect(await readText(cwd, file)).toBe(code)
   return { ...result, code: result.edits[0]?.after ?? code }
 }
 
@@ -172,9 +172,9 @@ describe("nested app boundaries", () => {
       "layers/accounts/server/api/key.get.ts": code,
     })
     const { result } = await runCodemod("nuxt-safe-runtime-config", { cwd: join(root, "app") })
-    expect(await readFile(join(root, "layers/accounts/server/api/key.get.ts"), "utf8")).toBe(code)
-    expect(await readFile(join(root, "layers/accounts/nuxt.config.ts"), "utf8")).toBe(layerConfig)
-    expect(await readFile(join(root, "layers/accounts/package.json"), "utf8")).toBe(layerPackage)
+    expect(await readText(root, "layers/accounts/server/api/key.get.ts")).toBe(code)
+    expect(await readText(root, "layers/accounts/nuxt.config.ts")).toBe(layerConfig)
+    expect(await readText(root, "layers/accounts/package.json")).toBe(layerPackage)
     expect(result.edits.every(edit => !edit.path.startsWith("../"))).toBe(true)
     expect(result.followUps).toContainEqual(expect.objectContaining({
       file: "../layers/accounts",
@@ -204,13 +204,13 @@ describe("nested app boundaries", () => {
       [siblingFile]: code,
     })
     const { result } = await runCodemod("nuxt-safe-runtime-config", { cwd })
-    expect(await readFile(join(cwd, nestedFile), "utf8")).toBe(code)
-    expect(await readFile(join(cwd, configFile), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, directory, "package.json"), "utf8")).toBe(nestedPackage)
+    expect(await readText(cwd, nestedFile)).toBe(code)
+    expect(await readText(cwd, configFile)).toBe(config)
+    expect(await readText(cwd, join(directory, "package.json"))).toBe(nestedPackage)
     expect(result.edits.some(edit => edit.path.startsWith(`${directory}/`))).toBe(false)
     expect(result.followUps.some(entry => entry.file === configFile)).toBe(true)
     for (const file of ["composables/title.ts", siblingFile]) {
-      expect(await readFile(join(cwd, file), "utf8")).toContain("usePublicEnv().title")
+      expect(await readText(cwd, file)).toContain("usePublicEnv().title")
     }
   })
 
@@ -234,10 +234,10 @@ describe("nested app boundaries", () => {
     })
     const { result } = await runCodemod("nuxt-safe-runtime-config", { cwd })
     for (const layer of [directory, `${posix.dirname(directory)}/shared`]) {
-      expect(await readFile(join(cwd, layer, "server/api/title.get.ts"), "utf8")).toContain("usePublicEnv().title")
+      expect(await readText(cwd, join(layer, "server/api/title.get.ts"))).toContain("usePublicEnv().title")
       expect(result.followUps.some(entry => entry.file === `${layer}/nuxt.config.ts`)).toBe(false)
     }
-    expect(await readFile(join(cwd, directory, "apps/child/server/api/title.get.ts"), "utf8")).toBe(code)
+    expect(await readText(cwd, join(directory, "apps/child/server/api/title.get.ts"))).toBe(code)
     expect(result.followUps.some(entry => entry.file === `${directory}/apps/child/nuxt.config.ts`)).toBe(true)
   })
 })
@@ -252,7 +252,7 @@ describe("module list safety", () => {
     }
     const cwd = await app(files)
     await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow(/root spread.*modules.*array literal/)
-    for (const [file, code] of Object.entries(files)) expect(await readFile(join(cwd, file), "utf8")).toBe(code)
+    for (const [file, code] of Object.entries(files)) expect(await readText(cwd, file)).toBe(code)
   })
 
   it.each(["buildModules()", "activeModules", "enabled ? activeModules : []"])("rejects modules: %s without writing files", async (modules) => {
@@ -264,7 +264,7 @@ describe("module list safety", () => {
     }
     const cwd = await app(files)
     await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow(/modules.*array literal/)
-    for (const [file, code] of Object.entries(files)) expect(await readFile(join(cwd, file), "utf8")).toBe(code)
+    for (const [file, code] of Object.entries(files)) expect(await readText(cwd, file)).toBe(code)
   })
 })
 
@@ -278,7 +278,7 @@ describe("host safety", () => {
     }
     const cwd = await app(files)
     await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow(/nitro.preset.*string literal/)
-    for (const [file, code] of Object.entries(files)) expect(await readFile(join(cwd, file), "utf8")).toBe(code)
+    for (const [file, code] of Object.entries(files)) expect(await readText(cwd, file)).toBe(code)
   })
 
   it.each([
@@ -291,7 +291,7 @@ describe("host safety", () => {
       "package.json": '{"dependencies":{"nuxt-safe-runtime-config":"0.3.2"}}\n',
     })
     const run = await runCodemod("nuxt-safe-runtime-config", { cwd, dryRun: true })
-    const edited = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const edited = editAfter(run, "nuxt.config.ts")
     expect(edited).toContain("host: 'cloudflare'")
     expect(edited).toContain("preset: process.env.NITRO_PRESET")
     expect(edited).not.toContain("host: 'node'")
@@ -307,8 +307,8 @@ describe("schema migration safety", () => {
     }
     const cwd = await app(files)
     await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow("Create a package.json for this app before migrating to vite-hub/env/vite.")
-    for (const [file, code] of Object.entries(files)) expect(await readFile(join(cwd, file), "utf8")).toBe(code)
-    await expect(readFile(join(cwd, "package.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    for (const [file, code] of Object.entries(files)) expect(await readText(cwd, file)).toBe(code)
+    await expect(readText(cwd, "package.json")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it.each([
@@ -329,14 +329,12 @@ describe("schema migration safety", () => {
     expect(plan.fields[0]).toMatchObject({ default: "", required })
     const edited = editNuxtConfig({ config, env: { kind: "fields", fields: plan.fields }, migrated: new Set([name]) })
     expect(edited.code).not.toContain("runtimeConfig")
-    const exported = parseProgram(edited.code).program.body.find(node => node.type === "ExportDefaultDeclaration")
-    if (exported?.type !== "ExportDefaultDeclaration") throw new Error("Missing migrated config")
-    const migrated: { vitehub: { env: { server: EnvRuntimeConfigOptions } } } = runInNewContext(edited.code.slice(start(exported.declaration), end(exported.declaration)), { defineNuxtConfig: (options: unknown) => options, env })
+    const serverEnv = evalServerEnv(edited.code)
     vi.stubEnv("NUXT_TITLE", undefined)
     vi.stubEnv("NUXT_API_SECRET", undefined)
     for (const source of [undefined, "", "configured"]) {
       vi.stubEnv("SOURCE", source)
-      const registry = createRuntimeEnvRegistry({ ...migrated.vitehub.env.server }, { prefix: false })
+      const registry = createRuntimeEnvRegistry({ ...serverEnv }, { prefix: false })
       const resolved = resolveServerEnv(registry)[name]
       if (name === "apiSecret") expect(resolved).toBeInstanceOf(SecretEnv)
       expect(resolved instanceof SecretEnv ? resolved.unseal() : resolved).toBe(value.includes("process.env") ? source ?? "" : "")
@@ -354,24 +352,19 @@ describe("schema migration safety", () => {
     const schema = path.reduceRight<Record<string, unknown>>((child, key) => ({ type: "object", required: [key], properties: Object.fromEntries([[key, child]]) }), { type: "string" })
     const plan = await planFromJsonSchema({ jsonSchema: schema, issues: new Map(), runtimeConfig: readRuntimeConfig(config).values })
     expect(plan.fields).toHaveLength(1)
-    try {
-      const edited = editNuxtConfig({ config, env: { kind: "fields", fields: plan.fields }, migrated: new Set([path.join(".")]) })
-      const exported = parseProgram(edited.code).program.body.find(node => node.type === "ExportDefaultDeclaration")
-      if (exported?.type !== "ExportDefaultDeclaration") throw new Error("Missing migrated config")
-      const env = Object.assign((options: { default: string }) => options.default, { source: (name: string) => name })
-      const migrated: { vitehub: { env: { server: unknown } } } = runInNewContext(edited.code.slice(start(exported.declaration), end(exported.declaration)), { defineNuxtConfig: (options: unknown) => options, env })
-      let current: unknown = migrated.vitehub.env.server
-      for (const segment of path) {
-        if (typeof current !== "object" || current === null) throw new Error("Missing Env group")
-        expect(Object.hasOwn(current, segment)).toBe(true)
-        current = Object.getOwnPropertyDescriptor(current, segment)?.value
-      }
-      expect(current).toBe("retained")
-      expect(Object.hasOwn(Object.prototype, "__vitehubProtoValue")).toBe(false)
-    }
-    finally {
+    onTestFinished(() => {
       Reflect.deleteProperty(Object.prototype, "__vitehubProtoValue")
+    })
+    const edited = editNuxtConfig({ config, env: { kind: "fields", fields: plan.fields }, migrated: new Set([path.join(".")]) })
+    const envHelper = Object.assign((options: { default: string }) => options.default, { source: (name: string) => name })
+    let current: unknown = evalServerEnv<unknown>(edited.code, envHelper)
+    for (const segment of path) {
+      if (typeof current !== "object" || current === null) throw new Error("Missing Env group")
+      expect(Object.hasOwn(current, segment)).toBe(true)
+      current = Object.getOwnPropertyDescriptor(current, segment)?.value
     }
+    expect(current).toBe("retained")
+    expect(Object.hasOwn(Object.prototype, "__vitehubProtoValue")).toBe(false)
   })
 
   it("keeps the separator when removing the last inline runtimeConfig property", async () => {
@@ -391,15 +384,13 @@ describe("schema migration safety", () => {
     expect(plan.fields[0]).toMatchObject({ extraVariables: ["SOURCE"] })
     const edited = editNuxtConfig({ config, env: { kind: "fields", fields: plan.fields }, migrated: new Set(["value"]) })
     expect(edited.code).toContain("source: env.source(['NUXT_VALUE', 'SOURCE'])")
-    const exported = parseProgram(edited.code).program.body.find(node => node.type === "ExportDefaultDeclaration")
-    if (exported?.type !== "ExportDefaultDeclaration") throw new Error("Missing migrated config")
-    const migrated: { vitehub: { env: { server: EnvRuntimeConfigOptions } } } = runInNewContext(edited.code.slice(start(exported.declaration), end(exported.declaration)), { defineNuxtConfig: (options: unknown) => options, env })
+    const serverEnv = evalServerEnv(edited.code)
     const parse = (value: unknown) => type === "number" ? Number(value) : type === "boolean" ? value === true || value === "true" : value
     vi.stubEnv("NUXT_VALUE", undefined)
     for (const source of [undefined, "", type === "string" ? "configured" : type === "number" ? "2" : "false"]) {
       vi.stubEnv("SOURCE", source)
       const original: unknown = runInNewContext(`process.env.SOURCE || ${fallback}`, { process: { env: { SOURCE: source } } })
-      const registry = createRuntimeEnvRegistry({ ...migrated.vitehub.env.server }, { prefix: false })
+      const registry = createRuntimeEnvRegistry({ ...serverEnv }, { prefix: false })
       expect(resolveServerEnv(registry).value).toBe(parse(original))
     }
   })
@@ -443,7 +434,6 @@ describe("schema migration safety", () => {
 
 describe("schema conversion", () => {
   it("reports Zod 3 input coercion through wrappers instead of silently changing accepted inputs", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({
       count: z.coerce.number().optional().brand(),
       title: z.coerce.string().nullable(),
@@ -467,7 +457,6 @@ describe("schema conversion", () => {
   })
 
   it("keeps Zod 3 catch fallbacks and their reads out of automatic migration", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({ value: z.string().catch("fallback"), title: z.string() })
     expect(schema.parse({ title: "site" })).toEqual({ value: "fallback", title: "site" })
     expect(schema.parse({ value: 42, title: "site" })).toEqual({ value: "fallback", title: "site" })
@@ -488,7 +477,6 @@ describe("schema conversion", () => {
   })
 
   it("keeps unsupported Zod 3 wrappers unknown even inside supported wrappers", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({
       optional: z.string().catch("fallback").optional(),
       nullable: z.string().catch("fallback").nullable(),
@@ -504,7 +492,6 @@ describe("schema conversion", () => {
   })
 
   it("reports Zod 3 transforms and checks that the codemod cannot keep, including branded refinements", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({
       title: z.string().trim().toLowerCase(),
       code: z.string().toUpperCase(),
@@ -530,7 +517,6 @@ describe("schema conversion", () => {
   })
 
   it("preserves optional Zod 3 inputs through wrappers", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({
       readonly: z.string().optional().readonly(),
       branded: z.string().optional().brand(),
@@ -551,7 +537,6 @@ describe("schema conversion", () => {
     { name: "mixed", values: { 0: "Off", Off: 0, On: "on" }, expected: [0, "on"], supported: false },
     { name: "string", values: { Off: "off", On: "on" }, expected: ["off", "on"], supported: true },
   ])("uses values rather than reverse mappings for $name Zod 3 native enums", async ({ values, expected, supported }) => {
-    const { z } = await import("zod/v3")
     const schema = z.object({ mode: z.nativeEnum(values) })
     for (const value of expected) expect(schema.safeParse({ mode: value }).success).toBe(true)
     const jsonSchema = await schemaToJsonSchema(schema)
@@ -569,7 +554,6 @@ describe("schema conversion", () => {
   })
 
   it("reads Zod 3 schemas, which have no JSON Schema output", async () => {
-    const { z } = await import("zod/v3")
     const schema = z.object({
       apiUrl: z.string().url().min(3),
       retries: z.coerce.number().int().min(1),

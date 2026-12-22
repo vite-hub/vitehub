@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
+import { H3Event } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -17,6 +18,7 @@ import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { contentDocument, contentLiveSession, contentLiveTarget, contentRealtime, installContentLive } from "../src/realtime.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 
 import type { RealtimeAuthorizeContext, RealtimeDocumentContext } from "@vite-hub/realtime"
 
@@ -294,5 +296,71 @@ describe("Console setup", { timeout: 30_000 }, () => {
     const postsEditor = await resolveEditor(context("posts/hello"))
     const aboutEditor = await resolveEditor(context("about"))
     expect(postsEditor).toBe(aboutEditor)
+  })
+})
+
+describe("live rooms of tenants", { timeout: 30_000 }, () => {
+  async function tenantSetup() {
+    const workspace = await historyWorkspace(cleanup, { sessions: true })
+    const content = defineContent({
+      workspace,
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      authorize: ({ user }) => user !== null,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    for (const tenant of ["a", "b"]) await content.tenant(tenant).collection("posts").save("hello", { data: { title: `In ${tenant}` } })
+    await content.base.collection("posts").save("hello", { data: { title: "Base" } })
+    const definition = contentRealtime(content)
+    const document = definition.document
+    if (!("load" in document)) throw new Error("Expected a document adapter.")
+    const request = (tenant: string | null) => {
+      const request = new Request("https://example.com", { headers: tenant === null ? {} : { "x-site": tenant } })
+      return { definition: "content", event: new H3Event(request), request }
+    }
+    return { content, definition, document, request }
+  }
+
+  it("puts editors of one tenant in one room, apart from the same document of another tenant", async () => {
+    const { content, definition, document, request } = await tenantSetup()
+    const roomOf = async (tenant: string) => await definition.room({ ...request(tenant), documentId: "posts/hello" })
+    const anaRoom = await roomOf("a")
+    const cyRoom = await roomOf("b")
+    await expect(roomOf("a")).resolves.toBe(anaRoom)
+    expect(cyRoom).not.toBe(anaRoom)
+    const loaded = await document.load(context(anaRoom))
+    expect(loaded.fields).toEqual({ title: "In a" })
+    await expect(document.load(context(cyRoom))).resolves.toMatchObject({ fields: { title: "In b" } })
+
+    await document.hold!(context(anaRoom), { users: [ana, ben] })
+    await document.save(context(anaRoom), { body: loaded.body, fields: { title: "Edited in a" } }, { editors: [ana, ben], ifDigest: loaded.digest, reason: "idle", user: ana })
+    await expect(content.tenant("a").collection("posts").get("hello", { ref: "draft" })).resolves.toMatchObject({ data: { title: "Edited in a" } })
+    await expect(document.load(context(cyRoom))).resolves.toMatchObject({ fields: { title: "In b" } })
+    expect((await content.tenant("a").sessions.list("posts")).map(entry => entry.kind)).toEqual(["live"])
+    await expect(content.tenant("b").sessions.list("posts")).resolves.toEqual([])
+    await expect(content.base.sessions.list("posts")).resolves.toEqual([])
+  })
+
+  it("refuses a room of another tenant with CONTENT_TENANT_MISMATCH, and keeps the room names of the base content", async () => {
+    const { definition, request } = await tenantSetup()
+    await expect(definition.room({ ...request(null), documentId: "posts/hello" })).resolves.toBe("posts/hello")
+    await expect(definition.room({ ...request("a"), documentId: "posts/hello" })).resolves.toBe("@a/posts/hello")
+    for (const tenant of ["b", null]) {
+      await expect(definition.room({ ...request(tenant), documentId: "@a/posts/hello" })).rejects.toMatchObject({ status: 403, data: { code: "CONTENT_TENANT_MISMATCH" } })
+      await expect(definition.authorize({ ...request(tenant), documentId: "@a/posts/hello", mode: "read", user: ana })).rejects.toMatchObject({ status: 403 })
+    }
+    await expect(definition.authorize({ ...request("a"), documentId: "@a/posts/hello", mode: "write", user: ana })).resolves.toBe(true)
+    await expect(definition.authorize({ ...request("a"), documentId: "posts/hello", mode: "read", user: ana })).rejects.toMatchObject({ status: 403 })
+  })
+
+  it("refreshes the room of the tenant whose document changed outside it", async () => {
+    const { content } = await tenantSetup()
+    const refresh = vi.fn(async () => true)
+    installContentLive({ definition: "content", refresh })
+    await content.tenant("a").collection("posts").save("hello", { data: { title: "Agent" } })
+    expect(refresh).toHaveBeenLastCalledWith("@a/posts/hello")
+    await content.base.collection("posts").save("hello", { data: { title: "Agent" } })
+    expect(refresh).toHaveBeenLastCalledWith("posts/hello")
   })
 })

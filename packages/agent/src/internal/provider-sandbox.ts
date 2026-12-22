@@ -6,23 +6,8 @@ import { join } from "node:path"
 import type { Server, Socket } from "node:net"
 import type { SandboxDefinition, SandboxFile, SandboxPlan, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "@vite-hub/sandbox"
 
-import type { AgentInvocationContextStore } from "../types.ts"
-
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
-
-const activeSandboxes = new WeakMap<AgentInvocationContextStore, ProviderSandboxSession>()
-
-export function activeProviderSandbox(context: AgentInvocationContextStore): ProviderSandboxSession | undefined {
-  return activeSandboxes.get(context)
-}
-
-export function setActiveProviderSandbox(context: AgentInvocationContextStore, session: ProviderSandboxSession): () => void {
-  activeSandboxes.set(context, session)
-  return () => {
-    if (activeSandboxes.get(context) === session) activeSandboxes.delete(context)
-  }
-}
 
 const sandboxRuntimeEnvironmentKeys = new Set([
   "CODEX_HOME",

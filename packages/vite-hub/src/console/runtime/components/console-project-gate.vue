@@ -36,7 +36,7 @@ const switchItems = computed<ConsoleMenuItem[][]>(() => [
   others.value.map(project => ({ label: consoleProjectName(project), description: consoleProjectHost(project), onSelect: () => switchConsoleProject(project.id) })),
   [
     { icon: "i-lucide-link", label: "Link an app", onSelect: () => { projects.linkOpen.value = true; } },
-    ...(canUnlink.value ? [{ color: "error" as const, icon: "i-lucide-trash-2", label: "Unlink this project", onSelect: () => { unlinking.value = true; } }] : []),
+    ...(canUnlink.value ? [{ icon: "i-lucide-trash-2", label: "Move this project to Trash", onSelect: () => { unlinking.value = true; } }] : []),
   ],
 ].filter(group => group.length));
 

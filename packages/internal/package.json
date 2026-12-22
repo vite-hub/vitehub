@@ -13,6 +13,16 @@
       "import": "./dist/abort.js",
       "default": "./dist/abort.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins/index.d.ts",
+      "import": "./dist/agent-plugins/index.js",
+      "default": "./dist/agent-plugins/index.js"
+    },
+    "./agent-plugins/format": {
+      "types": "./dist/agent-plugins/format.d.ts",
+      "import": "./dist/agent-plugins/format.js",
+      "default": "./dist/agent-plugins/format.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
@@ -263,6 +273,11 @@
       "import": "./dist/systemd.js",
       "default": "./dist/systemd.js"
     },
+    "./tar": {
+      "types": "./dist/tar.d.ts",
+      "import": "./dist/tar.js",
+      "default": "./dist/tar.js"
+    },
     "./standard-schema": {
       "types": "./dist/standard-schema.d.ts",
       "import": "./dist/standard-schema.js",
@@ -297,6 +312,11 @@
       "types": "./dist/runtime/vercel-oidc.d.ts",
       "import": "./dist/runtime/vercel-oidc.js",
       "default": "./dist/runtime/vercel-oidc.js"
+    },
+    "./runtime/sqlite-url": {
+      "types": "./dist/runtime/sqlite-url.d.ts",
+      "import": "./dist/runtime/sqlite-url.js",
+      "default": "./dist/runtime/sqlite-url.js"
     },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",
@@ -593,7 +613,7 @@
   "scripts": {
     "build": "vp pack",
     "test": "vp run --cache -t @vite-hub/internal#build && vp run --cache -t @vite-hub/markdown-template#build && vp test --exclude test/vite-e2e-output.test.ts && vp test test/vite-e2e-output.test.ts && vp test --config vitest.workerd.config.ts",
-    "test:browser": "node --test test/page-pill-ring.browser.mjs",
+    "test:browser": "node --test test/page-pill-ring.browser.mjs test/page-pill-contrast.browser.mjs",
     "typecheck": "vp run --cache -t @vite-hub/internal#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.browser.json"
   },
   "dependencies": {
@@ -613,6 +633,7 @@
   },
   "devDependencies": {
     "@babel/types": "^8.1.3",
+    "@cfworker/json-schema": "4.1.6",
     "@cloudflare/vitest-plugin": "catalog:",
     "@types/semver": "^7.8.0",
     "@valibot/to-json-schema": "catalog:runtime",

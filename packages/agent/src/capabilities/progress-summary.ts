@@ -265,7 +265,7 @@ async function generateWithDriver(
   if (driver.kind === "provider") {
     const { createProviderAgentAdapter } = await driver.runtime()
     // SAFETY: The adapter run context is normalized from the active Agent Invocation.
-    return await resultText(await createProviderAgentAdapter({ ...driver, instructions }).generate(runContext as never))
+    return await resultText(await createProviderAgentAdapter({ ...driver, fallbacks: driver.fallbacks?.map(fallback => ({ ...fallback, instructions })), instructions }).generate(runContext as never))
   }
   const { createAiSdkAdapter } = await import("../ai-sdk.ts")
   // SAFETY: The normalized AI SDK driver fields satisfy the adapter definition contract.

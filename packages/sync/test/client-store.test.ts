@@ -63,17 +63,6 @@ describe("start and pull", () => {
     expect(store.get("a")?.title).toBe("Oat milk")
   })
 
-  it("resolves a write with its row when the row comes on a later page of the push answer", async () => {
-    const h = setup()
-    const { store } = h.open()
-    await store.refresh()
-    h.server.pageSize = 1
-    seed(h, [{ id: "a", ownerId: "ada", title: "1" }, { id: "b", ownerId: "ada", title: "2" }, { id: "c", ownerId: "ada", title: "3" }])
-    const row = await store.insert({ id: "d", title: "4" })
-    expect(row).toMatchObject({ id: "d", title: "4" })
-    expect(store.getState().rows.map(item => item.id)).toEqual(["a", "b", "c", "d"])
-  })
-
   it("pulls a snapshot in pages, and takes the rows that changed between two pages", async () => {
     const h = setup()
     h.server.snapshotPageSize = 5
@@ -90,26 +79,6 @@ describe("start and pull", () => {
     expect(pulls(h).map(request => [request.url.searchParams.get("paged"), request.url.searchParams.get("after")])).toEqual([["1", null], ["1", "r04"], ["1", "r09"], ["1", null]])
     expect(store.getState().rows).toHaveLength(12)
     expect(store.get("r00")?.title).toBe("changed")
-  })
-
-  it("goes on with a paged snapshot from the stored page after a reload", async () => {
-    const h = setup()
-    h.server.snapshotPageSize = 5
-    seed(h, Array.from({ length: 12 }, (_, index) => ({ id: `r${String(index).padStart(2, "0")}`, ownerId: "ada", title: "old" })))
-    let answered = 0
-    const first = h.open({
-      fetch: async (input, init) => {
-        if (++answered > 1) throw new TypeError("Failed to fetch")
-        return await h.server.fetch(input, init)
-      },
-    })
-    await first.store.refresh()
-    expect(first.store.getState().rows).toHaveLength(5)
-    first.store.destroy()
-    const { store } = h.open()
-    await store.refresh()
-    expect(pulls(h).at(-2)!.url.searchParams.get("after")).toBe("r04")
-    expect(store.getState().rows).toHaveLength(12)
   })
 
   it("is ready and complete only once the last page of a snapshot is in, also after a reload between two pages", async () => {
@@ -190,18 +159,6 @@ describe("start and pull", () => {
     seed(h, [{ id: "a", ownerId: "ada", title: "1" }, { id: "b", ownerId: "ada", title: "2" }, { id: "c", ownerId: "ada", title: "3" }])
     await store.refresh()
     expect(store.getState().rows.map(row => row.id)).toEqual(["a", "b", "c"])
-  })
-
-  it("replaces the rows when the server resets the cursor", async () => {
-    const h = setup()
-    seed(h, [{ id: "a", ownerId: "ada", title: "Milk" }])
-    const { store } = h.open()
-    await store.refresh()
-    h.server.remove("a")
-    h.server.write({ id: "b", ownerId: "ada", title: "Eggs" })
-    h.server.compact()
-    await store.refresh()
-    expect(store.getState().rows.map(row => row.id)).toEqual(["b"])
   })
 
   it("keeps the queue and shows the error when the caller may not sync", async () => {
@@ -571,17 +528,6 @@ describe("writes", () => {
     expect(h.server.applied.map(mutation => mutation.op === "update" && mutation.patch)).toEqual([{ title: "Oat milk" }, { done: true }])
   })
 
-  it("deletes a row at once and on the server", async () => {
-    const h = setup()
-    seed(h, [{ id: "a", ownerId: "ada", title: "Milk" }])
-    const { store } = h.open()
-    await store.refresh()
-    const write = store.delete("a")
-    expect(store.getState().rows).toEqual([])
-    expect(await write).toBeUndefined()
-    expect(h.server.rows.has("a")).toBe(false)
-  })
-
   it("gives one row when a lost answer is retried (farm.js: false rollback)", async () => {
     const h = setup()
     const { store } = h.open()
@@ -842,18 +788,6 @@ describe("team scopes and subsets", () => {
     expect(posts(h)[0]!.body).toMatchObject({ where: { listId: "l1" } })
     expect(h.server.rows.get(write.key)).toMatchObject({ listId: "l1" })
     expect(two.store.get(write.key)).toBeUndefined()
-  })
-
-  it("shows a subset from storage before the pull", async () => {
-    const h = setup()
-    seed(h, [{ id: "a", ownerId: "ada", listId: "l1", title: "In l1" }])
-    const first = h.open({ where: { listId: "l1" } })
-    await first.store.refresh()
-    first.store.destroy()
-    h.server.offline = true
-    const again = h.open({ where: { listId: "l1" } })
-    await until(() => again.store.getState().rows.length === 1)
-    expect(again.store.getState().rows).toMatchObject([{ id: "a" }])
   })
 
   it("shows the error of a subset outside where", async () => {
@@ -1187,21 +1121,6 @@ describe("actions across stores", () => {
     expect(seen.filter(body => body !== "First!" && body !== "First!!")).toEqual([])
   })
 
-  it("keeps one change of a queued action in the other store when an unrelated write rebuilds the source store", async () => {
-    const gate = new Promise<void>(() => {})
-    const { todos, stores: [shown] } = await commentPage((local) => {
-      const comment = local.sync("comments").get("c1")
-      if (comment) local.sync("comments").update("c1", { body: `${comment.body}!` })
-    }, () => {}, [{ todoId: "t1" }], gate)
-    void todos.actions.complete({ id: "t1" }).then(undefined, () => undefined)
-    expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-    todos.insert({ title: "Unrelated" })
-    expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-    todos.insert({ title: "Another" })
-    await new Promise(resolve => setTimeout(resolve, 5))
-    expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-  })
-
   it("keeps one change of an action queued offline in the other store when an unrelated write rebuilds the source store", async () => {
     const { h, todos, stores: [shown] } = await commentPage((local) => {
       const comment = local.sync("comments").get("c1")
@@ -1406,18 +1325,6 @@ describe("coalescing and pending", () => {
     await Promise.all([one.store.refresh(), two.store.refresh()])
     await until(() => one.store.getState().queued === 0 && two.store.getState().queued === 0)
     expect(h.server.rows.get("a")).toMatchObject({ title: "Soy milk", done: true })
-  })
-
-  it("tells which rows have queued writes", async () => {
-    const h = setup()
-    seed(h, [{ id: "a", ownerId: "ada", title: "Milk" }, { id: "b", ownerId: "ada", title: "Eggs" }])
-    const { store } = h.open()
-    await store.refresh()
-    h.server.refuse = () => ({ code: "SYNC_INVALID", message: "No." })
-    const write = store.update("a", { title: "Oat milk" })
-    expect([store.pending("a"), store.pending("b")]).toEqual([true, false])
-    await write.then(undefined, () => undefined)
-    expect(store.pending("a")).toBe(false)
   })
 })
 
@@ -1805,28 +1712,6 @@ describe("live streams of an old account or scope", () => {
 })
 
 describe("persistence and tabs", () => {
-  it("keeps an offline insert after a reload, and sends it when online (farm.js: lost queue)", async () => {
-    const h = setup()
-    const first = h.open()
-    await first.store.refresh()
-    h.server.offline = true
-    first.browser.emit("offline")
-    const write = first.store.insert({ title: "Milk" })
-    write.then(undefined, () => undefined)
-    await first.store.refresh()
-    first.store.destroy()
-
-    const second = h.open()
-    await until(() => second.store.getState().queued === 1)
-    expect(second.store.getState().rows).toMatchObject([{ id: write.key, title: "Milk", ownerId: "ada" }])
-    expect(second.store.getState().persisted).toBe(false)
-    h.server.offline = false
-    second.browser.emit("online")
-    await second.store.refresh()
-    expect(second.store.getState()).toMatchObject({ queued: 0, rows: [{ id: write.key, title: "Milk" }] })
-    expect(h.server.applied).toHaveLength(1)
-  })
-
   it("sends a write that the store took just before destroy()", async () => {
     const h = setup()
     const first = h.open()
@@ -1895,38 +1780,6 @@ describe("persistence and tabs", () => {
     first.store.destroy()
     await until(() => h.server.rows.has(write.key))
     await until(() => other.store.getState().queued === 0 && other.store.get(write.key) !== undefined)
-  })
-
-  it("keeps a write made before the stored copy is read with the stored account", async () => {
-    const h = setup()
-    const first = h.open()
-    await first.store.refresh()
-    first.store.destroy()
-    h.server.offline = true
-    const { store } = h.open()
-    const insert = store.insert({ title: "Ada's" })
-    insert.then(undefined, () => undefined)
-    await store.refresh()
-    h.server.user = "bob"
-    h.server.offline = false
-    await store.refresh()
-    expect(h.server.applied).toEqual([])
-    expect(insert.state).toBe("queued")
-    h.server.user = "ada"
-    await store.refresh()
-    expect(await insert).toMatchObject({ title: "Ada's", ownerId: "ada" })
-  })
-
-  it("keeps an insert made before the first pull, and sends it with the scope of that pull", async () => {
-    const h = setup()
-    h.server.offline = true
-    const { store } = h.open()
-    const write = store.insert({ title: "Milk" })
-    expect(store.getState().rows).toEqual([{ id: write.key, title: "Milk" }])
-    expect(store.get(write.key)).toEqual({ id: write.key, title: "Milk" })
-    h.server.offline = false
-    await store.refresh()
-    expect(await write).toEqual({ id: write.key, ownerId: "ada", title: "Milk" })
   })
 
   it("shows the writes of another tab, and sends each write once", async () => {

@@ -196,7 +196,7 @@ describe("public package export contracts", () => {
 
   it("classifies MarkdownEditor's eager editor peers, without Nuxt UI", () => {
     const manifest = readPackageManifest("ui")
-    for (const specifier of ["@vite-hub/ui/editor", "@vite-hub/ui/markdown-editor"]) {
+    for (const specifier of ["@vite-hub/ui/editor", "@vite-hub/ui/editor-preview", "@vite-hub/ui/markdown-editor"]) {
       const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)
       for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name === "@floating-ui/dom" || name.startsWith("@tiptap/"))) {
         expect(contract?.optionalRuntimePeers, `${peer} is needed to import ${specifier}`).toContain(peer)

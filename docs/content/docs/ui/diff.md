@@ -6,7 +6,7 @@ navigation.group: Agent work
 icon: i-lucide-file-code
 ---
 
-The diff components wrap Pierre's `@pierre/diffs` views for Vue. Use them to review the changes an Agent made. Pierre parses, highlights, selects, and renders. The look follows your Nuxt UI theme.
+The diff components wrap Pierre's `@pierre/diffs` views for Vue. Use them to review the changes an Agent made. Pierre parses, highlights, selects, and renders, loading syntax highlighting only when a code view first renders. The look follows your Nuxt UI theme.
 
 ::example{name="PatchDiffExample" height=18}
 ::
@@ -23,10 +23,6 @@ import { FileDiff, MultiFileDiff, PatchDiff, UnresolvedFile } from "vite-hub/ui"
 
 ## Usage
 
-```ts
-import { PatchDiff } from "vite-hub/ui";
-```
-
 ```vue
 <template>
   <PatchDiff :patch="patch" />
@@ -41,14 +37,6 @@ Pick the component that matches your input:
 | `MultiFileDiff`  | Two `FileContents` values               | The old and new file contents. |
 | `FileDiff`       | Parsed `FileDiffMetadata`               | A parsed patch, or partial diffs to hydrate. |
 | `UnresolvedFile` | A `FileContents` with conflict markers  | A merge conflict with resolution controls. |
-
-## Features
-
-- Four views: a unified patch, two file versions, a parsed diff, and a merge conflict.
-- The theme follows Nuxt UI backgrounds, borders, radius, typography, and semantic colors.
-- Syntax highlighting loads only when a code view first renders.
-- Split and unified layouts with `options.diffStyle`.
-- `selectedLines` highlights a range from app state, and `scrollToSelectedLines` scrolls to it.
 
 ## Compare Two Files
 
@@ -112,6 +100,12 @@ Renders one file from a unified patch.
 | `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
 | `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
 
+#### Slots
+
+| Slot      | Description |
+| --------- | ----------- |
+| `default` | Children of Pierre's view. An element with `slot="annotation-<side>-<lineNumber>"` shows below the line of that annotation. |
+
 ### MultiFileDiff
 
 Renders the diff between two versions of one file.
@@ -157,6 +151,4 @@ Renders merge conflict markers with resolution controls.
 
 ## Related
 
-- [Code view](/docs/ui/code-view) renders full files and mixed file and diff lists.
-- [File tree](/docs/ui/file-tree) selects which file to review.
-- [Code review block](/docs/ui/blocks/code-review) combines a tree, a diff, and a trace.
+See [Review diff](/docs/ui/review-diff), [Code view](/docs/ui/code-view), [File tree](/docs/ui/file-tree), and [Code review block](/docs/ui/blocks/code-review).

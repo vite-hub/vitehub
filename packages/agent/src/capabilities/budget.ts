@@ -1,6 +1,6 @@
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
-import { enrichAgentUsageCost, modelsDevPricing } from "../internal/usage-pricing.ts"
+import { defaultModelsDevPricing, enrichAgentUsageCost } from "../internal/usage-pricing.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import type { ViteHubErrorDetail } from "@vite-hub/runtime"
 
@@ -119,7 +119,7 @@ export function budget(options: AgentBudgetOptions): AgentCapabilityDefinition {
   const limits = validateOptions(options)
   const pricing = options.pricing === false
     ? undefined
-    : options.pricing || (limits.usd !== undefined ? modelsDevPricing() : undefined)
+    : options.pricing || (limits.usd !== undefined ? defaultModelsDevPricing() : undefined)
   const mode = options.mode || "observe"
 
   const metadata = { kind: "budget", mode, tokens: limits.tokens }

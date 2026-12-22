@@ -1,4 +1,4 @@
-import { computed, ref } from "vue"
+import { computed, ref, type ComputedRef, type Ref } from "vue"
 import type { ConsoleMenuItem } from "../components/console-overlay"
 
 /** The browser keeps the person's choice: `open` shows the labels, `closed` keeps the icon rail. */
@@ -22,8 +22,8 @@ interface ConsoleMediaQuery {
 
 const pinned = ref(readOpen())
 const drawer = ref(false)
-const secondary = ref(0)
-const besideSecondary = ref(false)
+const beside = ref(false)
+const openBeside = ref(false)
 
 const matchMedia: unknown = Reflect.get(globalThis, "matchMedia")
 // SAFETY: `matchMedia` is the browser function, which returns a MediaQueryList with these members.
@@ -35,10 +35,16 @@ media?.addEventListener("change", () => {
 })
 
 /**
- * The sidebar shows its labels: pinned open on a wide screen, or open as a drawer on a narrow one. Beside the sidebar of
- * a page, it keeps the icon rail until the person opens it.
+ * The sidebar is open: pinned open on a wide screen, or open as a drawer on a narrow one. Beside the sidebar of a page
+ * it keeps its icon rail until the person opens it.
  */
-export const consoleSidebarOpen = computed(() => narrow.value ? drawer.value : secondary.value ? besideSecondary.value : pinned.value)
+export const consoleSidebarOpen: ComputedRef<boolean> = computed(() => narrow.value ? drawer.value : beside.value ? openBeside.value : pinned.value)
+
+/** The pointer or the keyboard focus is on the icon rail, so it shows its labels over the page. */
+export const consoleSidebarPeek: Ref<boolean> = ref(false)
+
+/** The labels of the sidebar show, so a row needs no tooltip. */
+export const consoleSidebarLabels: ComputedRef<boolean> = computed(() => consoleSidebarOpen.value || consoleSidebarPeek.value)
 
 /** The sidebar covers the page instead of moving it, on a narrow screen. */
 export const consoleSidebarDrawer = computed(() => narrow.value)
@@ -52,8 +58,8 @@ export function setConsoleSidebarOpen(open: boolean): void {
     drawer.value = open
     return
   }
-  if (secondary.value) {
-    besideSecondary.value = open
+  if (beside.value) {
+    openBeside.value = open
     return
   }
   pinned.value = open
@@ -66,16 +72,12 @@ export function setConsoleSidebarOpen(open: boolean): void {
 }
 
 /**
- * A page with its own sidebar calls it while that sidebar shows, so the two do not take the page together. The Console
- * sidebar goes to its icon rail and the stored choice stays for the other pages. Call the returned function when the
- * sidebar of the page leaves.
+ * A page shows its own sidebar, so the two do not take the page together: the Console sidebar goes to its icon rail.
+ * The stored choice stays for the pages that have no sidebar.
  */
-export function holdConsoleSidebarRail(): () => void {
-  secondary.value++
-  return () => {
-    secondary.value--
-    if (!secondary.value) besideSecondary.value = false
-  }
+export function setConsoleSidebarBeside(value: boolean): void {
+  beside.value = value
+  openBeside.value = false
 }
 
 export function toggleConsoleSidebar(): void {

@@ -21,6 +21,11 @@ export interface RealtimeNoticesOptions {
   origin?: string
   /** Query parameters sent to the Definition's authorization on connection. `notices` is reserved. */
   params?: Record<string, string>
+  /**
+   * Headers sent with each WebSocket handshake, such as `authorization` for a CLI that signs in with a bearer token.
+   * Only for a runtime whose `WebSocket` takes `{ headers }`, such as Node 22 and newer. Browsers cannot send them.
+   */
+  headers?: Record<string, string>
 }
 
 /** One joined notice-only room. The `schema` of the Definition types the body of `onNotice()`. */
@@ -126,7 +131,10 @@ export function connectRealtimeNotices(definition: string, documentId: string, o
     reconnectTimer = undefined
     setStatus("connecting")
     if (destroyed) return
-    const socket = new WebSocket(target)
+    const socket = options.headers
+      // SAFETY: Node's WebSocket takes `{ headers }` as its second argument; the DOM type knows only subprotocols.
+      ? new WebSocket(target, { headers: options.headers } as unknown as string[])
+      : new WebSocket(target)
     socket.binaryType = "arraybuffer"
     active = socket
 

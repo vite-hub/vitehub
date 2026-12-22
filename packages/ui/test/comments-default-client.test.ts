@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
 import { saveCommentsGuest } from "@vite-hub/comments/client";
-import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, shallowRef, type MaybeRefOrGetter } from "vue";
 import { useComments, type CommentsState } from "../src/index.ts";
+import { mountTest, stubGlobalValue } from "./support/dom.ts";
 
 const post = { kind: "page", id: "/posts/1" };
 const thread = {
@@ -36,7 +37,7 @@ beforeEach(() => {
   sessionUser = null;
   sessionCan = { read: true, comment: true, resolve: false };
   threads = [thread];
-  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+  stubGlobalValue("fetch", vi.fn(async (input: string, init: RequestInit) => {
     const request = new Request(new URL(input, "http://app.test"), init);
     requests.push(request);
     const { pathname } = new URL(request.url);
@@ -52,13 +53,9 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 function mountComments(subject: MaybeRefOrGetter<typeof post> = post): CommentsState {
   let state!: CommentsState;
-  mount(defineComponent({
+  mountTest(defineComponent({
     setup() {
       state = useComments({ subject, hotkey: false });
       return () => h("div");
@@ -101,7 +98,7 @@ describe("useComments without a client", () => {
   });
 
   it("calls the Comments API below the app base", async () => {
-    vi.stubGlobal("__VITEHUB_APP_BASE_URL__", "/portal/");
+    stubGlobalValue("__VITEHUB_APP_BASE_URL__", "/portal/");
     const comments = mountComments();
     await flushPromises();
 

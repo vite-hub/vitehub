@@ -69,7 +69,7 @@ async function check(): Promise<void> {
     </div>
     <div class="flex flex-wrap gap-2">
       <a data-slot="button" data-variant="solid" data-size="sm" :href="`${project.url}?vitehub`" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></a>
-      <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${name}` }}</span></Button>
+      <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">{{ `Move ${name} to Trash` }}</span></Button>
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
@@ -109,7 +109,7 @@ async function check(): Promise<void> {
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
         <Button data-variant="solid" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="check"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Check connection</span></Button>
-        <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${name}` }}</span></Button>
+        <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">{{ `Move ${name} to Trash` }}</span></Button>
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted"><ConsoleCodeText v-if="result" :text="result" /></p>
     </div>

@@ -5,7 +5,17 @@ on:
     branches:
       - main
   pull_request:
+    branches:
+      - main
+      - "release/**"
   workflow_dispatch:
+  # .github/workflows/ci-stacked.yml calls this workflow for a pull request into another pull request's branch.
+  workflow_call:
+    inputs:
+      stacked:
+        description: Run only the fast checks and the affected package tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +27,11 @@ concurrency:
 # Pushes, manual dispatches and the main guardian's repair pull requests from
 # this repository run the full suite. Other pull requests skip the slow jobs.
 # Steps read env.FULL_SUITE. A job if cannot read env, so jobs use the alias.
+# A pull request into another pull request's branch runs through ci-stacked.yml
+# with inputs.stacked: the fast checks, the contract tests, the typecheck and the
+# affected package tests. GitHub names its checks "stacked / ci", so they never
+# count as the "ci" that main requires, and the parent runs the rest once the
+# child lands in it.
 env:
   FULL_SUITE: &full-suite ${{ github.event_name != 'pull_request' || (startsWith(github.head_ref, 'babysitter/repair-main-') && github.event.pull_request.head.repo.full_name == github.repository) }}
 
@@ -67,6 +82,7 @@ jobs:
       - name: Require successful verification
         env:
           CI_RESULTS: ${{ toJSON(needs) }}
+          STACKED: ${{ inputs.stacked }}
         shell: bash
         run: |
           node <<'NODE'
@@ -99,6 +115,24 @@ jobs:
           // Consumer contracts run on pull requests only when consumer-select says the change can affect them.
           const consumerJobs = new Set(["consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7"])
           const consumerSelected = results["consumer-select"]?.outputs?.run === "true"
+          // A pull request into another pull request's branch skips these. Its parent runs them.
+          const stacked = process.env.STACKED === "true" && process.env.GITHUB_EVENT_NAME === "pull_request"
+          const stackedSkippedJobs = new Set([
+            "ui-sdk",
+            "registry",
+            "service-tests",
+            "agent-codex-emulator",
+            "consumer-select",
+            "codemods-node-22",
+            "dev-start",
+            "docs",
+            "docs-snippets",
+            "docs-demo",
+            "console",
+            "console-pixels",
+            "schedule-os-select",
+            "formal-select",
+          ])
           const failures = Object.entries(results).filter(([name, job]) => {
             const maySkip = (process.env.FULL_SUITE !== "true" && skippedPullRequestJobs.has(name))
               || (process.env.GITHUB_EVENT_NAME !== "push" && deployJobs.has(name))
@@ -107,6 +141,7 @@ jobs:
               || (!scheduleOsSelected && scheduleOsJobs.has(name))
               || (!formalSelected && name === "formal")
               || (process.env.FULL_SUITE !== "true" && !consumerSelected && consumerJobs.has(name))
+              || (stacked && stackedSkippedJobs.has(name))
             return job.result !== "success" && !(maySkip && job.result === "skipped")
           })
           if (failures.length) {
@@ -414,6 +449,7 @@ jobs:
   # request that changes the installed ui-sdk (its version or a patch), the kit's styles, or the checks themselves.
   ui-sdk:
     name: ui-sdk parity and styles
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -463,6 +499,7 @@ jobs:
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
   registry:
     name: registry install
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -526,6 +563,7 @@ jobs:
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -599,6 +637,7 @@ jobs:
   # the docs pin. Keep CODEX_VERSION equal to the `@openai/codex@<version>` in packages/agent/README.md.
   agent-codex-emulator:
     name: agent codex on the AI emulator
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -659,6 +698,7 @@ jobs:
   # that the Nuxt primitives rows pack.
   consumer-select:
     name: consumer contracts (select)
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -759,6 +799,7 @@ jobs:
   # that floor.
   codemods-node-22:
     name: codemods on node 22.12
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -814,6 +855,7 @@ jobs:
   # scripts/bench/dev-start.budget.json. Package test files alone cannot change startup performance.
   dev-start:
     name: dev-start budget
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -908,6 +950,7 @@ jobs:
 
   docs:
     name: docs
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -941,6 +984,7 @@ jobs:
   # against the built packages. See docs/scripts/check-snippets.mjs.
   docs-snippets:
     name: docs snippets
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1072,6 +1116,7 @@ jobs:
   # The Lumen docs demo in packages/docs/playground: the same build and Worker check as vitehub.dev, on the workspace packages.
   docs-demo:
     name: docs demo
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1181,6 +1226,7 @@ jobs:
   # deploy check, and on pushes to main it is the build that console-deploy deploys.
   console:
     name: hosted console (${{ matrix.host }})
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -1234,6 +1280,7 @@ jobs:
   # gets the console-pixels:expected label: the job then passes and still uploads the shots and the diff images.
   console-pixels:
     name: console pixels
+    if: ${{ !inputs.stacked }}
     permissions:
       contents: read
       pull-requests: read
@@ -1338,6 +1385,7 @@ jobs:
   # Windows runner.
   schedule-os-select:
     name: schedule os timers (select)
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1446,6 +1494,7 @@ jobs:
   # or sources changed, and every spec when the runner or CI changed.
   formal-select:
     name: formal (select)
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1623,6 +1672,7 @@ jobs:
       - ci
     if: >-
       ${{ !cancelled() && needs.ci.result == 'success' &&
+      !inputs.stacked &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

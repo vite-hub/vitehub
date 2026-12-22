@@ -426,12 +426,16 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const isNewest = !oneShot && (!previous || previous.id === run.id || run.scheduledAt.getTime() >= previous.scheduledAt)
         const expiresAt = !isNewest && isFinished(run) ? Date.now() + retentionMs : undefined
         const indexKey = historyKey(run)
+        const ttl = ttlUntil(expiresAt)
+        const stored = { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
+        const writes: KVWrite[] = [[indexKey, { id: run.id }, ttl]]
+        if (store.setIfAbsent) {
+          if (!await store.setIfAbsent(key, stored, ttl)) {
+            throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
+          }
+        }
+        else writes.push([key, stored, ttl])
         try {
-          const ttl = ttlUntil(expiresAt)
-          const writes: KVWrite[] = [
-            [indexKey, { id: run.id }, ttl],
-            [key, { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }, ttl],
-          ]
           if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
           await writeMany(writes)
         }

@@ -143,17 +143,9 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag unless it is in `cli.positional`. These flags belong to every command: `--color`, `--format`, `--full`, `--help`, `--input`, `--json`, `--max-chars`, `--no-input`, `--non-interactive`, `--quiet`, `--read-only`, `--timeout`, `--verbose`, `--version`, and `--yes`. An input key with one of these names, such as `format` or `readOnly`, fails with `INTERNAL_R0020`, unless the operation sets `exclude.cli`.
+Each input key becomes a flag unless it is in `cli.positional`. Reserved flags (`--color`, `--format`, `--full`, `--help`, `--input`, `--json`, `--max-chars`, `--no-input`, `--non-interactive`, `--quiet`, `--read-only`, `--timeout`, `--verbose`, `--version`, `--yes`) cannot be input keys and fail with `INTERNAL_R0020` unless `exclude.cli` is set. Two operations on the same `vitehub <namespace> <command>` fail the build; rename one with `cli.command`.
 
-If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. If `url` is not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
-
-Two operations on the same `vitehub <namespace> <command>` fail the build, so rename one with `cli.command`.
-
-A `destructive` operation asks for confirmation, or needs `--yes` in a script. The CLI ignores `--yes` from a coding agent. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
-
-::note
-The generated commands call the Console RPC that `vitehub()` installs.
-::
+See [Run any operation](/docs/cli/inspect#run-any-operation) for `--url` (including when `url` is an input key), `--json`, `--yes`, and credentials. The CLI applies schema defaults and transforms first; if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`.
 
 To let an Agent call operations, add the capability:
 
@@ -241,8 +233,4 @@ A failed call has `"ok": false` and a `failure` instead of `output`, with `code`
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |
 
-`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse`, `databases.migrations` and `databases.tables` run as `vitehub database rows`, `migrations` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
-
-The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks first, or takes `--yes` in a script, and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
-
-`cache.list`, `cache.get`, and `cache.delete` exist only when the app sets `cache`. They run as `vitehub cache list`, `get`, and `delete`. `cache.delete` is destructive, so a role needs `cache`. `cache:read` lists and reads.
+`content.render` has no CLI command because it returns page HTML for agents, and an app without `server/content.ts` has no Content operations. Queue has no peek because the provider-independent Queue contract cannot read a backlog. Task operations exist only when the app has tasks; the Console shows no `tasks` section, but `authorize` can grant it by name.

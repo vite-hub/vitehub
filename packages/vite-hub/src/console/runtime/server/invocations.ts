@@ -1,4 +1,5 @@
 import { defaultAgentInvocationsDatabase } from "@vite-hub/agent/internal/default-invocations-core"
+import { installedOperationRegistry } from "@vite-hub/internal/operation-registry"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 
 import { consoleState, resolveConsoleInvocations } from "../../internal.ts"
@@ -41,6 +42,15 @@ export function getConsoleInvocations(): AgentInvocations {
     throw viteHubErrorDiagnostics.VITE_HUB_R0063({ message: "[vitehub] This app has no Agent Invocation journal registered for ViteHub operations." })
   }
   return invocations
+}
+
+/**
+ * The Console journal for code that runs outside a Console request, such as a startup plugin.
+ * The Console app module loads with the first Console request, so this loads it first.
+ */
+export async function loadConsoleInvocations(): Promise<AgentInvocations> {
+  await installedOperationRegistry()
+  return getConsoleInvocations()
 }
 
 const emptyJournals = new WeakSet<AgentInvocations>()

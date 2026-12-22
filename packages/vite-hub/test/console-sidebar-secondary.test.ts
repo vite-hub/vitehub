@@ -3,10 +3,10 @@ import { expect, it } from "vitest"
 
 it("keeps the icon rail beside the sidebar of a page and restores the stored choice after it", async () => {
   localStorage.setItem("vitehub-console:sidebar", "open")
-  const { consoleSidebarOpen, holdConsoleSidebarRail, setConsoleSidebarOpen } = await import("../src/console/runtime/client/sidebar")
+  const { consoleSidebarOpen, setConsoleSidebarBeside, setConsoleSidebarOpen } = await import("../src/console/runtime/client/sidebar")
   expect(consoleSidebarOpen.value).toBe(true)
 
-  const release = holdConsoleSidebarRail()
+  setConsoleSidebarBeside(true)
   expect(consoleSidebarOpen.value).toBe(false)
 
   setConsoleSidebarOpen(true)
@@ -15,9 +15,9 @@ it("keeps the icon rail beside the sidebar of a page and restores the stored cho
   expect(localStorage.getItem("vitehub-console:sidebar")).toBe("open")
 
   setConsoleSidebarOpen(true)
-  release()
+  setConsoleSidebarBeside(false)
   expect(consoleSidebarOpen.value).toBe(true)
-  const again = holdConsoleSidebarRail()
+  setConsoleSidebarBeside(true)
   expect(consoleSidebarOpen.value).toBe(false)
-  again()
+  setConsoleSidebarBeside(false)
 })

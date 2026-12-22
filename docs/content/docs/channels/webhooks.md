@@ -48,7 +48,7 @@ export default defineChannel({
 })
 ```
 
-- The file name gives the Channel name. For an `index` module, the folder name gives it. The other files in that folder, such as `events.ts`, are helpers.
+- Channel names follow [file discovery](/docs/channels/server-api#define-a-channel); other files in a folder, such as `events.ts`, are helpers.
 - ViteHub reads `path` and `aliases` from the source. It does not run the module. Use string literals, or `const` values in the same module that hold string literals. Any other value fails the build with `AGENT_B0024`.
 - An Agent that lists the Channel serves its routes. Otherwise the route also answers at `/_vitehub/agents/channel-<name>/webhooks/<name>`.
 - `channel-<name>` is the host that owns the webhook State and the queue of the Channel. It is not an Agent Definition, so no Agent Definition can use that name.
@@ -128,51 +128,14 @@ export default defineChannel({
 | `{ verify }` | Anything. Your callback gets `{ header, rawBody, request, secret }` and returns `true` to accept the request. |
 
 - `github` is the HMAC signature with `prefix: 'sha256='`. The names are the same as in [Webhooks](/docs/webhooks).
-- Set `secretEncoding: 'base64'` for a base64 key. An invalid base64 key fails verification.
+- Set `secretEncoding: 'base64'` for a base64 key (as in the Airtable example above). An invalid base64 key fails verification.
 - `bearer` compares the token in constant time. The scheme is case-insensitive. A missing header or a wrong token answers `401`.
 
 When the secret function gives no secret, the webhook does not run the trigger. `bearer` answers `500` and names the Channel. The other signatures answer `401`. A missing secret never leaves the route open. To turn verification off for one request, return `false` from the secret function.
 
-`secret` also accepts a Server Env secret, which ViteHub reads from the server environment. ViteHub calls `unseal()` when it verifies the request:
+`secret` also accepts a [Server Env](/docs/env/configure) secret. ViteHub calls `unseal()` when it verifies the request:
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        prefect: { webhookSecret: env({ secret: true, source: env.source('PREFECT_WEBHOOK_SECRET') }) },
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        prefect: { webhookSecret: env({ secret: true, source: env.source('PREFECT_WEBHOOK_SECRET') }) },
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/channels/prefect.ts]
+```ts [server/channels/prefect.ts] fragment
 import { defineChannel } from 'vite-hub/channels'
 import { webhook } from 'vite-hub/channels/adapters'
 import { useServerEnv } from 'vite-hub/env'
@@ -183,22 +146,6 @@ export default defineChannel({
     path: '/api/prefect/webhook',
     secret: () => useServerEnv().prefect.webhookSecret,
     signature: 'bearer',
-  }),
-  on: { /* ... */ },
-})
-```
-
-```ts [server/channels/airtable.ts]
-import { defineChannel } from 'vite-hub/channels'
-import { webhook } from 'vite-hub/channels/adapters'
-
-export default defineChannel({
-  adapter: webhook({
-    kind: 'airtable',
-    path: '/api/airtable/webhook',
-    header: 'x-airtable-content-mac',
-    secret: 'AIRTABLE_MAC_SECRET',
-    signature: { type: 'hmac-sha256', prefix: 'hmac-sha256=', secretEncoding: 'base64' },
   }),
   on: { /* ... */ },
 })
@@ -230,22 +177,4 @@ An invalid trigger result answers 5xx and records a `failed` delivery with the r
 
 Chat message webhooks always wait for admission. Logs use `scope: "vitehub.channel.delivery"` with `admission.deferred`, `admission.completed`, `admission.failed`, `inbox.replaying`, `inbox.replayed`, and `inbox.dropped`.
 
-## Next steps
-
-::card-group
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
-Act on messages and dispatch Invocations.
-:::
-
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
-Run an Agent on past messages.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages#control-admission-and-delivery"}
-Control admission and replies.
-:::
-
-:::card{title="Receive webhooks" icon="i-lucide-book-open" to="/docs/channels/server-api#receive-webhooks"}
-Every webhook registration option.
-:::
-::
+See [Hooks and dispatch](/docs/channels/hooks), [Replay history](/docs/channels/replay), and [Admission and delivery](/docs/channels/messages#control-admission-and-delivery).

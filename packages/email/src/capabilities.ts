@@ -30,6 +30,17 @@ export const resendCapabilities: EmailCapabilities = defineDriverCapabilities("r
   tags: true,
 })
 
+export const posthogCapabilities: EmailCapabilities = defineDriverCapabilities("posthog", {
+  idempotencyKey: true,
+  metadata: false,
+  multipleRecipients: false,
+  delay: true,
+  tags: true,
+}, {
+  multipleRecipients: "The PostHog driver sends a message to one `to` recipient, without `cc` or `bcc`. Send one message for each recipient.",
+  metadata: "PostHog has no field for metadata. Use tags, which PostHog adds to the events of the email as `$email_tags`.",
+})
+
 export const smtpCapabilities: EmailCapabilities = defineDriverCapabilities("smtp", {
   idempotencyKey: false,
   metadata: false,

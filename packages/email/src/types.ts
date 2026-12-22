@@ -153,6 +153,7 @@ export type EmailDriverResult =
 export interface EmailDriverContext {
   attempt: number
   driver: string
+  /** `meta.template` is the name of the template when `email.send({ template })` sends the message on its own. */
   meta: Record<string, unknown>
   signal?: AbortSignal
 }

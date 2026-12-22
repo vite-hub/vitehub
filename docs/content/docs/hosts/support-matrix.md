@@ -206,12 +206,8 @@ Packages without a row:
 
 ## Qualifications
 
-- **Local Vite:** Active integrations expose their imports and generated registries. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` give local state. A local build can still generate output for an explicit or detected hosted provider.
-- **Cloudflare:** Integrations build the Worker, `wrangler.json`, bindings, callbacks, and runtime modules. Browser and Agent add package-owned output. ViteHub can provision R2 buckets, D1 databases, KV namespaces, and Cloudflare Queues.
-- **Vercel:** Integrations write Vercel Build Output, functions, routes, cron entries, and runtime modules. Agent routes add package-owned output. ViteHub can create a Blob store and set the project environment.
-- **Netlify:** Blob uses `netlify-blobs`. Agent HTTP routes and static Schedules write functions under `.netlify/v1/functions`. There is no Netlify provisioning or live test.
-- **Deno:** Agent chat and webhook routes and KV with `deno-kv` need their documented permissions. A production build stages the Nitro application under `.output`. With `schedule: true`, it adds `Deno.cron` output and a `.output/main.ts` entrypoint that loads it before the server. There is no live Deno test.
-- **Nitro and UnJS:** Auth and Agent handlers, the Schedule Nitro bridge, Workspace runtime setup, and Database Nuxt D1 wiring belong to their packages. Nitro is glue, not a storage or execution provider. There is no Nitro provisioning or unified live matrix.
-- **Node and self-hosted:** Server APIs and handlers run when their driver supports Node. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` are single-process providers. ViteHub does not emit one Node deployment bundle, provision a self-hosted plan, or publish a live suite.
-
-Local memory and filesystem providers stay single-process after deployment. Generated files belong to their packages. Do not import them in app code.
+- **Local Vite:** Active integrations expose their imports, generated registries, and local state (Blob `fs`, KV `fs-lite`, Rate Limit `memory`, Workspace `local` or `memory`), and can still build output for an explicit or detected host.
+- **Cloudflare and Vercel:** Integrations write host output (`wrangler.json` or `.vercel/output`), bindings, routes, and package-owned output; ViteHub can provision R2, D1, KV, and Queues on Cloudflare, and Blob stores plus project env on Vercel.
+- **Netlify and Deno:** Netlify writes `.netlify/v1/functions` for Agent HTTP routes and static Schedules and uses `netlify-blobs`. Deno stages the Nitro app under `.output` (plus `.output/main.ts` and `Deno.cron` output with `schedule: true`) and needs documented Deno permissions for `deno-kv` and routes. Neither host has provisioning or live tests.
+- **Nitro and UnJS:** Nitro is integration glue for package handlers and bridges, not a storage or execution provider, and has no provisioning or live matrix.
+- **Node and self-hosted:** Local memory and filesystem providers stay single-process after deployment. ViteHub emits no single Node deployment bundle, provisioning plan, or live suite. Do not import generated package files in app code.

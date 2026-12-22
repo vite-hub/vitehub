@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { stateDiagnostics } from "../state-diagnostics.ts"
 import type { Lock, StateAdapter } from "chat"
 
 /** State storage that retains its data across process and host restarts. */
@@ -6,7 +6,7 @@ export interface DurableAgentStateAdapter extends StateAdapter {
   readonly durable: true
 }
 
-export type AgentStateCacheMutation = { key: string, type: "delete" } | { key: string, type: "set", value: unknown }
+export type AgentStateCacheMutation = { key: string, type: "delete" } | { key: string, type: "set", value: unknown, ttlMs?: number }
 
 /** Cache mutations and the live lease check must commit in one backend transaction. */
 export interface AtomicAgentStateLockAdapter extends StateAdapter {
@@ -29,7 +29,7 @@ export function requireAtomicAgentStateLock(state: StateAdapter): AtomicAgentSta
   // SAFETY: The State contract may include optional extension methods, checked below before use.
   const candidate = state as Partial<AtomicAgentStateLockAdapter>
   if (typeof candidate.mutateWithLock !== "function") {
-    throw agentDiagnostics.AGENT_STATE_ATOMIC_LOCK_MISSING()
+    throw stateDiagnostics.AGENT_STATE_ATOMIC_LOCK_MISSING()
   }
   // SAFETY: The adapter explicitly implements the atomic mutation contract checked above.
   return candidate as AtomicAgentStateLockAdapter

@@ -1,6 +1,18 @@
-import type { DelayInput, Duration } from "@vite-hub/runtime/duration"
-import type { Page, PageOptions, ResolvedRetries, RetryBackoff, Retries } from "@vite-hub/runtime/grammar"
+import type { DelayInput } from "@vite-hub/runtime/duration"
+import type { Page, PageOptions, ResolvedRetries, WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowStep, WorkflowStepBackoff } from "@vite-hub/runtime/grammar"
 import type { Result } from "@vite-hub/runtime"
+
+export type {
+  WorkflowDuration,
+  WorkflowEvent,
+  WorkflowJson,
+  WorkflowStep,
+  WorkflowStepBackoff,
+  WorkflowStepContext,
+  WorkflowStepOptions,
+  WorkflowStepRetries,
+  WorkflowWaitForEventOptions,
+} from "@vite-hub/runtime/grammar"
 
 export type WorkflowDriver = "cloudflare" | "openworkflow" | "vercel"
 
@@ -169,79 +181,6 @@ export interface WorkflowRunStep {
   status: WorkflowRunStatus
 }
 
-/**
- * A duration string such as `"30s"`, `"5m"`, `"30 seconds"`, or `"1 day"`. Every host and every option
- * (`step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, `start({ delay })`) reads it the same way. A number
- * is not a duration.
- */
-export type WorkflowDuration = Duration
-
-/**
- * How the wait between retries grows. `constant` keeps `delay`, `linear` waits `delay * retry`, `exponential` doubles
- * it after each retry.
- */
-export type WorkflowStepBackoff = RetryBackoff
-
-/** When a step runs again after it throws. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
-export type WorkflowStepRetries = Retries
-
-/**
- * The options of `step.do()`. `timeout` is the time limit of one attempt: when it passes, the `signal` of the step
- * aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`.
- */
-export interface WorkflowStepOptions {
-  retries?: WorkflowStepRetries
-  timeout?: WorkflowDuration
-}
-
-/** The argument of a `step.do()` callback. */
-export interface WorkflowStepContext {
-  /** The attempt number, `1` for the first run of the step. */
-  attempt: number
-  /** Aborts when the `timeout` of the step passes. Pass it to `fetch()` and other calls, so they stop with the attempt. */
-  signal: AbortSignal
-}
-
-/** An event that `sendEvent()` gives to a run, as `step.waitForEvent()` returns it. */
-export interface WorkflowEvent<TPayload = unknown> {
-  payload: TPayload
-  timestamp: Date
-  type: string
-}
-
-export interface WorkflowWaitForEventOptions {
-  /** Waits only for events of this type. Without it, the type is the step name, so `waitForEvent('approval')` waits for `sendEvent(id, { type: 'approval' })`. */
-  type?: string
-  /** How long to wait. When it passes, `waitForEvent()` returns `null`. Without it, the run waits until an event comes. */
-  timeout?: WorkflowDuration
-}
-
-/**
- * The second argument of `run(event, step)`. Each method takes a name that is unique in the run: a host stores the
- * result under that name and returns it on replay without running the work again. A name used twice gets a suffix
- * by call order, so a loop can call `step.do("send", ...)` many times.
- */
-export interface WorkflowStep {
-  /**
-   * Runs `run` once and stores its result. The result is JSON on every host: a `Date` comes back as its ISO string, and
-   * `undefined` in an object goes away.
-   */
-  do: {
-    <T>(name: string, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
-    <T>(name: string, options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
-  }
-  /** Sleeps for a duration such as `'1 day'`. Durable hosts free the worker while the run sleeps. */
-  sleep: (name: string, duration: WorkflowDuration) => Promise<void>
-  /** Sleeps until a date. A date in the past returns at once. */
-  sleepUntil: (name: string, date: Date) => Promise<void>
-  /**
-   * Waits for `sendEvent(id, { type, payload })`. Returns `null` when `timeout` passes first. An event sent before the
-   * wait is kept for it.
-   */
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The payload comes from a sendEvent() call in another request, so no input at this call site can type it.
-  waitForEvent: <TPayload = unknown>(name: string, options?: WorkflowWaitForEventOptions) => Promise<WorkflowEvent<TPayload> | null>
-}
-
 /** The first argument of `run(event, step)`: the run that executes. */
 export interface WorkflowRunEvent<TPayload = unknown> {
   /** The run ID. */
@@ -295,21 +234,6 @@ export type WorkflowPayload<TName extends string> = RegistryEntry<TName> extends
     : unknown
 
 type WorkflowRunValue<T> = WorkflowJson<T, Date | string | null>
-
-/**
- * The JSON form of `T`, as a host stores it: a `Date` becomes `TDate` (its ISO string), `undefined` in an array becomes
- * `null`, and a value with functions becomes `unknown`.
- */
-export type WorkflowJson<T, TDate = string> = T extends string | number | boolean | null | undefined | void ? T
-  : T extends Date ? TDate
-  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowJson<T[K], TDate> | (undefined extends T[K] ? null : never) }
-  : T extends object ? WorkflowJsonObject<T, TDate>
-  : unknown
-
-type WorkflowJsonObject<T extends object, TDate> = [keyof T] extends [never] ? unknown
-  : { [K in keyof T]-?: Extract<T[K], (...args: never[]) => unknown> }[keyof T] extends never
-    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowJson<T[K], TDate> }
-    : unknown
 
 type WorkflowRunResultValue<T> = T extends Response ? Response : WorkflowRunValue<T>
 

@@ -83,7 +83,7 @@ const schemes = ["light", "dark"]
 
 const screens = [
   { name: "team-settings-general", path: "/team-settings", ready: "Team ID" },
-  { name: "team-settings-danger", path: "/team-settings#danger", ready: "Delete team" },
+  { name: "team-settings-danger", path: "/team-settings#danger", ready: "Archive team" },
   {
     name: "team-settings-general-logo-typed",
     path: "/team-settings",

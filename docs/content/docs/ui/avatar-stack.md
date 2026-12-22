@@ -21,36 +21,19 @@ import { AvatarStack } from "vite-hub/ui";
 
 ## Usage
 
-```ts
-import { AvatarStack } from "vite-hub/ui";
+```vue
+<script setup lang="ts">
 import { useRealtimeTiptap } from "vite-hub/realtime/vue";
 
 const { people } = useRealtimeTiptap("docs", "guides/welcome.md");
-```
+</script>
 
-```vue
 <template>
   <AvatarStack :people="people" variant="outline" />
 </template>
 ```
 
-## Composition
-
-```text
-AvatarStack
-├── avatar-stack-item (one per person)
-│   └── avatar-stack-image or avatar-stack-fallback
-└── avatar-stack-count (+N)
-```
-
-## Features
-
-- One avatar per person: entries with the same `id`, such as one person in two tabs, show once.
-- An image, or the person's initials without one.
-- `outline` rings each avatar in the person's presence color, to match their caret.
-- Hover an avatar to see the name. Hover the count to list hidden names.
-- Pass only the people who are here now. The stack has no away state: someone who left or went idle drops out.
-- Default styles sit in the `components` layer of `vite-hub/ui/styles.css`.
+Entries with the same `id` (such as one person in two tabs) show once, as an image or initials (`avatar-stack-image` or `avatar-stack-fallback`). Hovering an avatar shows the name, and hovering the count lists hidden names. Pass only people currently present: the stack has no away state, so someone who left or went idle drops out. Default styles sit in the `components` layer of `vite-hub/ui/styles.css`.
 
 ## Outline
 
@@ -98,7 +81,4 @@ Renders a `div` with `data-slot="avatar-stack"`. Each avatar is a `span` with `d
 
 ## Related
 
-- [Connection Status](/docs/ui/connection-status) and [Sync Status](/docs/ui/sync-status) show the state of the same room.
-- [Carets](/docs/ui/carets) styles the editor carets in the same colors.
-- [Realtime](/docs/realtime) provides `people`.
-- [Collaborative Editor](/docs/ui/blocks/collaborative-editor) combines all collaboration parts with Realtime.
+See [Connection Status](/docs/ui/connection-status), [Sync Status](/docs/ui/sync-status), [Carets](/docs/ui/carets), [Realtime](/docs/realtime), and [Collaborative Editor](/docs/ui/blocks/collaborative-editor).

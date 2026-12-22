@@ -33,6 +33,8 @@ export const realtimeInvalidDocumentCode = "REALTIME_INVALID_DOCUMENT"
 export const realtimeResetCloseCode = 4409
 /** Close code for updates a peer may not write: read-only access or the server-written status. */
 export const realtimeForbiddenWriteCloseCode = 4403
+/** Close code for a socket that the server closed with `room.close()`, such as after the person's access ended. */
+export const realtimeRoomClosedCode = 4401
 
 export function isRetryableRealtimeRequestCode(value: unknown): boolean {
   return value === realtimeSyncPendingCode

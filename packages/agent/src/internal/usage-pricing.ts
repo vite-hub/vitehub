@@ -217,6 +217,17 @@ function priceForUsage(price: StaticModelPrice, usage: AgentUsage): StaticModelP
     : price
 }
 
+const defaultPricingByFetch = new WeakMap<typeof fetch, AgentUsagePricing>()
+
+export function defaultModelsDevPricing(): AgentUsagePricing {
+  const fetcher = globalThis.fetch
+  const cached = defaultPricingByFetch.get(fetcher)
+  if (cached) return cached
+  const pricing = modelsDevPricing({ fetch: fetcher })
+  defaultPricingByFetch.set(fetcher, pricing)
+  return pricing
+}
+
 export function modelsDevPricing(options: ModelsDevPricingOptions = {}): AgentUsagePricing {
   const fetcher = options.fetch || globalThis.fetch
   const catalogUrl = options.catalogUrl || modelsDevCatalogUrl

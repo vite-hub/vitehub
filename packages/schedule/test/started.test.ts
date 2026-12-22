@@ -1,9 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { collectWorkflowContributions } from "../../workflow/src/contributions.ts"
@@ -14,23 +13,15 @@ import { createStartedScheduleId, isStartedScheduleIdOf, scheduleTimerOccurrence
 import { useSchedule } from "../src/schedule.ts"
 import { hubSchedule } from "../src/vite.ts"
 import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
+import { deferred, scheduleProject } from "./support/setup.ts"
 
 import type { ScheduleRunContext } from "../src/types.ts"
 
-const directories: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
   resetScheduleRuntime()
   vi.restoreAllMocks()
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
-
-async function createTempDir(prefix: string) {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  directories.push(dir)
-  return dir
-}
 
 function installReminder() {
   const calls: ScheduleRunContext[] = []
@@ -53,10 +44,10 @@ describe("defineSchedule without cron", () => {
 
 describe("discovery of Definitions without cron", () => {
   it("lists them apart and contributes the vitehub/schedule-timers Workflow that runs them", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-started-")
-    await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
+    const rootDir = await scheduleProject("vitehub-schedule-started-", {
+      "server/schedules/reminder.ts": "export default defineSchedule({ run: () => {} })\n",
+      "server/schedules/daily.ts": "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n",
+    })
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
@@ -69,12 +60,11 @@ describe("discovery of Definitions without cron", () => {
   })
 
   it.each(["server", "layer/server"])("uses the Schedule project root and its %s directory for timer discovery", async (dir) => {
-    const root = await createTempDir("vitehub-schedule-roots-")
+    const root = await scheduleProject("vitehub-schedule-roots-", {
+      [`jobs/${dir}/schedules/reminder.ts`]: "export default defineSchedule({ run() {} })\n",
+    })
     const projectRoot = join(root, "jobs")
-    const server = join(projectRoot, dir)
-    const serverDirs = dir === "server" ? undefined : [server]
-    await mkdir(join(server, "schedules"), { recursive: true })
-    await writeFile(join(server, "schedules", "reminder.ts"), "export default defineSchedule({ run() {} })\n")
+    const serverDirs = dir === "server" ? undefined : [join(projectRoot, dir)]
     const schedules = vi.fn(() => [])
     const plugins = [hubSchedule({ projectRoot: "jobs" }), { name: "extra", vitehub: { schedules } }]
 
@@ -85,9 +75,10 @@ describe("discovery of Definitions without cron", () => {
   })
 
   it("contributes a timer Workflow that the Workflow build accepts on every provider", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-started-build-")
+    const rootDir = await scheduleProject("vitehub-schedule-started-build-", {
+      "reminder.ts": "export default defineSchedule({ run: () => {} })\n",
+    })
     const reminder = join(rootDir, "reminder.ts")
-    await writeFile(reminder, "export default defineSchedule({ run: () => {} })\n")
     const reminders = { name: "reminders", vitehub: { schedules: [{ name: "reminder", definition: { module: reminder } }] } }
     const contributions = await collectWorkflowContributions([hubSchedule(), reminders], { root: rootDir, projectRoot: rootDir })
     expect(contributions.map(item => item.name)).toEqual(["vitehub/schedule-timers"])
@@ -106,9 +97,9 @@ describe("discovery of Definitions without cron", () => {
   })
 
   it("contributes no Workflow when every Definition has a cron", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-started-none-")
-    await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
+    const rootDir = await scheduleProject("vitehub-schedule-started-none-", {
+      "server/schedules/daily.ts": "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n",
+    })
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toEqual([])
@@ -130,11 +121,11 @@ describe("started Schedule ids", () => {
 describe("useSchedule(name).start()", () => {
   it("waits for the first Process Runtime before writing a started Schedule", async () => {
     installReminder()
-    let finishInstall!: () => void
-    setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
+    const install = deferred()
+    setProcessScheduleRuntimeInstallation(install.promise)
     const started = useSchedule("reminder").start({ at: new Date() })
     const [, beforeInstall] = await useSchedule("reminder").list()
-    finishInstall()
+    install.resolve()
 
     expect(beforeInstall?.items).toEqual([])
     expect(await started).toMatchObject([undefined, { name: "reminder" }])
@@ -322,18 +313,16 @@ describe("a cron Schedule across Workflow windows", () => {
       window: windowOf(Date.parse(createdAt)) + 1,
     }
     const originalSet = WeakMap.prototype.set
+    onTestFinished(() => {
+      WeakMap.prototype.set = originalSet
+    })
     let cacheWrites = 0
     WeakMap.prototype.set = function (key, value) {
       if (key && typeof key === "object" && "id" in key && key.id === timer.id) cacheWrites++
       return originalSet.call(this, key, value)
     }
-    try {
-      const occurrences = scheduleTimerOccurrences(timer)
-      expect(occurrences).toHaveLength(72)
-      expect(cacheWrites).toBe(1)
-    }
-    finally {
-      WeakMap.prototype.set = originalSet
-    }
+    const occurrences = scheduleTimerOccurrences(timer)
+    expect(occurrences).toHaveLength(72)
+    expect(cacheWrites).toBe(1)
   })
 })

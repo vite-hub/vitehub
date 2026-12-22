@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url"
 
 import type { DatabaseOptions } from "./types.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "./types.ts"
+import { askOnTerminal } from "@vite-hub/internal/cli"
 import type { ViteHubCliContributor as SharedViteHubCliContributor, ViteHubCliSeed, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
 import type { AdoptedMigration, MigrationPlan, MigrationPlanResult } from "./internal/migration-plan.ts"
 import type { SnapshotEntity } from "./internal/owned-tables.ts"
@@ -20,7 +21,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { resolveConfigValue } from "./config-value.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { exportUsage, parseExportArgs, writeExportUsage } from "./internal/export-args.ts"
-import { localPgliteDir, resolveLocalSqlitePath } from "./runtime/local-path.ts"
+import { localPgliteDir, localSqliteUrl, resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, publicPostgresTablesCreatedBySql, splitSqlStatements } from "./internal/migration-sql.ts"
 import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
@@ -120,6 +121,38 @@ const upUsage = "vitehub database up"
 
 const generateUsage = "vitehub database generate [--name <name>] [--custom [--schema-snapshot]] [--hints <json> | --hints-file <file>]"
 
+function writeDiagnostic(context: ViteHubCliContext, error: unknown): void {
+  context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+}
+
+async function loadResolvedConfig(
+  context: ViteHubCliContext,
+  getConfig: ResolvedDBViteConfigProvider | undefined,
+  database?: string,
+): Promise<ResolvedDBViteConfig | undefined> {
+  const config = await getConfig?.({ strict: false })
+  if (!config?.databaseNames.length) {
+    context.stderr.write("[vitehub] ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
+    return
+  }
+  if (database && (!Object.hasOwn(config.databases, database) || !config.databases[database])) {
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database }))
+    return
+  }
+  return config
+}
+
+async function withTempDatabaseDir<T>(projectRoot: string, prefix: string, run: (dir: string) => Promise<T>): Promise<T> {
+  await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
+  const dir = await mkdtemp(resolve(projectRoot, `.vitehub/database/${prefix}`))
+  try {
+    return await run(dir)
+  }
+  finally {
+    await rm(dir, { force: true, recursive: true })
+  }
+}
+
 async function runExport(args: string[], context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider): Promise<number> {
   const parsed = parseExportArgs(args)
   if (typeof parsed === "string") {
@@ -127,16 +160,9 @@ async function runExport(args: string[], context: ViteHubCliContext, getConfig?:
     writeExportUsage(context)
     return 1
   }
-  const config = await getConfig?.({ strict: false })
-  if (!config?.databaseNames.length) {
-    context.stderr.write("[vitehub] ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
-    return 1
-  }
+  const config = await loadResolvedConfig(context, getConfig, parsed.database)
+  if (!config) return 1
   const names = parsed.database ? [parsed.database] : config.databaseNames
-  if (parsed.database && !config.databases[parsed.database]) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database: parsed.database }))}\n`)
-    return 1
-  }
   if (parsed.output && names.length > 1) {
     context.stderr.write(`[vitehub] --output writes one database. Add --database <name> to pick one of: ${names.join(", ")}.\n`)
     return 1
@@ -161,7 +187,7 @@ async function runExport(args: string[], context: ViteHubCliContext, getConfig?:
     catch (error) {
       const problem = error instanceof Error ? error.message : String(error)
       const failure = databaseErrorDiagnostics.DATABASE_EXPORT_FAILED.is(error) ? error : databaseErrorDiagnostics.DATABASE_EXPORT_FAILED({ cause: error, database: name, problem })
-      context.stderr.write(`${formatRuntimeDiagnosticError(failure)}\n`)
+      writeDiagnostic(context, failure)
       return 1
     }
   }
@@ -169,15 +195,8 @@ async function runExport(args: string[], context: ViteHubCliContext, getConfig?:
 }
 
 async function runSeed(options: ViteHubCliSeedOptions, context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider, getAlias?: () => Record<string, string> | undefined): Promise<number | undefined> {
-  const config = await getConfig?.({ strict: false })
-  if (!config?.databaseNames.length) {
-    context.stderr.write("[vitehub] ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
-    return 1
-  }
-  if (options.database && !config.databases[options.database]) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database: options.database }))}\n`)
-    return 1
-  }
+  const config = await loadResolvedConfig(context, getConfig, options.database)
+  if (!config) return 1
   const projectRoot = config.rootDir
   const cwd = context.cwd ?? process.cwd()
   const { findSeedFile, seedDatabase } = await import("./internal/seed.ts")
@@ -186,7 +205,7 @@ async function runSeed(options: ViteHubCliSeedOptions, context: ViteHubCliContex
   const missing = options.database ? seeds.find(seed => !seed.exists) : undefined
   if (missing) {
     const file = relative(cwd, missing.file) || missing.file
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_SEED_NOT_FOUND({ database: missing.database.name, file }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_SEED_NOT_FOUND({ database: missing.database.name, file }))
     return 1
   }
   for (const seed of seeds.filter(seed => seed.exists)) {
@@ -195,76 +214,76 @@ async function runSeed(options: ViteHubCliSeedOptions, context: ViteHubCliContex
       context.stdout.write(`[vitehub] Database "${seed.database.name}" (${target}): ran ${relative(cwd, seed.file) || seed.file}.\n`)
     }
     catch (error) {
-      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+      writeDiagnostic(context, error)
       return 1
     }
   }
   return 0
 }
 
+function writeTargetUsage(context: ViteHubCliContext, usage: string, summary: readonly string[], databaseOption: string, extraOption: string): void {
+  context.stdout.write([
+    `Usage: ${usage}`,
+    "",
+    ...summary,
+    "",
+    "Options:",
+    "  --remote           Use the remote database, with the credentials of `vitehub database export --remote`.",
+    "  --stage <name>     Load Vite env files for this mode. Variables from the current",
+    "                     process take precedence.",
+    `  --database <name>  ${databaseOption}`,
+    extraOption,
+    "  -h, --help         Show this help.",
+    "",
+  ].join("\n"))
+}
+
 const sqlUsage = "vitehub database sql [<query>] [--remote] [--stage <name>] [--database <name>] [--json]"
-
-function writeSqlUsage(context: ViteHubCliContext): void {
-  context.stdout.write([
-    `Usage: ${sqlUsage}`,
-    "",
-    "Runs SQL on a database and prints the rows of each statement as a table. Without",
-    "<query>, it reads the SQL from stdin. Without `--remote`, it uses the local SQLite file",
-    "or PGlite folder that `vitehub database migrate` uses.",
-    "",
-    "Options:",
-    "  --remote           Use the remote database, with the credentials of `vitehub database export --remote`.",
-    "  --stage <name>     Load Vite env files for this mode. Variables from the current",
-    "                     process take precedence.",
-    "  --database <name>  The database to use. Needed when the app has several.",
-    "  --json             Print one JSON array with `{ columns, rows, rowsAffected }` for each statement.",
-    "  -h, --help         Show this help.",
-    "",
-  ].join("\n"))
-}
-
 const dropUsage = "vitehub database drop [--remote] [--stage <name>] [--database <name>] [--yes]"
-
-function writeDropUsage(context: ViteHubCliContext): void {
-  context.stdout.write([
-    `Usage: ${dropUsage}`,
-    "",
-    "Drops every table and view of a database, and the migrations table with them, in one",
-    "transaction. Run `vitehub database migrate` to create the tables again. It asks before it",
-    "drops. Without a terminal to ask, it needs `--yes`. Without `--remote`, it uses the local",
-    "SQLite file or PGlite folder that `vitehub database migrate` uses.",
-    "",
-    "Options:",
-    "  --remote           Use the remote database, with the credentials of `vitehub database export --remote`.",
-    "  --stage <name>     Load Vite env files for this mode. Variables from the current",
-    "                     process take precedence.",
-    "  --database <name>  The database to drop. Needed when the app has several.",
-    "  --yes              Drop without asking.",
-    "  -h, --help         Show this help.",
-    "",
-  ].join("\n"))
-}
-
 const resetUsage = "vitehub database reset [--remote] [--stage <name>] [--database <name>] [--yes]"
 
+function writeSqlUsage(context: ViteHubCliContext): void {
+  writeTargetUsage(
+    context,
+    sqlUsage,
+    [
+      "Runs SQL on a database and prints the rows of each statement as a table. Without",
+      "<query>, it reads the SQL from stdin. Without `--remote`, it uses the local SQLite file",
+      "or PGlite folder that `vitehub database migrate` uses.",
+    ],
+    "The database to use. Needed when the app has several.",
+    "  --json             Print one JSON array with `{ columns, rows, rowsAffected }` for each statement.",
+  )
+}
+
+function writeDropUsage(context: ViteHubCliContext): void {
+  writeTargetUsage(
+    context,
+    dropUsage,
+    [
+      "Drops every table and view of a database, and the migrations table with them, in one",
+      "transaction. Run `vitehub database migrate` to create the tables again. It asks before it",
+      "drops. Without a terminal to ask, it needs `--yes`. Without `--remote`, it uses the local",
+      "SQLite file or PGlite folder that `vitehub database migrate` uses.",
+    ],
+    "The database to drop. Needed when the app has several.",
+    "  --yes              Drop without asking.",
+  )
+}
+
 function writeResetUsage(context: ViteHubCliContext): void {
-  context.stdout.write([
-    `Usage: ${resetUsage}`,
-    "",
-    "Drops every table and view of a database, like `vitehub database drop`, then applies all",
-    "of its migrations again, like `vitehub database migrate`. It asks before it drops. Without",
-    "a terminal to ask, it needs `--yes`. Without `--remote`, it uses the local SQLite file or",
-    "PGlite folder that `vitehub database migrate` uses.",
-    "",
-    "Options:",
-    "  --remote           Use the remote database, with the credentials of `vitehub database export --remote`.",
-    "  --stage <name>     Load Vite env files for this mode. Variables from the current",
-    "                     process take precedence.",
-    "  --database <name>  The database to reset. Needed when the app has several.",
+  writeTargetUsage(
+    context,
+    resetUsage,
+    [
+      "Drops every table and view of a database, like `vitehub database drop`, then applies all",
+      "of its migrations again, like `vitehub database migrate`. It asks before it drops. Without",
+      "a terminal to ask, it needs `--yes`. Without `--remote`, it uses the local SQLite file or",
+      "PGlite folder that `vitehub database migrate` uses.",
+    ],
+    "The database to reset. Needed when the app has several.",
     "  --yes              Reset without asking.",
-    "  -h, --help         Show this help.",
-    "",
-  ].join("\n"))
+  )
 }
 
 /** Terminal input of `sql`, `drop`, and `reset`. Tests replace it. */
@@ -308,15 +327,8 @@ function parseTargetArgs(args: string[], flags: readonly string[]): (TargetArgs 
 }
 
 async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider) {
-  const config = await getConfig?.({ strict: false })
-  if (!config?.databaseNames.length) {
-    context.stderr.write("[vitehub] ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
-    return
-  }
-  if (parsed.database && !config.databases[parsed.database]) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database: parsed.database }))}\n`)
-    return
-  }
+  const config = await loadResolvedConfig(context, getConfig, parsed.database)
+  if (!config) return
   if (!parsed.database && config.databaseNames.length > 1) {
     context.stderr.write(`[vitehub] The app has several databases. Add --database <name> to pick one of: ${config.databaseNames.join(", ")}.\n`)
     return
@@ -328,17 +340,6 @@ async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliConte
     env = { ...loadEnv(parsed.stage, config.rootDir, ""), ...env }
   }
   return { config, database, env, projectRoot: config.rootDir }
-}
-
-async function askOnTerminal(question: string): Promise<boolean> {
-  const { createInterface } = await import("node:readline/promises")
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/i.test((await terminal.question(question)).trim())
-  }
-  finally {
-    terminal.close()
-  }
 }
 
 async function readStdin(): Promise<string | undefined> {
@@ -364,7 +365,7 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
   if (!resolved) return 1
   const { database } = resolved
   const fail = (problem: string, cause?: unknown) => {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_SQL_FAILED({ cause, database: database.name, problem }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_SQL_FAILED({ cause, database: database.name, problem }))
     return 1
   }
   const { formatSqlJson, formatSqlResult, openSqlConnection } = await import("./internal/sql.ts")
@@ -391,35 +392,32 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
   }
 }
 
-async function runDrop(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo): Promise<number> {
+async function resolveYesTarget(args: string[], writeUsage: (context: ViteHubCliContext) => void, context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined) {
   const parsed = parseTargetArgs(args, ["--yes"])
   if (typeof parsed === "string" || parsed.positionals.length) {
     context.stderr.write(`[vitehub] ${typeof parsed === "string" ? parsed : `Unknown argument: ${parsed.positionals[0]}`}\n`)
-    writeDropUsage(context)
-    return 1
+    writeUsage(context)
+    return
   }
   const resolved = await resolveCommandTarget(parsed, context, getConfig)
-  if (!resolved) return 1
-  return await dropTables("drop", parsed, resolved, context, io)
+  return resolved ? { parsed, resolved } : undefined
+}
+
+async function runDrop(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo): Promise<number> {
+  const target = await resolveYesTarget(args, writeDropUsage, context, getConfig)
+  if (!target) return 1
+  return await dropTables("drop", target.parsed, target.resolved, context, io)
 }
 
 async function runReset(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo, getAlias?: () => Record<string, string> | undefined): Promise<number> {
-  const parsed = parseTargetArgs(args, ["--yes"])
-  if (typeof parsed === "string" || parsed.positionals.length) {
-    context.stderr.write(`[vitehub] ${typeof parsed === "string" ? parsed : `Unknown argument: ${parsed.positionals[0]}`}\n`)
-    writeResetUsage(context)
-    return 1
-  }
-  const resolved = await resolveCommandTarget(parsed, context, getConfig)
-  if (!resolved) return 1
+  const target = await resolveYesTarget(args, writeResetUsage, context, getConfig)
+  if (!target) return 1
+  const { parsed, resolved } = target
   const { config, database, env, projectRoot } = resolved
-  const fail = (problem: string, cause?: unknown) => {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command: "reset", database: database.name, problem }))}\n`)
-    return 1
-  }
   const { resolveExportTarget } = await import("./internal/export.ts")
   if (parsed.remote && !database.cloudflare?.http && resolveExportTarget(database, { env, projectRoot, remote: true }).kind === "d1") {
-    return fail(`\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_DROP_FAILED({ command: "reset", database: database.name, problem: `\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.` }))
+    return 1
   }
   return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, () => config, {
     database: database.name,
@@ -436,7 +434,7 @@ async function dropTables(
 ): Promise<number> {
   const { database } = resolved
   const fail = (problem: string, cause?: unknown) => {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command, database: database.name, problem }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command, database: database.name, problem }))
     return 1
   }
   const { openSqlConnection, planDrop } = await import("./internal/sql.ts")
@@ -463,7 +461,7 @@ async function dropTables(
         : `Drop ${objects} of the database "${database.name}" (${connection.target}) and apply its migrations again? All their data is lost. [y/N] `
       const confirm = io.confirm ?? (process.stdin.isTTY && process.stderr.isTTY ? askOnTerminal : undefined)
       if (!confirm || !await confirm(question)) {
-        context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_NOT_CONFIRMED({ command, database: database.name }))}\n`)
+        writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_DROP_NOT_CONFIRMED({ command, database: database.name }))
         return 1
       }
     }
@@ -573,7 +571,7 @@ async function checkMigrationTargets(config: ResolvedDBViteConfig | undefined, r
       target = resolveMigrationTarget(database, { env, projectRoot }, file)
     }
     catch (error) {
-      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+      writeDiagnostic(context, error)
       return
     }
     if (!target) {
@@ -627,10 +625,9 @@ async function runDrizzleKit(
     for (const run of runs) {
       if (!run.database || run.database.dialect !== "sqlite" || run.database.cloudflare?.http) continue
       const { database } = run
-      const defaultUrl = database.name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${database.name}.sqlite.db`
       run.database = { ...database, connection: {
         authToken: resolveConfigValue(database.connection?.authToken, context.env ?? process.env) || undefined,
-        url: resolveConfigValue(database.connection?.url, context.env ?? process.env) || defaultUrl,
+        url: resolveConfigValue(database.connection?.url, context.env ?? process.env) || localSqliteUrl(database.name),
       } }
     }
     const grant = await checkMigrationTargets(config, runs, args, context)
@@ -797,13 +794,13 @@ async function checkMigrationFiles(config: ResolvedDBViteConfig, databases: Reso
       const diagnostic = isRuntimeDiagnostic(cause) ? cause : command === "reset"
         ? databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command, database: database.name, problem: `Its migrations cannot be read, so nothing was dropped. ${problem}` })
         : databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause, database: database.name, problem })
-      context.stderr.write(`${formatRuntimeDiagnosticError(diagnostic)}\n`)
+      writeDiagnostic(context, diagnostic)
       complete = false
       continue
     }
     const tables = await listDeclaredTables(config, database, alias)
     if (!tables.length) continue
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATIONS_MISSING({ database: database.name, dir, tables }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_MIGRATIONS_MISSING({ database: database.name, dir, tables }))
     complete = false
   }
   return complete
@@ -817,8 +814,7 @@ function writeOldLayoutDiagnostics(config: ResolvedDBViteConfig, context: ViteHu
   const folders = listOldLayoutFolders(config)
     .filter(({ database, layout }) => (!only || database.name === only) && !(feature === "migrate" && layout === "flat" && isD1Http(database)))
   for (const { database, dir, layout } of folders) {
-    const diagnostic = databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ database: database.name, dir: relative(config.rootDir, dir) || dir, layout })
-    context.stderr.write(`${formatRuntimeDiagnosticError(diagnostic)}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ database: database.name, dir: relative(config.rootDir, dir) || dir, layout }))
   }
   return !folders.length
 }
@@ -829,11 +825,8 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
     writeUpUsage(context)
     return 1
   }
-  const config = await getConfig?.({ strict: false })
-  if (!config?.databaseNames.length) {
-    context.stderr.write("[vitehub] ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
-    return 1
-  }
+  const config = await loadResolvedConfig(context, getConfig)
+  if (!config) return 1
   const projectRoot = config.rootDir
   const folders = listOldLayoutFolders(config)
   if (!folders.length) {
@@ -945,8 +938,7 @@ async function readReplayedSqliteSnapshot(
   { bin, moves, projectRoot }: { bin: string, moves: readonly { file: string, sql: string }[], projectRoot: string },
 ): Promise<string> {
   const { DatabaseSync, constants } = await import("node:sqlite")
-  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/migration-replay-"))
-  try {
+  return await withTempDatabaseDir(projectRoot, "migration-replay-", async (dir) => {
     const dbFile = join(dir, "replay.sqlite")
     const database = new DatabaseSync(dbFile)
     try {
@@ -973,10 +965,7 @@ async function readReplayedSqliteSnapshot(
     const generated = (await listMigrationFolders(out))[0]
     if (result.exitCode !== 0 || !generated) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "Drizzle Kit could not write a snapshot of the replayed SQL." })
     return await readFile(join(out, generated, "snapshot.json"), "utf8")
-  }
-  finally {
-    await rm(dir, { force: true, recursive: true })
-  }
+  })
 }
 
 async function readReplayedPostgresSnapshot(
@@ -990,9 +979,7 @@ async function readReplayedPostgresSnapshot(
   catch (error) {
     throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ cause: error, problem: "ViteHub replays Postgres SQL on PGlite to write the snapshot, but the project cannot load `@electric-sql/pglite`. Install it, for example with `pnpm add -D @electric-sql/pglite`." })
   }
-  await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
-  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/migration-replay-"))
-  try {
+  return await withTempDatabaseDir(projectRoot, "migration-replay-", async (dir) => {
     const history = moves.map(({ file, sql }) => ({ file, parts: migrationParts(sql, "postgresql"), noTransaction: isNoTransactionMigration(sql) }))
     const replay = async (database: InstanceType<typeof PGlite>, prefixLength = 0) => {
       let file = ""
@@ -1058,10 +1045,7 @@ async function readReplayedPostgresSnapshot(
     const snapshot: unknown = JSON.parse(await readFile(join(out, generated, "snapshot.json"), "utf8"))
     markGeneratedPostgresNames(snapshot)
     return JSON.stringify(snapshot, null, 2)
-  }
-  finally {
-    await rm(dir, { force: true, recursive: true })
-  }
+  })
 }
 
 async function listMigrationFolders(migrationsDir: string): Promise<string[]> {
@@ -1086,7 +1070,7 @@ async function hasLinearSnapshotHistory(dir: string): Promise<boolean> {
 
 async function checkPostgresMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
   function fail(problem: string) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))
     return false
   }
 
@@ -1113,9 +1097,7 @@ async function readSchemaSnapshot(
   context: ViteHubCliContext,
   { bin, configFile, projectRoot }: { bin: string, configFile: string, projectRoot: string },
 ): Promise<Record<string, unknown> | null | undefined> {
-  await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
-  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/schema-snapshot-"))
-  try {
+  return await withTempDatabaseDir(projectRoot, "schema-snapshot-", async (dir) => {
     const config = join(dir, "drizzle.config.ts")
     await writeFile(config, `import config from ${JSON.stringify(configFile)}\n\nexport default { ...config, out: ${JSON.stringify(join(dir, "out"))} }\n`)
     const result = await context.spawn(process.execPath, [bin, "generate", "--config", config], {
@@ -1128,10 +1110,7 @@ async function readSchemaSnapshot(
     if (result.exitCode !== 0) return undefined
     if (!generated) return null
     return parseSnapshotRecord(await readFile(join(dir, "out", generated, "snapshot.json"), "utf8"))
-  }
-  finally {
-    await rm(dir, { force: true, recursive: true })
-  }
+  })
 }
 
 async function writeSchemaSnapshot(
@@ -1391,7 +1370,7 @@ async function migrateSplitSqliteDatabase(
     )
   }
   catch (error) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+    writeDiagnostic(context, error)
     return 1
   }
 }
@@ -1408,14 +1387,14 @@ async function checkPendingMigrations(
     ? await readMigrationPlan({ ...database, migrationsDir: resolve(projectRoot, database.migrationsDir) }, { env: context.env ?? process.env, projectRoot })
     : [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: "default", problem: "ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`." }), undefined])
   if (error) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+    writeDiagnostic(context, error)
     if (!dryRun && databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED.is(error)) context.stderr.write("[vitehub] To apply the migrations without the check, run `vitehub database migrate --allow-data-loss`.\n")
     return { exitCode: 1 }
   }
   if (dryRun) writeMigrationPlan(plan, context)
   const losses = plan.pending.flatMap(migration => migration.dataLoss.map(loss => `${migration.name}: ${loss.reason}: ${loss.statement}`))
   if (losses.length && !allowDataLoss) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: plan.database, statements: losses }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: plan.database, statements: losses }))
     return { exitCode: 1, plan }
   }
   return { exitCode: 0, plan }
@@ -1451,7 +1430,7 @@ async function adoptSqliteMigrations(database: ResolvedDrizzleDatabaseConfig, pr
     migration => writeAdopted(database.name, migration, context),
   )
   if (error) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+    writeDiagnostic(context, error)
     return 1
   }
   return 0
@@ -1465,7 +1444,7 @@ async function migratePostgresDatabases(databases: ResolvedDrizzleDatabaseConfig
     message => context.stdout.write(`${message}\n`),
   )
   if (error) {
-    context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+    writeDiagnostic(context, error)
     return 1
   }
   for (const database of databases) context.stdout.write(`[vitehub] Database "${database.name}": migrations are up to date.\n`)
@@ -1563,7 +1542,7 @@ async function runDrizzleKitWithConfig(
   const exitCode = result.exitCode ?? 1
   if (feature === "generate" && exitCode === drizzleKitMissingHintsExitCode) {
     const changes = await readAmbiguousChanges(args, context, { bin, configFile, projectRoot })
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_GENERATE_AMBIGUOUS_CHANGE({ changes, database, ...generateRetry(args) }))}\n`)
+    writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_AMBIGUOUS_CHANGE({ changes, database, ...generateRetry(args) }))
     return exitCode
   }
   if (exitCode !== 0) {
@@ -1581,109 +1560,35 @@ export function createDbCliContributor(
   if (options === false) return
 
   const features: ViteHubCliContributor["namespaces"][number]["features"] = []
-  if (options?.generate !== false) {
+  const addFeature = (
+    enabled: boolean,
+    name: string,
+    description: string,
+    usage: string,
+    writeUsage: (context: ViteHubCliContext) => void,
+    run: (args: string[], context: ViteHubCliContext) => Promise<number>,
+  ) => {
+    if (!enabled) return
     features.push({
-      description: "Generate database migrations from Database Definitions.",
-      name: "generate",
+      description,
+      name,
       run: async (args, context) => {
         if (args.includes("-h") || args.includes("--help")) {
-          writeGenerateUsage(context)
+          writeUsage(context)
           return 0
         }
-        return await runDrizzleKit("generate", args, context, getConfig)
+        return await run(args, context)
       },
-      usage: generateUsage,
+      usage,
     })
   }
-  if (options?.migrate !== false) {
-    features.push({
-      description: "Apply database migrations. Refuses migrations that lose data.",
-      name: "migrate",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeMigrateUsage(context)
-          return 0
-        }
-        return await runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias)
-      },
-      usage: "vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]",
-    })
-  }
-
-  if (options?.up !== false) {
-    features.push({
-      description: "Convert migrations folders of Drizzle Kit 0.x to the Drizzle Kit 1.0 layout.",
-      name: "up",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeUpUsage(context)
-          return 0
-        }
-        return await runUp(args, context, getConfig)
-      },
-      usage: upUsage,
-    })
-  }
-
-  if (options?.export !== false) {
-    features.push({
-      description: "Export databases to SQL dump files.",
-      name: "export",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeExportUsage(context)
-          return 0
-        }
-        return await runExport(args, context, getConfig)
-      },
-      usage: exportUsage,
-    })
-  }
-
-  if (options?.sql !== false) {
-    features.push({
-      description: "Run SQL on a database and print the rows.",
-      name: "sql",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeSqlUsage(context)
-          return 0
-        }
-        return await runSql(args, context, getConfig, io)
-      },
-      usage: sqlUsage,
-    })
-  }
-
-  if (options?.drop !== false) {
-    features.push({
-      description: "Drop every table of a database, and its migrations table.",
-      name: "drop",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeDropUsage(context)
-          return 0
-        }
-        return await runDrop(args, context, getConfig, io)
-      },
-      usage: dropUsage,
-    })
-  }
-
-  if (options?.reset !== false) {
-    features.push({
-      description: "Drop every table of a database, then apply its migrations again.",
-      name: "reset",
-      run: async (args, context) => {
-        if (args.includes("-h") || args.includes("--help")) {
-          writeResetUsage(context)
-          return 0
-        }
-        return await runReset(args, context, getConfig, io, getAlias)
-      },
-      usage: resetUsage,
-    })
-  }
+  addFeature(options?.generate !== false, "generate", "Generate database migrations from Database Definitions.", generateUsage, writeGenerateUsage, (args, context) => runDrizzleKit("generate", args, context, getConfig))
+  addFeature(options?.migrate !== false, "migrate", "Apply database migrations. Refuses migrations that lose data.", "vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]", writeMigrateUsage, (args, context) => runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias))
+  addFeature(options?.up !== false, "up", "Convert migrations folders of Drizzle Kit 0.x to the Drizzle Kit 1.0 layout.", upUsage, writeUpUsage, (args, context) => runUp(args, context, getConfig))
+  addFeature(options?.export !== false, "export", "Export databases to SQL dump files.", exportUsage, writeExportUsage, (args, context) => runExport(args, context, getConfig))
+  addFeature(options?.sql !== false, "sql", "Run SQL on a database and print the rows.", sqlUsage, writeSqlUsage, (args, context) => runSql(args, context, getConfig, io))
+  addFeature(options?.drop !== false, "drop", "Drop every table of a database, and its migrations table.", dropUsage, writeDropUsage, (args, context) => runDrop(args, context, getConfig, io))
+  addFeature(options?.reset !== false, "reset", "Drop every table of a database, then apply its migrations again.", resetUsage, writeResetUsage, (args, context) => runReset(args, context, getConfig, io, getAlias))
 
   return {
     namespaces: [{

@@ -8,8 +8,10 @@ import { parse } from "yaml"
 import { initTemplateInfo, initTemplates, templateVersion } from "../src/setup/init-template.ts"
 import { runInit } from "../src/setup/init.ts"
 import { createProject } from "./setup-helpers.ts"
+import { createCliContext, fakePrompts } from "./support/cli.ts"
+import { readJson, readText } from "./support/temp.ts"
 
-import type { ViteHubCliContext, ViteHubCliSpawn } from "@vite-hub/internal/cli"
+import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { InitPrompts } from "../src/setup/init-wizard.ts"
 
 const templatesRootDir = new URL("../../../templates/", import.meta.url)
@@ -45,39 +47,9 @@ function fakeGiget(files: Record<string, string>) {
 
 async function run(args: string[], cwd: string, options: { files?: Record<string, string>, prompts?: InitPrompts, env?: NodeJS.ProcessEnv } = {}) {
   const giget = fakeGiget(options.files ?? complete)
-  let stdout = ""
-  let stderr = ""
-  const context: ViteHubCliContext = {
-    cwd,
-    env: options.env ?? {},
-    rootDir: cwd,
-    spawn: giget.spawn,
-    stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
-  }
+  const { context, stderr, stdout } = createCliContext(cwd, { env: options.env, spawn: giget.spawn })
   const exitCode = await runInit(args, context, async () => options.prompts)
-  return { calls: giget.calls, exitCode, stderr, stdout }
-}
-
-function fakePrompts(answers: { text?: string[], select?: string[], confirm?: boolean[] }) {
-  const asked: string[] = []
-  const offered: Record<string, string[]> = {}
-  const next = <T>(queue: T[] | undefined, message: string): T => {
-    asked.push(message)
-    if (!queue?.length) throw new Error(`no answer for "${message}"`)
-    return queue.shift()!
-  }
-  const prompts: InitPrompts = {
-    confirm: async ({ message }) => next(answers.confirm, message),
-    error: () => {},
-    multiselect: async ({ message }) => next(undefined, message),
-    select: async ({ message, options }) => {
-      offered[message] = options.map(option => option.value)
-      return next(answers.select, message) as never
-    },
-    text: async ({ message }) => next(answers.text, message),
-  }
-  return { asked, offered, prompts }
+  return { calls: giget.calls, exitCode, stderr: stderr(), stdout: stdout() }
 }
 
 describe("vitehub init --template", () => {
@@ -107,7 +79,7 @@ describe("vitehub init --template", () => {
     expect(download!.args.slice(0, 3)).toEqual(["dlx", "giget@3.3.1", `gh:vite-hub/vitehub/templates/nuxt/agent#v${templateVersion()}`])
     expect(existsSync(download!.cwd!)).toBe(false)
     expect(install).toEqual({ args: ["install"], command: "pnpm", cwd: join(parent, "my-agent") })
-    const manifest = JSON.parse(await readFile(join(parent, "my-agent", "package.json"), "utf8")) as { name: string, scripts: object }
+    const manifest = await readJson<{ name: string, scripts: object }>(parent, "my-agent/package.json")
     expect(manifest).toEqual({
       dependencies: { "@vite-hub/agent": templateVersion(), nuxt: "^4.7.0", "vite-hub": templateVersion() },
       devDependencies: { "@vite-hub/kit": templateVersion() },
@@ -116,7 +88,7 @@ describe("vitehub init --template", () => {
       private: true,
       scripts: { dev: "nuxt dev" },
     })
-    expect(await readFile(join(parent, "my-agent", "app", "app.vue"), "utf8")).toBe(complete["app/app.vue"])
+    expect(await readText(parent, "my-agent/app/app.vue")).toBe(complete["app/app.vue"])
     expect(result.stdout).toContain("from the Agent template")
     expect(result.stdout).toContain("- cd my-agent\n- Read README.md for the rest of the setup")
   })
@@ -156,7 +128,7 @@ describe("vitehub init --template", () => {
       status: "applied",
       template: "starter",
     })
-    const manifest = JSON.parse(await readFile(join(parent, "my-vite-app", "package.json"), "utf8"))
+    const manifest = await readJson(parent, "my-vite-app/package.json")
     expect(manifest).toMatchObject({
       dependencies: { "@vite-hub/kv": templateVersion(), nitro: "^3.0.261103-rc", "vite-hub": templateVersion() },
       name: "my-vite-app",
@@ -174,9 +146,9 @@ describe("vitehub init --template", () => {
     const result = await run(["app", "--template", template, "--yes", "--no-install"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.calls).toHaveLength(1)
-    const workspace = await readFile(join(parent, "app", "pnpm-workspace.yaml"), "utf8")
+    const workspace = await readText(parent, "app/pnpm-workspace.yaml")
     expect(parse(workspace)).toEqual({ allowBuilds: Object.fromEntries(builds.map(name => [name, false])) })
-    const manifest = JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))
+    const manifest = await readJson<{ dependencies: Record<string, string> }>(parent, "app/package.json")
     expect(manifest.dependencies["vite-hub"]).toBe(templateVersion())
   })
 
@@ -185,7 +157,7 @@ describe("vitehub init --template", () => {
     const workspace = "allowBuilds:\n  esbuild: true\n"
     const result = await run(["app", "--template", "agent", "--yes", "--no-install"], parent, { files: { ...complete, "pnpm-workspace.yaml": workspace } })
     expect(result.exitCode, result.stderr).toBe(0)
-    expect(await readFile(join(parent, "app", "pnpm-workspace.yaml"), "utf8")).toBe(workspace)
+    expect(await readText(parent, "app/pnpm-workspace.yaml")).toBe(workspace)
   })
 
   it("fails and writes nothing when the release has only the skeleton of the template", async () => {
@@ -245,7 +217,7 @@ describe("vitehub init wizard with templates", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     expect(fake.asked).toEqual(["Folder of the app", "Start from", "Create the app?"])
     expect(fake.offered["Start from"]).toEqual(["vite", "nuxt", "starter", "cms", "dashboard", "agent", "jobs"])
-    expect(JSON.parse(await readFile(join(parent, "nightly", "package.json"), "utf8"))).toMatchObject({ name: "nightly" })
+    expect(await readJson(parent, "nightly/package.json")).toMatchObject({ name: "nightly" })
   })
 
   it("offers no template when a flag already chose the host", async () => {

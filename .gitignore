@@ -47,3 +47,4 @@ packages/*/*.tgz
 .bench
 
 packages/vite-hub/test/.auth-*
+!/test/fixtures/agent-plugins/**/dist

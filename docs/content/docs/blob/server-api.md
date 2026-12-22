@@ -63,15 +63,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-Select a named store:
-
-```ts [server/reports.ts]
-import { blob } from 'vite-hub/blob'
-
-export const reports = blob.store('reports')
-```
-
-ViteHub writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Then a store name that is not in `blob.stores` is a type error in `blob.store()`, `file()`, and `image()`. A name in a `string` variable is also a type error. Check the name, then pass it as `BlobStoreName`. Before ViteHub writes the file, any name type checks. At runtime, an unknown name throws [`BLOB_STORE_NOT_FOUND`](/docs/blob/diagnostics/blob_store_not_found) with the configured names.
+Select a named store with `blob.store('reports')`. ViteHub writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Then a store name that is not in `blob.stores` is a type error in `blob.store()`, `file()`, and `image()`. A name in a `string` variable is also a type error. Check the name, then pass it as `BlobStoreName`. Before ViteHub writes the file, any name type checks. At runtime, an unknown name throws [`BLOB_STORE_NOT_FOUND`](/docs/blob/diagnostics/blob_store_not_found) with the configured names.
 
 ### Read-only handles
 
@@ -190,18 +182,7 @@ HEAD responses keep the same status and headers as GET, with no body. The one di
 
 Every response that serves an object sends `X-Content-Type-Options: nosniff`. A browser opens some types as a page that can run script: `text/html`, `application/xhtml+xml`, `image/svg+xml`, `text/xml`, `application/xml`, `text/xsl`, `text/rdf`, every other `+xml` type, and every `multipart/*` type. For these types, and for a content type that names one of them in a list, `serve()` also sends `Content-Security-Policy: sandbox`. The browser then shows the file but runs no script and gives it no access to the app origin. An `<img>` tag still shows an SVG. When the `headers` option has a `Content-Security-Policy`, `serve()` adds `sandbox` to it as a second policy. A `304` for a `transform` always sends the sandbox, because the type of the result is not known before the transform runs.
 
-Set `download` to send `Content-Disposition: attachment`, so the browser saves the file and does not open it. `download: true` uses the last segment of the pathname as the file name. A string sets the file name. ViteHub keeps only the last path segment of the name and removes control characters.
-
-```ts [server/routes/exports/[...pathname].get.ts]
-import { blob } from 'vite-hub/blob'
-import { defineEventHandler, getRouterParam } from 'vite-hub/server'
-
-export default defineEventHandler((event) => {
-  const pathname = getRouterParam(event, 'pathname')
-  if (pathname === undefined) return Response.json({ error: 'Blob not found.' }, { status: 404 })
-  return blob.serve(event.req, `exports/${pathname}`, { download: true })
-})
-```
+Set `download` (for example, ``blob.serve(event.req, `exports/${pathname}`, { download: true })``) to send `Content-Disposition: attachment`, so the browser saves the file and does not open it. `download: true` uses the last segment of the pathname as the file name. A string sets the file name. ViteHub keeps only the last path segment of the name and removes control characters.
 
 > [!WARNING]
 > A stored file has the content type that the uploader sent. When users who are not fully trusted can upload, serve their files from another origin with `serve.publicBaseUrl`, or with `download`. Limit `ensure.types` to the types that your app needs.
@@ -254,19 +235,7 @@ Across runtimes, the cache is best effort. Source updates at the same time can r
 
 ## Keep served objects in the edge cache
 
-On Cloudflare, each `serve()` reads the object from R2. When the bucket is far from the Worker, each read adds a round trip, and a page that loads dozens of files waits for them. Set `edgeCache` to keep each object in the cache of the Cloudflare location that runs the Worker. The next `GET` for it in that location gets the cached copy without reading R2. `maxAge` is how long the copy stays, in seconds.
-
-```ts [server/routes/builds/[...pathname].get.ts]
-import { blob } from 'vite-hub/blob'
-import { defineEventHandler, getRouterParam } from 'vite-hub/server'
-
-export default defineEventHandler((event) => {
-  const pathname = getRouterParam(event, 'pathname')
-  if (pathname === undefined) return Response.json({ error: 'Blob not found.' }, { status: 404 })
-  // Each build uploads its files under new pathnames and never writes them again.
-  return blob.serve(event.req, `builds/${pathname}`, { edgeCache: { maxAge: 31_536_000 } })
-})
-```
+On Cloudflare, each `serve()` reads the object from R2. When the bucket is far from the Worker, each read adds a round trip, and a page that loads dozens of files waits for them. Pass `edgeCache` (for example, ``blob.serve(event.req, `builds/${pathname}`, { edgeCache: { maxAge: 31_536_000 } })``) to keep each object in the cache of the Cloudflare location that runs the Worker. The next `GET` for it in that location gets the cached copy without reading R2. `maxAge` is how long the copy stays, in seconds.
 
 - Cached responses follow the same `Range` and `If-None-Match` rules as storage reads, so a video seek and a `304` skip R2 too. A request with `If-Range` reads R2.
 - Each response gets the headers of its own call: `cacheControl`, `headers`, and `download` can differ between requests for the same object. The cached copy keeps only the type, size, and `ETag` of the object.
@@ -312,13 +281,7 @@ Every driver reads a range. The Cloudflare R2 binding, `s3`, `minio`, `gcs`, and
 
 When a flag in the table is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
 
-`nativeRange` tells you if `stream(pathname, { range })` reads only the requested bytes from the provider. Range reads still work when it is `false`.
-
-```ts
-import { blob } from 'vite-hub/blob'
-
-export const canUploadInParts = blob.capabilities.multipart
-```
+`nativeRange` tells you if `stream(pathname, { range })` reads only the requested bytes from the provider. Range reads still work when it is `false`. Read a flag directly, such as `blob.capabilities.multipart`.
 
 ## Write options
 
@@ -460,29 +423,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-In Vue, pass `direct: true` to `useUpload()`. The rest of the API does not
-change.
-
-```vue [app/components/VideoUpload.vue]
-<script setup lang="ts">
-const progress = ref(0)
-const upload = useUpload('/api/files', {
-  direct: true,
-  multiple: false,
-  onProgress: (percent) => { progress.value = percent },
-})
-
-async function onChange(event: Event) {
-  const object = await upload(event.target as HTMLInputElement)
-  console.log(object?.pathname)
-}
-</script>
-
-<template>
-  <input type="file" accept="video/*" @change="onChange">
-  <progress :value="progress" max="100" />
-</template>
-```
+In Vue, pass `direct: true` (and optional `onProgress: (percent) => { ... }`) to `useUpload('/api/files', { direct: true, multiple: false, onProgress })`. The rest of the API does not change.
 
 For each file, the client sends three requests:
 

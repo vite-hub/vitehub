@@ -23,6 +23,7 @@
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { agentInvocationResultText } from "../invocations.ts"
 import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
@@ -320,11 +321,6 @@ function channelHistoryQuery(value: unknown): value is AgentChannelHistoryQuery 
     || (Array.isArray(entry) && entry.every(item => typeof item === "string")))
 }
 
-function channelHistoryInvocationText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
-  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
-  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
-}
-
 function channelHistoryInvocationDeliveries(
   record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] },
 ): Array<{ channel: string, text: string }> {
@@ -388,7 +384,7 @@ async function channelHistoryInvocations(
           dryRun,
           label,
           deliveries: channelHistoryInvocationDeliveries(record),
-          ...(channelHistoryInvocationText(record) !== undefined ? { text: channelHistoryInvocationText(record) } : {}),
+          ...(agentInvocationResultText(record) !== undefined ? { text: agentInvocationResultText(record) } : {}),
         },
       })
       result.set(key, entries)
@@ -587,7 +583,7 @@ export async function channelConversationInvocations(
         && observation.attributes["channel.effect.skipped"] === undefined
         && observation.attributes["error.message"] === undefined)
       const deliveries = channelHistoryInvocationDeliveries({ observations: delivered }).map(delivery => delivery.text)
-      const finished = channelHistoryInvocationText(record)
+      const finished = agentInvocationResultText(record)
       const prompt = channelInvocationPrompt(record)
       const replies = deliveries.length ? deliveries : record.status === "completed" && finished && delivered.length > 0 ? [finished] : []
       invocations.push({

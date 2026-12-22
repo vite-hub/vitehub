@@ -18,6 +18,7 @@ describe("consolePageBoot", () => {
     expect(consolePageBoot(visit("/team", session))).toBe("shell")
     expect(consolePageBoot(visit("/settings/", "better-auth.session_token=abc"))).toBe("shell")
     expect(consolePageBoot(visit("/team-settings", session))).toBe("shell")
+    expect(consolePageBoot(visit("/trash", session))).toBe("shell")
     expect(consolePageBoot(visit("/", session))).toBe("shell")
     expect(consolePageBoot(visit("/?app=1", `${session}; vitehub-console-view=shell`))).toBe("shell")
     expect(consolePageBoot(visit("/", `vitehub-console-view=app; ${session}`))).toBe("app")

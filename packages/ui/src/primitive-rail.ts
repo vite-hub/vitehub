@@ -2,7 +2,10 @@ export {
   PrimitiveRail,
   PrimitiveRailGroup,
   PrimitiveRailItem,
+  usePrimitiveRailExpansion,
   type PrimitiveRailEmits,
+  type PrimitiveRailExpansion,
+  type PrimitiveRailExpansionOptions,
   type PrimitiveRailGroupProps,
   type PrimitiveRailGroupSlots,
   type PrimitiveRailItemProps,
@@ -13,6 +16,12 @@ export {
 } from "./components/primitive-rail.ts";
 export {
   PrimitiveRailLayout,
+  PrimitiveRailSidebar,
+  usePrimitiveRailLayout,
+  type PrimitiveRailLayoutContext,
+  type PrimitiveRailLayoutEmits,
   type PrimitiveRailLayoutProps,
+  type PrimitiveRailSidebarProps,
+  type PrimitiveRailSidebarSlots,
   type PrimitiveRailLayoutSlots,
 } from "./components/primitive-rail-layout.ts";

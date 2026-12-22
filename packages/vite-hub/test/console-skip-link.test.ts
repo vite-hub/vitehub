@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import type { Window } from "happy-dom"
-import { createApp, defineComponent, h, type Component } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { defineComponent, h, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("../src/console/runtime/components/console-rail.vue", () => ({
@@ -16,54 +15,41 @@ vi.mock("../src/console/runtime/components/console-loading.vue", () => ({ defaul
 import App from "../src/console/runtime/client/app.vue"
 import ConsoleFrame from "../src/console/runtime/components/console-frame.vue"
 import ConsolePageHeader from "../src/console/runtime/components/console-page-header.vue"
+import { memoryRouter, mountDomApp } from "./support/console-harness.ts"
 
 const { document } = globalThis as unknown as Pick<Window, "document">
 
 async function mount(page: string | Component) {
-  const root = document.createElement("div")
-  document.body.append(root)
   const route = defineComponent({
     setup: () => () => h(ConsoleFrame, { sectionsBase: "/sections" }, () => typeof page === "string" ? h("div", { innerHTML: page }) : h(page)),
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", name: "vitehub-console", component: route }] })
-  await router.push("/")
-  const app = createApp(App as Component)
-  app.use(router)
-  app.mount(root)
-  return { app, link: root.querySelector("a")!, root }
+  const router = await memoryRouter([{ path: "/", name: "vitehub-console", component: route }], "/")
+  const { root } = mountDomApp(App as Component, undefined, { plugins: [router] })
+  return { link: root.querySelector("a")!, root }
 }
 
 afterEach(() => document.body.replaceChildren())
 
 describe("Console skip link", () => {
   it("is the first link and moves focus to the first control of the main landmark", async () => {
-    const { app, link, root } = await mount(`<main><h1>Overview</h1><button>New agent</button></main>`)
-    try {
-      expect(link.textContent).toBe("Skip to content")
-      expect(root.querySelector("a, button")).toBe(link)
-      link.click()
-      expect(document.activeElement?.textContent).toBe("New agent")
-      expect(document.activeElement?.closest("main")).not.toBeNull()
-    }
-    finally { app.unmount() }
+    const { link, root } = await mount(`<main><h1>Overview</h1><button>New agent</button></main>`)
+    expect(link.textContent).toBe("Skip to content")
+    expect(root.querySelector("a, button")).toBe(link)
+    link.click()
+    expect(document.activeElement?.textContent).toBe("New agent")
+    expect(document.activeElement?.closest("main")).not.toBeNull()
   })
 
   it("moves focus to the first control next to the heading on a page without a main landmark", async () => {
-    const { app, link } = await mount(`<div><h1>Session</h1><a href="#trace">Trace</a></div>`)
-    try {
-      link.click()
-      expect(document.activeElement?.textContent).toBe("Trace")
-    }
-    finally { app.unmount() }
+    const { link } = await mount(`<div><h1>Session</h1><a href="#trace">Trace</a></div>`)
+    link.click()
+    expect(document.activeElement?.textContent).toBe("Trace")
   })
 
   it("moves focus to the hidden content target when the page content has no control", async () => {
-    const { app, link } = await mount(`<main><h1>Overview</h1></main>`)
-    try {
-      link.click()
-      expect(document.activeElement?.id).toBe("vitehub-console-content")
-    }
-    finally { app.unmount() }
+    const { link } = await mount(`<main><h1>Overview</h1></main>`)
+    link.click()
+    expect(document.activeElement?.id).toBe("vitehub-console-content")
   })
 
   it("skips the rail on a Blob-shaped page with a shared header and no main or h1", async () => {
@@ -73,16 +59,14 @@ describe("Console skip link", () => {
         h("button", "Upload"),
       ]),
     })
-    const { app, link, root } = await mount(page)
-    try {
-      expect(root.querySelector("main, h1")).toBeNull()
-      expect(root.querySelector("header span")?.textContent).toContain("Blob")
-      link.focus()
-      link.click()
-      expect(document.activeElement?.id).toBe("vitehub-console-content")
-      expect(document.activeElement?.getAttribute("tabindex")).toBe("-1")
-      expect(document.activeElement?.previousElementSibling?.tagName).toBe("NAV")
-    }
-    finally { app.unmount() }
+    const { link, root } = await mount(page)
+    expect(root.querySelector("main, h1")).toBeNull()
+    expect(root.querySelector("header span")?.textContent).toContain("Blob")
+    link.focus()
+    link.click()
+    expect(document.activeElement?.id).toBe("vitehub-console-content")
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("-1")
+    expect(document.activeElement?.previousElementSibling).toBeNull()
+    expect(document.activeElement?.parentElement?.previousElementSibling?.tagName).toBe("NAV")
   })
 })

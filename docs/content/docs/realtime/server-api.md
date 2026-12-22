@@ -17,7 +17,7 @@ icon: i-lucide-code-2
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](/docs/realtime/presence#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](/docs/realtime/presence#from-another-site) that has no bundler. |
-| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, and `people()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
+| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, `people()`, `connections()`, `connectedUsers()`, and `close()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
@@ -203,18 +203,9 @@ changes stored formatting on the first save, not on every keystroke.
 ### Change the schema safely
 
 TipTap deletes the nodes that its schema does not know from the shared Yjs
-document, for every client and the server. Give the codec a `version`, and
+document, for every client and the server. Give `defineRealtimeEditor()` a `version` string (such as `version: '2'`), and
 change it when a new `extensions()` or codec cannot read the Yjs state of the
 previous one, such as when you remove or rename a node type:
-
-```ts [shared/editor.ts] fragment
-export const pagesEditor = defineRealtimeEditor({
-  version: '2',
-  extensions: () => [/* ... */],
-  fromMarkdown,
-  toMarkdown,
-})
-```
 
 - A Durable Object room restores its Yjs state only when the stored digest and
   the version both match. Otherwise it seeds from the stored Markdown with a
@@ -254,6 +245,11 @@ export const pagesEditor = defineRealtimeEditor({
 Realtime calls `verify(body, { fields })` each time it seeds a room from the
 stored document: when the room opens and after a re-seed. After you fix the
 stored document, `refresh()` re-seeds the room, so it can become writable.
+
+On a save, Realtime calls `toMarkdown(document, previous)` with the stored body
+as `previous`. A codec that writes the unchanged blocks as `previous` has them
+changes only the edited lines, and a save that gives back the stored body
+writes nothing. Comark UI's editor codec does this.
 
 Realtime also guards every save, with or without `verify()`:
 
@@ -320,6 +316,7 @@ Each definition must say who can use its rooms. Set `authorize: true` or `author
 | `access: 'public'` | Lets each person who can reach the app read and write each room, without a user. You cannot use it with `authorize`. |
 | `identify({ request, event, definition })` | Finds the user for each WebSocket and HTTP request. Return `null` for anonymous. Replaces the ViteHub Auth session. |
 | `origins({ origin, request, event, definition })` | Lets a page on another origin connect, such as a script that sites load from your app. Return `true` to accept `origin`. Other origins get 403 unless the definition uses the Auth trusted-origin policy described below. Behind a TLS-terminating proxy, the app origin uses the first `X-Forwarded-Proto` and `X-Forwarded-Host` values. A cross-site handshake carries cookies too, so `identify` and `authorize` must then trust only what the page sends, such as a ticket in `params`. With `authorize: true` and no `identify`, `origins` is an error: use the Auth trusted-origin policy instead. See [From another site](/docs/realtime/presence#from-another-site). |
+| `room({ request, event, documentId, definition })` | Picks the room that a request for `documentId` joins. Defaults to `documentId`. Use it to keep rooms apart by something only the server knows, such as the tenant of the request. Return a safe Workspace path. `authorize` and the adapter get the returned room, and server calls such as `useRealtime(name).room(id)` name that room. Throw an `HTTPError` to refuse the request. |
 | `authorize: true` | Requires an identified user (else 401). Without `identify`, the user is the ViteHub Auth session, and the Auth trusted-origin policy applies. |
 | `authorize({ request, event, user, documentId, mode })` | Called with `mode: 'read'` on every request, and `mode: 'write'` on connections, saves, and checkpoints. Return `true` to allow. Any other result denies, `undefined` too. It runs for signed-out callers too, with `user: null`: return `false` for them when the rooms need sign-in. A denied read answers 401 without a user, else 403. Without `identify`, Realtime reads the ViteHub Auth session for a request from the app origin, or from an Auth-trusted origin when there is no `origins` hook. A request from another origin accepted by `origins`, or a request without an `Origin` header, gets `user: null`. `user` has every field of the Auth session user, the same fields as the `user` of `requireAuth(event)`, such as `role` from the `admin()` plugin: `authorize: ({ user, mode }) => mode === 'read' \|\| user?.role?.split(',').includes('owner') === true`. With `identify`, the callback gets its result unchanged and types it as `RealtimeUser`. Narrow extra fields before you use them. Presence, room holds, and checkpoints get only `id`, `name`, `email`, and `image`. A connection denied write is read-only: the server closes it with `4403` if it sends a change. `documentId` is `null` for the Workspace event channel. |
 
@@ -375,13 +372,7 @@ carets out.
 | `realtime.refresh()` | `POST …?document=refresh` | Reloads the stored digest. If it changed, re-seeds the room and resets clients. Returns `[error, { digest, reseeded }]`. |
 | `realtime.history.checkpoint()` | `POST …?history=checkpoint` | Saves, then records a history entry through the adapter, in one room operation. Returns `[error, checkpoint]`: the save plus `snapshot`. |
 
-Each call returns `[error, data]` and does not throw. `error.code` is a `RealtimeRequestErrorCode` ([Realtime limits and errors](/docs/realtime/limits-and-errors)).
-
-```ts fragment
-const [error, saved] = await realtime.save()
-if (error) console.warn(error.code, error.why)
-else console.log(saved.digest)
-```
+Each call returns `[error, data]` (for example, `const [error, saved] = await realtime.save()`) and does not throw. `error.code` is a `RealtimeRequestErrorCode` ([Realtime limits and errors](/docs/realtime/limits-and-errors)).
 
 Save and checkpoint requests send the client's Yjs state. The server answers
 `409` with `REALTIME_SYNC_PENDING` until it has that state, and the composable

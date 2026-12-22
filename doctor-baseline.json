@@ -216,7 +216,7 @@
     {
       "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-database-grid.vue",
-      "fingerprint": "0cce1c168fe87a33cf212df0f8e353ccda01d30ccb9218d9fbc82818530a87bc"
+      "fingerprint": "3e169d1b97645c4d084f5ee987eb712ec39fe6c7f6e2fa59379885e379504c36"
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
@@ -535,11 +535,6 @@
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "8242e9b499a5d68fa890a3a4a7f3b3480e563d0919f5b87fceb43bf4baa7dec3"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-mcp-client.vue",
       "fingerprint": "f65995d606309b4fa7d5275df73fd1d6c27526b5c0d4047f8071a4920d2c454d"
     },
@@ -567,56 +562,6 @@
       "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-mcp-content.vue",
       "fingerprint": "d05403e833ce9f738171ed80ac01130b4da2c160dac340b321574a9378b0dfb9"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "3c3daf3fa62ce9f5402d654367c9ccdb46e53d12efd10d46db48b492e9d7206d"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "66793b8b916e934e9b3069eeca596e3208d67876386e5794658582fd35b7d4de"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "6cd3200cfb170e9fb24e727383bab88c4d1f0be09d38cc2ca24596338d106f81"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "8d41386071434d8e1debc92ba7b8714139830d6276904d54a8366f8c2fef1325"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "911485a3ab4193327137afb0eecbf5a076cc83cdb73c903e27393209fe56663c"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "92256551ffe0d648a478a9601b79a058f6dc90529c42678c6df4fdff44d1f42c"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "c19ff11058fa27329f52978be572a4cc93f78867a113900e82afb9efebed7dba"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "d1c4a2035a0af668317b6601b64b308d460d408eb44d776387f4b44396bca7cb"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "d476ab430071a9048fe9d133f489ba661dd02119387f60292290b6072890df85"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "ddec2437bbefb7b2c9244860ba645396a59ac9957d4a7ddd358ce8340cace02f"
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
@@ -3160,16 +3105,6 @@
     },
     {
       "ruleId": "design-system/prefer-project-component",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "877469945366fe33400650758c5347286c70badfc96e6292b96fb17b14c5f413"
-    },
-    {
-      "ruleId": "design-system/prefer-project-component",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "fd2448f34eb2c750f1006adfca8f67d7b047d267ddad017fa36d80b7ef095084"
-    },
-    {
-      "ruleId": "design-system/prefer-project-component",
       "file": "packages/vite-hub/src/console/runtime/components/console-media-browser.vue",
       "fingerprint": "dcbb75a9dcfbc6c43f87bbea213e03d87a8e799a228fb20e0fa28bde686ba290"
     },
@@ -3427,11 +3362,6 @@
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/agent/src/internal/agent-invocations-cli.ts",
       "fingerprint": "b4163aaec9dd52be54ac6e26987d132003123bff9e649c70035aafae91a6cf32"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/agent/src/internal/builtin-env.ts",
-      "fingerprint": "364d6d437117da58e60d00773223e5cec77910d02b16d98129c31762adde6c26"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
@@ -4042,21 +3972,6 @@
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/sandbox/src/task/internal/runtime-preparation.ts",
       "fingerprint": "dbfc4bfa904ab4a9842966101135cc910866efbee327402fd83247abe55600b3"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "2f960b090727a20749878a2f5acf15c3a17067ca0bf3c2c688c8c80b4c8da80c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "a1c9bc8be5bb9501badfff1e551ab8cdd6c56f470cad160577d810f88dbead3a"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "da711adc1d11f75815865c563c92e5bf055577a77868562a0f70ccce00aa29db"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
@@ -5160,11 +5075,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/channel-env.ts",
-      "fingerprint": "9817dbb046054f35ed554a94944a68028d2421718dbb082f3868408a508bafaf"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/agent/src/channel-replay.ts",
       "fingerprint": "6b89c5d17962e542418ccdd2cde6c2a579a55edb01daae59bfb4613c6df30a9d"
     },
@@ -5195,16 +5105,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/builtin-env.ts",
-      "fingerprint": "049e353e7daa84f5c01c68d2d45971c371b396649352290b44663cccf66a9f0b"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/builtin-env.ts",
-      "fingerprint": "37f64024e9d1755ce014bed38304c2bbb532160155a5b5fdef5de22cc269cdb4"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/agent/src/internal/channel-history-cli.ts",
       "fingerprint": "c40383d3c18a9829b166cc9401e17fc909c0203eaef57f93b07045f33eb89df4"
     },
@@ -5212,11 +5112,6 @@
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/agent/src/internal/channel-replay-cli.ts",
       "fingerprint": "75dc02c1080d0861d4833d4a778795af3f1de9f4f5c04a0a56f243ca0923f15e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/forge-channel-sync.ts",
-      "fingerprint": "ac04eb92f00b2401766bfb5c6aed2f135d0e089b3e0c0dafd74e88c61f9cb803"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
@@ -5847,11 +5742,6 @@
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/database/src/runtime/use-database.ts",
       "fingerprint": "ebe7b4bd9765b202db09cd5b7db5c2fab6bd0d02be997bc79d9e17075e81d14f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/docs/runtime/app/composables/docs-theme.ts",
-      "fingerprint": "de836fa442559b230b06ef5bbb87f1bec1634d5bfc5a357a7fce17b693be9c8e"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
@@ -7005,11 +6895,6 @@
     },
     {
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "299ca2aaddea4be9a34047dadc1102da14fd02198ffccdcc44ed7c6bf1e1dd28"
-    },
-    {
-      "ruleId": "typescript/evidence/no-caller-chosen-result-type",
       "file": "packages/agent/src/channels/github-effects.ts",
       "fingerprint": "bf6ed0905ac45267a0ab5545afb4adacaa7093d07510d9c61ae585e8cce26e16"
     },
@@ -7042,11 +6927,6 @@
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
       "file": "packages/agent/src/internal/agent-invocation-control.ts",
       "fingerprint": "84155242ae58b90b1061c7ee66dc01eb7621ab1e9bd2489ad066e68a3ac83d28"
-    },
-    {
-      "ruleId": "typescript/evidence/no-caller-chosen-result-type",
-      "file": "packages/agent/src/internal/telegram-channel-sync.ts",
-      "fingerprint": "a678cc277866b438ad339252fdf2fe94fa7e23dc6534353759157c86491b8d65"
     },
     {
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
@@ -7317,11 +7197,6 @@
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
       "file": "packages/sandbox/src/task/internal/shared/definition.ts",
       "fingerprint": "46e70e8adc0a8e2357eb71231670b5a028cf2d616979fe51c787f920cfd66d43"
-    },
-    {
-      "ruleId": "typescript/evidence/no-caller-chosen-result-type",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "1954069757fbd7c721ede543397f7dcb234e0e5d4460ce359fed10a07b7129e6"
     },
     {
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
@@ -7612,11 +7487,6 @@
       "ruleId": "typescript/evidence/no-chained-type-assertions",
       "file": "packages/sandbox/src/internal/cloudflare-durable-object.ts",
       "fingerprint": "14658e0e8eef8c0be0989e87b73eab799c06ac3f5132e8abd5530f5c9c73a40e"
-    },
-    {
-      "ruleId": "typescript/evidence/no-chained-type-assertions",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "6963d9169d586aaae818a96181cf9dfee0cda58eabbc9ef3a849d8d4459e2d02"
     },
     {
       "ruleId": "typescript/evidence/no-chained-type-assertions",
@@ -7997,11 +7867,6 @@
       "ruleId": "typescript/evidence/no-object-parameters",
       "file": "packages/cli/src/setup/envelope.ts",
       "fingerprint": "1374b599d552f99dbc03a1c1fd7315f2684d04e510c7a55042a4ac1934eb6553"
-    },
-    {
-      "ruleId": "typescript/evidence/no-object-parameters",
-      "file": "packages/cms/src/options.ts",
-      "fingerprint": "6332aa03bc5f0a5a658d775c3a30a89c92b748d5406b9b730032b463b130c5a4"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
@@ -8572,11 +8437,6 @@
       "ruleId": "typescript/performance/no-array-filter-map",
       "file": "packages/choices/src/choices.ts",
       "fingerprint": "7c0fc7a9f7e10300d1f1b58ac47d6c281231ea499187fef5babf3fd85103c6ab"
-    },
-    {
-      "ruleId": "typescript/performance/no-array-filter-map",
-      "file": "packages/cli/src/operations.ts",
-      "fingerprint": "339413b72d3cf6e5846b256ea58c8a6eb859a77040474fd1c1b1e3c2182e2791"
     },
     {
       "ruleId": "typescript/performance/no-array-filter-map",
@@ -10575,36 +10435,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "275aa0e397577156d3cd0cfe231a806dd7fc2b6fc1e71bc6669306e159c0dd9e"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "4aa95fbf4d9a37ff14df63761244765e20b6777165a6969da71626b1a95d74c6"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "c1809909e847457d40b4f2e31d73b830904565a1f8acf57266e87e9161d7c41e"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "c552aada2c7566d2d4f8411f3fc92406e10f8f8684b60b5cc31f145cf024dec2"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "c9d0bcabd7c0b1c76aee43fcf67775a60a5b00ce078f91fcb619bf6f0710f6fd"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/channels/chat.ts",
-      "fingerprint": "ecd6fc55fca39926697992d1c729d8576da916c3985a13c5f97667f5bacc509a"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/agent/src/channels/forge-channels.ts",
       "fingerprint": "9e00b33f3ed9b8908fbf64c1e7c6ee0b24ba8df010b024866d0da7378c8cafed"
     },
@@ -11155,11 +10985,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/internal/channel-sync.ts",
-      "fingerprint": "0819b64ae835cb19f6d16afb9fb2be209e43db8ec33daf26cc45156252027eb0"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/agent/src/internal/channels.ts",
       "fingerprint": "20aedd79b3d9ba58af63139c4f2bf98799ea3022ac08095403475c09b90de272"
     },
@@ -11267,16 +11092,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/agent/src/internal/state-queue.ts",
       "fingerprint": "37d560250ad3b47b7e2941652e1096cac32e4b90c521553065d2b682a767f007"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/internal/telegram-channel-sync.ts",
-      "fingerprint": "38658ddbddc099c21667a686074428bdef894e3b826d6ca1093c82dd7057b880"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/internal/telegram-channel-sync.ts",
-      "fingerprint": "7285a81504d4b35cbf8b42a09da6001f3fcfe1aedd74514b036f32102287bde7"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -11667,16 +11482,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/agent/src/server/routes.ts",
       "fingerprint": "e701d9e07ebd2074a7184c3f1fc033681b3b617998a76ef6b477403432ad457d"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/server/webhook-inbox.ts",
-      "fingerprint": "092557d27c0434520a269e314890c900ab80e00b9f2238f2d7d062f75e815730"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/agent/src/server/webhook-inbox.ts",
-      "fingerprint": "47955bd1fb6b53d40994cea60879baac1a40f6847e0a6466627590e523f42616"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -13610,26 +13415,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/operations.ts",
-      "fingerprint": "5831009530ed1fa38d512635528b34b4cbd8d14dab0b6469004fa7cfcd6171bd"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/operations.ts",
-      "fingerprint": "6329e7031718e3847c49e0eb7e83bf1fe395d35efa00099b1134a08cf577d4b0"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/operations.ts",
-      "fingerprint": "e1cef713dcca2f5208ac101bce5ce0583b4061e296c921cb8dee538e58dd7c3b"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/operations.ts",
-      "fingerprint": "ea93032e996f88ed488613ceb47c78e944da2444593f83a6270cc3f1fb49998e"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/cli/src/seed.ts",
       "fingerprint": "97d9a965224dec0a483726630195c2c17cd9a7c01b795383997e6b61e5649524"
     },
@@ -13722,21 +13507,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/cli/src/setup/session.ts",
       "fingerprint": "38ed07e7d74c0b3c1dbabf66e30706f5af00d39a6ff27e6a8e270d128e7253db"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cms/src/options.ts",
-      "fingerprint": "5afdb7360cc4dcd3eeac7f67561d196bc17e20ca63059310dddafd48a4deb765"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cms/src/options.ts",
-      "fingerprint": "6f5fb1633d7a93c22935758a514f6fddb02b4d8ddcc03450932261b4e7681a47"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cms/src/options.ts",
-      "fingerprint": "ffca37819d6e79737b198d7fddeb46686cce022ef17080a048292b6c9c02a6d6"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -14597,16 +14367,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/docs/runtime/app/components/DocsMarkdown.vue",
       "fingerprint": "f4c70bb3b58e6473e428fd3192131e2837bb60765725dd07527c924378a86509"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/docs/runtime/app/composables/docs-theme.ts",
-      "fingerprint": "160b305b4c6bfaf841fa366901dcb37c3ecae0ebb4bf1fed947b88af048b6e07"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/docs/runtime/app/composables/docs-theme.ts",
-      "fingerprint": "5b9dcadb8165700d4b872dcd9360b04b59bcf14af2f6aedb1cbc835abd211468"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -16400,26 +16160,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "783cb503b4a048cff48a65dd2acb9ec3a6e282f341c10e338069dc6a356d282c"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "8dc6a5af473f1788f56c813c6d6ebeb82b048275c449e07389ab246e9df2174b"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "e9c7e865b4684875c539cac084bbd605906214c97857885b6f916a68d1a59e80"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/task/internal/shared/validation.ts",
-      "fingerprint": "f0a9548c824f49d6d0c51756bfd1e17435cca761b6166b8db3d1f165127c3bed"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/sandbox/src/task/internal/typescript.ts",
       "fingerprint": "7b74bdd5a99bdb04c512608c00bdcf4b1d0f989aa021a66bd3e148b217526ff6"
     },
@@ -17135,11 +16875,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/ui/src/internal/payload-text.ts",
-      "fingerprint": "77c9a13fc615749e2d3cdb6219837727498d447d2ea4ef3cb0f1b9bb5e3a3056"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/ui/src/internal/pierre-file-tree.ts",
       "fingerprint": "a17205a13a4e2eb30396910338e865e891a6e59ec36b2b92e85ddce765aaa2da"
     },
@@ -17212,11 +16947,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/ui/src/runtime/nuxt-plugin.ts",
       "fingerprint": "c75649ad0dc80cb3c864d87403e5d1d113a0bfd13430379d7e75bde40c8c06e8"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/ui/src/standalone/nuxt-ui.ts",
-      "fingerprint": "15765acce6aa8f1fe21bbe576aa5a3d271fb9b81425403bcf0018736f85bd56e"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -17415,16 +17145,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "4c16a8310d012d3692850a735475e9bb9c4cfbd59f20ed53ecc284ce0910a3b8"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "9c9db663bc5f83d879539f9cdcb4a36d430b1521ec783c766cd77aece1df3970"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/vite-hub/src/console/runtime/components/console-media-browser.vue",
       "fingerprint": "60eb23168bec8f97eb53a4d6ab6c1fa8439b18cecce63e6f71a8d400913935c6"
     },
@@ -17507,11 +17227,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/vite-hub/src/console/runtime/components/invocation/internal/invocation-activity.ts",
       "fingerprint": "8dd125962a5d98b5f8d48fbc1af6275ea39de286fd26027446b6a798bb4caca4"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/vite-hub/src/console/runtime/components/invocation/internal/payload-text.ts",
-      "fingerprint": "ae24c01d7c29ca2be1ecaf1f01bddd4fa1525271032a79f88c44159a56b8c300"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -18017,16 +17732,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/workflow/src/config.ts",
       "fingerprint": "54894a8c0cb5976d9c63cc550289376b8cbfe90288b45e765e9627486b66cef6"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/workflow/src/runtime/adapters.ts",
-      "fingerprint": "b1eca8bf65e8c8fa93aa008117e9cb30a243381c132c777b3566616c891a58e1"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/workflow/src/runtime/adapters.ts",
-      "fingerprint": "e9fae359e5647012a34cf1cbd553c67dedb0e41d3632c7daac28aa98775d435b"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -21115,36 +20820,6 @@
     },
     {
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "0ba0afcd6194f3f9004fd8bcdd936db24af5a34ee01d814ea4d2fbe6957041a3"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "3bc528f85a74edc33d0f808c3c320439045faec19084c336ff0a1a29b5fd02f3"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "78c846e44bde9e9630c100e5f594999726822cc876f6866f38d0d983839d479c"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "bfcc8c10e2c6bea2123c164f8ac251feb543ae383266a6e96937367f809385d9"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "e53d6136c7fb25acc54d14b80a4d65ec2091319a1e26b34bb0a2842a297913eb"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-callback.vue",
-      "fingerprint": "f417a2bfac14d24c12d95cda2f9442ff3e49f71a8735fcb67f6c8a658a06763a"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/vite-hub/src/console/runtime/components/console-mcp-client.vue",
       "fingerprint": "034b93ea4eaf1d50b9bea4bb2dd1f88ed879ff60826a31aab076ee2e2ac7c55f"
     },
@@ -21192,16 +20867,6 @@
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/vite-hub/src/console/runtime/components/console-mcp-connection.vue",
       "fingerprint": "604c239e8174e22995bb1d923c400c9bfe90fef9e57e82c8cc1ecccbd1723c4a"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "5ce7aa4bf5a11eb9fcea3e020444902adc85fc865b069498051e5dc37fed6f44"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue",
-      "fingerprint": "885f8d93e7f1b969e712531c09a13303d509dde0a99051aa995519eb88a02dfe"
     },
     {
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",

@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -58,6 +58,11 @@
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js",
+      "default": "./dist/agent-plugins.js"
+    },
     "./agent/capabilities": {
       "types": "./dist/agent/capabilities.d.ts",
       "import": "./dist/agent/capabilities.js",
@@ -102,6 +107,11 @@
       "types": "./dist/agent/mcp.d.ts",
       "import": "./dist/agent/mcp.js",
       "default": "./dist/agent/mcp.js"
+    },
+    "./agent/pack": {
+      "types": "./dist/agent/pack.d.ts",
+      "import": "./dist/agent/pack.js",
+      "default": "./dist/agent/pack.js"
     },
     "./agent/page": {
       "types": "./dist/agent/page.d.ts",
@@ -952,6 +962,11 @@
       "import": "./dist/ui.js",
       "default": "./dist/ui.js"
     },
+    "./ui/editor-preview": {
+      "types": "./dist/ui/editor-preview.d.ts",
+      "import": "./dist/ui/editor-preview.js",
+      "default": "./dist/ui/editor-preview.js"
+    },
     "./ui/headless": {
       "types": "./dist/ui/headless.d.ts",
       "import": "./dist/ui/headless.js",
@@ -1289,7 +1304,7 @@
     "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
-    "is-mcp-ok": "catalog:runtime",
+    "is-mcp-ok": "https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",

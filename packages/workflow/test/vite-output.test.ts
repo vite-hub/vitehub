@@ -299,7 +299,12 @@ describe("Vite workflow provider outputs", () => {
       class_name: flatAgentClassName,
       name: getCloudflareWorkflowName("flat"),
     })
-    expect(wrangler.workflows).toHaveLength(9)
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName("agent-retry"),
+      class_name: getCloudflareWorkflowClassName("agent-retry"),
+      name: getCloudflareWorkflowName("agent-retry"),
+    })
+    expect(wrangler.workflows).toHaveLength(10)
     const cloudflareWorkerContents = await readFile(cloudflareWorker, "utf8")
     expect(cloudflareWorkerContents).toContain("waitUntil as viteHubWaitUntil")
     expect(cloudflareWorkerContents).toContain(`export class ${className} extends WorkflowEntrypoint`)
@@ -315,6 +320,7 @@ describe("Vite workflow provider outputs", () => {
     const cloudflareWorkerBundleContents = await readFile(cloudflareWorkerBundle, "utf8")
     expect(cloudflareWorkerBundleContents).toContain("runViteHubWorkflowDefinition")
     expect(cloudflareWorkerBundleContents).toContain("/api/workflows/welcome")
+    expect(cloudflareWorkerBundleContents).toContain("/api/tests/agent-retry")
     expect(cloudflareWorkerBundleContents).not.toContain("/api/queues/welcome")
     expect(cloudflareWorkerBundleContents).toContain("NonRetryableError")
     expect(cloudflareWorkerBundleContents).toContain("cloudflare:workflows")
@@ -390,7 +396,7 @@ describe("Vite workflow provider outputs", () => {
     expect(existsSync(join(rootDir, ".vercel", "output", "config.json"))).toBe(true)
     const nativeFileName = (name: string) => `${nativeHash(name)}.ts`
     await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native")).then(files => files.sort()))
-      .resolves.toEqual([nativeFileName("monthly-recap"), nativeFileName("welcome")].sort())
+      .resolves.toEqual([nativeFileName("agent-retry"), nativeFileName("monthly-recap"), nativeFileName("welcome")].sort())
     const generatedNativeFile = join(rootDir, ".vitehub", "workflow", "vercel-native", nativeFileName("monthly-recap"))
     const generatedNative = await readFile(generatedNativeFile, "utf8")
     expect(generatedNative).toContain('"use workflow"')
@@ -412,7 +418,8 @@ describe("Vite workflow provider outputs", () => {
 
     await rm(generatedWorkflow)
     await buildVercel()
-    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native"))).resolves.toEqual([nativeFileName("welcome")])
+    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native")).then(files => files.sort()))
+      .resolves.toEqual([nativeFileName("agent-retry"), nativeFileName("welcome")].sort())
     expect(existsSync(generatedNativeFile)).toBe(false)
     await expect(readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8"))
       .resolves.toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)

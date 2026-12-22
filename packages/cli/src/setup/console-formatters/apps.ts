@@ -5,7 +5,7 @@ import type { ConsoleApp } from "../console-apps.ts"
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  apps: "List, link, check, rename, move, and unlink the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
+  apps: "List, link, check, rename, move, and archive the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
 }
 
 function appName(app: ConsoleApp): string {
@@ -13,6 +13,7 @@ function appName(app: ConsoleApp): string {
 }
 
 export const formatters: ConsoleFormatters = {
+  "apps.archive": result => `Moved ${appName(result.app)} to Trash. Run \`vitehub trash restore app ${result.archived}\` to restore it.`,
   "apps.check": (check, { origin }) => check.linked ? `The app answers signed requests of ${origin}.` : `The app does not accept the Console yet: ${checkProblem(check)}`,
   "apps.link": ({ app, created, next, script, variable }) => {
     const lines = [`${created ? "Linked" : "Already linked"} ${script === undefined ? "" : "the site "}${appName(app)} as ${app.id}.`, script ?? variable, next]
@@ -23,5 +24,4 @@ export const formatters: ConsoleFormatters = {
     : `Team ${team.name} has no apps. Run \`vitehub apps link <url>\`, or \`vitehub deploy\` in the app folder.`,
   "apps.move": result => `Moved ${appName(result.app)} from ${result.from.name} to ${result.to.name}.${result.revokedKeys ? ` Revoked ${result.revokedKeys} API key${result.revokedKeys === 1 ? "" : "s"} that only named it.` : ""}`,
   "apps.rename": ({ app }) => `Renamed ${app.id} to ${appName(app)}.`,
-  "apps.unlink": result => `Unlinked ${appName(result.app)}.${result.next ? ` ${result.next}` : ""}`,
 }

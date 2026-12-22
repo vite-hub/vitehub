@@ -2,17 +2,17 @@ import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { is, sql, type SQL } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
-import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import type { SQLiteAsyncRaw } from "drizzle-orm/sqlite-core"
 import { useDatabase } from "@vite-hub/database"
 import { trackD1Database } from "@vite-hub/database/runtime/request-stats"
-import { createD1AgentInvocationStore } from "./d1.ts"
+import { d1AgentInvocationRetention } from "./d1-retention.ts"
+import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { cachedChatStreamSql, postgresChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { agentInvocationPostgresClient } from "./postgres-clients.ts"
-import { createPostgresAgentInvocationStore } from "./postgres-store.ts"
 
 import type { AgentInvocationD1Database, AgentInvocationD1Statement, D1AgentInvocationStoreOptions } from "./d1.ts"
+import { markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import type { AgentInvocationStore } from "../invocations.ts"
 import type { ChatStreamSql } from "../internal/chat-stream-sql.ts"
 
@@ -63,7 +63,7 @@ interface InvocationDatabase extends AgentInvocationD1Database {
 
 const writeStatement = /^\s*(?:INSERT|UPDATE|DELETE)\b/i
 const returningClause = /\bRETURNING\b/i
-const sqliteDialect = new SQLiteDialect()
+let sqliteDialect: import("drizzle-orm/sqlite-core").SQLiteDialect | undefined
 
 function statementSql(query: string, values: readonly unknown[]): SQL {
   const parts = query.split("?")
@@ -88,10 +88,11 @@ function statementResult<T = Record<string, unknown>>(rows: unknown[]): Invocati
 async function runBatch(database: RuntimeDatabase, queries: readonly SQL[]): Promise<unknown[][]> {
   const [first, ...rest] = queries
   if (!first) return []
-  const statements = queries.map(query => sqliteDialect.sqlToQuery(query))
   const raw = d1Client(database.$client)
   const client = raw && trackD1Database(raw)
   if (client) {
+    const dialect = sqliteDialect ??= new (await import("drizzle-orm/sqlite-core")).SQLiteDialect()
+    const statements = queries.map(query => dialect.sqlToQuery(query))
     const results = await client.batch(statements.map(statement => client.prepare(statement.sql).bind(...statement.params)))
     return results.map(result => {
       if (!isRuntimeRecord(result)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns results" })
@@ -169,50 +170,46 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
  */
 export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): AgentInvocationStore {
   const { database: name = "default", ...storeOptions } = options
+  d1AgentInvocationRetention(storeOptions)
   const adapters = new WeakMap<object, InvocationDatabase>()
   const runtime = (): RuntimeDatabase => runtimeDatabase(name)
-  const sqlite = createD1AgentInvocationStore({
-    ...storeOptions,
-    async database() {
-      const runtimeDatabase = runtime()
-      for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
-      const client = runtimeDatabase.$client
-      const identity = isRuntimeRecord(client) ? client : runtimeDatabase
-      let adapter = adapters.get(identity)
-      if (!adapter) {
-        adapter = invocationDatabase(runtimeDatabase)
-        adapters.set(identity, adapter)
-      }
-      return adapter
-    },
-  })
-  const { migrate: _migrate, ...postgresOptions } = storeOptions
+  let sqlite: Required<Omit<AgentInvocationStore, "open">> | undefined
   let postgres: Required<Omit<AgentInvocationStore, "open">> | undefined
-  const postgresStore = () => postgres ??= createPostgresAgentInvocationStore({
-    ...postgresOptions,
-    database: name,
-    client() {
-      const client = postgresClient(runtime(), name)
-      if (!client) throw invariantError(`Database "${name}" changed from Postgres to another driver.`)
-      return client
-    },
+  const store = lazyAgentInvocationStore(async () => {
+    if (postgresClient(runtime(), name)) {
+      if (postgres) return postgres
+      const { createPostgresAgentInvocationStore } = await import("./postgres-store.ts")
+      const { migrate: _migrate, ...postgresOptions } = storeOptions
+      return postgres ??= createPostgresAgentInvocationStore({
+        ...postgresOptions,
+        database: name,
+        client() {
+          const client = postgresClient(runtime(), name)
+          if (!client) throw invariantError(`Database "${name}" changed from Postgres to another driver.`)
+          return client
+        },
+      })
+    }
+    if (sqlite) return sqlite
+    const { createD1AgentInvocationStore } = await import("./d1.ts")
+    return sqlite ??= createD1AgentInvocationStore({
+      ...storeOptions,
+      async database() {
+        const runtimeDatabase = runtime()
+        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+        const client = runtimeDatabase.$client
+        const identity = isRuntimeRecord(client) ? client : runtimeDatabase
+        let adapter = adapters.get(identity)
+        if (!adapter) {
+          adapter = invocationDatabase(runtimeDatabase)
+          adapters.set(identity, adapter)
+        }
+        return adapter
+      },
+    })
   })
-  const store = (): Required<Omit<AgentInvocationStore, "open">> => postgresClient(runtime(), name) ? postgresStore() : sqlite
-  return {
-    claim: async (...args) => await store().claim(...args),
-    create: async input => await store().create(input),
-    delete: async id => await store().delete(id),
-    get: async (...args) => await store().get(...args),
-    getClaimToken: async id => await store().getClaimToken(id),
-    getSteps: async id => await store().getSteps(id),
-    getSummary: async id => await store().getSummary(id),
-    list: async listOptions => await store().list(listOptions),
-    listAgentNames: async () => await store().listAgentNames(),
-    listCapabilityIds: async agentName => await store().listCapabilityIds(agentName),
-    listTriggeredBy: async agentName => await store().listTriggeredBy(agentName),
-    prune: async pruneOptions => await store().prune(pruneOptions),
-    putStep: async (...args) => await store().putStep(...args),
-    release: async (...args) => await store().release(...args),
-    update: async (...args) => await store().update(...args),
-  }
+  return markInstanceLocalAgentInvocationStore(store, () => {
+    const client = runtime().$client
+    return isRuntimeRecord(client) && client.protocol === "file"
+  })
 }

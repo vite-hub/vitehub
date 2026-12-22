@@ -36,6 +36,4 @@ To see which host runs which driver, read the [support matrix](/docs/hosts/suppo
 
 Auth, CMS, Comments, Daemon, Logs, and Webhooks have a `hosts` page for their host output and setup, and no capability table: [Auth](/docs/auth/hosts), [CMS](/docs/cms/hosts), [Comments](/docs/comments/hosts), [Daemon](/docs/daemon/hosts), [Logs](/docs/logs/hosts), and [Webhooks](/docs/webhooks/hosts).
 
-## Unsupported calls
-
-Methods that reject unsupported operations return `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Not every `false` flag means a method returns that error. Realtime flags describe facts of the room. On a read-only Workspace mount, Shell can run commands, but commands that try to write can report a nonzero exit code. See [The unsupported error](/docs/reference/grammar#the-unsupported-error).
+Unsupported method calls return `<PRIMITIVE>_OPERATION_UNSUPPORTED` (see [The unsupported error](/docs/reference/grammar#the-unsupported-error)); Realtime flags describe room facts, and Shell commands writing to a read-only Workspace can exit nonzero instead.

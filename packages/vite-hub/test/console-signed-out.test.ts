@@ -18,9 +18,7 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
 vi.mock("../src/console/runtime/components/console-frame.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) }),
 }))
-vi.mock("../src/console/runtime/components/console-dashboard-navbar.vue", () => ({
-  default: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
-}))
+vi.mock("../src/console/runtime/components/console-app-logo.vue", () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
   const { defineComponent, h } = await import("vue")
@@ -89,6 +87,7 @@ it("shows the deployed commit subject as text inside Build details", async () =>
   const subject = "Fix the app greeting"
   info.value = {
     protocol: 1,
+    name: "Demo",
     sections: ["kv"],
     operations: [],
     build: {
@@ -102,13 +101,45 @@ it("shows the deployed commit subject as text inside Build details", async () =>
   })
   try {
     await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")).not.toBeNull())
-    const build = root.querySelector("aside details")
+    expect(root.querySelector("main h1")?.textContent).toBe("Demo")
+    expect(root.querySelector(".vitehub-page-header")).toBeNull()
+    const build = root.querySelector("main details")
     expect(build?.querySelector("summary")?.textContent).not.toContain(subject)
     expect(build?.querySelector("dl")?.textContent).toContain(subject)
   }
   finally {
     app.unmount()
     info.value = previous
+  }
+})
+
+it("keeps the toggle by the brand and opens the linked site from the sidebar footer", async () => {
+  const { current, info } = useConsoleProjects()
+  const previous = { current: current.value, info: info.value }
+  const origin = "https://app.example.com"
+  current.value = { id: "demo", url: `${origin}/portal` }
+  info.value = { protocol: 1, operations: ["site.access"], sections: ["comments"] }
+  setConsoleProject({ origin: "", base: "/p/demo", app: { origin, base: "/portal" }, remote: true })
+  mocks.requestConsole.mockResolvedValue({
+    sections: ["comments"],
+    contributions: [{ id: "comments", label: "Comments", description: "Page comments", icon: "i-lucide-message-circle", view: { kind: "definition-catalog", notice: "Page comments" } }],
+  })
+  const { app, root } = mount(ConsoleRail, { sectionsBase: "/site/sections" })
+  try {
+    expect(root.querySelector(".vitehub-sidebar__top button[aria-expanded]")).not.toBeNull()
+    const footer = root.querySelector('[data-slot="sidebar-footer-actions"]')!
+    const links = () => [...footer.querySelectorAll('a[target="_blank"]')].map(link => [link.getAttribute("aria-label"), link.getAttribute("href")])
+    await vi.waitFor(() => expect(links()).toEqual([
+      ["Visit site", `${origin}/portal/`],
+      ["Comment on site", `${origin}/portal/_vitehub/site?return=%2F%3Fvitehub%3Dcomments&project=demo`],
+    ]))
+    expect(footer.querySelector('button[aria-label="Preferences"]')).not.toBeNull()
+    expect(footer.querySelector('[data-slot="sidebar-footer-trailing"] button[aria-label="Add primitive"]')).not.toBeNull()
+  }
+  finally {
+    app.unmount()
+    current.value = previous.current
+    info.value = previous.info
   }
 })
 
@@ -120,7 +151,7 @@ describe("Console that the app refuses", () => {
       agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/home/sections",
     })
     try {
-      await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("The app refused this Console"))
+      await vi.waitFor(() => expect(root.querySelector("h1")?.textContent).toBe("The app refused this Console"))
       expect(root.textContent).toContain("The app does not accept the signature of this Console. Set the key of the link on the app, then check again.")
       expect(root.textContent).not.toContain("ViteHub Console")
       expect(buttons()).toEqual(["Check again"])
@@ -178,6 +209,8 @@ describe("Console that the app refuses", () => {
     try {
       await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
+      expect(root.querySelector('[aria-label="Comment on site"]')).toBeNull()
+      expect(root.querySelector('[aria-label="Add primitive"]')).toBeNull()
 
       mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
       await loadConsoleNavigation(base)

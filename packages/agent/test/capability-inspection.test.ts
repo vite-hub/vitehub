@@ -347,7 +347,7 @@ describe("Capability inspection snapshots", () => {
     const tasks: Promise<unknown>[] = []
     await runAgentWithContext(defineAgent({ capabilities: [
       title({ execute: () => "Private title" }),
-      defineCapability({ id: "export", telemetry: { exporter, content: { instructions: true, inputs: full, outputs: full } } }),
+      defineCapability({ id: "export", telemetry: { exporter, content: { systemInstructions: true, content: full } } }),
     ], driver: { run: () => "Done" } }), { ...runtime("telemetry-inspection"), waitUntil: task => { tasks.push(task) } }, { prompt: "Private input" })
     await Promise.all(tasks)
     expect(exporter).toHaveBeenCalled()

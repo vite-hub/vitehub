@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import type { Document, HTMLElement } from "happy-dom"
-import { createApp, defineComponent, h, nextTick, reactive } from "vue"
+import { defineComponent, h, nextTick, reactive } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { deferred, mountDomApp } from "./support/console-harness.ts"
 
 const document: Document = Reflect.get(globalThis, "document")
 
@@ -32,12 +34,6 @@ vi.mock("../src/console/runtime/client/request", () => ({
 }))
 
 import Usage from "../src/console/runtime/components/console-usage.vue"
-
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
-}
 
 function totals(overrides: Record<string, unknown> = {}) {
   return {
@@ -94,14 +90,10 @@ const stubs = {
 }
 
 async function mount() {
-  const root = document.createElement("div")
-  document.body.append(root)
-  const app = createApp(Usage, { base: "/_vitehub/api/usage" })
-  for (const [name, component] of Object.entries(stubs)) app.component(name, component)
-  app.mount(root)
+  const { root } = mountDomApp(Usage, { base: "/_vitehub/api/usage" }, { components: stubs })
   await vi.waitFor(() => expect(root.querySelector("[data-tab]")).not.toBeNull())
   await vi.waitFor(() => expect(root.textContent).not.toContain("Loading session history"))
-  return { app, root }
+  return root
 }
 
 afterEach(() => {
@@ -118,16 +110,13 @@ describe("Console Usage page", () => {
       totals: totals({ invocations: 1 }),
       models: ["model-a", "model-b"].map(model => ({ ...totals({ invocations: 1, totalTokens: 10 }), model })),
     }))
-    const { app, root } = await mount()
-    try {
-      const models = root.querySelector('[data-slot="usage-model-breakdown"]')!
-      expect(models.textContent).toContain("model-a")
-      expect(models.textContent).toContain("model-b")
-      expect(models.textContent).not.toContain("%")
-      expect(models.textContent).not.toContain("Share")
-      expect(root.querySelector('[aria-label="Share by model"]')).toBeNull()
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    const models = root.querySelector('[data-slot="usage-model-breakdown"]')!
+    expect(models.textContent).toContain("model-a")
+    expect(models.textContent).toContain("model-b")
+    expect(models.textContent).not.toContain("%")
+    expect(models.textContent).not.toContain("Share")
+    expect(root.querySelector('[aria-label="Share by model"]')).toBeNull()
   })
 
   it("names the chart, keeps plotted periods out of the tab order, and lists values in a data table", async () => {
@@ -135,48 +124,39 @@ describe("Console Usage page", () => {
       { ...totals(), models: [], start: "2026-10-11T00:00:00.000Z" },
       { ...totals({ costUsd: "0.5", invocations: 1, pricedInvocations: 1 }), models: [], start: "2026-10-12T00:00:00.000Z" },
     ] }))
-    const { app, root } = await mount()
-    try {
-      const chart = root.querySelector("svg[role=img]")
-      expect(document.getElementById(chart!.getAttribute("aria-labelledby")!)?.textContent).toBe("Daily spend")
-      expect(document.getElementById(chart!.getAttribute("aria-describedby")!)?.textContent).toContain("Peak $0.50 on Oct 12")
-      expect(chart!.parentElement!.querySelectorAll("button, [tabindex]")).toHaveLength(0)
-      const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
-      expect(rows).toEqual(["Oct 11$0.00", "Oct 12$0.50"])
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    const chart = root.querySelector("svg[role=img]")
+    expect(document.getElementById(chart!.getAttribute("aria-labelledby")!)?.textContent).toBe("Daily spend")
+    expect(document.getElementById(chart!.getAttribute("aria-describedby")!)?.textContent).toContain("Peak $0.50 on Oct 12")
+    expect(chart!.parentElement!.querySelectorAll("button, [tabindex]")).toHaveLength(0)
+    const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
+    expect(rows).toEqual(["Oct 11$0.00", "Oct 12$0.50"])
   })
 
   it("shows unavailable cost as a distinct state with a token alternative, not as a $0.00 axis", async () => {
     responses.push(summary())
-    const { app, root } = await mount()
-    try {
-      expect(root.querySelector("svg[role=img]")).toBeNull()
-      const empty = root.querySelector("[data-slot=usage-chart-empty]")
-      expect(empty?.getAttribute("data-state")).toBe("unavailable")
-      expect(empty?.textContent).toContain("Spend is unavailable for this period")
-      expect(empty?.textContent).not.toContain("$")
-      const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
-      expect(rows).toEqual(["Oct 11$0.00", "Oct 12Unavailable"])
-      ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Show tokens")!.click()
-      await nextTick()
-      expect(root.querySelector("svg[role=img]")).not.toBeNull()
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    expect(root.querySelector("svg[role=img]")).toBeNull()
+    const empty = root.querySelector("[data-slot=usage-chart-empty]")
+    expect(empty?.getAttribute("data-state")).toBe("unavailable")
+    expect(empty?.textContent).toContain("Spend is unavailable for this period")
+    expect(empty?.textContent).not.toContain("$")
+    const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
+    expect(rows).toEqual(["Oct 11$0.00", "Oct 12Unavailable"])
+    ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Show tokens")!.click()
+    await nextTick()
+    expect(root.querySelector("svg[role=img]")).not.toBeNull()
   })
 
   it("offers to clear filters when no session matches, also on the Overview", async () => {
     route.query = { search: "nothing", status: "failed" }
     responses.push(summary({ available: false, totals: totals(), buckets: [] }), summary())
-    const { app, root } = await mount()
-    try {
-      const empty = root.querySelector("[data-usage-empty=no-match]")
-      expect(empty?.textContent).toContain("No sessions match these filters")
-      ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Clear filters")!.click()
-      expect(replace).toHaveBeenLastCalledWith({ query: {} })
-      await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "30d" }))
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    const empty = root.querySelector("[data-usage-empty=no-match]")
+    expect(empty?.textContent).toContain("No sessions match these filters")
+    ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Clear filters")!.click()
+    expect(replace).toHaveBeenLastCalledWith({ query: {} })
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "30d" }))
   })
 
   it("shows minute timestamps and moves focus to the history heading after a page change", async () => {
@@ -184,22 +164,19 @@ describe("Console Usage page", () => {
       summary({ cursor: "next", sessionCount: 2, sessions: [session("first")] }),
       summary({ sessionCount: 2, sessions: [session("second")] }),
     )
-    const { app, root } = await mount()
-    try {
-      root.querySelector<HTMLElement>("[data-tab=sessions]")!.click()
-      await nextTick()
-      const time = root.querySelector("time")!
-      expect(time.textContent).toMatch(/^Oct 12, \d{1,2}:\d{2} [AP]M$/)
-      expect(time.getAttribute("title")).toMatch(/2026 at \d{1,2}:\d{2}:\d{2} [AP]M/)
-      const heading = root.querySelector<HTMLElement>("#session-history-heading")!
-      heading.scrollIntoView = vi.fn()
-      root.querySelector<HTMLElement>("button[aria-label='Next history page']")!.click()
-      await vi.waitFor(() => expect(document.activeElement).toBe(heading))
-      expect(heading.scrollIntoView).toHaveBeenCalledWith({ block: "start" })
-      expect(requests.at(-1)).toMatchObject({ cursor: "next" })
-      expect(root.textContent).toContain("second")
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    root.querySelector<HTMLElement>("[data-tab=sessions]")!.click()
+    await nextTick()
+    const time = root.querySelector("time")!
+    expect(time.textContent).toMatch(/^Oct 12, \d{1,2}:\d{2} [AP]M$/)
+    expect(time.getAttribute("title")).toMatch(/2026 at \d{1,2}:\d{2}:\d{2} [AP]M/)
+    const heading = root.querySelector<HTMLElement>("#session-history-heading")!
+    heading.scrollIntoView = vi.fn()
+    root.querySelector<HTMLElement>("button[aria-label='Next history page']")!.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(heading.scrollIntoView).toHaveBeenCalledWith({ block: "start" })
+    expect(requests.at(-1)).toMatchObject({ cursor: "next" })
+    expect(root.textContent).toContain("second")
   })
 })
 
@@ -220,19 +197,16 @@ describe("Console Usage model detail", () => {
         { ...totals({ invocations: 1, totalTokensAvailable: false }), models: [], start: "2026-10-13T00:00:00.000Z" },
       ],
     }))
-    const { app, root } = await mount()
-    try {
-      root.querySelector<HTMLElement>("button[aria-label='sonnet usage details']")!.click()
-      await vi.waitFor(() => expect(document.querySelector("[role=dialog] [data-slot=usage-model-detail]")).not.toBeNull())
-      const detail = document.querySelector("[role=dialog] [data-slot=usage-model-detail]")!
-      const chart = detail.querySelector("svg[role=img]")!
-      expect(document.getElementById(chart.getAttribute("aria-labelledby")!)?.textContent).toBe("sonnet daily tokens")
-      expect(detail.textContent).toContain("UTC days")
-      const rows = [...detail.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
-      expect(rows).toEqual(["Oct 1140", "Oct 120", "Oct 13Unavailable"])
-      expect(detail.querySelector("[data-slot=usage-chart-data] th")?.textContent).toBe("Period (UTC)")
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    root.querySelector<HTMLElement>("button[aria-label='sonnet usage details']")!.click()
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog] [data-slot=usage-model-detail]")).not.toBeNull())
+    const detail = document.querySelector("[role=dialog] [data-slot=usage-model-detail]")!
+    const chart = detail.querySelector("svg[role=img]")!
+    expect(document.getElementById(chart.getAttribute("aria-labelledby")!)?.textContent).toBe("sonnet daily tokens")
+    expect(detail.textContent).toContain("UTC days")
+    const rows = [...detail.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
+    expect(rows).toEqual(["Oct 1140", "Oct 120", "Oct 13Unavailable"])
+    expect(detail.querySelector("[data-slot=usage-chart-data] th")?.textContent).toBe("Period (UTC)")
   })
 })
 
@@ -240,33 +214,27 @@ describe("Console Usage URL state", () => {
   it("restores section, metric, and breakdown from the query and keeps filters when they change", async () => {
     route.query = { breakdown: "time", metric: "tokens", search: "deploy", section: "sessions" }
     responses.push(summary({ sessions: [session("first")], sessionCount: 1 }))
-    const { app, root } = await mount()
-    try {
-      expect(root.querySelector("#session-history-heading")).not.toBeNull()
-      const requestCount = requests.length
-      root.querySelector<HTMLElement>("[data-tab=overview]")!.click()
-      expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "tokens", search: "deploy", section: undefined } })
-      await nextTick()
-      expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
-      expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Day")
-      ;[...root.querySelectorAll<HTMLElement>("[aria-label='Usage metric'] button")].find(button => /spend/i.test(button.querySelector(".usage-headline__label")?.textContent ?? ""))!.click()
-      expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "cost", search: "deploy" } })
-      await nextTick()
-      expect(requests).toHaveLength(requestCount)
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    expect(root.querySelector("#session-history-heading")).not.toBeNull()
+    const requestCount = requests.length
+    root.querySelector<HTMLElement>("[data-tab=overview]")!.click()
+    expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "tokens", search: "deploy", section: undefined } })
+    await nextTick()
+    expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
+    expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Day")
+    ;[...root.querySelectorAll<HTMLElement>("[aria-label='Usage metric'] button")].find(button => /spend/i.test(button.querySelector(".usage-headline__label")?.textContent ?? ""))!.click()
+    expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "cost", search: "deploy" } })
+    await nextTick()
+    expect(requests).toHaveLength(requestCount)
   })
 
   it("ignores unknown query values and shows tokens when cost is not supported", async () => {
     route.query = { breakdown: "agent", metric: "cost", section: "settings" }
     responses.push(summary({ costSupported: false }))
-    const { app, root } = await mount()
-    try {
-      expect([...root.querySelectorAll("[aria-label='Usage metric'] .usage-headline__label")].map(label => label.textContent)).toEqual(["Sessions", "Tokens"])
-      expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
-      expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Model")
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    expect([...root.querySelectorAll("[aria-label='Usage metric'] .usage-headline__label")].map(label => label.textContent)).toEqual(["Sessions", "Tokens"])
+    expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
+    expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Model")
   })
 
   it("starts history from the first page when a filter changes and keeps the section", async () => {
@@ -277,19 +245,16 @@ describe("Console Usage URL state", () => {
       summary({ sessionCount: 2, sessions: [session("second")] }),
       filtered.promise,
     )
-    const { app, root } = await mount()
-    try {
-      root.querySelector<HTMLElement>("button[aria-label='Next history page']")!.click()
-      await vi.waitFor(() => expect(root.textContent).toContain("second"))
-      route.query = { ...route.query, status: "failed" }
-      await vi.waitFor(() => expect(requests.at(-1)).toEqual({ status: "failed", window: "30d" }))
-      expect(root.querySelector("[data-slot=session-history]")).toBeNull()
-      filtered.resolve(summary({ sessionCount: 1, sessions: [session("failed")] }))
-      await vi.waitFor(() => expect(root.querySelector("[data-slot=session-history]")?.textContent).toContain("failed"))
-      expect(root.querySelector("#session-history-heading")).not.toBeNull()
-      expect(root.querySelector("button[aria-label='Previous history page']")?.hasAttribute("disabled")).toBe(true)
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    root.querySelector<HTMLElement>("button[aria-label='Next history page']")!.click()
+    await vi.waitFor(() => expect(root.textContent).toContain("second"))
+    route.query = { ...route.query, status: "failed" }
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ status: "failed", window: "30d" }))
+    expect(root.querySelector("[data-slot=session-history]")).toBeNull()
+    filtered.resolve(summary({ sessionCount: 1, sessions: [session("failed")] }))
+    await vi.waitFor(() => expect(root.querySelector("[data-slot=session-history]")?.textContent).toContain("failed"))
+    expect(root.querySelector("#session-history-heading")).not.toBeNull()
+    expect(root.querySelector("button[aria-label='Previous history page']")?.hasAttribute("disabled")).toBe(true)
   })
 
   it("keeps the headline while another period loads, so its digits roll from the old totals", async () => {
@@ -297,42 +262,36 @@ describe("Console Usage URL state", () => {
     const nextPeriod = deferred<ReturnType<typeof summary>>()
     const agent = (invocations: number) => ({ agent: "bot", ...totals({ invocations }) })
     responses.push(summary({ sessionCount: 1_204, agents: [agent(12)] }), nextPeriod.promise)
-    const { app, root } = await mount()
-    try {
-      const value = root.querySelector(".usage-headline__value")
-      const agentCount = () => root.querySelector('[title="bot"] + .usage-filters__count')?.textContent
-      expect(value?.textContent).toBe("1,204")
-      expect(agentCount()).toBe("12")
-      route.query = { ...route.query, window: "7d" }
-      await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "7d" }))
-      await nextTick()
-      expect(root.querySelector(".usage-headline__value")).toBe(value)
-      expect(value?.textContent).toBe("1,204")
-      expect(root.querySelector(".usage-page__caption")?.textContent).toContain("Previous results · 30 days")
-      expect(root.querySelector("#usage-ranked-heading")).toBeNull()
-      expect(agentCount()).toBe("")
-      nextPeriod.resolve(summary({ sessionCount: 1_342, agents: [agent(4)] }))
-      await vi.waitFor(() => expect(value?.querySelector("[data-motion-copy]")?.textContent).toBe("1,342"))
-      expect(agentCount()).toBe("4")
-      expect(value?.querySelector("[data-motion-glyphs]")).not.toBeNull()
-      expect(root.querySelector(".usage-headline__value")).toBe(value)
-      expect(root.querySelector(".usage-page__caption")?.textContent).toContain("7 days")
-      expect(root.querySelector(".usage-page__caption")?.textContent).not.toContain("Previous results")
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    const value = root.querySelector(".usage-headline__value")
+    const agentCount = () => root.querySelector('[title="bot"] + .usage-filters__count')?.textContent
+    expect(value?.textContent).toBe("1,204")
+    expect(agentCount()).toBe("12")
+    route.query = { ...route.query, window: "7d" }
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "7d" }))
+    await nextTick()
+    expect(root.querySelector(".usage-headline__value")).toBe(value)
+    expect(value?.textContent).toBe("1,204")
+    expect(root.querySelector(".usage-page__caption")?.textContent).toContain("Previous results · 30 days")
+    expect(root.querySelector("#usage-ranked-heading")).toBeNull()
+    expect(agentCount()).toBe("")
+    nextPeriod.resolve(summary({ sessionCount: 1_342, agents: [agent(4)] }))
+    await vi.waitFor(() => expect(value?.querySelector("[data-motion-copy]")?.textContent).toBe("1,342"))
+    expect(agentCount()).toBe("4")
+    expect(value?.querySelector("[data-motion-glyphs]")).not.toBeNull()
+    expect(root.querySelector(".usage-headline__value")).toBe(value)
+    expect(root.querySelector(".usage-page__caption")?.textContent).toContain("7 days")
+    expect(root.querySelector(".usage-page__caption")?.textContent).not.toContain("Previous results")
   })
 
   it("drops the numbers of the last period when the next one fails to load", async () => {
     route.query = { metric: "sessions" }
     responses.push(summary({ sessionCount: 1_204 }), new Error("Usage is down"))
-    const { app, root } = await mount()
-    try {
-      expect(root.querySelector(".usage-headline__value")).not.toBeNull()
-      route.query = { ...route.query, window: "7d" }
-      await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "7d" }))
-      await vi.waitFor(() => expect(root.querySelector("main")?.getAttribute("aria-busy")).toBe("false"))
-      expect(root.querySelector(".usage-headline__value")).toBeNull()
-    }
-    finally { app.unmount() }
+    const root = await mount()
+    expect(root.querySelector(".usage-headline__value")).not.toBeNull()
+    route.query = { ...route.query, window: "7d" }
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "7d" }))
+    await vi.waitFor(() => expect(root.querySelector("main")?.getAttribute("aria-busy")).toBe("false"))
+    expect(root.querySelector(".usage-headline__value")).toBeNull()
   })
 })

@@ -174,5 +174,4 @@ The guide is an `article`, and its title is an `h2`. A new step starts at the to
 
 ## Related
 
-- [Workspace](/docs/ui/workspace)
-- [File tree](/docs/ui/file-tree)
+See [Workspace](/docs/ui/workspace) and [File tree](/docs/ui/file-tree).

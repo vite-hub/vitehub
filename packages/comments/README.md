@@ -128,7 +128,7 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 
 ## Hand comments to an agent
 
-Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. The prompt identifies the page and the selected threads. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
+Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **More** (⋯) → **Copy prompt** or the **Copy prompt** button in **All comments**. The prompt identifies the page and the selected threads. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
 
 With the default Comments access policy, a Console member's prompt gives the Console host, team, app and thread IDs. Agents can fetch current feedback with `comments.get`. Only members with resolve access get a request to close threads after the fix goes live. For guests and apps with a custom `authorize` policy, the prompt includes the feedback itself. Both forms include available file links because `comments.get` returns attachment keys, not files.
 

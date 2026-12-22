@@ -10,16 +10,7 @@ Set how each form file validates input, stores messages, sends email alerts, and
 
 ## Name the form
 
-Create one file per form at `server/forms/<name>.ts` and default-export [`defineForm()`](/docs/forms/server-api#defineform). Use only lowercase letters, digits, and dashes in `<name>`, such as `contact` or `bug-report`. ViteHub mounts each file at `POST <base>_vitehub/forms/<name>`.
-
-```ts [server/forms/contact.ts]
-import { defineForm } from 'vite-hub/forms'
-import { ContactSchema } from '../../shared/schemas'
-
-export default defineForm({
-  schema: ContactSchema,
-})
-```
+Create one file per form at `server/forms/<name>.ts` and default-export [`defineForm()`](/docs/forms/server-api#defineform), as in [Define the form](/docs/forms/get-started#define-the-form). Use only lowercase letters, digits, and dashes in `<name>`, such as `contact` or `bug-report`. ViteHub mounts each file at `POST <base>_vitehub/forms/<name>`.
 
 An invalid filename or two files with the same name fails the build with [`FORMS_B0001`](/docs/forms/diagnostics/forms_b0001).
 
@@ -47,12 +38,7 @@ A form route accepts nested objects and arrays. Keep the schema as a flat object
 
 ## Store messages
 
-A form in `server/forms/` turns on the default Database when `database` is unset. Forms adds the `vitehub_form_submissions` table only when a form stores submissions. Generate and apply the migration after you add your first form that stores submissions:
-
-```bash [commands/migrate]
-vitehub database generate
-vitehub database migrate
-```
+A form in `server/forms/` turns on the default SQLite or Postgres Database when `database` is unset and adds `vitehub_form_submissions` when a form stores submissions. Run `vitehub database generate` and `vitehub database migrate` after you add your first stored form (see [Define the form](/docs/forms/get-started#define-the-form)).
 
 With `database: false`, the dev server stores messages in memory, and a production build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) unless every form sets `store: false`.
 
@@ -73,9 +59,7 @@ export default defineForm({
 })
 ```
 
-Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries).
-
-Forms stores submissions in the `vitehub_form_submissions` table of the default SQLite or Postgres Database. When every form sets `store: false` inline in `defineForm()`, Forms does not add the table. If the table already exists, the inbox still shows past submissions, and Auth account deletion still removes the user's submissions.
+Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries). When every form sets `store: false` inline in `defineForm()`, Forms does not add `vitehub_form_submissions`. If the table already exists, the inbox still shows past submissions, and [Auth account deletion](/docs/forms/protect#what-is-stored-about-the-sender) still removes the user's submissions.
 
 ## Send an email for each message
 

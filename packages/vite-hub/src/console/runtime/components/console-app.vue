@@ -35,6 +35,7 @@ import {
   resolveConsoleRouteName,
   resolveUsageSessionsAgent,
 } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { isConsoleSignInRequired, isRetryableConsoleRequestError, requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery, writeConsoleQuery } from "../client/route-query";
 import { useConsoleConnectionUnavailable } from "./console-connection";
@@ -313,6 +314,9 @@ function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title"
   const query = sessionSearch.value.trim().toLowerCase();
   return !query || `${item.title ?? ""} ${item.id}`.toLowerCase().includes(query);
 }
+const needsFirstAgent = computed(() =>
+  !agentsLoading.value && !agentsError.value && !sessionAgentNames.value.length && !invocationItems.value.length,
+);
 const hasMultipleAgents = computed(() => agentNames.value.length > 1);
 const selectedAgentInvocation = computed(() =>
   resolveConsoleAgentInvocation(selectedAgentName.value, agentInvocationOptions.value),
@@ -1049,16 +1053,13 @@ onBeforeUnmount(() => {
     <ConsoleDashboardSidebar
       v-if="!isUsageRoute"
       id="agent-sessions"
-      class="vitehub-console__sessions md:flex"
+      class="vitehub-console__sessions"
+      breakpoint="md"
       v-model:open="sessionsOpen"
       :default-size="16"
       :min-size="13"
       :max-size="26"
-      :menu="{ title: 'Agent sessions', description: 'Browse read-only Agent Invocations.' }"
       header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0"
-      menu-header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0 sm:px-6"
-      menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"
-      menu-backdrop-class="md:hidden"
       resizable
     >
       <template #header>
@@ -1299,7 +1300,7 @@ onBeforeUnmount(() => {
               title="No matching sessions"
               :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]"
              /><ConsoleState
-              v-else
+              v-else-if="!needsFirstAgent"
               section="agents"
               icon="i-lucide-message-square-more"
               title="No sessions yet"
@@ -1421,6 +1422,14 @@ onBeforeUnmount(() => {
               :error="sessionsPanelError"
               :title="sessionsSignInError ? 'Sign in to see Agent sessions' : 'Could not load Agents or sessions'"
               :retry="refresh"
+            />
+            <ConsoleState
+              v-else-if="!selectedInvocationId && needsFirstAgent"
+              icon="i-vitehub-agent"
+              title="Add your first Agent"
+              description="Create `server/agents/greeting.ts` to try a local Agent without a model key."
+              :prompt="consoleEmptyPrompt('agents')"
+              :docs="consoleEmptyDocs('agents')"
             />
             <div v-else-if="!selectedInvocationId" class="min-h-0 flex-1" />
             <ConsoleState

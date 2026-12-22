@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GitHubCheckEvidence, GitHubRequiredCheckState } from "../github/index.ts";
+import type { GitHubCheckEvidence, GitHubRequiredCheckPolicy, GitHubRequiredCheckState } from "../github/index.ts";
 import type { GitHubEvidence, GitHubReviewThread } from "./inbox/types.ts";
 import type { Snapshot } from "./inbox/store.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
@@ -7,7 +7,7 @@ import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { newestCheckRun } from "./inbox/ci-evidence.ts";
 import { isBabysitterCheckRun } from "./check-run.ts";
 import { hasGitHubLogin } from "./pull-request-filter.ts";
-import { reviewerLabeledSevere } from "../github/index.ts";
+import { evaluateGitHubRequiredChecks, reviewerLabeledSevere } from "../github/index.ts";
 import { approvalRequirement, hasWriteAccess, maintainerApproval } from "./approval.ts";
 
 export type BabysitterMergeMethod = "squash" | "merge" | "rebase";
@@ -61,6 +61,12 @@ export type BabysitterMerge =
      */
     bypassInheritedChecks?: Record<string, readonly string[]>;
     /**
+     * Checks, by repository (`owner/name`), that let a stack child land in its parent when its head has
+     * not run the default branch's required checks, such as `{ "acme/app": ["stacked / ci"] }` for a
+     * workflow that runs a shorter suite on pull requests into another pull request's branch.
+     */
+    foldChecks?: Record<string, readonly string[]>;
+    /**
      * Logins whose reviewed drafts the host marks ready for review. Only drafts whose head
      * branch is in the repository itself qualify, so a fork's draft stays a draft.
      */
@@ -98,6 +104,8 @@ export type ResolvedBabysitterMerge =
     foldStacks: boolean;
     /** Lowercase check names by lowercase repository. */
     bypassInheritedChecks?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** Check names by lowercase repository. */
+    foldChecks?: ReadonlyMap<string, readonly string[]>;
     /** Branch templates by lowercase repository. */
     forkHeadBranches?: ReadonlyMap<string, string>;
     conventionalTitles?: true;
@@ -305,6 +313,15 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
         if (checks.length) bypassInheritedChecks.set(repository.toLowerCase(), new Set(checks.map((check: string) => check.toLowerCase())));
       }
     }
+    const foldChecks = new Map<string, readonly string[]>();
+    if (merge.foldChecks !== undefined) {
+      const expected = 'an object of check names by repository, such as { "acme/app": ["stacked / ci"] }';
+      if (!isRuntimeRecord(merge.foldChecks) || Array.isArray(merge.foldChecks)) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.foldChecks", expected });
+      for (const [repository, checks] of Object.entries(merge.foldChecks)) {
+        if (!Array.isArray(checks) || !checks.every(check => hasRuntimeType(check, "string") && check.trim())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: `merge.foldChecks["${repository}"]`, expected: "a list of check names" });
+        if (checks.length) foldChecks.set(repository.toLowerCase(), checks);
+      }
+    }
     const forkHeadBranches = new Map<string, string>();
     if (merge.forkHeadBranches !== undefined) {
       const expected = 'an object of branch names by repository, such as { "acme/app": "preview/pr-{number}" }';
@@ -316,9 +333,20 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
         forkHeadBranches.set(repository.toLowerCase(), branch);
       }
     }
-    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {}, ...merge.conventionalTitles === true ? { conventionalTitles: true } : {} };
+    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...foldChecks.size ? { foldChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {}, ...merge.conventionalTitles === true ? { conventionalTitles: true } : {} };
   }
   throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge", expected: 'false, "auto", "direct", or { strategy: "direct" }' });
+}
+
+/**
+ * The checks a stack child must pass to fold. Where `merge.foldChecks` names checks for the repository,
+ * a child whose head has not passed the default branch's checks folds on those instead: its parent
+ * runs the default branch's checks before the stack lands.
+ */
+export function foldCheckPolicy(policy: GitHubRequiredCheckPolicy, snapshot: Snapshot, merge: ResolvedBabysitterMerge): GitHubRequiredCheckPolicy {
+  const foldChecks = merge.mode === "direct" ? merge.foldChecks?.get(snapshot.repository.toLowerCase()) : undefined;
+  if (!foldChecks || policy.status !== "known" || evaluateGitHubRequiredChecks(policy, snapshotCheckEvidence(snapshot)).state === "passed") return policy;
+  return { ...policy, required: foldChecks.map(context => ({ context, appId: policy.required[0]?.appId ?? null })) };
 }
 
 /** The current-head check runs and statuses retained in an inbox snapshot. */

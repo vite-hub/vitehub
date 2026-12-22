@@ -7,6 +7,7 @@ export {
 export type {
   PierreCodeViewProps,
   PierreDiffProps,
+  PierreDiffSlots,
   PierreFileProps,
   PierreUnresolvedFileProps,
 } from "./internal/pierre-code-view.ts";

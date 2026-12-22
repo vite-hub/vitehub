@@ -573,6 +573,7 @@ export function memory(options: MemoryCapabilityOptions): AgentCapabilityDefinit
           },
           inputSchema: memorySearchInputSchema,
           name: "memory_search",
+          replay: "safe",
         })
       }
       if ([...resolved.values()].some(store => readOneAllowed(store.options))) {
@@ -585,6 +586,7 @@ export function memory(options: MemoryCapabilityOptions): AgentCapabilityDefinit
           },
           inputSchema: memoryReadInputSchema,
           name: "memory_read",
+          replay: "safe",
         })
       }
       if ([...resolved.values()].some(store => store.options.write?.mode === "tool")) {

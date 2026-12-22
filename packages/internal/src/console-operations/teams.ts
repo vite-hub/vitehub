@@ -49,21 +49,21 @@ export const teamsUpdate = defineConsoleOperation<{ team: ConsoleTeam }>()({
   report: output => `Updated the team ${output.team.name} (${output.team.slug}).`,
 })
 
-export const teamsDelete = defineConsoleOperation<{ deleted: { id: string, name: string, slug: string } }>()({
-  name: "teams.delete",
-  kind: "destructive",
-  description: "Delete a team for good. Only owners may, and a personal team cannot be deleted. Unlink any linked apps first with unlink_app. Deleting removes the team's memberships, invitations, and team-bound API keys. Account-wide keys move to another team of their owner if possible. It cannot be undone. Pass confirm: true after the user agrees.",
-  input: v.object({ team: teamInput, confirm: v.optional(confirmInput) }),
-  mcp: { tool: "delete_team", title: "Delete a team" },
+export const teamsArchive = defineConsoleOperation<{ archived: { id: string, name: string, slug: string } }>()({
+  name: "teams.archive",
+  kind: "write",
+  description: "Move a team to Trash. Only owners may, and a personal team cannot go to Trash. Move any linked apps to Trash first with archive_app. The team keeps its members, invitations, API keys, and slug, and no member sees it or acts on it until an owner or admin restores it with restore_from_trash. Only a person who is signed in to the Console deletes it forever.",
+  input: v.object({ team: teamInput }),
+  mcp: { tool: "archive_team", title: "Move a team to Trash" },
   idempotent: true,
-  oauthScope: "teams:delete",
-  report: output => `Deleted the team ${output.deleted.name} (${output.deleted.slug}).`,
+  oauthScope: "teams:write",
+  report: output => `Moved the team ${output.archived.name} (${output.archived.slug}) to Trash.`,
 })
 
 export const teamsLeave = defineConsoleOperation<{ left: { id: string, name: string, slug: string } }>()({
   name: "teams.leave",
   kind: "destructive",
-  description: "Leave a team. Any member may, except the last owner: make another member an owner first, or delete the team. You lose access to its apps until someone invites you again. Pass confirm: true after the user agrees.",
+  description: "Leave a team. Any member may, except the last owner: make another member an owner first, or move the team to Trash. You lose access to its apps until someone invites you again. Pass confirm: true after the user agrees.",
   input: v.object({ team: teamInput, confirm: v.optional(confirmInput) }),
   mcp: { tool: "leave_team", title: "Leave a team" },
   idempotent: true,
@@ -71,4 +71,4 @@ export const teamsLeave = defineConsoleOperation<{ left: { id: string, name: str
   report: output => `Left the team ${output.left.name} (${output.left.slug}).`,
 })
 
-export const teamsOperations = [teamsList, teamsCreate, teamsUpdate, teamsDelete, teamsLeave] as const
+export const teamsOperations = [teamsList, teamsCreate, teamsUpdate, teamsArchive, teamsLeave] as const

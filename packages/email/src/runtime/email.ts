@@ -2,7 +2,7 @@ import definition, { emailPreview, renderEmailTemplate } from "#vitehub/email/de
 import { withRetryable } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
-import { createEmailClient, sendError } from "../client.ts"
+import { createEmailClient, messageTemplates, sendError } from "../client.ts"
 import { unresolvedEmailCapabilities } from "../driver-capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { isEmailProviderError } from "../provider.ts"
@@ -40,7 +40,9 @@ async function renderTemplate(message: TemplateSend): Promise<EmailResult<EmailM
   }
   const resolvedSubject = subject ?? rendered.subject
   if (resolvedSubject === undefined) throw emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED({ template })
-  return [undefined, { ...envelope, html: rendered.html, subject: resolvedSubject, text: rendered.text }]
+  const outgoing = { ...envelope, html: rendered.html, subject: resolvedSubject, text: rendered.text }
+  messageTemplates.set(outgoing, template)
+  return [undefined, outgoing]
 }
 
 const generatedDefinition = () => (globalThis as typeof globalThis & { [runtimeDefinition]?: typeof definition })[runtimeDefinition]

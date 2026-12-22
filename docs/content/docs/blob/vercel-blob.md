@@ -44,39 +44,7 @@ export default defineConfig({
 :::
 ::
 
-On the `vercel` host, `blob: true` picks `driver: 'vercel'`. The store writes private objects unless you set `access: 'public'` or serve it with `serve: { access: 'public' }`. A public object has a public Vercel Blob URL that anyone can open. For a public store, set the access mode yourself:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'vercel',
-    blob: { driver: 'vercel', access: 'public' },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      blob: { driver: 'vercel', access: 'public' },
-    }),
-  ],
-})
-```
-:::
-::
-
-`access` must match your store. See [Vercel Blob options](/docs/blob/configure#vercel-blob) for `allowOverwrite`, `downloadTimeout`, and `token`.
+On the `vercel` host, `blob: true` picks `driver: 'vercel'`. The store writes private objects unless you set `access: 'public'` or serve it with `serve: { access: 'public' }`. A public object has a public Vercel Blob URL that anyone can open. For a public store, set `blob: { driver: 'vercel', access: 'public' }` instead of `blob: true`. `access` must match your store. See [Vercel Blob options](/docs/blob/configure#vercel-blob) for `allowOverwrite`, `downloadTimeout`, and `token`.
 
 ### Create the store and connect it
 
@@ -88,9 +56,7 @@ ViteHub picks credentials at runtime in this order:
 2. OIDC, when `BLOB_STORE_ID` is set. The Vercel SDK reads the OIDC token itself.
 3. `BLOB_READ_WRITE_TOKEN`, for code off Vercel, such as CI or another host. The SDK also uses it when `BLOB_STORE_ID` is set but there is no OIDC token.
 
-When neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at runtime, ViteHub throws `BLOB_C0009`.
-
-`vite dev` uses the local `fs` store when it infers Vercel Blob from these variables or from the Vercel host, so development writes do not change the real store. To use the real store in `vite dev`, set `remote: true` on the store, or set `driver: 'vercel'`, then run `vercel env pull` once. The SDK refreshes the OIDC token with your Vercel CLI login. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development).
+When neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at runtime, ViteHub throws `BLOB_C0009`. For local dev behavior, see [How to use Vercel Blob locally](#how-to-use-vercel-blob-locally).
 
 Create the store in one of two ways:
 
@@ -106,81 +72,11 @@ Add `VERCEL_TEAM_ID` or `VERCEL_ORG_ID` if the token needs a team scope. See [Pr
 
 ### Upload and read files
 
-```ts [server/api/avatars.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { blob } from 'vite-hub/blob'
-
-// Check who may upload before this call
-export default defineEventHandler(async (event) => {
-  const [error, files] = await blob.handleUpload(event, {
-    formKey: 'files',
-    ensure: { maxSize: '4MB', types: ['image'] },
-    put: { prefix: 'avatars', addRandomSuffix: true },
-  })
-  if (error) throw error
-  return files
-})
-```
-
-```ts [server/api/avatars/[...path].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
-import { blob } from 'vite-hub/blob'
-
-export default defineEventHandler(async (event) => {
-  const [error, file] = await blob.get(getRouterParam(event, 'path')!)
-  if (error) throw error
-  if (!file) throw new HTTPError({ status: 404 })
-  return file
-})
-```
-
-`blob.handleUpload()` checks each file's size and type, then saves it. Every async Blob method except `serve()` returns `[error, value]`. On a public store, the saved object has a `url` the browser can open. See [Blob server API](/docs/blob/server-api) for `put()`, `list()`, `delete()`, and `head()`.
+Upload forms with `blob.handleUpload(event, { formKey: 'files', ensure: { maxSize: '4MB', types: ['image'] }, put: { prefix: 'avatars', addRandomSuffix: true } })` (check who may upload first) and read objects with `blob.get(path)`. Every async Blob method except `serve()` returns `[error, value]`. On a public store, the saved object has a `url` the browser can open. See [Blob server API](/docs/blob/server-api#upload-files) for full routes and `put()`, `list()`, `delete()`, and `head()`.
 
 ### Serve files from a private store
 
-A private store has no public URL. Set `serve` with `authorize: true` to add a route that streams files through your app to signed-in users. It needs [Auth](/docs/auth):
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'vercel',
-    auth: true,
-    blob: {
-      driver: 'vercel',
-      access: 'private',
-      serve: { route: '/files', authorize: true },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      auth: true,
-      blob: {
-        driver: 'vercel',
-        access: 'private',
-        serve: { route: '/files', authorize: true },
-      },
-    }),
-  ],
-})
-```
-:::
-::
-
-`/files/avatars/ada.png` now returns `avatars/ada.png` from the store to a signed-in user, and `401` to a signed-out one. Export `authorize` from `server/blob.ts` to decide which user can read which file.
+A private store has no public URL. Set `auth: true` and `blob: { driver: 'vercel', access: 'private', serve: { route: '/files', authorize: true } }` in your ViteHub config to add a route that streams files through your app to signed-in users (it needs [Auth](/docs/auth)). `/files/avatars/ada.png` now returns `avatars/ada.png` from the store to a signed-in user, and `401` to a signed-out one. Export `authorize` from `server/blob.ts` to decide which user can read which file.
 
 ::warning
 Use `serve: { access: 'public' }` only when anyone may read every file of the store. `access` on the Vercel Blob store sets the provider access, and a public object can be read from its Vercel Blob URL without the serve route. So `access: 'public'` on a store that `serve: { authorize: true }` serves fails with `BLOB_C0022`.
@@ -190,7 +86,7 @@ See [Serve blob-backed assets](/docs/blob/configure#serve-blob-backed-assets) an
 
 ## How to use Vercel Blob locally
 
-When ViteHub infers Vercel Blob from the `vercel` host or env variables, `vite dev` uses the local `fs` store by default. To use a real Vercel Blob store in `vite dev`, set `remote: true` on the store, or set `driver: 'vercel'`. Then link the app to the project and copy its variables to `.env.local`:
+When ViteHub infers Vercel Blob from the `vercel` host or env variables, `vite dev` uses the local `fs` store by default so development writes do not change the real store. To use a real Vercel Blob store in `vite dev`, set `remote: true` on the store, or set `driver: 'vercel'`. Then link the app to the project and copy its variables to `.env.local` (the SDK refreshes the OIDC token with your Vercel CLI login):
 
 ```bash [Terminal]
 vercel link
@@ -198,17 +94,7 @@ vercel env pull
 pnpm dev
 ```
 
-Nitro loads `.env` and `.env.local` at dev server start. The store connection must include the **Development** environment, or `vercel env pull` writes no credentials. When `remote: true` or `driver: 'vercel'` is set, the dev server uses the real store, so use a separate dev store for test data.
-
-While the dev server runs, read and write files from another terminal:
-
-```bash [Terminal]
-pnpm vitehub blob list --prefix avatars/
-pnpm vitehub blob put avatars/ada.png ./ada.png
-pnpm vitehub blob get avatars/ada.png --output ./copy.png
-```
-
-See [Blob hosts](/docs/blob/hosts#read-and-write-blobs-during-development) for all commands.
+Nitro loads `.env` and `.env.local` at dev server start. The store connection must include the **Development** environment, or `vercel env pull` writes no credentials. Use a separate dev store for test data. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development) and [Blob hosts](/docs/blob/hosts#read-and-write-blobs-during-development) for `vitehub blob` CLI commands.
 
 ## Deploy to Vercel
 

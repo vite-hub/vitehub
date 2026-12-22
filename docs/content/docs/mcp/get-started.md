@@ -121,18 +121,6 @@ Ask Claude Code to add 2 and 3 using the `my-app` tools. It calls `add` and gets
 
 ## In production
 
-In production, your server answers at `/mcp` on your app's domain, such as `https://app.example.com/mcp`. With `auth: false`, anyone who knows the URL can call every tool. Before you go to production, remove `auth: false`, set `auth` in your ViteHub options, and add `mcpOAuth()` so every caller needs an access token. See [Sign in with MCP OAuth](/docs/mcp/configure#sign-in-with-mcp-oauth).
+In production, your server answers at `/mcp` on your app's domain, such as `https://app.example.com/mcp`. Before you go to production, remove `auth: false`, set `auth` in your ViteHub options, and add `mcpOAuth()` so every caller needs an access token. See [Sign in with MCP OAuth](/docs/mcp/configure#sign-in-with-mcp-oauth).
 
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/mcp/configure"}
-Change the endpoint path and require OAuth sign-in for MCP clients.
-:::
-
-:::card{title="Server API" icon="i-lucide-code-2" to="/docs/mcp/server-api"}
-See all `defineMcpTool()` options and handler return types.
-:::
-
-:::card{title="Limits and errors" icon="i-lucide-circle-alert" to="/docs/mcp/limits-and-errors"}
-Check protocol support and fix build errors.
-:::
-::
+Next, read [Configure](/docs/mcp/configure), [Server API](/docs/mcp/server-api), and [Limits and errors](/docs/mcp/limits-and-errors).

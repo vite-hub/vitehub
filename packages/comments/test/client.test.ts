@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createCommentsClient, replyMessageId, type CommentThread, type CommentUser } from "../src/client.ts"
 import { createMemoryTransport } from "../src/testing.ts"
@@ -107,19 +107,15 @@ describe("createCommentsClient", () => {
     const thread = await client.create({ subject, anchor, body: "First" })
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
-    try {
-      const first = deferred<Blob[]>()
-      const earlier = client.reply({ threadId: thread.id, body: "Earlier", deferredFiles: first.promise })
-      const later = client.reply({ threadId: thread.id, body: "Later", deferredFiles: Promise.reject(new Error("no picture")) })
-      await new Promise(resolve => setTimeout(resolve, 0))
-      first.resolve([])
-      await earlier
-      await expect(later).rejects.toThrow("no picture")
-      expect(unhandled).not.toHaveBeenCalled()
-    }
-    finally {
-      process.off("unhandledRejection", unhandled)
-    }
+    onTestFinished(() => void process.off("unhandledRejection", unhandled))
+    const first = deferred<Blob[]>()
+    const earlier = client.reply({ threadId: thread.id, body: "Earlier", deferredFiles: first.promise })
+    const later = client.reply({ threadId: thread.id, body: "Later", deferredFiles: Promise.reject(new Error("no picture")) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    first.resolve([])
+    await earlier
+    await expect(later).rejects.toThrow("no picture")
+    expect(unhandled).not.toHaveBeenCalled()
   })
 
   it("numbers threads, keeps them in the cache, and tells listeners", async () => {
@@ -458,24 +454,21 @@ describe("query reconciliation", () => {
     const store = createMemoryTransport({ user: ana })
     const client = createCommentsClient({ transport: store, user: ana, query: { subjectKind: "page", revision: { lte: 2 } } })
     const stop = client.start()
-    try {
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
-      const included = await store.create({ subject, anchor, body: "Included", revision: 2 })
-      const older = await store.create({ subject, anchor, body: "Older", revision: 0 })
-      await store.create({ subject, anchor, body: "Too new", revision: 3 })
-      await store.create({ subject, anchor, body: "No revision" })
-      await store.create({ subject: { kind: "content", id: "about" }, anchor, body: "Other kind", revision: 1 })
-      expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
-      expect((await store.list(client.query)).map(thread => thread.id)).toEqual([included.id, older.id])
-      await client.refresh()
-      expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
-      client.query = { subjectKind: "page", revision: { lte: 0 } }
-      expect(client.threads.map(thread => thread.id)).toEqual([older.id])
-      await store.reply({ threadId: included.id, body: "Still excluded" })
-      expect(client.threads.map(thread => thread.id)).toEqual([older.id])
-    } finally {
-      stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const included = await store.create({ subject, anchor, body: "Included", revision: 2 })
+    const older = await store.create({ subject, anchor, body: "Older", revision: 0 })
+    await store.create({ subject, anchor, body: "Too new", revision: 3 })
+    await store.create({ subject, anchor, body: "No revision" })
+    await store.create({ subject: { kind: "content", id: "about" }, anchor, body: "Other kind", revision: 1 })
+    expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
+    expect((await store.list(client.query)).map(thread => thread.id)).toEqual([included.id, older.id])
+    await client.refresh()
+    expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
+    client.query = { subjectKind: "page", revision: { lte: 0 } }
+    expect(client.threads.map(thread => thread.id)).toEqual([older.id])
+    await store.reply({ threadId: included.id, body: "Still excluded" })
+    expect(client.threads.map(thread => thread.id)).toEqual([older.id])
   })
 
   it.each(["mine", "mentions"] as const)("preserves listed %s membership when mutation reconciliation fails", async filter => {
@@ -520,18 +513,15 @@ describe("query reconciliation", () => {
     const matching = await store.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
     const client = createCommentsClient({ transport: store, query })
     const stop = client.start()
-    try {
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
-      const list = deferred<CommentThread[]>()
-      store.list = () => list.promise
-      await store.as(ben).create({ subject, anchor, body: "Someone else's comment" })
-      expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
-      list.resolve([matching])
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
-      expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
-    } finally {
-      stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const list = deferred<CommentThread[]>()
+    store.list = () => list.promise
+    await store.as(ben).create({ subject, anchor, body: "Someone else's comment" })
+    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    list.resolve([matching])
+    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
   })
 
   it.each([
@@ -545,25 +535,22 @@ describe("query reconciliation", () => {
     const store = createMemoryTransport({ user: ana, now: () => ++now })
     const client = createCommentsClient({ transport: store, user: ana, query })
     const stop = client.start()
-    try {
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
-      const other = store.as(ben)
-      const elsewhere = await other.create({ subject: { kind: "page", id: "/about" }, anchor, body: "Elsewhere" })
-      await other.resolve({ threadId: elsewhere.id })
-      await client.refresh()
-      await other.reply({ threadId: elsewhere.id, body: "Still elsewhere" })
-      expect(client.threads).toEqual([])
-      const matching = await client.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
-      expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
-      await client.resolve({ threadId: matching.id })
-      await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here", mentions: [] })
-      expect(client.threads.map(thread => thread.id)).toEqual(query.status || query.mentions ? [] : [matching.id])
-      await client.reopen({ threadId: matching.id })
-      await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here @Ana", mentions: [ana.id] })
-      expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
-    } finally {
-      stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const other = store.as(ben)
+    const elsewhere = await other.create({ subject: { kind: "page", id: "/about" }, anchor, body: "Elsewhere" })
+    await other.resolve({ threadId: elsewhere.id })
+    await client.refresh()
+    await other.reply({ threadId: elsewhere.id, body: "Still elsewhere" })
+    expect(client.threads).toEqual([])
+    const matching = await client.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
+    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    await client.resolve({ threadId: matching.id })
+    await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here", mentions: [] })
+    expect(client.threads.map(thread => thread.id)).toEqual(query.status || query.mentions ? [] : [matching.id])
+    await client.reopen({ threadId: matching.id })
+    await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here @Ana", mentions: [ana.id] })
+    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
   })
 })
 

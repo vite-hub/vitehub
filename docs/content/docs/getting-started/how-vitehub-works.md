@@ -16,11 +16,7 @@ ViteHub connects your server routes to your host's resources through one config.
 
 ## Server features belong to your application
 
-A Server Primitive is a portable API for one server feature, such as KV. Call it directly from any route without an Agent.
-
-In [First Server Primitive](/docs/getting-started/first-server-primitive), the route imports `kv` from `vite-hub/kv` and checks `[error, value]`. On Node, KV writes local files under `.vitehub/data/kv`. On Cloudflare, the same route can target a Workers KV binding. Configuration changes the provider while the import stays fixed. Provider limits still apply and live on each feature's host and error pages.
-
-Pick features by intent in [Server Primitives](/docs/getting-started/server-primitives).
+A Server Primitive is a portable API for one server feature, such as KV. Call it directly from any route without an Agent. Configuration changes the provider (for example, local `.vitehub/data/kv` files on Node or a Workers KV binding on Cloudflare) while the `vite-hub/*` import stays fixed. Provider limits live on each feature's Hosts and error pages. Pick features by intent in [Server Primitives](/docs/getting-started/server-primitives).
 
 ## Definitions give state and work a name
 
@@ -30,23 +26,8 @@ Your routes call the named feature instead of generated provider files. Read [De
 
 ## Agents use the same server features
 
-An Agent runs a function, a model, or a coding tool. An Invocation is one run of that Agent.
+An Agent runs a function, a model, or a coding tool, and an Invocation is one run of that Agent. Start with a local function Driver to test without an API key, then change the Driver in the Agent file to use a model.
 
-In [First Agent](/docs/getting-started/first-agent), a route calls `greeting` and checks `[error, result]`. The Agent runs a local function, so you can test the route without an API key. To use a model later, change the Driver in the Agent file.
+Agents do not inherit server access automatically. A [Capability](/docs/agents/capabilities) grants one selected operation, such as the [KV capability](/docs/kv/agent-capability), while your routes still call `kv` directly. Grant only what the Agent needs. Your server decides who can invoke an Agent and what resources it can reach. See [Invocations](/docs/agents/invocations) for run lifecycle details.
 
-Agents do not inherit server access automatically. A Capability grants one selected operation. The [KV capability](/docs/kv/agent-capability) lets an Agent read settings while your routes still call `kv` directly. Grant only what the Agent needs. Your server decides who can invoke it and what resources it can reach.
-
-Follow [your first Agent](/docs/getting-started/first-agent), then read [Capabilities](/docs/agents/capabilities) and [Invocations](/docs/agents/invocations).
-
-## Choose the next page by your task
-
-Each feature owns its tutorial, task guides, host notes, and API reference.
-
-- [Server Primitives](/docs/getting-started/server-primitives) maps every primitive by user intent.
-- [Build and deploy](/docs/getting-started/build-and-deploy) connects local setup to deployment.
-- [Workspaces and Sources](/docs/workspace/concepts) cover writable files and read-only mounts.
-- [Invoker identity](/docs/agents/invokers) covers the trusted caller of an Agent run.
-- [Runtime policy](/docs/agents/runtime-policy) covers approval decisions and recorded events.
-- [Frameworks](/docs/frameworks) and [Hosts](/docs/hosts) cover setup and deployment configuration.
-
-Browse [Learn](/learn) to pick a result to build, or open the [documentation catalog](/docs) to find an API.
+Each feature owns its tutorial, task guides, host notes, and API reference. Continue with [Build and deploy](/docs/getting-started/build-and-deploy), [Frameworks](/docs/frameworks), [Hosts](/docs/hosts), [Workspaces and Sources](/docs/workspace/concepts), [Invoker identity](/docs/agents/invokers), or [Runtime policy](/docs/agents/runtime-policy), or browse [Learn](/learn) and the [documentation catalog](/docs).

@@ -100,7 +100,7 @@ function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions):
           `import { loadServerEnv } from "#vitehub/env/server"`,
         ]
       : []),
-    ...(papercuts ? [`import { getConsoleInvocations } from "vite-hub/console/server"`] : []),
+    ...(papercuts ? [`import { loadConsoleInvocations } from "vite-hub/console/server"`] : []),
     "",
     "export default async function viteHubObservabilityPlugin(nitroApp) {",
     ...(posthog
@@ -113,7 +113,7 @@ function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions):
     "  installObservability({",
     `    ...${JSON.stringify(settings)},`,
     ...(posthog ? [`    ...(key ? { exporter: posthog({ ...${JSON.stringify(posthog)}, apiKey: key }) } : {}),`] : []),
-    ...(papercuts ? [`    papercuts: { ...${JSON.stringify(papercuts)}, invocations: getConsoleInvocations },`] : []),
+    ...(papercuts ? [`    papercuts: { ...${JSON.stringify(papercuts)}, invocations: loadConsoleInvocations },`] : []),
     "  })(nitroApp)",
     "}",
     "",

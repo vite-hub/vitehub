@@ -9,11 +9,7 @@ icon: i-lucide-layout-list
 
 The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
 
-[Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers the MCP client page of the account area, and the **MCP** section that an app shows when it announces an MCP server.
-
-Add your own Vue pages and sidebar groups with [Console apps](/docs/console/console-apps).
-
-A [Vite plugin](/docs/console/plugin-sections) can also add a read-only table and a detail panel under **More**.
+[Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, [MCP client](/docs/console/mcp-client) covers the account MCP client and an app's **MCP** section, [Console apps](/docs/console/console-apps) adds custom Vue pages, and [plugin sections](/docs/console/plugin-sections) adds read-only tables and detail panels under **More**.
 
 ## Data sections
 
@@ -23,7 +19,7 @@ A [Vite plugin](/docs/console/plugin-sections) can also add a read-only table an
 | **KV** | Stores and keys, in pages of at most 200. A value loads only when you select its key, as text or formatted JSON, cut at 256 KiB. | Sets and deletes keys, except `vitehub:` keys. |
 | **Cache** | Keys, tags and values when the app sets `cache`. | Deletes cached entries with `cache.delete`; `cache:read` only lists and reads. |
 | **Blob** | Object metadata per store, 100 objects first and 250 per request, with an optional pathname prefix. Objects under `_vitehub/`, such as Workspace history and Console attachments, stay hidden until you select **Show ViteHub files**. | Uploads up to 8 MiB and deletes. Object contents and provider URLs never reach the Console. |
-| **Databases** | Found Definitions, with their source, definition mode and table names. | Nothing. It never connects to a database. |
+| **Databases** | Found Definitions, their tables, columns and relationships, and applied and pending migrations. It also reads the rows of the table that you select, 50 at a time by default and at most 100, with cells cut at 32 KiB. Row values are not redacted, so a `databases` or `databases:read` grant can read secrets that your tables store. | Nothing. It reads the live database and never writes. |
 | **Rate limits** | Policies. | Reads or resets the counter of a key that you enter. |
 
 KV inspection calls the store's paginated `list`, `get` and `has`, and Blob inspection only `list`, so both can count as provider operations.
@@ -75,8 +71,7 @@ An app with [`connections`](/docs/connections) has a **Connections** section. It
 ## Read the project
 
 ```bash [Terminal]
-pnpm vitehub project get
-pnpm vitehub project get --url https://app.example.com
+pnpm vitehub project get [--url https://app.example.com]
 ```
 
 ```json [Output]

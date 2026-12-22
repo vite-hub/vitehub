@@ -20,6 +20,13 @@ describe("Console package assets", () => {
     expect(globSync("assets/*.woff2", { cwd: root }).length).toBeGreaterThan(0)
   })
 
+  it("shares the chart and math renderers between Markdown and the Content editor", () => {
+    const root = fileURLToPath(new URL("../dist/console-local", import.meta.url))
+    expect(globSync("assets/chunks/temml-*.js", { cwd: root })).toHaveLength(1)
+    const charts = globSync("assets/chunks/draw-*.js", { cwd: root })
+    expect(charts.filter(file => readFileSync(resolve(root, file)).length > 100_000)).toHaveLength(1)
+  })
+
   it("ships the selected Console grammars without the full Shiki language catalog", () => {
     const root = fileURLToPath(new URL("../dist/console-local", import.meta.url))
     expect(globSync("assets/chunks/typescript-*.js", { cwd: root })).not.toHaveLength(0)

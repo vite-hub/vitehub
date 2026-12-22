@@ -498,7 +498,10 @@ export function defineMcpToolCapability<
         if (!configuredServerNames.has(serverName)) {
           throw agentDiagnostics.AGENT_R0981({ message: `mcp({ toolOverrides }) references unknown server "${serverName}".` })
         }
-        for (const override of Object.values(overrides)) {
+        for (const [toolName, override] of Object.entries(overrides)) {
+          if (override.replay !== undefined && override.replay !== "safe" && override.replay !== "never") {
+            throw agentDiagnostics.AGENT_R0983({ message: `mcp({ toolOverrides }) replay of tool "${toolName}" on MCP server "${serverName}" must be "safe" or "never".` })
+          }
           if (override.inputSchema && hasAgentToolStandardSchema(override.inputSchema)) {
             throw agentDiagnostics.AGENT_R0983({ message: "mcp({ toolOverrides }) input schemas require plain JSON Schema without transforms." })
           }
@@ -595,10 +598,11 @@ function mcpToolReplaysSafely(annotations: unknown): boolean {
   return isRuntimeRecord(annotations) && (annotations.readOnlyHint === true || annotations.idempotentHint === true)
 }
 
-function mcpToolOverride(override: McpToolOverride): Pick<AgentToolDefinition, "description" | "inputSchema" | "title"> {
+function mcpToolOverride(override: McpToolOverride): Pick<AgentToolDefinition, "description" | "inputSchema" | "replay" | "title"> {
   return {
     ...(override.description === undefined ? {} : { description: override.description }),
     ...(override.inputSchema === undefined ? {} : { inputSchema: override.inputSchema }),
+    ...(override.replay === undefined ? {} : { replay: override.replay }),
     ...(override.title === undefined ? {} : { title: override.title }),
   }
 }

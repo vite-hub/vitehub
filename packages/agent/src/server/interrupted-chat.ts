@@ -13,19 +13,23 @@
  *   thread gets the `exhausted` notice and no retry.
  * - At start, a record is interrupted only when it started before this process and no live run holds its journal
  *   claim. When the journal check fails, the start time decides.
- * - A recovery sweep retries a record only when that sweep failed the Invocation of the record. A live run releases
+ * - A sweep retries newly failed Invocations and expired recovery claims. A live run releases
  *   its claim before it removes its record, so a free claim alone does not show an interrupted record.
  * - When the journal shows that the Invocation completed, the record gets no notice and no retry.
+ * - The retry of a record gets the steps that recovery took from its Invocation. The steps stay in memory from the
+ *   retry message until the retry turn takes them, and are dropped when no turn takes them.
  * - The drain waits `timeoutMs` (default 0), interrupts the rest, then waits `settleMs` (default 15 seconds).
  *
  * This module does not create the Chat instance or find the Channel registrations. `resumeInterruptedChatInvocations`
  * in `routes.ts` does that.
  */
-import { requireAtomicAgentStateLock } from "../internal/state-lock.ts"
+import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../internal/state-lock.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { Chat, Message } from "chat"
 import { resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import { agentInvocationClaimState, agentInvocationId, isAgentInvocations } from "../invocations.ts"
+import type { AgentInvocationStep } from "../invocations.ts"
+import type { InlineChatTurn } from "../internal/inline-chat-step-log.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { interruptedChatRetrySuffix } from "../internal/chat-reply.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
@@ -34,9 +38,9 @@ import { transcriptRecorders } from "./chat-transcripts.ts"
 import { chatErrorHookArgs } from "./chat-delivery.ts"
 import type { Adapter, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { reportAgentRecoveryFailure } from "./recovery-sweep.ts"
+import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
-export interface InlineChatInvocation {
+export interface InlineChatInvocation extends InlineChatTurn {
   interrupted: boolean
   persisted: Promise<void>
   settled: Promise<void>
@@ -47,13 +51,14 @@ export interface InlineChatInvocation {
 }
 
 export interface InterruptedChatRecord {
+  steps?: readonly AgentInvocationStep[]
   agentName: string
   channelId?: string
   message: ReturnType<Message["toJSON"]>
   placeholderId?: string
   /** A failed retry dispatch must not deliver or record this recovery notice again. */
   recoveryNoticeId?: string
-  /** Durable, one-shot replay reservation. It must never expire into another dispatch. */
+  /** The recovery owner renews this claim until the retry replaces the record. */
   recoveryToken?: string
   runId: string
   startedAt: string
@@ -77,6 +82,9 @@ export interface DrainInlineChatInvocationsResult {
 
 const inlineChatInvocations = new Set<InlineChatInvocation>()
 
+const retrySteps = new Map<string, readonly AgentInvocationStep[]>()
+const retryStepsKey = (agentName: string, threadId: string, messageId: string) => JSON.stringify([agentName, threadId, messageId])
+
 const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results. Files that the previous attempt changed can be missing."
 
 export function hostRestartedError(retry: "pending" | "exhausted"): ViteHubError<"HOST_RESTARTED", { retry: "pending" | "exhausted" }> {
@@ -95,28 +103,32 @@ export async function updateInterruptedChatIndex(
   update: (records: Record<string, InterruptedChatRecord>) => void | Promise<void>,
 ): Promise<void> {
   const atomic = requireAtomicAgentStateLock(state)
-  state = atomic.forCacheLocks?.() ?? atomic
-  const mutationState = requireAtomicAgentStateLock(state)
+  const cache = atomic.forCacheLocks?.() ?? atomic
   const key = interruptedChatIndexKey(keyPrefix)
-  let lock: Awaited<ReturnType<StateAdapter["acquireLock"]>> | undefined
-  for (let attempt = 0; attempt < 50 && !lock; attempt++) {
-    lock = await state.acquireLock(`${key}:lock`, 10_000).catch(() => null)
-    if (!lock) await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  if (!lock) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "acquire" })
-  try {
-    const current = await state.get(key)
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const acquired = await acquireLockWith(cache, `${key}:lock`, 10_000, [], [key]).catch(() => null)
+    if (!acquired?.lock) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      continue
+    }
+    const [current] = acquired.values
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
     const records = isRuntimeRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
-    await update(records)
-    const committed = await mutationState.mutateWithLock(lock, [Object.keys(records).length
-      ? { type: "set", key, value: records }
-      : { type: "delete", key }])
+    let committed: boolean
+    try {
+      await update(records)
+      committed = (await releaseLockWith(cache, acquired.lock, [Object.keys(records).length
+        ? { type: "set", key, value: records }
+        : { type: "delete", key }], [])).committed
+    }
+    catch (error) {
+      await cache.releaseLock(acquired.lock).catch(() => undefined)
+      throw error
+    }
     if (!committed) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "commit" })
+    return
   }
-  finally {
-    await state.releaseLock(lock).catch(() => undefined)
-  }
+  throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "acquire" })
 }
 
 export function interruptedChatRetryAttempt(messageId: unknown): number {
@@ -136,7 +148,13 @@ export function registerInlineChatInvocation(options: {
   let resolveSettled!: () => void
   const logError = (error: unknown) => console.error("[vitehub] Inline chat restart record could not be updated.", error)
   const serialize = Reflect.get(message, "toJSON")
+  const retryable = Boolean(runId) && typeof serialize === "function" && interruptedChatRetryAttempt(message.id) === 0
+  const stepsKey = retryStepsKey(agentName, message.threadId, message.id)
+  const steps = retrySteps.get(stepsKey)
+  retrySteps.delete(stepsKey)
   const entry: InlineChatInvocation = {
+    ...(steps ? { steps } : {}),
+    retryPending: () => entry.interrupted && retryable,
     interrupted: false,
     persisted: Promise.resolve(),
     settled: new Promise<void>((resolve) => { resolveSettled = resolve }),
@@ -231,6 +249,7 @@ export async function resumeInterruptedChatInvocation(options: {
   chat: Chat
   chatOptions: AgentChatOptions | undefined
   record: InterruptedChatRecord
+  renew: () => Promise<boolean>
   persistNotice: (messageId: string) => Promise<void>
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
@@ -238,15 +257,20 @@ export async function resumeInterruptedChatInvocation(options: {
   if (!isRuntimeRecord(record) || typeof record.threadId !== "string" || !isRuntimeRecord(record.message) || typeof record.message.id !== "string") return false
   // SAFETY: Agent Definitions expose the invocation journal; only its optional summary reader is used.
   const invocations = isRuntimeRecord(agent) && isRuntimeRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
+  const steps = record.steps
   const summary = await Promise.resolve()
-    .then(async () => await invocations?.getSummary?.(await agentInvocationId(record.runId, agentName)))
+    .then(async () => {
+      const id = await agentInvocationId(record.runId, agentName)
+      return await invocations?.getSummary?.(id)
+    })
     .catch(() => undefined)
   if (isRuntimeRecord(summary) && summary.status === "completed") return true
   const message = Message.fromJSON(record.message)
   const thread = chat.thread(record.threadId)
-  const exhausted = Boolean(record.recoveryToken) || interruptedChatRetryAttempt(record.message.id) >= 1
+  const exhausted = interruptedChatRetryAttempt(record.message.id) >= 1
   const notice = await interruptedChatFallbackText(chatOptions, thread, message, exhausted ? "exhausted" : "pending")
   if (notice && !record.recoveryNoticeId) {
+    if (!await options.renew()) return false
     const recorder = transcriptRecorders.get(chat)
     const editedId = typeof record.placeholderId === "string"
       ? await Promise.resolve(adapter.editMessage(record.threadId, record.placeholderId, notice)).then(() => record.placeholderId, () => undefined)
@@ -261,6 +285,15 @@ export async function resumeInterruptedChatInvocation(options: {
     id: `${record.message.id}${interruptedChatRetrySuffix}`,
     text: `${interruptedChatRetryNote}\n\n${record.message.text ?? ""}`,
   })
+  if (!await options.renew()) return false
+  const stepsKey = retryStepsKey(agentName, record.threadId, retry.id)
+  if (steps) retrySteps.set(stepsKey, steps)
+  const heartbeat = setInterval(() => {
+    options.renew().then((owned) => {
+      if (!owned) clearInterval(heartbeat)
+    }).catch(error => reportAgentRecoveryFailure("[vitehub] Chat retry claim renewal failed.", error))
+  }, agentRecoverySweepGraceMs / 3)
+  heartbeat.unref?.()
   try {
     await chat.processMessage(adapter, record.threadId, retry, { deduplicate: false, waitUntil })
     return true
@@ -268,6 +301,10 @@ export async function resumeInterruptedChatInvocation(options: {
   catch (error) {
     console.error("[vitehub] Interrupted chat invocation retry failed.", error)
     return false
+  }
+  finally {
+    clearInterval(heartbeat)
+    retrySteps.delete(stepsKey)
   }
 }
 

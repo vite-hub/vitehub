@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env";
 import { resolveGitHubWorkspaceRoot, splitGitHubRepository } from "../src/providers/github/shared.ts";
 
-import type { WorkspaceDefinition } from "../src/core/types.ts";
+import type { GitHubWorkspaceStoreOptions, WorkspaceDefinition } from "../src/core/types.ts";
 import type { WorkspaceRevisionMaterializer } from "../src/storage/materialization.ts";
 
 async function loadRevisionMaterializer(store: object): Promise<WorkspaceRevisionMaterializer> {
@@ -15,6 +15,15 @@ async function loadRevisionMaterializer(store: object): Promise<WorkspaceRevisio
   const materializer = resolveWorkspaceRevisionMaterializer(store);
   if (!materializer) throw new Error("GitHub Store has no revision materializer.");
   return materializer;
+}
+
+async function openStore(overrides: Partial<GitHubWorkspaceStoreOptions> = {}) {
+  const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts")
+  return createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", ...overrides }, "docs")
+}
+
+async function openRootedStore(overrides: Partial<GitHubWorkspaceStoreOptions> = {}) {
+  return await openStore({ root: ".vitehub/workspaces/<workspace>", ...overrides })
 }
 
 const requests: Array<{ body?: Record<string, unknown>; headers: Headers; method: string; operation?: string; path: string; rawPath: string }> = []
@@ -173,12 +182,7 @@ describe("GitHub workspace store", () => {
   ])("rejects malformed successful GitHub $message responses", async ({ message, path, response }) => {
     malformedResponsePath = path;
     malformedResponse = response;
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github",
-      repo: "onmax/repo",
-      token: "token",
-    }, "docs");
+    const store = await openStore()
 
     await expect(store.list()).rejects.toMatchObject({
       code: "WORKSPACE_FAILED",
@@ -188,15 +192,13 @@ describe("GitHub workspace store", () => {
 
   it("rejects a truncated remote tree", async () => {
     fake.state.truncated = true
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts")
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs")
+    const store = await openStore()
     await expect(store.list()).rejects.toThrow("could not compare the remote tree because GitHub returned a truncated tree")
   })
 
   it("matches glob patterns relative to cwd", async () => {
     for (const path of globCwdPaths) seedRemote(`.vitehub/workspaces/docs/${path}`, path);
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs");
+    const store = await openStore()
     await checkGlobCwd(store);
   });
 
@@ -205,8 +207,7 @@ describe("GitHub workspace store", () => {
     seedRemote(".vitehub/workspaces/docs/guides/link.txt", "other.txt", "120000");
     seedRemote(".vitehub/workspaces/docs/guides/nested/link.md", "../readme.txt", "120000");
     seedRemote(".vitehub/workspaces/docs/guides/readme.txt", "Docs");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs");
+    const store = await openStore()
 
     await expect(store.glob("*.md", { cwd: "guides" })).resolves.toMatchObject([{
       path: "guides/link.md",
@@ -222,11 +223,7 @@ describe("GitHub workspace store", () => {
       seedRemote(`.vitehub/workspaces/docs/files/${index}.txt`, `${index}\n`);
     }
     seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "files/0.txt", "120000");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
 
     await expect(materializer.materializeRevision()).resolves.toMatchObject({
@@ -249,11 +246,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("coalesces concurrent first materializations of one revision archive", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
 
     const results = await Promise.all([
@@ -270,8 +263,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("keeps a pinned archive after a host transfers its buffer", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs");
+    const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
     const first = await materializer.materializeRevision();
     const archive = first.archive!;
@@ -295,8 +287,7 @@ describe("GitHub workspace store", () => {
       "onmax-repo/",
     );
     fake.respond(request => request.path === olderTarball ? new Response(olderArchive) : undefined);
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs");
+    const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
 
     await expect(materializer.materializeRevision()).resolves.toMatchObject({ archive: archiveBytes, revision: head });
@@ -312,11 +303,7 @@ describe("GitHub workspace store", () => {
   it("lets callers cancel revision resolution while the GitHub request continues", async () => {
     const abort = new AbortController();
     vi.mocked(fetch).mockImplementationOnce(async () => await new Promise<Response>(() => {}));
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
 
     const resolution = materializer.materializeRevision({ abortSignal: abort.signal });
@@ -327,11 +314,7 @@ describe("GitHub workspace store", () => {
 
   it("retries transient pinned archive reads within a bounded attempt count", async () => {
     fake.state.archiveFailures = 2;
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
 
     await expect((await loadRevisionMaterializer(store)).materializeRevision()).resolves.toMatchObject({
       revision: fakeSha("base-sha"),
@@ -340,11 +323,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("falls back to the current Store state when it has staged writes", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
     await store.writeFile("staged.txt", { content: "staged", path: "staged.txt" });
 
     await expect((await loadRevisionMaterializer(store)).materializeRevision())
@@ -366,11 +345,7 @@ describe("GitHub workspace store", () => {
 
   it("retains immutable blob bytes when a branch moves without changing the blob", async () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "same\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
 
     await store.readFile("README.md");
     refSha = fakeSha("next-sha");
@@ -447,16 +422,7 @@ describe("GitHub workspace store", () => {
     "falls back to env credentials for masked token %s",
     async (maskedToken) => {
       process.env.FORGES_GITHUB_TOKEN = "env-token";
-      const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-      const store = createGitHubWorkspaceStore(
-        {
-          driver: "github",
-          repo: "onmax/repo",
-          root: ".vitehub/workspaces/<workspace>",
-          token: maskedToken,
-        },
-        "docs",
-      );
+      const store = await openRootedStore({ token: maskedToken })
 
       await expect(store.list("", { recursive: true })).resolves.toEqual([]);
 
@@ -534,17 +500,7 @@ describe("GitHub workspace store", () => {
       VITEHUB_WORKSPACE_GITHUB_ROOT: "state/<workspace>",
       FORGES_GITHUB_TOKEN: "binding-token",
     });
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: () => " ",
-        driver: "github",
-        repo: () => " ",
-        root: () => " ",
-        token: () => " ",
-      },
-      "docs",
-    );
+    const store = await openStore({ branch: () => " ", repo: () => " ", root: () => " ", token: () => " " })
 
     await expect(store.readFile("data/existing.json")).resolves.toMatchObject({
       content: textBytes('{"ok":true}\n'),
@@ -557,11 +513,7 @@ describe("GitHub workspace store", () => {
       seedRemote(`.vitehub/workspaces/docs/${path}`, "{}");
     }
     seedRemote(".vitehub/workspaces/docs/visible.txt", "visible");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github", repo: "onmax/repo", token: "token",
-      root: ".vitehub/workspaces/<workspace>",
-    }, "docs");
+    const store = await openRootedStore()
 
     for (const options of [{}, { recursive: true }]) {
       expect((await store.list("", options)).map(entry => entry.path)).toEqual(["visible.txt"]);
@@ -571,16 +523,7 @@ describe("GitHub workspace store", () => {
 
   it("reads, lists, stats, writes, snapshots, and persists metadata through GitHub", async () => {
     seedRemote(".vitehub/workspaces/docs/data/existing.json", '{"ok":true}\n');
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.readFile("data/existing.json")).resolves.toMatchObject({
       content: textBytes('{"ok":true}\n'),
@@ -632,15 +575,7 @@ describe("GitHub workspace store", () => {
       message: { headline: "sync workspace" },
     })
 
-    const freshStore = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const freshStore = await openRootedStore();
     await expect(freshStore.getMeta!("loader")).resolves.toEqual({ digest: "abc" });
     await expect(freshStore.readFile("tasks/todo.md")).resolves.toMatchObject({
       mediaType: "text/markdown",
@@ -673,13 +608,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("commits metadata-only updates and removes their sidecars", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github",
-      repo: "onmax/repo",
-      root: ".vitehub/workspaces/<workspace>",
-      token: "token",
-    }, "docs");
+    const store = await openRootedStore()
 
     await store.writeFile("notes.md", {
       path: "notes.md",
@@ -757,17 +686,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("creates a missing branch from the default branch before using non-forced updates", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: "mirror",
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore({ branch: "mirror" })
 
     await store.writeFile("tasks/first.md", { path: "tasks/first.md", content: "first\n" });
     await store.snapshot({ name: "first publish" });
@@ -790,16 +709,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("encodes branch ref segments before constructing GitHub API paths", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: "feature?audio#draft",
-        driver: "github",
-        repo: "onmax/repo",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openStore({ branch: "feature?audio#draft" })
 
     await expect(store.list()).resolves.toEqual([]);
     expect(requests[0]?.path).toBe(
@@ -809,16 +719,7 @@ describe("GitHub workspace store", () => {
 
   it("does not treat non-404 branch failures as missing", async () => {
     mirrorRefStatus = 403;
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: "mirror",
-        driver: "github",
-        repo: "onmax/repo",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openStore({ branch: "mirror" })
 
     await expect(store.list()).rejects.toMatchObject({
       code: "WORKSPACE_FAILED",
@@ -833,12 +734,7 @@ describe("GitHub workspace store", () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "# Docs");
     malformedResponsePath = "/repos/onmax/repo/commits/heads/main";
     malformedResponse = null;
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github",
-      repo: "onmax/repo",
-      token: "token",
-    }, "docs");
+    const store = await openStore()
 
     await expect(store.list()).rejects.toMatchObject({ code: "WORKSPACE_FAILED" });
     malformedResponsePath = undefined;
@@ -849,16 +745,7 @@ describe("GitHub workspace store", () => {
     for (let index = 0; index < 756; index++) {
       seedRemote(`.vitehub/workspaces/docs/data/file-${index}.txt`, `file ${index}\n`);
     }
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     const entries = await store.list("", { recursive: true });
     await Promise.all(entries.filter(entry => entry.type === "file").map(entry => store.readFile(entry.path)));
@@ -872,24 +759,12 @@ describe("GitHub workspace store", () => {
 
   it("reads files by the blob sha of the loaded commit and shapes failures", async () => {
     seedRemote(".vitehub/workspaces/docs/data/a #%å.txt", "content\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.readFile("data/a #%å.txt")).resolves.toMatchObject({ content: textBytes("content\n") });
     expect(requests.at(-1)?.rawPath).toBe(`/repos/onmax/repo/git/blobs/${textSha("content\n")}`);
 
-    const missingStore = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const missingStore = await openStore();
     seedRemote(".vitehub/workspaces/docs/missing.txt", "missing\n");
     await missingStore.list();
     blobs.delete(textSha("missing\n"));
@@ -902,11 +777,7 @@ describe("GitHub workspace store", () => {
 
   it("refreshes the loaded snapshot through list before later file reads", async () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "first\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
 
     await store.list();
 
@@ -925,16 +796,7 @@ describe("GitHub workspace store", () => {
   it("deletes files and directories through snapshot commits", async () => {
     seedRemote(".vitehub/workspaces/docs/tasks/a.md", "a\n");
     seedRemote(".vitehub/workspaces/docs/tasks/b.md", "b\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.rm("tasks")).rejects.toThrow("Workspace directory is not empty");
     await store.rm("tasks", { recursive: true });
@@ -949,12 +811,7 @@ describe("GitHub workspace store", () => {
   it("removes a file and its descendants for recursive directory removal", async () => {
     seedRemote(".vitehub/workspaces/docs/tasks", "file\n");
     seedRemote(".vitehub/workspaces/docs/tasks/a.md", "a\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github",
-      repo: "onmax/repo",
-      token: "token",
-    }, "docs");
+    const store = await openStore()
 
     await store.rm("tasks", { recursive: true });
 
@@ -963,17 +820,7 @@ describe("GitHub workspace store", () => {
 
   it("skips no-op snapshots after comparing the remote tree", async () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "# Docs\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: "mirror",
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore({ branch: "mirror" })
 
     await store.writeFile("README.md", { path: "README.md", content: "# Docs\n" });
     await store.snapshot({ name: "unchanged" });
@@ -992,11 +839,7 @@ describe("GitHub workspace store", () => {
       size: bytes.byteLength,
       type: "blob",
     });
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      { driver: "github", repo: "onmax/repo", token: "token" },
-      "docs",
-    );
+    const store = await openStore()
 
     await store.writeFile("data.bin", { content, path: "data.bin" });
 
@@ -1016,16 +859,7 @@ describe("GitHub workspace store", () => {
       size: target.byteLength,
       type: "blob",
     });
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.readFile("CLAUDE.md")).resolves.toMatchObject({
       content: textBytes("# Instructions\n"),
@@ -1035,31 +869,13 @@ describe("GitHub workspace store", () => {
 
   it("diffs a fresh loaded store from the remote baseline", async () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "# Docs\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.diff()).resolves.toMatchObject({ entries: [] });
   });
 
   it("uploads changed blobs during writes and snapshots by sha", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("tasks/todo.md", {
       path: "tasks/todo.md",
@@ -1081,16 +897,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("supports streaming writes in the GitHub workspace store", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.writeFileStream!("assets/blob.txt", {
       path: "assets/blob.txt",
@@ -1116,16 +923,7 @@ describe("GitHub workspace store", () => {
 
   it("reads unchanged remote file content after no-op writes", async () => {
     seedRemote(".vitehub/workspaces/docs/README.md", "# Docs\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("README.md", { path: "README.md", content: "# Docs\n" });
     requests.length = 0;
@@ -1139,16 +937,7 @@ describe("GitHub workspace store", () => {
   it("marks GitHub symlink blobs from the remote tree", async () => {
     seedRemote(".vitehub/workspaces/docs/AGENTS.md", "# Agents\n");
     seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "AGENTS.md", "120000");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.stat("CLAUDE.md")).resolves.toMatchObject({
       metadata: { gitMode: "120000", symlinkTarget: "AGENTS.md" },
@@ -1164,16 +953,7 @@ describe("GitHub workspace store", () => {
   it("round-trips GitHub symlink metadata without replacing the link target bytes", async () => {
     seedRemote(".vitehub/workspaces/docs/AGENTS.md", "# Agents\n");
     seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "AGENTS.md", "120000");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     const file = await store.readFile("CLAUDE.md");
     expect(file).toBeDefined();
@@ -1193,16 +973,7 @@ describe("GitHub workspace store", () => {
     const target = " AGENTS.md ";
     seedRemote(`.vitehub/workspaces/docs/${target}`, "# Agents\n");
     seedRemote(".vitehub/workspaces/docs/CLAUDE.md", target, "120000");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.stat("CLAUDE.md")).resolves.toMatchObject({
       metadata: { gitMode: "120000", symlinkTarget: target },
@@ -1229,16 +1000,7 @@ describe("GitHub workspace store", () => {
 
   it("commits GitHub symlink metadata as tree mode 120000", async () => {
     seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "AGENTS.md", "120000");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("CLAUDE.md", {
       path: "CLAUDE.md",
@@ -1264,16 +1026,7 @@ describe("GitHub workspace store", () => {
 
   it("preserves remote executable file modes during unrelated snapshots", async () => {
     seedRemote(".vitehub/workspaces/docs/bin/tool.sh", "#!/bin/sh\n", "100755");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await expect(store.stat("bin/tool.sh")).resolves.toMatchObject({
       metadata: { gitMode: "100755" },
@@ -1289,10 +1042,9 @@ describe("GitHub workspace store", () => {
 
   it("publishes a regular copy over an executable without inheriting its mode", async () => {
     seedRemote(".vitehub/workspaces/docs/tool.sh", "same bytes", "100755");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
     const { createWorkspace } = await import("../src/core/workspace.ts");
     const { copyWorkspacePath } = await import("../src/fs-ops.ts");
-    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" }, "docs");
+    const store = await openRootedStore();
     const workspace = createWorkspace({ name: "docs", store });
     await workspace.writeFile("draft.sh", "same bytes");
 
@@ -1303,16 +1055,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("keeps writes that start during a snapshot for the next checkpoint", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("first.md", { path: "first.md", content: "first\n" });
     await Promise.all([
@@ -1580,14 +1323,8 @@ describe("GitHub workspace store", () => {
 
   it("reads commits from other writers once the loaded head is older than the head cache time", async () => {
     seedRemote(".vitehub/workspaces/docs/page.md", "# Base\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
     const { githubHeadCacheMs } = await import("../src/providers/github/history.ts");
-    const store = createGitHubWorkspaceStore({
-      driver: "github",
-      repo: "onmax/repo",
-      root: ".vitehub/workspaces/<workspace>",
-      token: "token",
-    }, "docs");
+    const store = await openRootedStore();
     let now = Date.now();
     vi.spyOn(Date, "now").mockImplementation(() => now);
     await expect(store.readFile("page.md")).resolves.toMatchObject({ content: textBytes("# Base\n") });
@@ -1635,16 +1372,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("retries once when the branch moves while the commit is sent", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("README.md", { path: "README.md", content: "# Docs\n" });
     mainRefUpdateStatus = 409;
@@ -1658,16 +1386,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("preserves a generic GitHub 422 ref-update failure", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("README.md", { path: "README.md", content: "# Docs\n" });
     mainRefUpdateStatus = 422;
@@ -1679,17 +1398,7 @@ describe("GitHub workspace store", () => {
   });
 
   it("preserves a create-ref conflict when a branch appears after load", async () => {
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        branch: "mirror",
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore({ branch: "mirror" })
 
     await store.writeFile("README.md", { path: "README.md", content: "# Docs\n" });
     mirrorCreateStatus = 409;
@@ -1701,16 +1410,7 @@ describe("GitHub workspace store", () => {
 
   it("rebases a conflicted snapshot without dropping unrelated staged writes", async () => {
     seedRemote(".vitehub/workspaces/docs/page.md", "# Base\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("page.md", { path: "page.md", content: "# Realtime\n" });
     await store.writeFile("draft.md", { path: "draft.md", content: "unrelated draft\n" });
@@ -1762,16 +1462,7 @@ describe("GitHub workspace store", () => {
 
   it("discards selected staged writes when the provider revision is unchanged", async () => {
     seedRemote(".vitehub/workspaces/docs/page.md", "# Authoritative\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("page.md", { path: "page.md", content: "# Failed invocation\n" });
     await store.writeFile("draft.md", { path: "draft.md", content: "unrelated draft\n" });
@@ -1798,16 +1489,7 @@ describe("GitHub workspace store", () => {
 
   it("discards selected staged writes after an unrelated remote change", async () => {
     seedRemote(".vitehub/workspaces/docs/page.md", "# Authoritative\n");
-    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
-    const store = createGitHubWorkspaceStore(
-      {
-        driver: "github",
-        repo: "onmax/repo",
-        root: ".vitehub/workspaces/<workspace>",
-        token: "token",
-      },
-      "docs",
-    );
+    const store = await openRootedStore()
 
     await store.writeFile("page.md", { path: "page.md", content: "# Failed invocation\n" });
     await store.writeFile("draft.md", { path: "draft.md", content: "unrelated draft\n" });

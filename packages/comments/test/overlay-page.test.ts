@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { connectRealtimeRoom } from "@vite-hub/realtime/client"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import * as page from "../src/page.ts"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
@@ -87,6 +87,18 @@ async function startEdit() {
   return title
 }
 
+async function holdNextPage() {
+  const session = vi.mocked(api.session).getMockImplementation()!
+  const held = deferred<void>()
+  vi.mocked(api.session).mockImplementation(async (next) => {
+    if (next === "/next") await held.promise
+    return await session(next)
+  })
+  history.pushState(null, "", "/next")
+  await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
+  return held
+}
+
 describe("the Comments overlay on a page", () => {
   it("joins the new page's room when two pages map to the same subject", async () => {
     await serveComments({
@@ -168,14 +180,7 @@ describe("the Comments overlay on a page", () => {
   it("ends edit mode when comment mode, pressed while the new page loads, comes back", async () => {
     await open()
     await startEdit()
-    const session = vi.mocked(api.session).getMockImplementation()!
-    const held = deferred<void>()
-    vi.mocked(api.session).mockImplementation(async (next) => {
-      if (next === "/next") await held.promise
-      return await session(next)
-    })
-    history.pushState(null, "", "/next")
-    await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
+    const held = await holdNextPage()
     press(document.body, "c")
     held.resolve()
     await vi.waitFor(() => expect(commentsButton(tools.bar)!.getAttribute("aria-pressed")).toBe("true"))
@@ -185,14 +190,7 @@ describe("the Comments overlay on a page", () => {
   it("keeps edit mode when edit mode, pressed after comment mode while the new page loads, came last", async () => {
     await open()
     await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
-    const session = vi.mocked(api.session).getMockImplementation()!
-    const held = deferred<void>()
-    vi.mocked(api.session).mockImplementation(async (next) => {
-      if (next === "/next") await held.promise
-      return await session(next)
-    })
-    history.pushState(null, "", "/next")
-    await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
+    const held = await holdNextPage()
     press(document.body, "c")
     tool(tools.bar, "Edit text")!.click()
     held.resolve()
@@ -205,14 +203,7 @@ describe("the Comments overlay on a page", () => {
   it("ends edit mode on Esc while the new page loads", async () => {
     await open()
     await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
-    const session = vi.mocked(api.session).getMockImplementation()!
-    const held = deferred<void>()
-    vi.mocked(api.session).mockImplementation(async (next) => {
-      if (next === "/next") await held.promise
-      return await session(next)
-    })
-    history.pushState(null, "", "/next")
-    await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
+    const held = await holdNextPage()
     tool(tools.bar, "Edit text")!.click()
     await vi.waitFor(() => expect(editing()).toBe(true))
     press(document.body, "Escape")
@@ -310,19 +301,15 @@ describe("the Comments overlay on a page", () => {
     const before = document.body
     const next = document.createElement("body")
     next.innerHTML = '<h1 data-content-field="settings#title">Next page</h1>'
-    try {
-      if (event !== "body swap") {
-        document.dispatchEvent(new Event(event))
-        expect(api.saveField).toHaveBeenCalledOnce()
-        expect(title.hasAttribute("data-vitehub-editing")).toBe(false)
-      }
-      before.replaceWith(next)
-      await vi.waitFor(() => expect(api.saveField).toHaveBeenCalledWith({ field: "settings#title", value: "Edited before navigation", ifDigest: "draft-digest" }, "/"))
+    onTestFinished(() => next.replaceWith(before))
+    if (event !== "body swap") {
+      document.dispatchEvent(new Event(event))
+      expect(api.saveField).toHaveBeenCalledOnce()
       expect(title.hasAttribute("data-vitehub-editing")).toBe(false)
     }
-    finally {
-      next.replaceWith(before)
-    }
+    before.replaceWith(next)
+    await vi.waitFor(() => expect(api.saveField).toHaveBeenCalledWith({ field: "settings#title", value: "Edited before navigation", ifDigest: "draft-digest" }, "/"))
+    expect(title.hasAttribute("data-vitehub-editing")).toBe(false)
   })
 
   it.each(["comment", "edit"])("restores %s styling after an Astro root, head, and body swap", async (mode) => {
@@ -337,20 +324,16 @@ describe("the Comments overlay on a page", () => {
     const before = document.body
     const next = document.createElement("body")
     next.innerHTML = '<h1 data-content-field="settings#title">Next page</h1>'
-    try {
-      document.documentElement.className = "next-page"
-      style.remove()
-      before.replaceWith(next)
-      await vi.waitFor(() => {
-        expect(document.documentElement.classList.contains(`vitehub-${mode}-mode`)).toBe(true)
-        expect(style.parentElement).toBe(document.head)
-      })
-      expect(document.documentElement.classList.contains("next-page")).toBe(true)
-      expect(room.destroy).not.toHaveBeenCalled()
-    }
-    finally {
-      next.replaceWith(before)
-    }
+    onTestFinished(() => next.replaceWith(before))
+    document.documentElement.className = "next-page"
+    style.remove()
+    before.replaceWith(next)
+    await vi.waitFor(() => {
+      expect(document.documentElement.classList.contains(`vitehub-${mode}-mode`)).toBe(true)
+      expect(style.parentElement).toBe(document.head)
+    })
+    expect(document.documentElement.classList.contains("next-page")).toBe(true)
+    expect(room.destroy).not.toHaveBeenCalled()
   })
 
   it("keeps the overlay, an unsent reply, and polling through a body swap", async () => {
@@ -362,19 +345,15 @@ describe("the Comments overlay on a page", () => {
     const before = document.body
     const next = document.createElement("body")
     next.innerHTML = '<h1 data-content-field="settings#title">Next page</h1>'
-    try {
-      before.replaceWith(next)
-      expect(room.destroy).not.toHaveBeenCalled()
-      expect(overlay.isConnected).toBe(true)
-      expect(shadow.querySelector('textarea[aria-label="Reply"]')).toBe(input)
-      expect(input.value).toBe("Unsent reply")
-      const lists = server.requests.filter(request => request.path.startsWith("/_vitehub/comments/threads?")).length
-      await vi.advanceTimersByTimeAsync(30_000)
-      await vi.waitFor(() => expect(server.requests.filter(request => request.path.startsWith("/_vitehub/comments/threads?")).length).toBe(lists + 1))
-    }
-    finally {
-      next.replaceWith(before)
-    }
+    onTestFinished(() => next.replaceWith(before))
+    before.replaceWith(next)
+    expect(room.destroy).not.toHaveBeenCalled()
+    expect(overlay.isConnected).toBe(true)
+    expect(shadow.querySelector('textarea[aria-label="Reply"]')).toBe(input)
+    expect(input.value).toBe("Unsent reply")
+    const lists = server.requests.filter(request => request.path.startsWith("/_vitehub/comments/threads?")).length
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(() => expect(server.requests.filter(request => request.path.startsWith("/_vitehub/comments/threads?")).length).toBe(lists + 1))
   })
 
   it("does not resume startup when the pill exits during the session request", async () => {

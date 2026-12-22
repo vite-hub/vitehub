@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { activeAgentChannelDelivery, agentChannelDeliveryMessageIdentity, agentChannelDeliveryOwnershipVerifier, agentChannelDeliveryPayloadFingerprint, agentChannelDeliverySourceId, bindAgentChannelDeliveryMessage, bindAgentChannelDeliveryPayload, detachAgentChannelDelivery, openAgentChannelDelivery, readAgentChannelDeliveries, resumeAgentChannelDelivery, resumeAgentChannelDeliveryMessage, resumeAgentChannelDeliveryPayload, resumeWorkflowAgentChannelDelivery, setAgentChannelDeliveryWorkflowResolver, withAgentChannelDeliveryOwnershipVerifier } from "../src/internal/channel-delivery.ts"
 
@@ -55,7 +55,7 @@ describe("Agent Channel delivery source identity", () => {
   })
 
   it("keeps identical provider event IDs separate across Channels", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const first = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -74,9 +74,23 @@ describe("Agent Channel delivery source identity", () => {
 
     expect(second.duplicate).toBe(false)
     expect(second.delivery.id).not.toBe(first.delivery.id)
-    info.mockRestore()
   })
 })
+
+function silenceConsole(method: "error" | "info") {
+  const spy = vi.spyOn(console, method).mockImplementation(() => undefined)
+  onTestFinished(() => spy.mockRestore())
+  return spy
+}
+
+function openGithubDelivery(state: StateAdapter, sourceId: string) {
+  return openAgentChannelDelivery(state, {
+    agentName: "support",
+    provider: "github",
+    scope: "webhook:support",
+    sourceId,
+  })
+}
 
 function stateAdapter(): StateAdapter {
   const values = new Map<string, unknown>()
@@ -113,7 +127,7 @@ function stateAdapter(): StateAdapter {
 
 describe("Agent Channel delivery journal", () => {
   it("normalizes omitted Workflow capabilities before resuming delivery", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -129,37 +143,32 @@ describe("Agent Channel delivery journal", () => {
       return await resumeAgentChannelDelivery(state, delivery.delivery.id)
     })
 
-    try {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "workflow-normalized-capabilities",
-        name: "support",
-        payload: {
-          input: {
-            context: {
-              "vitehub.channelDelivery": {
-                channelId: "telegram",
-                deliveryId: delivery.delivery.id,
-                provider: "telegram",
-                state: "chat",
-              },
+    onTestFinished(() => setAgentChannelDeliveryWorkflowResolver(async () => undefined))
+    await expect(runAgentWorkflowDefinition({} as never, {
+      id: "workflow-normalized-capabilities",
+      name: "support",
+      payload: {
+        input: {
+          context: {
+            "vitehub.channelDelivery": {
+              channelId: "telegram",
+              deliveryId: delivery.delivery.id,
+              provider: "telegram",
+              state: "chat",
             },
           },
-          requestUrl: "https://example.com",
         },
-        driver: "cloudflare",
-      }, async (_agent, context) => {
-        expect(context.capabilities).toEqual({})
-        return "completed"
-      })).resolves.toBe("completed")
-    }
-    finally {
-      setAgentChannelDeliveryWorkflowResolver(async () => undefined)
-      info.mockRestore()
-    }
+        requestUrl: "https://example.com",
+      },
+      driver: "cloudflare",
+    }, async (_agent, context) => {
+      expect(context.capabilities).toEqual({})
+      return "completed"
+    })).resolves.toBe("completed")
   })
 
   it.each(["persisted", "missing", "error"] as const)("checks durable Workflow ownership before an active tracker: %s", async (result) => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const active = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -175,30 +184,27 @@ describe("Agent Channel delivery journal", () => {
       return result === "persisted" ? persisted : undefined
     })
     setAgentChannelDeliveryWorkflowResolver(resolve)
-    try {
-      const resumed = resumeWorkflowAgentChannelDelivery({}, {
-        memo: vi.fn(),
-        runtime: "unknown",
-        waitUntil: vi.fn(),
-      }, {
-        channelId: "telegram",
-        deliveryId: active.delivery.id,
-        provider: "telegram",
-        state: "chat",
-      })
-      if (result === "error") await expect(resumed).rejects.toBe(failure)
-      else await expect(resumed).resolves.toBe(result === "persisted" ? persisted : active)
-      expect(resolve).toHaveBeenCalledOnce()
-    }
-    finally {
+    onTestFinished(() => {
       detachAgentChannelDelivery(active)
       setAgentChannelDeliveryWorkflowResolver(async () => undefined)
-      info.mockRestore()
-    }
+    })
+    const resumed = resumeWorkflowAgentChannelDelivery({}, {
+      memo: vi.fn(),
+      runtime: "unknown",
+      waitUntil: vi.fn(),
+    }, {
+      channelId: "telegram",
+      deliveryId: active.delivery.id,
+      provider: "telegram",
+      state: "chat",
+    })
+    if (result === "error") await expect(resumed).rejects.toBe(failure)
+    else await expect(resumed).resolves.toBe(result === "persisted" ? persisted : active)
+    expect(resolve).toHaveBeenCalledOnce()
   })
 
   it("resumes Workflow custody through the installed host State owner", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -211,29 +217,23 @@ describe("Agent Channel delivery journal", () => {
     await import("../src/server/routes.ts")
     const { setAgentChannelDeliveryWorkflowStateResolver } = await import("../src/server/route-handlers.ts")
     setAgentChannelDeliveryWorkflowStateResolver(() => ({ state: () => state }))
+    onTestFinished(() => setAgentChannelDeliveryWorkflowStateResolver(() => ({})))
+    const resumed = await resumeWorkflowAgentChannelDelivery({}, {
+      request: new Request("https://example.com"),
+      runtime: "unknown",
+      runtimeConfig: {},
+    } as never, {
+      channelId: "telegram",
+      deliveryId: delivery.delivery.id,
+      provider: "telegram",
+      state: "chat",
+    })
 
-    try {
-      const resumed = await resumeWorkflowAgentChannelDelivery({}, {
-        request: new Request("https://example.com"),
-        runtime: "unknown",
-        runtimeConfig: {},
-      } as never, {
-        channelId: "telegram",
-        deliveryId: delivery.delivery.id,
-        provider: "telegram",
-        state: "chat",
-      })
-
-      expect(resumed?.delivery.id).toBe(delivery.delivery.id)
-    }
-    finally {
-      setAgentChannelDeliveryWorkflowStateResolver(() => ({}))
-      info.mockRestore()
-    }
+    expect(resumed?.delivery.id).toBe(delivery.delivery.id)
   })
 
   it("keeps provider retries on one durable, inspectable timeline", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = {
       agentName: "support",
@@ -268,11 +268,10 @@ describe("Agent Channel delivery journal", () => {
         ]),
       }),
     ])
-    info.mockRestore()
   })
 
   it("surfaces a failed delivery without persisting message content", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -289,11 +288,10 @@ describe("Agent Channel delivery journal", () => {
         events: expect.arrayContaining([expect.objectContaining({ error: "signature mismatch", type: "rejected" })]),
       }),
     ])
-    info.mockRestore()
   })
 
   it("emits a structured fallback when the durable journal cannot write", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const error = silenceConsole("error")
     const state = stateAdapter()
     const appendToList = state.appendToList.bind(state)
     state.appendToList = async (key, value, options) => {
@@ -308,22 +306,20 @@ describe("Agent Channel delivery journal", () => {
       sourceId: "update-10",
     })).rejects.toThrow("state unavailable")
     expect(error.mock.calls.map(([entry]) => String(entry)).join("\n")).toContain('"event":"journal.failed"')
-    error.mockRestore()
   })
 
   it("does not renew a journal lock it took less than 10 seconds ago", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const extendLock = vi.spyOn(state, "extendLock")
-    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "fresh-lock" })
+    const delivery = await openGithubDelivery(state, "fresh-lock")
     await delivery.event({ type: "completed" })
 
     expect(extendLock).not.toHaveBeenCalled()
-    info.mockRestore()
   })
 
   it("stops a journal write when a store slower than 10 seconds lost the lock", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    silenceConsole("error")
     const state = stateAdapter()
     const now = vi.spyOn(Date, "now")
     const getList = state.getList.bind(state)
@@ -333,40 +329,32 @@ describe("Agent Channel delivery journal", () => {
     }
     state.extendLock = async () => false
 
-    await expect(openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "slow-store" }))
+    await expect(openGithubDelivery(state, "slow-store"))
       .rejects.toThrow("Lost ownership of the Agent Channel delivery journal lock.")
     expect(await getList("deliveries:index")).toEqual([])
     now.mockRestore()
-    error.mockRestore()
   })
 
   it("preserves committed journal success when lock cleanup fails", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const error = silenceConsole("error")
+    silenceConsole("info")
     const state = stateAdapter()
     state.releaseLock = async () => {
       throw new Error("lock cleanup unavailable")
     }
 
-    const delivery = await openAgentChannelDelivery(state, {
-      agentName: "support",
-      provider: "github",
-      scope: "webhook:support",
-      sourceId: "release-failure",
-    })
+    const delivery = await openGithubDelivery(state, "release-failure")
 
     expect(delivery.delivery.sourceId).toBe("release-failure")
     expect(error.mock.calls.map(([entry]) => String(entry)).join("\n")).toContain('"event":"journal.lock-release.failed"')
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ sourceId: "release-failure", status: "received" }),
     ])
-    error.mockRestore()
-    info.mockRestore()
   })
 
   it("reconciles inspection after an event append outlives its record write", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const error = silenceConsole("error")
+    silenceConsole("info")
     const state = stateAdapter()
     const set = state.set.bind(state)
     let failRecordWrite = false
@@ -377,12 +365,7 @@ describe("Agent Channel delivery journal", () => {
       }
       await set(key, value, ttlMs)
     }
-    const delivery = await openAgentChannelDelivery(state, {
-      agentName: "support",
-      provider: "github",
-      scope: "webhook:support",
-      sourceId: "partial-terminal",
-    })
+    const delivery = await openGithubDelivery(state, "partial-terminal")
 
     failRecordWrite = true
     await expect(delivery.event({ type: "completed" })).rejects.toThrow("record unavailable")
@@ -391,12 +374,10 @@ describe("Agent Channel delivery journal", () => {
       expect.objectContaining({ status: "completed" }),
     ])
     expect(error.mock.calls.map(([entry]) => String(entry)).join("\n")).toContain('"event":"journal.failed"')
-    error.mockRestore()
-    info.mockRestore()
   })
 
   it("repairs the inspection index after a partially failed open", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const appendToList = state.appendToList.bind(state)
     let failIndex = true
@@ -416,36 +397,34 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ id: reopened.delivery.id, sourceId: "delivery-10" }),
     ])
-    info.mockRestore()
   })
 
   it("bounds event-history reads before applying the inspection limit", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     for (const sourceId of ["one", "two", "three"]) {
-      await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId })
+      await openGithubDelivery(state, sourceId)
     }
     const getList = vi.spyOn(state, "getList")
 
     await expect(readAgentChannelDeliveries(state, 1)).resolves.toHaveLength(1)
 
     expect(getList.mock.calls.filter(([key]) => String(key).endsWith(":events"))).toHaveLength(1)
-    info.mockRestore()
   })
 
   it("bounds the inspection index by admissions without rewriting lifecycle updates", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
-    const first = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "delivery-0" })
+    const first = await openGithubDelivery(state, "delivery-0")
     let secondId: string | undefined
     for (let index = 1; index < 10_000; index++) {
-      const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: `delivery-${index}` })
+      const delivery = await openGithubDelivery(state, `delivery-${index}`)
       if (index === 1) secondId = delivery.delivery.id
     }
 
     await first.event({ type: "accepted" })
     await state.delete("deliveries:index:trim")
-    const newest = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "delivery-10000" })
+    const newest = await openGithubDelivery(state, "delivery-10000")
     const ids = await state.getList<string>("deliveries:index")
 
     expect(ids).toHaveLength(10_000)
@@ -453,11 +432,10 @@ describe("Agent Channel delivery journal", () => {
     expect(ids).not.toContain(first.delivery.id)
     expect(ids?.at(0)).toBe(secondId)
     expect(ids?.at(-1)).toBe(newest.delivery.id)
-    info.mockRestore()
   }, 10_000)
 
   it("deletes the records of a delivery that leaves the index", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support" }
     const first = await openAgentChannelDelivery(state, { ...input, sourceId: "delivery-0" })
@@ -476,11 +454,10 @@ describe("Agent Channel delivery journal", () => {
     expect(await resumeAgentChannelDelivery(state, first.delivery.id)).toBeUndefined()
     expect(await state.get(`deliveries:${second!.delivery.id}`)).toMatchObject({ id: second!.delivery.id })
     expect((await openAgentChannelDelivery(state, { ...input, sourceId: "delivery-0" })).duplicate).toBe(false)
-    info.mockRestore()
   }, 20_000)
 
   it("preserves a delivery re-admitted during overflow cleanup", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "concurrent-oldest" }
     const oldest = await openAgentChannelDelivery(state, input)
@@ -510,11 +487,10 @@ describe("Agent Channel delivery journal", () => {
       expect.objectContaining({ type: "duplicate" }),
     ])
     expect((await openAgentChannelDelivery(state, input)).delivery.id).toBe(oldest.delivery.id)
-    info.mockRestore()
   })
 
   it("keeps a re-admitted delivery when the trim's lock on it expired", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "expired-oldest" }
     const oldest = await openAgentChannelDelivery(state, input)
@@ -552,26 +528,24 @@ describe("Agent Channel delivery journal", () => {
       expect.objectContaining({ type: "received" }),
       expect.objectContaining({ type: "duplicate" }),
     ])
-    info.mockRestore()
   })
 
   it("reads the full inspection index once per trim, not on every admission", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     for (let index = 0; index < 10_000; index++) {
       await state.appendToList("deliveries:index", `filler-${index}`)
     }
     const getList = vi.spyOn(state, "getList")
     for (let index = 0; index < 100; index++) {
-      await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: `delivery-${index}` })
+      await openGithubDelivery(state, `delivery-${index}`)
     }
 
     expect(getList.mock.calls.filter(([key]) => key === "deliveries:index")).toHaveLength(3)
-    info.mockRestore()
   })
 
   it("trims the index after overlapping admissions", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support" }
     for (let index = 0; index < 10_000; index++) {
@@ -582,27 +556,25 @@ describe("Agent Channel delivery journal", () => {
     await openAgentChannelDelivery(state, { ...input, sourceId: "after-overlap" })
 
     expect(await state.getList("deliveries:index")).toHaveLength(10_000)
-    info.mockRestore()
   })
 
   it("de-duplicates concurrent admission references during inspection", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const appendToList = state.appendToList.bind(state)
     state.appendToList = async (key, value, options) => {
       await appendToList(key, value, options)
       if (key === "deliveries:index") await appendToList(key, value, options)
     }
-    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "duplicate-index" })
+    const delivery = await openGithubDelivery(state, "duplicate-index")
 
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ id: delivery.delivery.id }),
     ])
-    info.mockRestore()
   })
 
   it("keeps a retried oldest timeline discoverable through admission overflow", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "oldest-retry" }
     const oldest = await openAgentChannelDelivery(state, input)
@@ -617,11 +589,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state, 10_000)).resolves.toEqual(
       expect.arrayContaining([expect.objectContaining({ id: oldest.delivery.id })]),
     )
-    info.mockRestore()
   }, 10_000)
 
   it("keeps terminal settlement when a delayed queued event arrives", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "discord", scope: "chat:support", sourceId: "message-11" })
 
@@ -631,11 +602,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: "completed" }),
     ])
-    info.mockRestore()
   })
 
   it("preserves terminal status after duplicate admissions truncate event history", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "completed-duplicate" }
     const delivery = await openAgentChannelDelivery(state, input)
@@ -647,11 +617,10 @@ describe("Agent Channel delivery journal", () => {
     expect(inspection?.events).toHaveLength(256)
     expect(inspection?.events.some(event => event.type === "completed")).toBe(false)
     expect(inspection?.status).toBe("completed")
-    info.mockRestore()
   })
 
   it("initializes persisted status from legacy history before appending", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "legacy-completed" }
     const delivery = await openAgentChannelDelivery(state, input)
@@ -668,13 +637,39 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: "completed" }),
     ])
-    info.mockRestore()
+  })
+
+  it.each([
+    [["rejected", "accepted", "duplicate"], "rejected"],
+    [["rejected", "accepted", "duplicate", "received"], "rejected"],
+    [["completed", "invocation.started", "duplicate", "queued"], "completed"],
+  ] as const)("does not replay applied events after a duplicate: %j", async (types, status) => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    const delivery = await openGithubDelivery(state, `replay-${types.join("-")}`)
+    for (const type of types) await delivery.event({ type })
+
+    await expect(readAgentChannelDeliveries(state)).resolves.toEqual([expect.objectContaining({ status })])
+  })
+
+  it("keeps the status of trimmed events when later events replay", async () => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    const delivery = await openGithubDelivery(state, "replay-trimmed")
+    await delivery.event({ type: "rejected" })
+    await delivery.event({ type: "accepted" })
+    for (let index = 0; index < 300; index++) await delivery.event({ type: "duplicate" })
+    await delivery.event({ type: "queued" })
+
+    const [inspection] = await readAgentChannelDeliveries(state)
+    expect(inspection?.events.some(event => event.type === "rejected")).toBe(false)
+    expect(inspection?.status).toBe("rejected")
   })
 
   it("does not let a stale tracker overwrite newer terminal status", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
-    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "concurrent-completed" })
+    const delivery = await openGithubDelivery(state, "concurrent-completed")
     const stale = await resumeAgentChannelDelivery(state, delivery.delivery.id)
 
     await delivery.event({ type: "completed" })
@@ -683,11 +678,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: "completed" }),
     ])
-    info.mockRestore()
   })
 
   it("lets a reopened attempt replace a recoverable terminal status", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "delivery-retry" }
     const first = await openAgentChannelDelivery(state, input)
@@ -699,11 +693,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: "completed" }),
     ])
-    info.mockRestore()
   })
 
   it("lets a new Workflow attempt replace a transient terminal failure", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "telegram", scope: "chat:support", sourceId: "workflow-retry" })
     await delivery.event({ type: "invocation.started" })
@@ -714,11 +707,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: "completed" }),
     ])
-    info.mockRestore()
   })
 
   it.each(["completed", "rejected"] as const)("keeps %s terminal when an unmarked Workflow attempt arrives", async (terminal) => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "telegram", scope: "chat:support", sourceId: `workflow-${terminal}` })
     await delivery.event({ type: terminal })
@@ -727,11 +719,10 @@ describe("Agent Channel delivery journal", () => {
     await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
       expect.objectContaining({ status: terminal }),
     ])
-    info.mockRestore()
   })
 
   it("does not retain a duplicate tracker after terminal settlement", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const input = { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "delivery-terminal" }
     const first = await openAgentChannelDelivery(state, input)
@@ -741,33 +732,25 @@ describe("Agent Channel delivery journal", () => {
 
     expect(duplicate.duplicate).toBe(true)
     expect(activeAgentChannelDelivery(first.delivery.id)).toBeUndefined()
-    info.mockRestore()
   })
 
   it("does not retain a tracker when terminal evidence cannot be written", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    silenceConsole("info")
+    silenceConsole("error")
     const state = stateAdapter()
-    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "terminal-write-failure" })
+    const delivery = await openGithubDelivery(state, "terminal-write-failure")
     state.appendToList = async () => { throw new Error("state unavailable") }
 
     await expect(delivery.event({ type: "completed" })).rejects.toThrow("state unavailable")
 
     expect(activeAgentChannelDelivery(delivery.delivery.id)).toBeUndefined()
-    error.mockRestore()
-    info.mockRestore()
   })
 
   it("does not duplicate terminal evidence when a committed write reports failure", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    silenceConsole("info")
+    silenceConsole("error")
     const state = stateAdapter()
-    const delivery = await openAgentChannelDelivery(state, {
-      agentName: "support",
-      provider: "github",
-      scope: "webhook:support",
-      sourceId: "ambiguous-terminal-write",
-    })
+    const delivery = await openGithubDelivery(state, "ambiguous-terminal-write")
     const appendToList = state.appendToList.bind(state)
     let reportFailure = true
     state.appendToList = async (key, value, options) => {
@@ -784,12 +767,10 @@ describe("Agent Channel delivery journal", () => {
     const deliveries = await readAgentChannelDeliveries(state)
     expect(deliveries).toEqual([expect.objectContaining({ status: "completed" })])
     expect(deliveries[0]?.events.filter((event) => event.runId === "run-1" && event.type === "completed")).toHaveLength(1)
-    error.mockRestore()
-    info.mockRestore()
   })
 
   it("detaches process-local custody after durable handoff", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const delivery = await openAgentChannelDelivery(stateAdapter(), {
       agentName: "support",
       provider: "telegram",
@@ -800,11 +781,10 @@ describe("Agent Channel delivery journal", () => {
     detachAgentChannelDelivery(delivery)
 
     expect(activeAgentChannelDelivery(delivery.delivery.id)).toBeUndefined()
-    info.mockRestore()
   })
 
   it("resumes provider-event custody through a durable message alias", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, {
       agentName: "support",
@@ -817,11 +797,10 @@ describe("Agent Channel delivery journal", () => {
     const resumed = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", "7")
 
     expect(resumed?.delivery.id).toBe(delivery.delivery.id)
-    info.mockRestore()
   })
 
   it("resumes custom-provider custody through a durable payload alias", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    silenceConsole("info")
     const state = stateAdapter()
     const payload = { custom: { message: "opaque", thread: 9 } }
     const fingerprint = await agentChannelDeliveryPayloadFingerprint(payload)
@@ -836,7 +815,6 @@ describe("Agent Channel delivery journal", () => {
     const resumed = await resumeAgentChannelDeliveryPayload(state, "custom", [(await agentChannelDeliveryPayloadFingerprint({ custom: { thread: 9, message: "opaque" } }))!])
 
     expect(resumed?.delivery.id).toBe(delivery.delivery.id)
-    info.mockRestore()
   })
 })
 

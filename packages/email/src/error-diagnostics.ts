@@ -42,7 +42,9 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
         ? "Check the SMTP user and password, and confirm the relay allows this sender."
         : driver === "resend"
           ? "Check that the Resend API key exists and is active. Check that it allows sending from this verified domain."
-          : "Check the API key or binding of the driver, and check that the provider authorizes the sender.",
+          : driver === "posthog"
+            ? "Check that the PostHog project secret API key is active and that its Transactional email scope is Write. Check that `endpoint` is the PostHog host of the project."
+            : "Check the API key or binding of the driver, and check that the provider authorizes the sender.",
     },
     EMAIL_INVALID_MESSAGE: {
       why: ({ driver }: { driver: string }) => `The ${driver} Email driver rejected the message.`,
@@ -170,8 +172,8 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause` for the binding or block to change, and fix the template file. A template reads each value as `{{ data.<name> }}`, outside inline code and code blocks.",
     },
     EMAIL_UNKNOWN_DRIVER: {
-      why: ({ driver }: { driver: string }) => `The Email \`driver\` is ${driver}. It must be "resend", "smtp", "cloudflare", "log", or the path of a driver module that starts with "./" or "../".`,
-      fix: "Set `email: { driver: 'resend' }`, `email: { driver: 'smtp' }`, or `email: { driver: 'cloudflare' }`. Set `email: { driver: 'log' }` to print messages and send nothing. For another provider, write a driver module and set `email: { driver: './server/email-driver.ts' }`.",
+      why: ({ driver }: { driver: string }) => `The Email \`driver\` is ${driver}. It must be "resend", "posthog", "smtp", "cloudflare", "log", or the path of a driver module that starts with "./" or "../".`,
+      fix: "Set `email: { driver: 'resend' }`, `email: { driver: 'posthog' }`, `email: { driver: 'smtp' }`, or `email: { driver: 'cloudflare' }`. Set `email: { driver: 'log' }` to print messages and send nothing. For another provider, write a driver module and set `email: { driver: './server/email-driver.ts' }`.",
     },
     EMAIL_VUE_MISSING: {
       why: ({ file }: { file: string }) => `The Email template ${file} is a Vue component, and the app cannot import \`vue\`.`,

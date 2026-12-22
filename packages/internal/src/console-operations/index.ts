@@ -12,6 +12,7 @@ import { appsOperations } from "./apps.ts"
 import { keysOperations } from "./keys.ts"
 import { membersOperations } from "./members.ts"
 import { teamsOperations } from "./teams.ts"
+import { trashOperations } from "./trash.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ConsoleOperation } from "./define.ts"
@@ -23,6 +24,7 @@ export * from "./apps.ts"
 export * from "./keys.ts"
 export * from "./members.ts"
 export * from "./teams.ts"
+export * from "./trash.ts"
 export { consoleOAuthScopes, consoleOperationFlags, consoleOperationConfirmKey, confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
 export type { ConsoleOAuthScope, ConsoleOperation, ConsoleOperationDefinition } from "./define.ts"
 
@@ -31,6 +33,7 @@ export const consoleOperations = [
   ...accountOperations,
   ...appsOperations,
   ...teamsOperations,
+  ...trashOperations,
   ...membersOperations,
   ...keysOperations,
   ...appEnvOperations,

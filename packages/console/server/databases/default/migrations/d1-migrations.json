@@ -14,5 +14,6 @@
   "20261206183050_invitation_apps": "0012_invitation_apps.sql",
   "20261212120000_member_app_sections": "0013_member_app_sections.sql",
   "20261212180000_mcp_client_per_user": "0014_mcp_client_per_user.sql",
-  "20261216124616_member_write_every_app": "0015_member_write_every_app.sql"
+  "20261216124616_member_write_every_app": "0015_member_write_every_app.sql",
+  "20261218065819_trash": "0016_trash.sql"
 }

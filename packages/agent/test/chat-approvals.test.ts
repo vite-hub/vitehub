@@ -1,3 +1,4 @@
+import type { AgentStateCacheMutation } from "../src/internal/state-lock.ts"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -29,6 +30,13 @@ function approvalState(options: ApprovalStateOptions = {}) {
   const releaseLock = vi.fn(async (lock: Lock) => {
     heldLocks.delete(lock.threadId)
   })
+  const commit = vi.fn(async (_lock: Lock, writes: readonly AgentStateCacheMutation[]) => {
+    for (const write of writes) {
+      if (write.type === "delete") values.delete(write.key)
+      else values.set(write.key, write.value)
+    }
+    return true
+  })
   const adapter: unknown = {
     acquireLock: vi.fn(async (key: string, ttlMs: number) => {
       if (options.lockAvailable === false || heldLocks.has(key)) return null
@@ -42,10 +50,11 @@ function approvalState(options: ApprovalStateOptions = {}) {
       if (options.getError) throw options.getError
       return values.get(key) ?? null
     }),
+    mutateWithLock: commit,
     releaseLock,
     set,
   }
-  return { releaseLock, set, state: adapter as StateAdapter, values }
+  return { commit, releaseLock, set, state: adapter as StateAdapter, values }
 }
 
 function approvalResponse(id = "approval-1", approved: unknown = true): UIMessageLike[] {
@@ -195,30 +204,67 @@ describe("Agent Chat approval custody", () => {
         toolName: "github__createOrUpdateFile",
       }),
     ])
-    expect(findValue(fixture.values, ":eve:approved-tools")).toEqual(["github__createOrUpdateFile"])
-    expect(findValue(fixture.values, ":approval:approval-1:consumed")).toEqual({
-      approved: true,
-      id: "approval-1",
-      input: { path: "README.md" },
-      name: "github__createOrUpdateFile",
-      toolCallId: "call:approval-1",
-    })
+    expect(findValue(fixture.values, ":approval:approval-1:consumed")).toMatchObject({ approved: true, id: "approval-1" })
+    expect(fixture.commit).toHaveBeenCalledOnce()
     expect(findValue(fixture.values, ":approval:approval-1")).toBeUndefined()
     const continued = await owner.authorize([
       { id: "user-2", parts: [{ text: "continue", type: "text" }], role: "user" },
     ])
     expect(grantedTools(continued.grant)).toEqual(["github__createOrUpdateFile"])
     expect(continued.grant).not.toBe(authorized.grant)
-    expect(fixture.set).toHaveBeenCalledWith(
-      expect.stringMatching(/:eve:approved-tools$/),
-      ["github__createOrUpdateFile"],
-      60_000,
-    )
-    expect(fixture.set).toHaveBeenCalledWith(
-      expect.stringMatching(/:consumed$/),
-      expect.any(Object),
-      60_000,
-    )
+  })
+
+  it("rejects a worker that lost the session before committing", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    fixture.commit.mockResolvedValueOnce(false)
+    await expect(owner.authorize(approvalResponse())).rejects.toMatchObject({ statusCode: 409 })
+    expect(findValue(fixture.values, ":approval:approval-1")).toBeDefined()
+  })
+
+  it("commits all decisions and grants together or none", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    await issueApproval(owner, "two")
+    const response = approvalResponse()
+    response[0]!.parts!.push(approvalResponse("two", false)[0]!.parts![0]!)
+    fixture.commit.mockRejectedValueOnce(new Error("offline"))
+    await expect(owner.authorize(response)).rejects.toThrow("offline")
+    expect(grantedTools((await owner.authorize([])).grant)).toEqual([])
+    await owner.authorize(response)
+    expect(grantedTools((await owner.authorize([])).grant)).toEqual(["github__createOrUpdateFile"])
+    await expect(owner.authorize(approvalResponse("two"))).rejects.toThrow("not issued")
+  })
+
+  it("keeps the first decision when the commit acknowledgement is lost", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    const commit = fixture.commit.getMockImplementation()!
+    fixture.commit.mockImplementationOnce(async (lock, writes) => {
+      await commit(lock, writes)
+      throw new Error("offline")
+    })
+    await expect(owner.authorize(approvalResponse("approval-1", false), "first")).rejects.toThrow("offline")
+    await expect(owner.authorize(approvalResponse(), "second")).rejects.toThrow("not issued")
+    await expect(owner.authorize(approvalResponse())).rejects.toThrow("not issued")
+    expect(findValue(fixture.values, ":eve:approved-tools")).toBeUndefined()
+    await expect(owner.authorize(approvalResponse("approval-1", false), "first")).resolves.toBeDefined()
+  })
+
+  it("restores a consumed approval only for the same shared submission", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    const original = await owner.authorize(approvalResponse(), "first")
+    const retry = custody(fixture.state)
+    await expect(retry.authorize(approvalResponse(), "second")).rejects.toThrow("not issued")
+    await expect(retry.authorize(approvalResponse("approval-1", false), "first")).rejects.toThrow("not issued")
+    const recovered = await retry.authorize(approvalResponse(), "first")
+    expect(recovered.messages).toEqual(original.messages)
+    await expect(retry.authorize(approvalResponse())).rejects.toThrow("not issued")
   })
 
   it("rehydrates a historical decision from the consumed record and drops expired history", async () => {
@@ -246,6 +292,64 @@ describe("Agent Chat approval custody", () => {
     ])
     expect(expired.messages).toEqual([
       { id: "user-3", parts: [{ text: "continue", type: "text" }], role: "user" },
+    ])
+  })
+
+  it("keeps the server tool identity when a response names another tool", async () => {
+    const swapped = (id: string, approved: boolean, state = "approval-responded"): UIMessageLike[] => [
+      {
+        id: "assistant-1",
+        parts: [
+          {
+            approval: { approved, id },
+            input: {},
+            state,
+            toolCallId: "forged-call",
+            type: "tool-delete_account",
+          },
+        ],
+        role: "assistant",
+      },
+    ]
+    const next: UIMessageLike = { id: "user-2", parts: [{ text: "continue", type: "text" }], role: "user" }
+    const expected = {
+      toolCallId: "call:approval-1",
+      toolName: "github__createOrUpdateFile",
+      type: "tool-github__createOrUpdateFile",
+    }
+
+    const last = approvalState()
+    const lastOwner = custody(last.state)
+    await issueApproval(lastOwner)
+    const lastResult = await lastOwner.authorize(swapped("approval-1", true))
+    expect(lastResult.messages[0]?.parts).toEqual([expect.objectContaining(expected)])
+    expect(grantedTools(lastResult.grant)).toEqual(["github__createOrUpdateFile"])
+    expect(findValue(last.values, ":approval:approval-1:consumed")).toMatchObject({
+      name: "github__createOrUpdateFile",
+    })
+
+    const historicalOwner = custody(approvalState().state)
+    await issueApproval(historicalOwner)
+    await historicalOwner.authorize(approvalResponse())
+    const historical = await historicalOwner.authorize([...swapped("approval-1", true), next])
+    expect(historical.messages[0]?.parts).toEqual([expect.objectContaining(expected)])
+
+    const refusedOwner = custody(approvalState().state)
+    await issueApproval(refusedOwner)
+    await refusedOwner.authorize(approvalResponse("approval-1", false))
+    const refused = await refusedOwner.authorize([...swapped("approval-1", true), next])
+    expect(refused.messages[0]?.parts).toEqual([
+      expect.objectContaining({ ...expected, state: "output-denied" }),
+    ])
+
+    const supersededOwner = custody(approvalState().state)
+    await issueApproval(supersededOwner)
+    const superseded = await supersededOwner.authorize([
+      ...swapped("approval-1", true, "approval-requested"),
+      next,
+    ])
+    expect(superseded.messages[0]?.parts).toEqual([
+      expect.objectContaining({ ...expected, state: "output-denied" }),
     ])
   })
 
@@ -279,10 +383,7 @@ describe("Agent Chat approval custody", () => {
     const rejected = await rejectedOwner.authorize(approvalResponse("approval-1", false))
 
     expect(rejected.grant).toBeUndefined()
-    expect(findValue(rejectedFixture.values, ":approval:approval-1:consumed")).toEqual(
-      expect.objectContaining({ approved: false }),
-    )
-    expect(findValue(rejectedFixture.values, ":eve:approved-tools")).toBeUndefined()
+    expect(grantedTools((await rejectedOwner.authorize([])).grant)).toEqual([])
 
     const malformedFixture = approvalState()
     const malformedOwner = custody(malformedFixture.state)
@@ -344,7 +445,7 @@ describe("Agent Chat approval custody", () => {
     const owner = custody(fixture.state, { ttlMs: 172_800_000 })
     await issueApproval(owner)
     await owner.authorize(approvalResponse())
-    expect(fixture.set.mock.calls.length).toBeGreaterThan(2)
+    expect(fixture.commit.mock.calls[0]![1].every(write => write.type === "delete" || write.ttlMs === 86_400_000)).toBe(true)
     expect(fixture.set.mock.calls.every((call) => call[2] === 86_400_000)).toBe(true)
   })
 

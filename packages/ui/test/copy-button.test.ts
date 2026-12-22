@@ -1,30 +1,23 @@
 // @vitest-environment happy-dom
 
 import { readFileSync } from "node:fs";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { h } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CopyButton, useCopy } from "../src/index.ts";
 import type { CopyButtonProps } from "../src/index.ts";
-
-function useClipboard(writeText: (text: string) => Promise<void>) {
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-}
+import { fakeTimers, mountTest, stubClipboard as useClipboard, useBodyCleanup } from "./support/dom.ts";
 
 type Listeners = { onCopy?: () => void; onError?: () => void; "aria-label"?: string };
 
 function mountButton(props: CopyButtonProps & Listeners, slots: Record<string, () => unknown> = {}) {
-  return mount(() => h(CopyButton, props, slots), { attachTo: document.body });
+  useBodyCleanup();
+  return mountTest(() => h(CopyButton, props, slots), { attachTo: document.body });
 }
 
 const announcement = () => document.querySelector("[data-slot=live-announcer]");
 const icon = (wrapper: ReturnType<typeof mountButton>) =>
   wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
-
-afterEach(() => {
-  vi.useRealTimers();
-  document.body.innerHTML = "";
-});
 
 describe("CopyButton", () => {
   it("keeps an explicit disabled attribute while idle", () => {
@@ -68,7 +61,7 @@ describe("CopyButton", () => {
   });
 
   it("copies a string, shows the check for 2 seconds, and announces it", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const writeText = vi.fn(() => Promise.resolve());
     useClipboard(writeText);
     const wrapper = mountButton({ value: "pnpm test" });
@@ -138,41 +131,41 @@ describe("CopyButton", () => {
       return true;
     });
     Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    useBodyCleanup();
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, "execCommand");
+    });
     const trigger = document.body.appendChild(document.createElement("button"));
     trigger.focus();
-    try {
-      const { copy } = useCopy();
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-      await expect(copy("without a clipboard")).resolves.toBe(true);
-      useClipboard(() => Promise.reject(new DOMException("Insecure context", "NotAllowedError")));
-      await expect(copy(() => Promise.resolve("after a refusal"))).resolves.toBe(true);
-      expect(execCommand).toHaveBeenCalledWith("copy");
-      expect(copied).toEqual(["without a clipboard", "after a refusal"]);
-      expect(document.querySelector("textarea")).toBeNull();
-      expect(document.activeElement).toBe(trigger);
+    const { copy } = useCopy();
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    await expect(copy("without a clipboard")).resolves.toBe(true);
+    useClipboard(() => Promise.reject(new DOMException("Insecure context", "NotAllowedError")));
+    await expect(copy(() => Promise.resolve("after a refusal"))).resolves.toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(copied).toEqual(["without a clipboard", "after a refusal"]);
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
 
-      execCommand.mockReturnValue(false);
-      await expect(copy("refused")).resolves.toBe(false);
-      await expect(copy(() => Promise.reject(new Error("No text")))).resolves.toBe(false);
-      expect(execCommand).toHaveBeenCalledTimes(3);
-    }
-    finally {
-      Reflect.deleteProperty(document, "execCommand");
-    }
+    execCommand.mockReturnValue(false);
+    await expect(copy("refused")).resolves.toBe(false);
+    await expect(copy(() => Promise.reject(new Error("No text")))).resolves.toBe(false);
+    expect(execCommand).toHaveBeenCalledTimes(3);
   });
 
   it("announces inside the dialog that holds the button", async () => {
+    useBodyCleanup();
     useClipboard(() => Promise.resolve());
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     document.body.append(dialog);
-    const wrapper = mount(() => h(CopyButton, { value: "x" }), { attachTo: dialog });
+    const wrapper = mountTest(() => h(CopyButton, { value: "x" }), { attachTo: dialog });
     await wrapper.get("button").trigger("click");
     await vi.waitFor(() => expect(dialog.querySelector(":scope > [data-slot=live-announcer]")?.textContent).toBe("Copied"));
   });
 
   it("shows the check for `duration` ms", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     useClipboard(() => Promise.resolve());
     const wrapper = mountButton({ value: "x", duration: 500 });
     expect(wrapper.get("[data-slot=copy-button-icon]").attributes("aria-hidden")).toBe("true");
@@ -212,17 +205,12 @@ describe("CopyButton", () => {
     const css = readFileSync(`${import.meta.dirname}/../registry/copy-button/copy-button.css`, "utf8");
     style.textContent = css.trim().replace(/^@layer components\s*\{|\}$/g, "");
     document.head.append(style);
-    try {
-      await wrapper.get("button").trigger("click");
-      const copy = wrapper.get(".lucide-copy").element;
-      const loader = wrapper.get(".lucide-loader-circle").element;
-      expect(getComputedStyle(loader).animation).toContain("copy-button-spin");
-      expect(getComputedStyle(copy).animation).not.toContain("copy-button-spin");
-    }
-    finally {
-      style.remove();
-      wrapper.unmount();
-    }
+    onTestFinished(() => style.remove());
+    await wrapper.get("button").trigger("click");
+    const copy = wrapper.get(".lucide-copy").element;
+    const loader = wrapper.get(".lucide-loader-circle").element;
+    expect(getComputedStyle(loader).animation).toContain("copy-button-spin");
+    expect(getComputedStyle(copy).animation).not.toContain("copy-button-spin");
   });
 
   it("loads the text on pointerenter with `preload`, then writes it on click", async () => {

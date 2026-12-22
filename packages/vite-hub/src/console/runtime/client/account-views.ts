@@ -8,6 +8,7 @@ export interface ConsoleAccountViews {
   teamSettings?: Component
   envValues?: Component
   mcpClient?: Component
+  trash?: Component
   settings?: Component
 }
 

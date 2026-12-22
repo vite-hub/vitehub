@@ -1052,11 +1052,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
   }
 
-  /**
-   * The actions of Comments in the pill. Comments and Copy prompt are one group in the bar. The others are in the menu,
-   * and Edit text and Hide comments show in the bar while they are on. While the person highlights, the marker toolbar
-   * takes the place of the actions.
-   */
   function collectActions(): ViteHubPageAction[] {
     if (!pageCan.value?.read || marking.value) return []
     const open = state.counts.value.open
@@ -1074,7 +1069,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     }
     return [
       comments,
-      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
+      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
       canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
       session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
       canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,

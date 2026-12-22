@@ -7,7 +7,7 @@ import "./index.ts"
 import { channelItemRetryFailure, reserveAgentChannelItem } from "./internal/channel-item-reservation.ts"
 import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
-import { exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
+import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
@@ -223,9 +223,9 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   item: unknown,
 ): Promise<ReplayChannelItem> {
   const stableId = channelMessageRunId(run.channel, key, run)
-  let existing: Awaited<ReturnType<NonNullable<typeof run.invocations>["getByRunId"]>> | undefined
+  let existing: AgentInvocationSummary | undefined
   try {
-    existing = !run.force ? await run.invocations?.getByRunId(stableId, run.agentName) : undefined
+    existing = !run.force ? await run.invocations?.getSummary(await agentInvocationId(stableId, run.agentName)) : undefined
   }
   catch (error) {
     return { error: agentErrorMessage(error), id: stableId, key, status: "failed" }
@@ -275,7 +275,7 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
     await reservation?.releaseClaim()
     if (run.retryFailure?.(error) || (retryPending && !reservation)) throw error
     if (isRuntimeRecord(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") {
-      const conflicting = await run.invocations?.getByRunId(id, run.agentName)
+      const conflicting = await run.invocations?.getSummary(await agentInvocationId(id, run.agentName))
       if (conflicting && !(conflicting.status === "pending" && conflicting.annotations?.[pendingAgentInvocationAnnotation] === true)) {
         return { id, invocationStatus: conflicting.status, key, reason: "existing", status: "skipped" }
       }

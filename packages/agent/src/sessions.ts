@@ -1,7 +1,44 @@
+/**
+ * Reads provider session transcripts (Codex, Claude Code, and ViteHub provider runtime event logs)
+ * into a provider-neutral `AgentSession` and converts or imports them as Agent Invocations.
+ *
+ * Invariants:
+ * - Preserves step ordering, error diagnostics, usage totals, and output fidelity across single-pass reads.
+ * - Low-level NDJSON scanning, JSON guards, content bounding, and diff parsing live in
+ *   `./internal/session-parsing.ts`.
+ */
 import { isRecord } from "@vite-hub/internal/object"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import {
+  addedFileDiff,
+  applyPatchChanges,
+  bounded,
+  boundedValue,
+  deletedFileDiff,
+  EMPTY_RECORD,
+  EPOCH_TIMESTAMP,
+  extractApplyPatch,
+  firstNonEmptyLine,
+  joinPartsText,
+  joinReasoningParts,
+  list,
+  MAX_CONTENT_LENGTH,
+  MAX_METADATA_LENGTH,
+  nextJsonRecord,
+  nextRawJsonObject,
+  number,
+  ownRecord,
+  parseJson,
+  parseJsonRecord,
+  parseObjectSlice,
+  readRecord,
+  relativePath,
+  string,
+  unifiedDiffChanges,
+} from "./internal/session-parsing.ts"
+import type { FileChange, JsonLineCursor, JsonRecord } from "./internal/session-parsing.ts"
 import { agentInvocationId, boundedIdentity } from "./invocations.ts"
 import type { AgentInvocationAnnotationValue, AgentInvocationStore, AgentInvocationStoreCreateInput } from "./invocations.ts"
 
@@ -102,123 +139,10 @@ export interface AgentSessionImportResult {
   replaced: boolean
 }
 
-type JsonRecord = Record<string, unknown>
-interface FileChange { path: string, kind: string, diff: string }
 interface PendingTool extends AgentSessionTool { changes?: FileChange[] }
 
-const MAX_CONTENT_LENGTH = 32 * 1024
-const MAX_METADATA_LENGTH = 512
-
-function parseLines(text: string): JsonRecord[] {
-  const values: JsonRecord[] = []
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue
-    try {
-      const value: unknown = JSON.parse(line)
-      if (isRecord(value)) values.push(value)
-    }
-    catch {
-      // A session file that is still being written can end in a partial line.
-    }
-  }
-  return values
-}
-
-function record(value: unknown): JsonRecord {
-  return isRecord(value) ? value : {}
-}
-
-function string(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined
-}
-
-function number(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined
-}
-
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : []
-}
-
-function parseJson(value: unknown): unknown {
-  if (typeof value !== "string") return value
-  try {
-    return JSON.parse(value)
-  }
-  catch {
-    return value
-  }
-}
-
-function partsText(parts: unknown[]): string[] {
-  return parts.map(part => string(record(part).text) ?? "")
-}
-
-function bounded(value: string, limit = MAX_CONTENT_LENGTH): string {
-  if (value.length <= limit) return value
-  return `${value.slice(0, limit)}\n… ${value.length - limit} more characters`
-}
-
-function boundedValue(value: unknown): unknown {
-  if (typeof value === "string") return bounded(value)
-  if (Array.isArray(value)) return value.map(boundedValue)
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, boundedValue(item)]))
-  return value
-}
-
-function relativePath(path: string, cwd: string | undefined): string {
-  if (!cwd || !path.startsWith(`${cwd}/`)) return path.replace(/^\/+/, "")
-  return path.slice(cwd.length + 1)
-}
-
-function addedFileDiff(content: string): string {
-  const lines = (content.endsWith("\n") ? content.slice(0, -1) : content).split("\n")
-  return `@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`
-}
-
-function deletedFileDiff(content: string): string {
-  const lines = content.replace(/\n$/, "").split("\n")
-  return `@@ -1,${lines.length} +0,0 @@\n${lines.map(line => `-${line}`).join("\n")}\n`
-}
-
-function applyPatchChanges(patch: string, cwd: string | undefined): FileChange[] {
-  const changes: { kind: string, path: string, movePath?: string, hunks: string[] }[] = []
-  let current: (typeof changes)[number] | undefined
-  let hunk: { header: string, lines: string[] } | undefined
-  const closeHunk = () => {
-    if (!current || !hunk?.lines.length) return
-    const oldLines = hunk.lines.filter(line => !line.startsWith("+")).length
-    const newLines = hunk.lines.filter(line => !line.startsWith("-")).length
-    current.hunks.push(`@@ -${oldLines ? 1 : 0},${oldLines} +${newLines ? 1 : 0},${newLines} @@${hunk.header ? ` ${hunk.header}` : ""}\n${hunk.lines.join("\n")}\n`)
-    hunk = undefined
-  }
-  for (const line of patch.split("\n")) {
-    const file = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(line)
-    if (file) {
-      closeHunk()
-      current = { kind: file[1]!.toLowerCase(), path: relativePath(file[2]!.trim(), cwd), hunks: [] }
-      changes.push(current)
-      continue
-    }
-    if (!current || line === "*** End Patch" || line === "*** End of File") continue
-    const move = /^\*\*\* Move to: (.+)$/.exec(line)
-    if (move) {
-      current.movePath = relativePath(move[1]!.trim(), cwd)
-      continue
-    }
-    if (line.startsWith("@@")) {
-      closeHunk()
-      hunk = { header: line.replace(/^@@\s*/, ""), lines: [] }
-      continue
-    }
-    if (/^[ +-]/.test(line)) {
-      hunk ??= { header: "", lines: [] }
-      hunk.lines.push(line)
-    }
-  }
-  closeHunk()
-  return changes.map(change => ({ path: change.movePath ?? change.path, kind: change.kind, diff: change.hunks.join("") }))
-}
+const codexExitCodePattern = /Process exited with code (-?\d+)/
+const codexWallTimePattern = /Wall time: ([\d.]+) seconds/
 
 function fileChangeOutput(changes: FileChange[]) {
   return { item: { type: "fileChange", changes } }
@@ -229,21 +153,21 @@ function emptyUsage(): AgentSessionUsage {
 }
 
 function commandOf(step: AgentSessionTool): string {
-  return string(record(step.input).command) ?? ""
+  return string(readRecord(step.input).command) ?? ""
 }
 
 const codexShellTools = new Set(["container.exec", "exec_command", "local_shell", "shell"])
 
 function codexCommandOutput(raw: unknown): { output: string, exitCode?: number, durationMs?: number } {
-  const value = parseJson(raw)
-  if (isRecord(value)) {
-    const metadata = record(value.metadata)
+  const value = parseJsonRecord(raw)
+  if (value) {
+    const metadata = readRecord(value.metadata)
     const seconds = number(metadata.duration_seconds)
     return { output: string(value.output) ?? "", exitCode: number(metadata.exit_code), durationMs: seconds === undefined ? undefined : Math.round(seconds * 1000) }
   }
   const text = string(raw) ?? ""
-  const exit = /Process exited with code (-?\d+)/.exec(text)
-  const wall = /Wall time: ([\d.]+) seconds/.exec(text)
+  const exit = codexExitCodePattern.exec(text)
+  const wall = codexWallTimePattern.exec(text)
   const marker = text.indexOf("Output:\n")
   return {
     output: marker === -1 ? text : text.slice(marker + "Output:\n".length),
@@ -254,10 +178,10 @@ function codexCommandOutput(raw: unknown): { output: string, exitCode?: number, 
 
 function codexToolCall(name: string, rawArguments: unknown, id: string, timestamp: string, cwd: string | undefined): PendingTool {
   const input = parseJson(rawArguments)
-  const args = record(input)
+  const args = readRecord(input)
   const command = string(args.cmd) ?? (Array.isArray(args.command) ? args.command.join(" ") : string(args.command))
   if (!codexShellTools.has(name) || command === undefined) return { type: "tool", id, timestamp, name, input }
-  const patch = /\*\*\* Begin Patch[\s\S]*?\*\*\* End Patch/.exec(command)?.[0]
+  const patch = extractApplyPatch(command)
   const workdir = string(args.workdir) ?? cwd
   return {
     type: "tool",
@@ -294,7 +218,7 @@ function finishCodexTool(step: PendingTool, raw: unknown, timestamp: string): vo
 }
 
 function codexUsage(info: unknown): AgentSessionUsage | undefined {
-  const total = record(info).total_token_usage
+  const total = readRecord(info).total_token_usage
   if (!isRecord(total)) return
   return {
     inputTokens: number(total.input_tokens) ?? 0,
@@ -313,9 +237,10 @@ function codexUsage(info: unknown): AgentSessionUsage | undefined {
 export function readCodexSession(text: string): AgentSession {
   const session: AgentSession = { provider: "codex", status: "completed", steps: [], usage: emptyUsage() }
   const tools = new Map<string, PendingTool>()
-  for (const line of parseLines(text)) {
-    const payload = record(line.payload)
-    const timestamp = string(line.timestamp) ?? session.completedAt ?? new Date(0).toISOString()
+  const cursor: JsonLineCursor = { offset: 0 }
+  for (let line = nextJsonRecord(text, cursor); line !== undefined; line = nextJsonRecord(text, cursor)) {
+    const payload = readRecord(line.payload)
+    const timestamp = string(line.timestamp) ?? session.completedAt ?? EPOCH_TIMESTAMP
     session.startedAt ??= timestamp
     session.completedAt = timestamp
     if (line.type === "session_meta") {
@@ -345,18 +270,19 @@ export function readCodexSession(text: string): AgentSession {
     }
     if (line.type !== "response_item") continue
     if (payload.type === "message" && payload.role === "user") {
-      const userText = partsText(list(payload.content)).join("")
-      if (userText.trim() && !userText.trimStart().startsWith("<")) session.prompt ??= userText
+      if (session.prompt !== undefined) continue
+      const userText = joinPartsText(list(payload.content))
+      if (userText.trim() && !userText.trimStart().startsWith("<")) session.prompt = userText
       continue
     }
     if (payload.type === "message" && payload.role === "assistant") {
-      const messageText = partsText(list(payload.content)).join("")
+      const messageText = joinPartsText(list(payload.content))
       if (!messageText.trim()) continue
       session.steps.push({ type: "message", id: string(payload.id) ?? `message-${session.steps.length}`, timestamp, phase: payload.phase === "final_answer" ? "final" : "commentary", text: messageText })
       continue
     }
     if (payload.type === "reasoning") {
-      const reasoning = partsText([...list(payload.summary), ...list(payload.content)]).filter(Boolean).join("\n\n")
+      const reasoning = joinReasoningParts(list(payload.summary), list(payload.content))
       if (reasoning.trim()) session.steps.push({ type: "message", id: string(payload.id) ?? `reasoning-${session.steps.length}`, timestamp, phase: "reasoning", text: reasoning })
       continue
     }
@@ -377,7 +303,7 @@ export function readCodexSession(text: string): AgentSession {
       continue
     }
     if (payload.type === "web_search_call") {
-      const action = record(payload.action)
+      const action = ownRecord(payload.action)
       const query = string(action.query)
       session.steps.push({
         type: "tool",
@@ -400,18 +326,35 @@ const claudeFileTools = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"])
 
 function claudeToolResultText(content: unknown): string {
   if (typeof content === "string") return content
-  return list(content).map(part => isRecord(part) && part.type === "text" ? string(part.text) ?? "" : "").join("")
+  const parts = list(content)
+  if (parts.length === 0) return ""
+  if (parts.length === 1) {
+    const part = parts[0]
+    return isRecord(part) && part.type === "text" ? string(part.text) ?? "" : ""
+  }
+  let text = ""
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]
+    if (isRecord(part) && part.type === "text") {
+      const partText = string(part.text)
+      if (partText) text += partText
+    }
+  }
+  return text
 }
 
-function structuredPatchDiff(hunks: unknown[]): string {
-  return hunks.map((hunk) => {
-    if (!isRecord(hunk) || !Array.isArray(hunk.lines)) return ""
-    return `@@ -${number(hunk.oldStart) ?? 0},${number(hunk.oldLines) ?? 0} +${number(hunk.newStart) ?? 0},${number(hunk.newLines) ?? 0} @@\n${hunk.lines.join("\n")}\n`
-  }).join("")
+function structuredPatchDiff(hunks: readonly unknown[]): string {
+  let diff = ""
+  for (let index = 0; index < hunks.length; index++) {
+    const hunk = hunks[index]
+    if (!isRecord(hunk) || !Array.isArray(hunk.lines)) continue
+    diff += `@@ -${number(hunk.oldStart) ?? 0},${number(hunk.oldLines) ?? 0} +${number(hunk.newStart) ?? 0},${number(hunk.newLines) ?? 0} @@\n${hunk.lines.join("\n")}\n`
+  }
+  return diff
 }
 
 function claudeToolCall(block: JsonRecord, timestamp: string, cwd: string | undefined): AgentSessionTool {
-  const input = record(block.input)
+  const input = ownRecord(block.input)
   const name = string(block.name) ?? "tool"
   const step: AgentSessionTool = { type: "tool", id: string(block.id) ?? `tool-${timestamp}`, timestamp, name, input }
   if (name === "Bash") {
@@ -431,13 +374,18 @@ function finishClaudeTool(step: AgentSessionTool, block: JsonRecord, result: unk
   const text = claudeToolResultText(block.content)
   if (block.is_error === true) step.error = text || "The tool failed."
   if (step.name === "Bash") {
-    const output = isRecord(result) ? [string(result.stdout), string(result.stderr)].filter(Boolean).join("\n") : text
+    let output = text
+    if (isRecord(result)) {
+      const stdout = string(result.stdout)
+      const stderr = string(result.stderr)
+      output = stdout && stderr ? `${stdout}\n${stderr}` : (stdout || stderr || "")
+    }
     step.output = { command: commandOf(step), output: output || text }
     return
   }
   if (step.kind === "change") {
-    const input = record(step.input)
-    const details = record(result)
+    const input = readRecord(step.input)
+    const details = readRecord(result)
     const path = string(input.file_path) ?? string(details.filePath) ?? ""
     const patch = list(details.structuredPatch)
     const created = details.type === "create"
@@ -459,15 +407,18 @@ export function readClaudeCodeSession(text: string): AgentSession {
   const session: AgentSession = { provider: "claude-code", status: "completed", steps: [], usage: emptyUsage() }
   const tools = new Map<string, AgentSessionTool>()
   const usageByMessage = new Map<string, JsonRecord>()
-  for (const line of parseLines(text)) {
-    if (line.isSidechain === true || (line.type !== "user" && line.type !== "assistant")) continue
-    const timestamp = string(line.timestamp) ?? session.completedAt ?? new Date(0).toISOString()
+  const cursor: JsonLineCursor = { offset: 0 }
+  for (let raw = nextRawJsonObject(text, cursor); raw !== undefined; raw = nextRawJsonObject(text, cursor)) {
+    if (!raw.includes('"assistant"') && !raw.includes('"user"') && !raw.includes("\\u")) continue
+    const line = parseObjectSlice(raw)
+    if (!line || line.isSidechain === true || (line.type !== "user" && line.type !== "assistant")) continue
+    const timestamp = string(line.timestamp) ?? session.completedAt ?? EPOCH_TIMESTAMP
     session.startedAt ??= timestamp
     session.completedAt = timestamp
     session.id ??= string(line.sessionId)
     session.cwd ??= string(line.cwd)
     session.version ??= string(line.version)
-    const message = record(line.message)
+    const message = readRecord(line.message)
     const content = message.content
     if (line.type === "user") {
       if (line.isMeta === true) continue
@@ -530,80 +481,22 @@ function runtimeMeta(line: JsonRecord | undefined): JsonRecord | undefined {
   return line?.type === "meta" && typeof line.kind === "string" ? line : undefined
 }
 
+function parseFirstRuntimeMeta(text: string): { meta: JsonRecord, nextOffset: number } | undefined {
+  const first = firstNonEmptyLine(text)
+  if (!first) return undefined
+  const meta = runtimeMeta(parseJsonRecord(first.line))
+  return meta ? { meta, nextOffset: first.nextOffset } : undefined
+}
+
 /** Whether `text` is a provider event log with a `meta` line. */
 export function isProviderRuntimeEventLog(text: string): boolean {
-  const first = text.split("\n").find(line => line.trim())
-  if (!first) return false
-  try {
-    return runtimeMeta(record(JSON.parse(first))) !== undefined
-  }
-  catch {
-    return false
-  }
+  return parseFirstRuntimeMeta(text) !== undefined
 }
 
 function runtimeProvider(meta: JsonRecord | undefined): AgentSessionProvider {
   const agentId = meta?.agentId
   if (meta?.kind === "acp" && isAgentSessionProvider(agentId)) return agentId
   return isAgentSessionProvider(meta?.kind) ? meta.kind : "acp"
-}
-
-function unifiedDiffChanges(diff: string, fallbackPath: string | undefined, cwd: string | undefined): FileChange[] {
-  const files: { oldPath?: string, newPath?: string, hunks: string[] }[] = []
-  let current: (typeof files)[number] | undefined
-  let hunk: string[] | undefined
-  let oldLines = 0
-  let newLines = 0
-  const closeHunk = () => {
-    if (current && hunk?.length) current.hunks.push(`${hunk.join("\n")}\n`)
-    hunk = undefined
-  }
-  const headerPath = (value: string) => {
-    const path = value.split("\t", 1)[0]!.trim()
-    if (path.startsWith('"') && path.endsWith('"')) {
-      const quoted = path.slice(1, -1).replace(/\\(["\\tnr])/g, (_, escaped: string) => escaped === "t" ? "\t" : escaped === "n" ? "\n" : escaped === "r" ? "\r" : escaped)
-      return quoted.replace(/^[ab]\//, "")
-    }
-    return path.replace(/^[ab]\//, "")
-  }
-  const lines = diff.split(/\r?\n/)
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!
-    if (hunk && line.startsWith("\\ ")) {
-      hunk.push(line)
-      continue
-    }
-    if (hunk && (oldLines > 0 || newLines > 0) && /^[ +-]/.test(line)) {
-      if (!line.startsWith("+")) oldLines--
-      if (!line.startsWith("-")) newLines--
-      hunk.push(line)
-      continue
-    }
-    if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
-      closeHunk()
-      current = { oldPath: headerPath(line.slice(4)), newPath: headerPath(lines[++index]!.slice(4)), hunks: [] }
-      files.push(current)
-      continue
-    }
-    const range = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line)
-    if (range) {
-      closeHunk()
-      if (!current) {
-        current = { hunks: [] }
-        files.push(current)
-      }
-      hunk = [line]
-      oldLines = Number(range[1] ?? 1)
-      newLines = Number(range[2] ?? 1)
-    }
-  }
-  closeHunk()
-  return files.map((file) => {
-    const added = file.oldPath === "/dev/null" || (file.hunks[0] ?? "").startsWith("@@ -0,0 ")
-    const deleted = file.newPath === "/dev/null"
-    const path = (deleted ? file.oldPath : file.newPath ?? file.oldPath) ?? fallbackPath ?? ""
-    return { path: relativePath(path, cwd), kind: added ? "add" : deleted ? "delete" : "update", diff: file.hunks.join("") }
-  })
 }
 
 function runtimeFileChanges(data: JsonRecord, cwd: string | undefined, codex: boolean): FileChange[] {
@@ -630,7 +523,7 @@ function nativeFileChanges(output: JsonRecord, cwd: string | undefined): FileCha
   return list(output.changes).filter(isRecord).flatMap((change) => {
     const path = string(change.path)
     if (!path) return []
-    const kind = string(record(change.kind).type) ?? "update"
+    const kind = string(readRecord(change.kind).type) ?? "update"
     const diff = string(change.diff) ?? ""
     const patch = diff && (kind === "add" ? addedFileDiff(diff) : kind === "delete" ? deletedFileDiff(diff) : diff)
     return [{ path: relativePath(path, cwd), kind, diff: patch }]
@@ -674,7 +567,7 @@ function runtimeSnapshotUsage(snapshot: unknown): AgentSessionUsage | undefined 
 function finishRuntimeTool(item: RuntimeItem, payload: JsonRecord, timestamp: string, cwd: string | undefined, codex: boolean): void {
   const step = item.step
   if (step.type !== "tool") return
-  const data = record(payload.data)
+  const data = readRecord(payload.data)
   step.completedAt = timestamp
   if (item.itemType === "command_execution") {
     const command = string(data.command) ?? commandOf(step)
@@ -703,15 +596,14 @@ function runtimeToolName(itemType: string, data: JsonRecord): string {
 
 const runtimeToolItemTypes = new Set(["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "file_search", "image_view"])
 
-/**
- * Read a provider event log with a `meta` line followed by native harness
- * events or legacy provider events. Each line belongs to one session.
- * `provider` names the harness when the meta line cannot, such as an ACP agent that the meta line calls `acp`.
- * A command without an exit code keeps it unknown.
- */
-export function readProviderRuntimeSession(text: string, provider?: AgentSessionProvider): AgentSession {
-  const lines = parseLines(text)
-  const meta = runtimeMeta(lines[0])
+function readProviderRuntimeSessionLines(
+  text: string,
+  initialMeta: JsonRecord | undefined,
+  offset: number,
+  provider?: AgentSessionProvider,
+): AgentSession {
+  const cursor: JsonLineCursor = { offset }
+  const meta = initialMeta ?? runtimeMeta(nextJsonRecord(text, cursor))
   if (!meta) throw agentDiagnostics.AGENT_R1040({ provider, known: true })
   const session: AgentSession = {
     provider: provider ?? runtimeProvider(meta),
@@ -726,17 +618,30 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
   const items = new Map<string, RuntimeItem>()
   const activeTurns = new Set<string | undefined>()
   const finishedTurns = new Set<string | undefined>()
+  let lastActiveTurnId: string | undefined
+  let lastItemKey: string | undefined
+  let lastItem: RuntimeItem | undefined
   let turnUsage = false
   let snapshotUsage: AgentSessionUsage | undefined
   let turnTokens: unknown
+
   const fail = (message: string) => {
     session.status = "failed"
     session.error ??= message
   }
-  const itemFor = (itemId: string, itemType: string, payload: JsonRecord, timestamp: string, turnId: unknown): RuntimeItem => {
+  const getItem = (itemId: string): RuntimeItem | undefined => {
+    if (itemId === lastItemKey) return lastItem
     const known = items.get(itemId)
+    if (known) {
+      lastItemKey = itemId
+      lastItem = known
+    }
+    return known
+  }
+  const itemFor = (itemId: string, itemType: string, payload: JsonRecord, timestamp: string, turnId: unknown): RuntimeItem => {
+    const known = getItem(itemId)
     if (known) return known
-    const data = record(payload.data)
+    const data = readRecord(payload.data)
     let step: AgentSessionStep
     if (itemType === "assistant_message" || itemType === "commentary" || itemType === "reasoning") {
       step = { type: "message", id: itemId, timestamp, phase: itemType === "reasoning" ? "reasoning" : "commentary", text: "" }
@@ -751,36 +656,47 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
     const item: RuntimeItem = { step, itemType, turnId: string(turnId), text: "", output: "" }
     items.set(itemId, item)
     session.steps.push(step)
+    lastItemKey = itemId
+    lastItem = item
     return item
   }
-  for (const line of lines.slice(1)) {
+
+  for (let line = nextJsonRecord(text, cursor); line !== undefined; line = nextJsonRecord(text, cursor)) {
     const threadId = string(line.threadId)
     if (line.type === "meta" || (threadId && session.id && threadId !== session.id)) throw agentDiagnostics.AGENT_SESSION_LOG_MULTIPLE_SESSIONS()
     session.id ??= threadId
-    const payload = record(line.payload)
-    const timestamp = string(line.createdAt) ?? session.completedAt ?? session.startedAt ?? new Date(0).toISOString()
+    const timestamp = string(line.createdAt) ?? session.completedAt ?? session.startedAt ?? EPOCH_TIMESTAMP
     session.startedAt ??= timestamp
     session.completedAt = timestamp
     const turnId = string(line.turnId)
-    if (turnId !== undefined && !finishedTurns.has(turnId)) activeTurns.add(turnId)
-    const itemId = string(line.itemId)
-    const itemType = string(payload.itemType)
-    if (line.type === "text" || line.type === "reasoning") {
+    if (turnId !== undefined && turnId !== lastActiveTurnId && !finishedTurns.has(turnId)) {
+      activeTurns.add(turnId)
+      lastActiveTurnId = turnId
+    }
+    const lineType = line.type
+    if (lineType === "text" || lineType === "reasoning") {
       const key = string(line.id)
-      const kind = line.type === "reasoning" ? "reasoning" : line.phase === "commentary" ? "commentary" : "assistant_message"
-      if (key) itemFor(key, kind, {}, timestamp, turnId).text += string(line.text) ?? ""
+      if (key) {
+        const delta = string(line.text) ?? ""
+        const known = getItem(key)
+        if (known) known.text += delta
+        else {
+          const kind = lineType === "reasoning" ? "reasoning" : line.phase === "commentary" ? "commentary" : "assistant_message"
+          itemFor(key, kind, EMPTY_RECORD, timestamp, turnId).text += delta
+        }
+      }
       continue
     }
-    if (line.type === "tool-start" || line.type === "tool-end") {
+    if (lineType === "tool-start" || lineType === "tool-end") {
       const key = string(line.id)
       if (!key) continue
       const name = string(line.name) ?? "tool"
-      const input = record(line.input)
+      const input = readRecord(line.input)
       const item = itemFor(key, name === "fileChange" ? "file_change" : name, { data: input, title: line.title }, timestamp, turnId)
       if (item.step.type !== "tool") continue
       if (line.input !== undefined) item.step.input = line.input
-      if (line.type === "tool-end") {
-        const output = record(line.output)
+      if (lineType === "tool-end") {
+        const output = readRecord(line.output)
         if (item.itemType === "file_change") {
           item.step.completedAt = timestamp
           item.step.output = { ...fileChangeOutput(nativeFileChanges(output, session.cwd)), output: item.output }
@@ -792,85 +708,121 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
       }
       continue
     }
-    if (line.type === "data" && line.kind === "userMessage") session.prompt ??= string(line.value)
-    if (line.type === "failure") fail(string(line.message) ?? "The provider reported an error.")
-    if (line.type === "usage" && line.scope === "turn") turnTokens = line.tokens
-    if (line.type === "exit" && line.failed) fail(string(line.reason) ?? "The provider session exited with an error.")
-    if (line.type === "terminal") {
+    if (lineType === "data") {
+      if (line.kind === "userMessage") session.prompt ??= string(line.value)
+      continue
+    }
+    if (lineType === "failure") {
+      fail(string(line.message) ?? "The provider reported an error.")
+      continue
+    }
+    if (lineType === "usage") {
+      if (line.scope === "turn") turnTokens = line.tokens
+      continue
+    }
+    if (lineType === "exit") {
+      if (line.failed) fail(string(line.reason) ?? "The provider session exited with an error.")
+      continue
+    }
+    if (lineType === "terminal") {
       activeTurns.delete(turnId)
       finishedTurns.add(turnId)
-      const measured = record(line.usage).usageStatus !== "unavailable" ? line.usage : undefined
+      if (turnId === lastActiveTurnId) lastActiveTurnId = undefined
+      const measured = readRecord(line.usage).usageStatus !== "unavailable" ? line.usage : undefined
       if (addRuntimeUsage(session.usage, measured ?? line.tokenUsage ?? turnTokens)) turnUsage = true
       turnTokens = undefined
       if (line.outcome !== "completed") fail(string(line.reason) ?? "The turn ended early.")
       continue
     }
-    if (line.type === "turn.started") {
-      activeTurns.add(turnId)
-      session.model ??= string(payload.model)
-      session.reasoningEffort ??= string(payload.effort)
-      continue
-    }
-    if (line.type === "content.delta" && itemId) {
-      const item = items.get(itemId)
-      const delta = string(payload.delta) ?? ""
+    const payload = readRecord(line.payload)
+    if (lineType === "content.delta") {
+      const itemId = string(line.itemId)
+      if (!itemId) continue
+      const item = getItem(itemId)
       if (!item) continue
+      const delta = string(payload.delta) ?? ""
       if (payload.streamKind === "command_output" || payload.streamKind === "file_change_output") item.output += delta
       else item.text += delta
       continue
     }
-    if ((line.type === "item.started" || line.type === "item.updated" || line.type === "item.completed") && itemId && itemType) {
+    if (lineType === "turn.started") {
+      activeTurns.add(turnId)
+      if (turnId !== undefined) lastActiveTurnId = turnId
+      session.model ??= string(payload.model)
+      session.reasoningEffort ??= string(payload.effort)
+      continue
+    }
+    if (lineType === "item.started" || lineType === "item.updated" || lineType === "item.completed") {
+      const itemId = string(line.itemId)
+      const itemType = string(payload.itemType)
+      if (!itemId || !itemType) continue
       if (itemType === "user_message") {
-        session.prompt ??= string(record(payload.data).text) ?? string(payload.detail)
+        session.prompt ??= string(readRecord(payload.data).text) ?? string(payload.detail)
         continue
       }
       if (itemType !== "assistant_message" && itemType !== "reasoning" && !runtimeToolItemTypes.has(itemType)) continue
       const item = itemFor(itemId, itemType, payload, timestamp, line.turnId)
       if (item.step.type === "tool" && itemType !== "command_execution" && itemType !== "file_change") {
-        const data = record(payload.data)
+        const data = readRecord(payload.data)
         const input = data.input ?? data.patterns ?? data.pattern
         if (input !== undefined) item.step.input = input
       }
-      if (line.type !== "item.completed") continue
+      if (lineType !== "item.completed") continue
       item.completed = true
       if (item.step.type === "message") {
-        item.step.text = string(record(payload.data).text) ?? item.text
+        item.step.text = string(readRecord(payload.data).text) ?? item.text
         continue
       }
       finishRuntimeTool(item, payload, timestamp, session.cwd, meta.kind === "codex")
       continue
     }
-    if (line.type === "turn.completed") {
+    if (lineType === "turn.completed") {
       activeTurns.delete(turnId)
       finishedTurns.add(turnId)
+      if (turnId === lastActiveTurnId) lastActiveTurnId = undefined
       if (addRuntimeUsage(session.usage, payload.tokenUsage)) turnUsage = true
       if (payload.state !== "completed") fail(string(payload.errorMessage) ?? `The turn ended ${string(payload.state) ?? "early"}.`)
       continue
     }
-    if (line.type === "turn.aborted") {
+    if (lineType === "turn.aborted") {
       activeTurns.delete(turnId)
       finishedTurns.add(turnId)
+      if (turnId === lastActiveTurnId) lastActiveTurnId = undefined
       if (addRuntimeUsage(session.usage, payload.tokenUsage)) turnUsage = true
       fail(`The turn was aborted${string(payload.reason) ? `: ${payload.reason}` : "."}`)
       continue
     }
-    if (line.type === "thread.token-usage.updated") snapshotUsage = runtimeSnapshotUsage(payload.usage) ?? snapshotUsage
-    else if (line.type === "runtime.error") fail(string(payload.message) ?? "The provider runtime reported an error.")
-    else if (line.type === "session.exited" && payload.exitKind === "error") fail(string(payload.reason) ?? "The provider session exited with an error.")
+    if (lineType === "thread.token-usage.updated") snapshotUsage = runtimeSnapshotUsage(payload.usage) ?? snapshotUsage
+    else if (lineType === "runtime.error") fail(string(payload.message) ?? "The provider runtime reported an error.")
+    else if (lineType === "session.exited" && payload.exitKind === "error") fail(string(payload.reason) ?? "The provider session exited with an error.")
   }
+
   if (!finishedTurns.size || activeTurns.size) fail("The event log ended before the turn finished.")
   if (!turnUsage && snapshotUsage) session.usage = snapshotUsage
-  for (const item of items.values()) {
-    if (!item.completed && item.step.type === "message") item.step.text = item.text
-  }
-  session.steps = session.steps.filter(step => step.type === "tool" || step.text.trim())
   const answers = new Map<string | undefined, AgentSessionMessage>()
   for (const item of items.values()) {
-    if (finishedTurns.has(item.turnId) && item.itemType === "assistant_message" && item.step.type === "message" && item.step.text.trim()) answers.set(item.turnId, item.step)
+    if (item.step.type !== "message") continue
+    if (!item.completed) item.step.text = item.text
+    if (finishedTurns.has(item.turnId) && item.itemType === "assistant_message" && item.step.text.trim()) answers.set(item.turnId, item.step)
   }
-  for (const answer of answers.values()) answer.phase = "final"
-  session.text = [...answers.values()].at(-1)?.text
+  session.steps = session.steps.filter(step => step.type === "tool" || step.text.trim())
+  let lastAnswerText: string | undefined
+  for (const answer of answers.values()) {
+    answer.phase = "final"
+    lastAnswerText = answer.text
+  }
+  session.text = lastAnswerText
   return session
+}
+
+/**
+ * Read a provider event log with a `meta` line followed by native harness
+ * events or legacy provider events. Each line belongs to one session.
+ * `provider` names the harness when the meta line cannot, such as an ACP agent that the meta line calls `acp`.
+ * A command without an exit code keeps it unknown.
+ */
+export function readProviderRuntimeSession(text: string, provider?: AgentSessionProvider): AgentSession {
+  return readProviderRuntimeSessionLines(text, undefined, 0, provider)
 }
 
 /**
@@ -878,7 +830,10 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
  * `claude-code` also read their native session files.
  */
 export function readAgentSession(provider: AgentSessionProvider, text: string): AgentSession {
-  if (isAgentSessionProvider(provider) && isProviderRuntimeEventLog(text)) return readProviderRuntimeSession(text, provider)
+  if (isAgentSessionProvider(provider)) {
+    const runtime = parseFirstRuntimeMeta(text)
+    if (runtime) return readProviderRuntimeSessionLines(text, runtime.meta, runtime.nextOffset, provider)
+  }
   if (provider === "codex") return readCodexSession(text)
   if (provider === "claude-code") return readClaudeCodeSession(text)
   throw agentDiagnostics.AGENT_R1040({ provider, known: agentSessionProviders.some(known => known === provider) })
@@ -946,7 +901,11 @@ export async function agentSessionInvocation(session: AgentSession, options: Age
     ...(session.id ? { "session.id": session.id } : {}),
   })
   const title = options.title?.trim().slice(0, MAX_METADATA_LENGTH)
-  if (title) add("agent.title.recorded", startedAt, { "vitehub.session.title": title })
+  let titleSequence: number | undefined
+  if (title) {
+    add("agent.title.recorded", startedAt, { "vitehub.session.title": title })
+    titleSequence = observations.length
+  }
 
   for (const step of session.steps) {
     if (step.type === "message") {
@@ -1018,7 +977,6 @@ export async function agentSessionInvocation(session: AgentSession, options: Age
       : { "result.hasValue": Boolean(session.text), "result.kind": "text", ...(session.text ? { "result.text": bounded(session.text) } : {}) }),
   }, "agent", failed ? "error" : "run")
 
-  const titleSequence = observations.find(observation => observation.name === "agent.title.recorded")?.sequence
   return {
     id,
     agentName,

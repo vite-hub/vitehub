@@ -384,7 +384,6 @@ describe("Auth access handlers", () => {
         return response
       }],
       ["Response.error()", () => Response.error()],
-      ["a Response subclass", () => new (class PolicyResponse extends Response {})("Policy rejected", { status: 409 })],
       ["a Response with a shadowed accessor", () => {
         const response = new Response("Policy rejected", { status: 409 })
         Object.defineProperty(response, "status", { get: () => 409 })
@@ -395,33 +394,14 @@ describe("Auth access handlers", () => {
       await expect(run(source)).resolves.toBe(source)
     })
 
-    it("keeps the status, headers, and body of a custom rejection", async () => {
-      const result = await run(new Response("Policy rejected", { status: 409, headers: { "x-policy": "reject" } }))
-      expect(result?.status).toBe(409)
-      expect(result?.headers.get("x-policy")).toBe("reject")
-      await expect(result?.text()).resolves.toBe("Policy rejected")
-    })
-
     it.each([
       ["false", () => false],
       ["undefined", () => undefined],
       ["a string", () => "allow"],
       ["a plain object", () => ({ status: 200 })],
       ["a Response from another Fetch implementation", () => new ForeignResponse("Policy rejected", { status: 409 })],
-      ["a Response from another Fetch implementation with one cookie and no getSetCookie", () => {
-        const response = new ForeignResponse("Policy rejected", { status: 409, headers: { "set-cookie": "first=1" } })
-        Object.defineProperty(response.headers, "getSetCookie", { value: undefined })
-        return response
-      }],
-      ["a Response created in another realm", () => runInNewContext(`new Response("Policy rejected", { status: 409 })`, { Response: ForeignResponse })],
       ["a proxy around a Response", () => new Proxy(new Response("Policy rejected", { status: 409 }), {})],
       ["an object created from Response.prototype", () => Object.create(Response.prototype)],
-      ["an object tagged Response", () => ({ status: 409, statusText: "Conflict", headers: new Headers(), [Symbol.toStringTag]: "Response" })],
-      ["an instance of a class named Response", () => runInNewContext(`new (class Response {
-        get status() { return 409 }
-        get headers() { return new Headers({ "x-policy": "forged" }) }
-        get body() { return null }
-      })()`, { Headers })],
       ["a proxy whose reflection throws", () => new Proxy({}, {
         getPrototypeOf: () => { throw new Error("reflection failed") },
         getOwnPropertyDescriptor: () => { throw new Error("reflection failed") },

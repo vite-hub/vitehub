@@ -45,13 +45,14 @@ export function createGitHubRest(forge: (repository: string, signal?: AbortSigna
     while (next) {
       const path = next;
       const response: { data: unknown; headers: Headers } = await retryTransient(() => provider.request<unknown>("GET", path, { signal }), signal);
-      if (projection === ".") items.push(response.data);
-      else {
-        const key = /^\.(\w+)\[\]$/.exec(projection)?.[1];
-        const list = key ? (isRuntimeRecord(response.data) ? response.data[key] : undefined) : response.data;
-        if (!Array.isArray(list)) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_LIST_MISSING({ path });
-        items.push(...list);
+      if (projection === ".") {
+        items.push(response.data);
+        break;
       }
+      const key = /^\.(\w+)\[\]$/.exec(projection)?.[1];
+      const list = key ? (isRuntimeRecord(response.data) ? response.data[key] : undefined) : response.data;
+      if (!Array.isArray(list)) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_LIST_MISSING({ path });
+      items.push(...list);
       next = response.headers.get("link")?.split(",").map(part => /<([^>]+)>\s*;\s*rel="next"/.exec(part)?.[1]).find(Boolean);
     }
     return items;

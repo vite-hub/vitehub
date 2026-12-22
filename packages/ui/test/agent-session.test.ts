@@ -237,3 +237,16 @@ it("allows callers to close the final tab and return to the launcher", async () 
   expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
   wrapper.unmount();
 });
+
+it("keeps the launcher after a reload when the last tab was closed", async () => {
+  let wrapper = session({ storageKey: "session-closed", defaultPanelOpen: true, defaultSurface: "workspace" });
+  await flushPromises();
+  wrapper.vm.closeSurface("workspace");
+  await flushPromises();
+  wrapper.unmount();
+  wrapper = session({ storageKey: "session-closed", defaultPanelOpen: true, defaultSurface: "workspace" });
+  await flushPromises();
+  expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  wrapper.unmount();
+});

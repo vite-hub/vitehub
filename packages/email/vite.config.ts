@@ -26,6 +26,7 @@ export default defineConfig({
       "src/cli.ts",
       "src/drivers/cloudflare.ts",
       "src/drivers/log.ts",
+      "src/drivers/posthog.ts",
       "src/drivers/resend.ts",
       "src/drivers/smtp.ts",
       "src/markdown.ts",

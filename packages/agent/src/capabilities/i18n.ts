@@ -75,6 +75,7 @@ function i18nTools(context: AgentCapabilityContext, enabled: ReadonlySet<I18nCap
       icon: "i-lucide-languages",
       inputSchema: { additionalProperties: false, properties: {}, type: "object" },
       name: "i18n_status",
+      replay: "safe",
       title: "Read translation coverage",
     })
     tools.i18n_list_missing = defineInternalTool<MissingInput>({
@@ -98,6 +99,7 @@ function i18nTools(context: AgentCapabilityContext, enabled: ReadonlySet<I18nCap
         type: "object",
       },
       name: "i18n_list_missing",
+      replay: "safe",
       title: "Listed missing translations",
     })
   }

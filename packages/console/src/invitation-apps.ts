@@ -10,6 +10,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { z } from "zod"
 
 import { defaultTeamId, defaultTeamInvitation, isPasskeyEmail } from "./accounts.ts"
+import { teamNotInTrash } from "./archived-teams.ts"
 import { consoleMemberApps, memberAppColumns, projectSectionsIn } from "./member-apps.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
@@ -57,7 +58,7 @@ const wrongRecipient = { status: 403, code: "CONSOLE_INVITATION_RECIPIENT", mess
 export async function acceptConsoleInvitation(db: InvitationDatabase, invitationId: string, userId: string, target?: { sessionId: string, defaultTeamId?: string }) {
   const [person] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId))
   const now = new Date()
-  const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now),
+  const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now), teamNotInTrash(invitation.organizationId),
     target?.defaultTeamId ? eq(invitation.organizationId, target.defaultTeamId) : undefined)
   const [found] = await db.select({ invitation, team: { id: organization.id, name: organization.name } }).from(invitation)
     .innerJoin(organization, eq(organization.id, invitation.organizationId)).where(pending)

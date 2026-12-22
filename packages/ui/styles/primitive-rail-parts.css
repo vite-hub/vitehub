@@ -254,13 +254,50 @@
   }
 
   @container (width < 40rem) {
-    .vh-rail-layout__sidebar {
+    .vh-rail-layout:not([data-drawer]) > .vh-rail-layout__sidebar {
       grid-area: 1 / 2 / 2 / -1;
       width: auto;
     }
 
-    .vh-rail-layout__sidebar + .vh-rail-layout__content {
+    .vh-rail-layout:not([data-drawer]) > .vh-rail-layout__sidebar ~ .vh-rail-layout__content {
       grid-area: 2 / 2 / -1 / -1;
     }
+  }
+
+  /*
+   * A drawer layout keeps the rail in its column. The open sidebar covers the start of the page, beside the rail,
+   * so both rails show together. A strip of the page stays free for the tap that closes it.
+   */
+  .vh-rail-layout[data-drawer] > .vh-rail-layout__sidebar {
+    background: var(--vh-bg-muted);
+    border-inline-end: 1px solid var(--vh-border);
+    display: none;
+    grid-column: 3;
+    justify-self: start;
+    width: min(var(--vh-rail-sidebar-width, 16rem), 100% - 3rem);
+    z-index: 2;
+  }
+
+  .vh-rail-layout[data-drawer][data-open] > .vh-rail-layout__sidebar {
+    display: block;
+  }
+
+  [data-slot="primitive-rail-sidebar"] {
+    display: contents;
+  }
+
+  .vh-rail-layout__scrim {
+    appearance: none;
+    background: var(--vh-overlay, rgb(0 0 0 / 35%));
+    border: 0;
+    outline-offset: -2px;
+    padding: 0;
+    grid-column: 3;
+    z-index: 1;
+  }
+
+  /* Sticky parts of the page with their own z-index stay below the open sidebar and the scrim. */
+  .vh-rail-layout[data-drawer][data-open] > .vh-rail-layout__content {
+    isolation: isolate;
   }
 }

@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { execFileSync } from "node:child_process"
 
@@ -8,6 +7,7 @@ import { isMap, isSeq, parseDocument } from "yaml"
 
 import { generateReleaseNotes } from "../docs/scripts/releases.mjs"
 import viteConfig from "../vite.config.ts"
+import { tempDirSync } from "./utils/temp-dir.ts"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const workflow = readFileSync(resolve(repoRoot, ".github/workflows/release.yml"), "utf8")
@@ -50,27 +50,22 @@ function releaseMetadata(eventName: string, ref: string, refName: string) {
   const scriptEnd = verify.indexOf("\n      - name:", scriptStart)
   if (start === -1 || runStart === -1 || scriptEnd === -1) throw new Error("Missing release metadata script")
   const script = verify.slice(scriptStart, scriptEnd).replace(/^ {10}/gm, "")
-  const directory = mkdtempSync(join(tmpdir(), "vitehub-release-metadata-"))
+  const directory = tempDirSync("vitehub-release-metadata-")
   const output = join(directory, "output")
-  try {
-    execFileSync("bash", ["-euo", "pipefail", "-c", script], {
-      cwd: directory,
-      env: {
-        ...process.env,
-        GITHUB_EVENT_NAME: eventName,
-        GITHUB_OUTPUT: output,
-        GITHUB_REF: ref,
-        GITHUB_REF_NAME: refName,
-        GITHUB_RUN_ATTEMPT: "3",
-        GITHUB_RUN_ID: "42",
-        GITHUB_SHA: "a".repeat(40),
-      },
-    })
-    return Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(line => line.split("=", 2)))
-  }
-  finally {
-    rmSync(directory, { force: true, recursive: true })
-  }
+  execFileSync("bash", ["-euo", "pipefail", "-c", script], {
+    cwd: directory,
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: eventName,
+      GITHUB_OUTPUT: output,
+      GITHUB_REF: ref,
+      GITHUB_REF_NAME: refName,
+      GITHUB_RUN_ATTEMPT: "3",
+      GITHUB_RUN_ID: "42",
+      GITHUB_SHA: "a".repeat(40),
+    },
+  })
+  return Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(line => line.split("=", 2)))
 }
 
 describe("release workflow authority", () => {
@@ -220,7 +215,7 @@ describe("release workflow artifact handoff", () => {
       pullsJson: unknown
       tagsJson?: unknown
     }) {
-      const directory = mkdtempSync(join(tmpdir(), "vitehub-release-notes-"))
+      const directory = tempDirSync("vitehub-release-notes-")
       const pullsFile = join(directory, "pulls.json")
       const tagsFile = join(directory, "tags.json")
       const generatedFile = join(directory, "generated.txt")
@@ -230,31 +225,30 @@ describe("release workflow artifact handoff", () => {
       writeFileSync(tagsFile, JSON.stringify(options.tagsJson ?? [{ name: "v0.11.0" }, { name: "v0.10.0" }]))
       writeFileSync(generatedFile, options.generateNotesBody ?? "## What's Changed\n- fallback\n\n**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0")
       writeFileSync(callsFile, "")
-      try {
-        const verifyDirectory = join(directory, "verify")
-        mkdirSync(join(verifyDirectory, ".release"), { recursive: true })
-        mkdirSync(join(verifyDirectory, "docs/releases"), { recursive: true })
-        symlinkSync(join(repoRoot, "docs/scripts"), join(verifyDirectory, "docs/scripts"), "dir")
-        if (options.docsNotes !== undefined) {
-          writeFileSync(join(verifyDirectory, "docs/releases/v0.11.0.md"), options.docsNotes)
-        }
-        execFileSync("bash", ["-euo", "pipefail", "-c", metadataScript], {
-          cwd: verifyDirectory,
-          env: {
-            ...process.env,
-            GITHUB_REF: "refs/tags/v0.11.0",
-            GITHUB_REF_NAME: "v0.11.0",
-            GITHUB_RUN_ID: "42",
-            GITHUB_SHA: commitSha,
-            RELEASE_ARTIFACT_NAME: "release-packages-test",
-            RELEASE_NPM_TAG: "latest",
-            RELEASE_PRERELEASE: "false",
-            RELEASE_PUBLISH: "true",
-            RELEASE_VERSION: "0.11.0",
-          },
-        })
-        writeFileSync(join(directory, "release-metadata.json"), readFileSync(join(verifyDirectory, ".release/release-metadata.json")))
-        const stdout = execFileSync("bash", ["--noprofile", "--norc", "-c", `
+      const verifyDirectory = join(directory, "verify")
+      mkdirSync(join(verifyDirectory, ".release"), { recursive: true })
+      mkdirSync(join(verifyDirectory, "docs/releases"), { recursive: true })
+      symlinkSync(join(repoRoot, "docs/scripts"), join(verifyDirectory, "docs/scripts"), "dir")
+      if (options.docsNotes !== undefined) {
+        writeFileSync(join(verifyDirectory, "docs/releases/v0.11.0.md"), options.docsNotes)
+      }
+      execFileSync("bash", ["-euo", "pipefail", "-c", metadataScript], {
+        cwd: verifyDirectory,
+        env: {
+          ...process.env,
+          GITHUB_REF: "refs/tags/v0.11.0",
+          GITHUB_REF_NAME: "v0.11.0",
+          GITHUB_RUN_ID: "42",
+          GITHUB_SHA: commitSha,
+          RELEASE_ARTIFACT_NAME: "release-packages-test",
+          RELEASE_NPM_TAG: "latest",
+          RELEASE_PRERELEASE: "false",
+          RELEASE_PUBLISH: "true",
+          RELEASE_VERSION: "0.11.0",
+        },
+      })
+      writeFileSync(join(directory, "release-metadata.json"), readFileSync(join(verifyDirectory, ".release/release-metadata.json")))
+      const stdout = execFileSync("bash", ["--noprofile", "--norc", "-c", `
           gh() {
             printf '%s\\n' "$*" >> "$CALLS_FILE"
             case "$1:$2" in
@@ -277,35 +271,31 @@ describe("release workflow artifact handoff", () => {
           }
           ${script}
         `], {
-          cwd: directory,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            ARTIFACT_SHA: commitSha,
-            CALLS_FILE: callsFile,
-            CREATED_FILE: createdFile,
-            EXPECTED_ARTIFACT_DIGEST: digest,
-            EXPECTED_ARTIFACT_NAME: "release-packages-test",
-            GENERATED_FILE: generatedFile,
-            GH_REPO: "vite-hub/vitehub",
-            GH_TOKEN: "test-token",
-            GITHUB_REF_NAME: "v0.11.0",
-            GITHUB_RUN_ID: "42",
-            GITHUB_SHA: commitSha,
-            PREV_DOCS_EXISTS: options.prevDocsExists === false ? "0" : "1",
-            PULLS_FAIL: options.pullsFail ? "1" : "0",
-            PULLS_FILE: pullsFile,
-            TAGS_FILE: tagsFile,
-          },
-        })
-        return {
-          body: readFileSync(createdFile, "utf8").trimEnd(),
-          calls: readFileSync(callsFile, "utf8").trim().split("\n"),
-          stdout,
-        }
-      }
-      finally {
-        rmSync(directory, { force: true, recursive: true })
+        cwd: directory,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ARTIFACT_SHA: commitSha,
+          CALLS_FILE: callsFile,
+          CREATED_FILE: createdFile,
+          EXPECTED_ARTIFACT_DIGEST: digest,
+          EXPECTED_ARTIFACT_NAME: "release-packages-test",
+          GENERATED_FILE: generatedFile,
+          GH_REPO: "vite-hub/vitehub",
+          GH_TOKEN: "test-token",
+          GITHUB_REF_NAME: "v0.11.0",
+          GITHUB_RUN_ID: "42",
+          GITHUB_SHA: commitSha,
+          PREV_DOCS_EXISTS: options.prevDocsExists === false ? "0" : "1",
+          PULLS_FAIL: options.pullsFail ? "1" : "0",
+          PULLS_FILE: pullsFile,
+          TAGS_FILE: tagsFile,
+        },
+      })
+      return {
+        body: readFileSync(createdFile, "utf8").trimEnd(),
+        calls: readFileSync(callsFile, "utf8").trim().split("\n"),
+        stdout,
       }
     }
 

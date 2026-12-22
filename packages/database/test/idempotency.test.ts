@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -10,11 +6,12 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { runIdempotent } from "../src/runtime/idempotency.ts"
+import { deferred, tempDir } from "./support/temp.ts"
 
 import type { IdempotencyDatabase } from "../src/runtime/idempotency.ts"
 
@@ -40,12 +37,6 @@ vi.mock("#vitehub/database/databases", () => ({
 afterEach(() => {
   vi.restoreAllMocks()
 })
-
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>(done => { resolve = done })
-  return { promise, resolve }
-}
 
 const pglite = new PGlite()
 const server = process.env.VITEHUB_TEST_POSTGRES_URL ? postgres(process.env.VITEHUB_TEST_POSTGRES_URL, { onnotice: () => {} }) : undefined
@@ -193,6 +184,7 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
 
 it("recovers when table and index creation each encounter Postgres catalog contention", async () => {
   const backend = new PGlite()
+  onTestFinished(() => backend.close())
   const db = drizzlePglite({ client: backend })
   let calls = 0
   const contended: IdempotencyDatabase = {
@@ -202,16 +194,12 @@ it("recovers when table and index creation each encounter Postgres catalog conte
       return await db.execute(statement)
     },
   }
-  try {
-    expect(await runIdempotent(contended, "first-use", () => "done")).toEqual([undefined, "done"])
-  }
-  finally {
-    await backend.close()
-  }
+  expect(await runIdempotent(contended, "first-use", () => "done")).toEqual([undefined, "done"])
 })
 
 it("runs fn and keeps the result when the delete of expired keys fails", async () => {
   const backend = new PGlite()
+  onTestFinished(() => backend.close())
   const db = drizzlePglite({ client: backend })
   const dialect = new PgDialect()
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -223,64 +211,51 @@ it("runs fn and keeps the result when the delete of expired keys fails", async (
       return await db.execute(statement)
     },
   }
-  try {
-    const fn = vi.fn(() => "sent")
-    expect(await runIdempotent(sweepFails, "mail:welcome", fn)).toEqual([undefined, "sent"])
-    expect(await runIdempotent(sweepFails, "mail:welcome", fn)).toEqual([undefined, "sent"])
-    expect(fn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledOnce()
-  }
-  finally {
-    warn.mockRestore()
-    await backend.close()
-  }
+  const fn = vi.fn(() => "sent")
+  expect(await runIdempotent(sweepFails, "mail:welcome", fn)).toEqual([undefined, "sent"])
+  expect(await runIdempotent(sweepFails, "mail:welcome", fn)).toEqual([undefined, "sent"])
+  expect(fn).toHaveBeenCalledTimes(1)
+  expect(warn).toHaveBeenCalledOnce()
 })
 
 describe.runIf(server)("runIdempotent() on Postgres with several processes", () => {
   it("creates the table once when the first calls of many clients race", async () => {
     await server!`DROP TABLE IF EXISTS vitehub_idempotency_keys`
     const clients = Array.from({ length: 12 }, () => postgres(process.env.VITEHUB_TEST_POSTGRES_URL!, { max: 1, onnotice: () => {} }))
-    try {
-      await Promise.all(clients.map(client => client`SELECT 1`))
-      const fn = vi.fn(async () => "done")
-      const results = await Promise.all(clients.map(client => runIdempotent(drizzlePostgres({ client }), "same-key", fn)))
+    onTestFinished(async () => { await Promise.all(clients.map(client => client.end())) })
+    await Promise.all(clients.map(client => client`SELECT 1`))
+    const fn = vi.fn(async () => "done")
+    const results = await Promise.all(clients.map(client => runIdempotent(drizzlePostgres({ client }), "same-key", fn)))
 
-      expect(fn).toHaveBeenCalledTimes(1)
-      for (const [error, value] of results) {
-        if (error) expect(error.code).toBe("DATABASE_IDEMPOTENCY_IN_PROGRESS")
-        else expect(value).toBe("done")
-      }
-    }
-    finally {
-      await Promise.all(clients.map(client => client.end()))
+    expect(fn).toHaveBeenCalledTimes(1)
+    for (const [error, value] of results) {
+      if (error) expect(error.code).toBe("DATABASE_IDEMPOTENCY_IN_PROGRESS")
+      else expect(value).toBe("done")
     }
   })
 })
 
 describe("withIdempotency()", () => {
   it("stores the keys in the default Database of the app", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-idempotency-"))
+    const root = await tempDir("vitehub-idempotency-")
     const mode = enableViteHubTestMode({ root })
-    try {
-      const { db, withIdempotency } = await import("../src/index.ts")
-      const fn = vi.fn(() => ({ sent: true }))
-
-      expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
-      expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
-      expect(fn).toHaveBeenCalledTimes(1)
-      expect(await db.all(sql`SELECT id, claim, result FROM vitehub_idempotency_keys`)).toEqual([
-        { id: "mail:welcome:ada@example.com", claim: null, result: "{\"sent\":true}" },
-      ])
-
-      await mode.reset()
-      expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
-      expect(fn).toHaveBeenCalledTimes(2)
-      expect(() => withIdempotency("k", fn, { database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
-    }
-    finally {
+    onTestFinished(async () => {
       await mode.reset()
       Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-      await rm(root, { force: true, recursive: true })
-    }
+    })
+    const { db, withIdempotency } = await import("../src/index.ts")
+    const fn = vi.fn(() => ({ sent: true }))
+
+    expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
+    expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(await db.all(sql`SELECT id, claim, result FROM vitehub_idempotency_keys`)).toEqual([
+      { id: "mail:welcome:ada@example.com", claim: null, result: "{\"sent\":true}" },
+    ])
+
+    await mode.reset()
+    expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(() => withIdempotency("k", fn, { database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
   })
 })

@@ -1,8 +1,9 @@
 import { createMemoryLeaseStore, createSqlLeaseStore } from "@vite-hub/runtime"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
+import { deferred } from "./support/setup.ts"
 
 import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ScheduleDefinitionRegistry, ScheduleRunContext, ScheduleRunStore } from "../src/types.ts"
@@ -16,10 +17,7 @@ async function startProcess() {
 
 type ServerProcess = Awaited<ReturnType<typeof startProcess>>
 
-const controllers: Array<{ close(): Promise<void> }> = []
-
-afterEach(async () => {
-  await Promise.all(controllers.splice(0).map(controller => controller.close()))
+afterEach(() => {
   vi.useRealTimers()
 })
 
@@ -60,16 +58,26 @@ async function install(server: ServerProcess, options: InstallOptions) {
     timings: options.timings,
     scheduleRunStore: options.scheduleRunStore ?? createMemoryScheduleRunStore(),
   })
-  controllers.push(controller)
+  onTestFinished(() => controller.close())
   return controller
+}
+
+async function seedCrashedRun(leases: LeaseStore) {
+  const scheduleRunStore = createMemoryScheduleRunStore()
+  const scheduledAt = minute("2026-11-09T08:00:00.000Z")
+  const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
+  const [, crashed] = await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
+  await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
+  await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
+  return { crashed, runId, scheduleRunStore }
 }
 
 describe("Process Runtime on more than one process", () => {
   it("does not run a queued occurrence after its completion marker expires", async () => {
     vi.useFakeTimers({ now: minute("2026-11-09T08:00:00.000Z") })
     const leases = createMemoryLeaseStore()
-    let finishSlow!: () => void
-    const slow = vi.fn(() => new Promise<void>(resolve => { finishSlow = resolve }))
+    const slowGate = deferred()
+    const slow = vi.fn(() => slowGate.promise)
     const target = vi.fn()
     const registry = {
       slow: async () => defineSchedule({ cron: "0 8 * * *", run: slow }),
@@ -87,7 +95,7 @@ describe("Process Runtime on more than one process", () => {
       expect((await leases.get("vitehub:schedule/schedule/srun_static_target_2026-11-09T08:00:00.000Z/done"))[1]).toBeNull()
     }
     finally {
-      finishSlow?.()
+      slowGate.resolve()
       await vi.advanceTimersByTimeAsync(0)
     }
     expect(target).toHaveBeenCalledTimes(1)
@@ -201,13 +209,8 @@ describe("Process Runtime on more than one process", () => {
 
   it("runs an occurrence after the claim of a crashed process ends, as a new attempt of its run", async () => {
     const leases = createMemoryLeaseStore()
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const scheduledAt = minute("2026-11-09T08:00:00.000Z")
-    const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    const [, crashed] = await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
+    const { crashed, runId, scheduleRunStore } = await seedCrashedRun(leases)
     expect(crashed).not.toBeNull()
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-    await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
     const handler = vi.fn()
     const startedAt = Date.now()
 
@@ -233,12 +236,7 @@ describe("Process Runtime on more than one process", () => {
     { catchUp: "0s", lateMs: 2 * 60_000, runs: 0 },
   ])("runs an occurrence of a crashed process while its done marker can exist (catchUp: $catchUp, $lateMs ms late)", async ({ catchUp, lateMs, runs }) => {
     const leases = createMemoryLeaseStore()
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const scheduledAt = minute("2026-11-09T08:00:00.000Z")
-    const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-    await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
+    const { runId, scheduleRunStore } = await seedCrashedRun(leases)
     const handler = vi.fn()
     const time = clock("2026-11-09T08:00:10.000Z")
 
@@ -268,12 +266,7 @@ describe("Process Runtime on more than one process", () => {
         throw new Error("The lease store is not available.")
       },
     }
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const scheduledAt = minute("2026-11-09T08:00:00.000Z")
-    const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await memory.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-    await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
+    const { scheduleRunStore } = await seedCrashedRun(memory)
     const handler = vi.fn()
     const time = clock("2026-11-09T08:00:10.000Z")
 
@@ -296,12 +289,7 @@ describe("Process Runtime on more than one process", () => {
 
   it.each([false, true])("runs an unfinished occurrence once when every process restarts after its minute (build timings: %s)", async (buildTimings) => {
     const leases = createMemoryLeaseStore()
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const scheduledAt = minute("2026-11-09T08:00:00.000Z")
-    const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-    await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
+    const { runId, scheduleRunStore } = await seedCrashedRun(leases)
     const calls: string[] = []
     const registry = {
       daily: async () => defineSchedule({

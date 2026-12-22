@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), overview: vi.fn() }))
 vi.mock("../src/console/runtime/client/request", async importOriginal => ({
@@ -24,11 +25,6 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import type { ConsoleDocumentOverview } from "../src/console/runtime/client/documents"
 import type { ConsoleDocumentCollection, ConsoleDocumentSetup, ConsoleSectionPage } from "../src/console/runtime/definitions"
 
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
 const cacheKey = "vitehub.console.documents:/documents:content"
 const definitions = {
   section: "content", kind: "document-editor", setup: { schedule: { message: "Private setup" } },
@@ -45,8 +41,6 @@ interface DocumentState {
   pages: ConsoleSectionPage[]
   reload(): void
 }
-const apps: Array<{ unmount(): void }> = []
-
 beforeEach(() => {
   sessionStorage.clear()
   mocks.request.mockReset().mockImplementation(() => new Promise(() => {}))
@@ -54,30 +48,24 @@ beforeEach(() => {
   vi.stubGlobal("requestIdleCallback", vi.fn())
 })
 afterEach(() => {
-  for (const app of apps.splice(0)) app.unmount()
   vi.unstubAllGlobals()
 })
 
 async function mountDocuments(path = "/content") {
-  const router = createRouter({ history: createMemoryHistory(), routes: [
+  const router = await memoryRouter([
     { name: "vitehub-console-content", path: "/content", component: {} },
     { name: "vitehub-console-content--settings", path: "/content/-/settings", component: {}, meta: { consolePage: "settings" } },
-  ] })
-  await router.push(path)
-  const app = renderer.createApp({ ...Documents, render: () => null }, {
+  ], path)
+  const { state } = mountHeadless<DocumentState>(Documents, {
     agentsBase: "/agents", definitionsBase: "/definitions", documentsBase: "/documents",
     kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections",
     details: { id: "content", label: "Content", view: { kind: "document-editor" }, pages: [
       { id: "overview", label: "Overview", icon: "i-lucide-house", index: true, view: { kind: "document-dashboard" } },
       { id: "settings", label: "Settings", icon: "i-lucide-settings", view: { kind: "document-settings" } },
     ] },
-  })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  apps.push(app)
-  const instance = app.mount({})
+  }, { plugins: [router] })
   await nextTick()
-  return { state: (instance.$ as unknown as { setupState: DocumentState }).setupState, router }
+  return { state, router }
 }
 
 describe("Console document cache authorization", () => {

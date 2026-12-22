@@ -34,8 +34,8 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
-const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-review-diff", "example-file-tree", "example-markdown", "example-markdown-editor", "example-editor-preview", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
+const engineItems = new Set([...engineExamples, "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
 
@@ -656,6 +656,12 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await diff.waitFor();
         await page.waitForFunction(() => document.querySelector("[data-slot=example-code-view] [data-slot=patch-diff]")?.shadowRoot?.textContent?.includes("Hello"), undefined, { timeout: 15_000 });
         assert.ok((await diff.boundingBox())?.height > 40, "the patch diff has a height");
+
+        const review = page.locator("[data-slot=example-review-diff] [data-slot=review-diff]");
+        assert.deepEqual(await review.locator("h3").allTextContents(), ["New status labels", "Other changes"]);
+        assert.equal(await review.locator("button[data-slot=review-diff-file-header][aria-expanded=true]").count(), 3);
+        await review.locator("[data-slot=review-diff-annotation]", { hasText: "Working" }).waitFor({ timeout: 15_000 });
+        assert.ok((await review.locator("[data-slot=review-diff-annotation]").boundingBox())?.height > 10, "the comment shows below its line");
 
         const tree = page.locator("[data-slot=example-file-tree] [data-slot=file-tree]");
         await tree.waitFor();

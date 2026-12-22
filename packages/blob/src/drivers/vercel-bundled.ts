@@ -22,13 +22,17 @@ interface VercelMultipartState {
 
 const multipartStateEncoding = "v1."
 
-function encodeMultipartState(state: VercelMultipartState): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(state))
+function base64(bytes: Uint8Array): string {
   let binary = ""
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
   }
-  return multipartStateEncoding + btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  return btoa(binary)
+}
+
+function encodeMultipartState(state: VercelMultipartState): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(state))
+  return multipartStateEncoding + base64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 function decodeMultipartState(uploadId: string): VercelMultipartState {
@@ -73,8 +77,14 @@ function toBlobObject(blob: {
   }
 }
 
-function isMissingBlobError(error: unknown) {
-  return error instanceof BlobNotFoundError
+async function ignoreNotFound<T, TFallback>(run: () => Promise<T>, fallback: TFallback): Promise<T | TFallback> {
+  try {
+    return await run()
+  }
+  catch (error) {
+    if (error instanceof BlobNotFoundError) return fallback
+    throw error
+  }
 }
 
 function resolveBlobAccess(url: string, fallback: "private" | "public") {
@@ -90,12 +100,6 @@ function resolveBlobAccess(url: string, fallback: "private" | "public") {
 }
 
 const vercelBlobApiVersion = "12"
-
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
 
 async function vercelClientToken(readWriteToken: string, payload: Record<string, unknown>): Promise<string> {
   const storeId = readWriteToken.split("_")[3]
@@ -149,9 +153,9 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
-  async function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
+  function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
-    try {
+    return ignoreNotFound(async () => {
       const credentials = await auth()
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
@@ -162,18 +166,13 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
         uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
         url = uncached.href
       }
-      const result = await get(url, {
+      return await get(url, {
         ...credentials,
         abortSignal,
         access,
         ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
       })
-      return result
-    }
-    catch (error) {
-      if (isMissingBlobError(error)) return null
-      throw error
-    }
+    }, null)
   }
 
   async function read(pathname: string, fresh?: boolean) {
@@ -261,22 +260,19 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     async resumeMultipartUpload(pathname, uploadId) {
       return multipartUpload(pathname, decodeMultipartState(uploadId))
     },
-    async copy(from, to) {
-      try {
-        const source = await head(from, await auth())
+    copy(from, to) {
+      return ignoreNotFound(async () => {
+        const credentials = await auth()
+        const source = await head(from, credentials)
         const result = await copy(source.url, to, {
-          ...await auth(),
+          ...credentials,
           access: options.access,
           addRandomSuffix: false,
           allowOverwrite: options.allowOverwrite ?? true,
           contentType: source.contentType,
         })
-        return toBlobObject(await head(result.url, await auth()))
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return null
-        throw error
-      }
+        return toBlobObject(await head(result.url, credentials))
+      }, null)
     },
     async delete(pathnames) {
       await del(pathnames, await auth())
@@ -294,24 +290,10 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size)
       return new Blob([bytes], { type: result.blob.contentType ?? "" })
     },
-    async head(pathname) {
-      try {
-        return toBlobObject(await head(pathname, await auth()))
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return null
-        throw error
-      }
-    },
+    head: pathname => ignoreNotFound(async () => toBlobObject(await head(pathname, await auth())), null),
     async url(pathname) {
       if (options.access !== "public") return undefined
-      try {
-        return (await head(pathname, await auth())).url
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return undefined
-        throw error
-      }
+      return ignoreNotFound(async () => (await head(pathname, await auth())).url, undefined)
     },
     async list(listOptions = {}) {
       const { folded, cursor, limit } = listOptions

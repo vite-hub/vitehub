@@ -40,15 +40,10 @@ The response confirms that the queue accepted the job. If saving the status in K
 ## Migrate an app
 
 An app that uses the ViteHub auto-imports, for example on Nuxt 4.7, can import
-them explicitly before it moves to Nuxt 5. Run one codemod:
-
-```bash [Terminal]
-npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
-```
-
-It adds the import of each helper that a server file uses without one. It
-leaves names that your app gives itself, such as `db` from
-`server/utils/db.ts`. See
+them explicitly before it moves to Nuxt 5 by running
+`npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]`. It adds the
+import of each helper that a server file uses without one, and leaves names
+that your app gives itself, such as `db` from `server/utils/db.ts`. See
 [Nuxt server imports](/docs/codemods/nuxt-modules#nuxt-server-imports).
 
 ## Turn server auto-imports on
@@ -63,32 +58,15 @@ export default defineNuxtConfig({
 })
 ```
 
-With the switch on, Nuxt auto-imports the Nitro and H3 helpers, and the
-`vite-hub/nuxt` module auto-imports the server helpers in the table below.
-`nitroLegacy: true`, or a `nitroLegacy` object without `imports: false`, also
-turns them on. Nuxt 4.7 sets `experimental.nitroAutoImports` to `true` by
-default, unless `future.compatibilityVersion` is 5, so a Nuxt 4.7 app gets the
-auto-imports without the switch.
-
-```ts [server/api/welcome.post.ts] fragment
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email?: unknown }>(event)
-  const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  if (!email) throw createError({ statusCode: 400, statusMessage: 'Email is required.' })
-  const [queueError] = await useQueue('welcome-email').send({ email })
-  if (queueError) throw queueError
-  try {
-    const [kvError] = await kv.set(`welcome:${email}`, 'queued')
-    if (kvError) throw kvError
-  } catch (error) {
-    console.error('Could not save the welcome queue status.', error)
-  }
-  return { queued: true }
-})
-```
-
-Explicit imports from `vite-hub/*` also work with the switch on. They are the
-same functions.
+With the switch on, Nuxt auto-imports the Nitro and H3 helpers (such as
+`createError()`), and the `vite-hub/nuxt` module auto-imports the server helpers
+in the table below, so the same `server/api/welcome.post.ts` above works without
+its three `import` statements. `nitroLegacy: true`, or a `nitroLegacy` object
+without `imports: false`, also turns them on. Nuxt 4.7 sets
+`experimental.nitroAutoImports` to `true` by default, unless
+`future.compatibilityVersion` is 5, so a Nuxt 4.7 app gets the auto-imports
+without the switch. Explicit imports from `vite-hub/*` also work with the switch
+on. They are the same functions.
 
 ## Folders and auto-imports
 

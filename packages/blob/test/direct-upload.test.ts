@@ -1,6 +1,4 @@
 import { createHmac } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { getPayloadFromClientToken } from "@vercel/blob/client"
@@ -15,10 +13,10 @@ import { handleSignedBlobRequest } from "../src/runtime/signed.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { ok, r2Config } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
-import type { Result } from "@vite-hub/runtime"
-
-import type { BlobDirectUploadStep, BlobErrorCode, BlobObject, BlobStorage, BlobUploadOptions } from "../src/types.ts"
+import type { BlobDirectUploadStep, BlobObject, BlobStorage, BlobUploadOptions } from "../src/types.ts"
 
 const secret = "a-root-secret-of-at-least-32-characters"
 const origin = "http://app.test"
@@ -26,25 +24,18 @@ const route = `${origin}/api/files`
 let base: string
 
 beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-blob-direct-"))
+  base = await tempRoot("vitehub-blob-direct-")
   vi.stubEnv("VITEHUB_SECRET", secret)
   const config = { base, driver: "fs" as const }
   setBlobRuntimeConfig({ store: config, stores: { default: config } })
 })
 
-afterEach(async () => {
+afterEach(() => {
   installHubEventEmitter(undefined)
   vi.unstubAllEnvs()
   vi.clearAllMocks()
   setBlobRuntimeConfig(undefined)
-  await rm(base, { force: true, recursive: true })
 })
-
-function ok<T>(result: Result<T, BlobErrorCode>): T {
-  const [error, value] = result
-  if (error) throw error
-  return value
-}
 
 function step(body: Record<string, unknown>, url = route): Request {
   return new Request(url, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" })
@@ -162,9 +153,7 @@ describe("direct uploads on the fs driver", () => {
 })
 
 it("asks R2 for a signed PUT once when only the completion step can check the size", async () => {
-  const storage = createBlobStorage(createR2Driver({
-    accessKeyId: "access-key", accountId: "account", binding: "BLOB", bucketName: "uploads", driver: "cloudflare", secretAccessKey: "secret-key",
-  }))
+  const storage = createBlobStorage(createR2Driver({ ...r2Config, bucketName: "uploads" }))
   const signRequest = vi.spyOn(storage, "sign")
   const result = await sign(storage, { contentType: "text/plain", name: "test.txt", size: 12 }, { ensure: { maxSize: "1KB" } })
   expect(result.request.method).toBe("PUT")

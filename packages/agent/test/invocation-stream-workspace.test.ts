@@ -11,6 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Connect } from "vite"
+import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } from "../src/invocation-stream.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { defineAgent } from "../src/index.ts"
+import { hubAgent } from "../src/vite.ts"
+import { defineCollection } from "../../source/src/index.ts"
 
 const order = vi.hoisted(() => [] as string[])
 const diff = vi.hoisted(() => vi.fn(async () => {
@@ -186,7 +191,7 @@ describe("Agent Invocation cancellation discovery", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-cancel-discovery-"))
     try {
       const { handlers, server } = createFakeServer(root, {})
-      const plugin = (await import("../src/vite.ts")).hubAgent()
+      const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
         await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
       }
@@ -233,9 +238,6 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents", "review", "workspace"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default defineAgent({ workspace: { mode: \"write\" } })", "utf8")
 
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const replyEffect = vi.fn()
     const finishHook = vi.fn(() => {
       order.push("agent-finish")
@@ -273,7 +275,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     })
 
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
     await configurePluginServer(plugin, server)
 
     const response = await invokeMiddleware(handlers, {
@@ -313,14 +315,12 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       driver: { run: () => "unused" },
       workspace: { mode: "write" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -351,9 +351,6 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents", "support"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default {}", "utf8")
 
-    const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       driver: { run: () => "unused" },
       workspace: {
@@ -362,7 +359,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -386,15 +383,12 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       driver: { run: () => "unused" },
       workspace: "shared",
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -418,9 +412,6 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [{
         id: "support-files",
@@ -432,7 +423,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       workspace: { mode: "write", name: "shared" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -483,11 +474,9 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "coding-agent.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({ driver: "external", workspace: { mode: "write", name: "meetups" } })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -510,9 +499,6 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       driver: { run: () => "unused" },
       workspace: {
@@ -521,7 +507,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -556,7 +542,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       workspace: { mode: "write" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -591,7 +577,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       workspace: "docs",
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
     const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -616,15 +602,12 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       driver: { run: () => "unused" },
       workspace: { mode: "write", name: "shared" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
     let closeRequest: (() => void) | undefined
 
     workspaceSessionExec.mockImplementationOnce(async (command: string, args: string[] = [], options?: Record<string, unknown>) => {
@@ -685,10 +668,6 @@ describe("Agent Invocation Stream Channel replay", () => {
     await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default {}", "utf8")
 
     const v = await import("valibot")
-    const { defineCollection } = await import("../../source/src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const label = vi.fn()
     const history = defineCollection(async () => [{ id: "m1" }], {
       route: false,
@@ -714,7 +693,7 @@ describe("Agent Invocation Stream Channel replay", () => {
       runtime: false,
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    await configurePluginServer((await import("../src/vite.ts")).hubAgent(), server)
+    await configurePluginServer(hubAgent(), server)
     const headers = { "content-type": "application/json", [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue, ...await devLoopTokenHeaders(root) }
 
     const description = await invokeMiddleware(handlers, { agent: "support", replay: { channel: "mailbox", describe: true } }, agentInvocationStreamRoute, headers)

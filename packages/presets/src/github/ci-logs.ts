@@ -8,7 +8,7 @@ const maxRangeLines = 1000
 export function compactCiLog(log: string, limit: number = compactLimit): string {
   // eslint-disable-next-line no-control-regex -- color codes start with the ESC control character.
   const plain = log.replace(/(?:\x1b|\^\[)\[[0-9;?]*[ -/]*[@-~]/g, "")
-  const compact = plain.split("\n").filter(line => !/\s\* \[new (?:branch|tag)\]\s/.test(line)).join("\n")
+  const compact = plain.includes("* [new ") ? plain.split("\n").filter(line => !/\s\* \[new (?:branch|tag)\]\s/.test(line)).join("\n") : plain
   if (compact.length <= limit) return compact
   const cutoff = compact.length - limit
   const nextLine = compact.indexOf("\n", cutoff - 1) + 1
@@ -24,22 +24,27 @@ export function compactCiLog(log: string, limit: number = compactLimit): string 
 export function diagnosticExcerpt(log: string, limit: number = 16_000, failedSteps: string[] = []): { excerpt: string, complete: boolean, totalLines: number, includedLineRanges: number[][], partialLines: number[] } {
   const lines = log.split("\n")
   if (log.length <= limit) return { excerpt: log, complete: true, totalLines: lines.length, includedLineRanges: [[1, lines.length]], partialLines: [] }
-  const wanted = new Set<number>(), anchors = new Set<number>()
-  const mark = (line: number) => { for (let n = Math.max(0, line - 4); n <= Math.min(lines.length - 1, line + 5); n++) wanted.add(n) }
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n]!
-    if (/##\[error\]|\berror(?:\s|:|\[)|\bFAIL(?:ED)?\b|TypeError|AssertionError|exit code [1-9]|ELIFECYCLE|ERR_/i.test(line)
-      || failedSteps.some(step => step && line.includes(step))) { anchors.add(n); mark(n) }
-  }
-  if (!wanted.size) for (let n = Math.max(0, lines.length - 80); n < lines.length; n++) wanted.add(n)
   const selected = new Map<number, string>(), included: number[] = [], partialLines: number[] = []
   let remaining = Math.max(0, limit)
-  for (const n of [...anchors].sort((a, b) => b - a).concat([...wanted].filter(n => !anchors.has(n)).sort((a, b) => b - a))) {
-    const prefix = selected.size ? "\n" : ""
-    if (remaining <= prefix.length) break
-    const line = lines[n]!, content = line.slice(0, remaining - prefix.length)
-    selected.set(n + 1, content); included.push(n + 1); remaining -= prefix.length + content.length
-    if (content.length < line.length) { partialLines.push(n + 1); break }
+  const select = (n: number) => {
+    const line = lines[n]!, content = line.slice(0, remaining)
+    selected.set(n + 1, content); included.push(n + 1); remaining -= content.length + 1
+    if (content.length < line.length) partialLines.push(n + 1)
+  }
+  for (let n = lines.length - 1; n >= 0 && remaining > 0; n--) {
+    const line = lines[n]!
+    if (/##\[error\]|\berror(?:\s|:|\[)|\bFAIL(?:ED)?\b|TypeError|AssertionError|exit code [1-9]|ELIFECYCLE|ERR_/i.test(line)
+      || failedSteps.some(step => step && line.includes(step))) select(n)
+  }
+  if (!selected.size) {
+    for (let n = lines.length - 1; n >= Math.max(0, lines.length - 80) && remaining > 0; n--) select(n)
+  } else if (remaining > 0) {
+    for (const line of included.slice()) {
+      if (remaining <= 0) break
+      for (let n = Math.min(lines.length, line + 5); n >= Math.max(1, line - 4) && remaining > 0; n--) {
+        if (!selected.has(n)) select(n - 1)
+      }
+    }
   }
   included.sort((a, b) => a - b)
   const chunks = included.map(lineNumber => selected.get(lineNumber)!)

@@ -74,7 +74,7 @@ vi.mock("@vite-hub/sandbox", async (importOriginal) => {
 });
 
 import { type AgentDriverCapacityOptions, agentWithColocatedInstructions, codexDriver, defineAgent, defineCapability, loadAgent } from "@vite-hub/agent";
-import { babysitter, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts";
+import { babysitter, codeReviewInstructions, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts";
 import { BabysitterPlacementCapacityError, type BabysitterPlacement } from "../src/babysitter.ts";
 import { babysitterRepositories, type BabysitterRepositories } from "../src/babysitter/repositories.ts";
 import { boundedMergeReady } from "../src/babysitter/merge-ready.ts";
@@ -942,7 +942,11 @@ describe("Babysitter preset runtime", () => {
     ["another pull request", { kind: "pull-request", repository: "acme/app", number: 13 }, false],
   ] as const)("retries an external wait on %s after two hours unless it waits for another PR", async (_name, wake, retried) => {
     const reason = "Needs a maintainer";
-    const f = await fixture(false, false, { result: { disposition: "park", text: reason, wait: { kind: "external", reason, ...wake ? { wake } : {} } } });
+    const f = await fixture();
+    const result = JSON.stringify({ disposition: "park", text: reason, wait: { kind: "external", reason, ...wake ? { wake } : {} } });
+    const pass = vi.fn(async () => {});
+    openSession.mockImplementation(async (options: OpenFixtureOptions) => fixtureSession(options, pass, result));
+    vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const started = Date.now();
       await f.reconcile();
@@ -952,11 +956,12 @@ describe("Babysitter preset runtime", () => {
         expect(waiting?.wait?.retryAt).toBeUndefined();
         return;
       }
-      expect(waiting?.wait?.retryAt).toBeGreaterThanOrEqual(started + 2 * 60 * 60_000);
-      const now = vi.spyOn(Date, "now").mockReturnValue(waiting!.wait!.retryAt! + 1);
-      try { await f.reconcile(); } finally { now.mockRestore(); }
-      expect(f.passes).toHaveLength(2);
-    } finally { await f.runtime.inbox.close(); }
+      const retryAt = started + 2 * 60 * 60_000;
+      expect(waiting?.wait?.retryAt).toBe(retryAt);
+      vi.setSystemTime(retryAt + 1);
+      await f.reconcile();
+      expect(pass).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
   it("retries an exhausted external wait for a service outage without a GitHub event", async () => {
@@ -1553,6 +1558,31 @@ describe("Babysitter preset runtime", () => {
       expect(child.passes).toHaveLength(0);
       expect(child.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/13/merge-async"))).toBe(false);
       expect((await child.runtime.inbox.get("acme/app", 13))?.wait).toMatchObject({ reason: "stack-parent", wake: { kind: "pull-request", repository: "acme/app", number: 12 } });
+    } finally { await child.runtime.inbox.close(); }
+  });
+
+  it("leaves an idle child untouched between dependency probes", async () => {
+    const child = await fixture(false, false, { merge: "direct" });
+    await child.runtime.inbox.setMeta("stack-dependency:acme/app#12", 7);
+    const command = child.command.getMockImplementation()!;
+    child.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/pulls/7")) return { stdout: JSON.stringify({ number: 7, state: "open" }), stderr: "" };
+      return command(args, request);
+    });
+    try {
+      await child.reconcile();
+      await child.reconcile();
+      expect(await child.runtime.inbox.metaNumber("dependency-next:acme/app#12")).toBeGreaterThan(Date.now());
+      const acknowledge = vi.spyOn(child.runtime.inbox, "acknowledgeWait");
+      child.command.mockClear();
+      await child.reconcile();
+      expect(child.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/7"))).toBe(false);
+      expect(acknowledge).not.toHaveBeenCalled();
+      await child.runtime.inbox.setMeta("dependency-next:acme/app#12", 0);
+      await child.reconcile();
+      expect(child.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/7"))).toBe(true);
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(child.passes).toHaveLength(0);
     } finally { await child.runtime.inbox.close(); }
   });
 
@@ -2412,6 +2442,10 @@ describe("Babysitter preset runtime", () => {
       expect(() => defineAgent({ extends: babysitter, options: { reviewConvergencePushes } })).toThrow(/reviewConvergencePushes must be a positive integer or false/);
     }
     expect(() => defineAgent({ extends: babysitter, options: { ignoreAssessedBotThreads: "yes" as unknown as boolean } })).toThrow(/ignoreAssessedBotThreads must be a boolean/);
+    for (const codeReview of [true, { maxRounds: 0 }, { maxRounds: 1.5 }, { instructions: " " }, { rounds: 2 }] as unknown as false[]) {
+      expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).toThrow(/codeReview must be false or \{ maxRounds, instructions \}/);
+    }
+    for (const codeReview of [{}, { maxRounds: 2, instructions: "Review it." }]) expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).not.toThrow();
     expect(() => defineAgent({ extends: babysitter, options: { minorReviewRounds: 2, reviewConvergencePushes: 2, ignoreAssessedBotThreads: true } })).not.toThrow();
     for (const dailyPassBudget of [0, 2.5, "16" as unknown as number]) {
       expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget } })).toThrow(/dailyPassBudget must be a positive integer or false/);
@@ -2529,6 +2563,33 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
       expect(f.passes[1]!.prompt).toContain("<review-convergence>\nThis PR already has 1 review-driven repair pushes.");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("asks each pass to run its own code review only with codeReview, and skips a head that already had one", async () => {
+    const plain = await fixture();
+    try {
+      await plain.reconcile();
+      expect(plain.passes[0]!.prompt).not.toContain("<code-review>");
+    } finally { await plain.runtime.inbox.close(); }
+    const head = "a".repeat(40);
+    const f = await fixture(false, false, {
+      options: { codeReview: { maxRounds: 2 }, deferWhilePending: false },
+      result: { disposition: "park", text: "Reviewed", codeReview: { head, rounds: 1, verdict: "minor", findings: { P0: 0, P1: 0, P2: 1 } } },
+    });
+    try {
+      await f.reconcile();
+      expect(f.passes[0]!.prompt).toContain("<code-review>");
+      expect(f.passes[0]!.prompt).toContain("Start at most 2 reviewer rounds in this pass.");
+      expect(f.passes[0]!.prompt).toContain(`<reviewer-instructions>\n${codeReviewInstructions}\n</reviewer-instructions>`);
+      expect(f.passes[0]!.prompt).not.toContain("already had its code review");
+      await f.runtime.inbox.ingest("person-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 701, body: "Please rename the helper.", user: { login: "maintainer", type: "User" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+      expect(f.passes[1]!.prompt).toContain(`HEAD ${head} already had its code review in an earlier pass, with verdict minor.`);
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3175,8 +3236,10 @@ describe("Babysitter preset runtime", () => {
       try {
         await reviewAndRetry(f);
         await f.runtime.inbox.ingest("closed", "pull_request", { repository: { full_name: "acme/app" }, action: "closed", pull_request: { ...f.pr(), state: "closed", merged_at: "2026-11-19T12:00:00Z", head: { ...f.pr().head, repo: { full_name: "contributor/app" } } } });
+        const snapshots = vi.spyOn(f.runtime.inbox, "get");
         const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
         try { await f.reconcile(); } finally { now.mockRestore(); }
+        expect(snapshots).not.toHaveBeenCalled();
         expect(refWrites(f).at(-1)).toEqual(["api", "-X", "DELETE", "repos/acme/app/git/refs/heads/preview/pr-12"]);
         expect(f.events).toHaveBeenCalledWith("babysitter.fork_head.deleted", expect.objectContaining({ branch: "preview/pr-12" }));
       } finally { await f.runtime.inbox.close(); }
@@ -3483,6 +3546,31 @@ describe("Babysitter preset runtime", () => {
         expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.merged", expect.anything());
         expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "terminal", mergedHead: "a".repeat(40) });
         expect(await f.runtime.inbox.meta("stack-fold:acme/app:7")).toBeUndefined();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    const stackedChecksOnly = (f: Awaited<ReturnType<typeof stackChild>>) => {
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => (args.find(arg => arg.startsWith("repos/")) ?? "").includes(`/commits/${f.pr().head.sha}/check-runs`)
+        ? { stdout: JSON.stringify({ id: 1, name: "stacked / test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", app: { slug: "github-actions", id: 15368 } }), stderr: "" }
+        : command(args, request));
+    };
+
+    it("folds a child that passed only the checks merge.foldChecks names", async () => {
+      const f = await stackChild({ merge: { strategy: "direct", foldChecks: { "Acme/App": ["stacked / test"] } } });
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "merge_method=merge"]));
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("does not fold a child without the default branch's required checks unless merge.foldChecks names its checks", async () => {
+      const f = await stackChild();
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toBeUndefined();
       } finally { await f.runtime.inbox.close(); }
     });
 
@@ -5088,6 +5176,7 @@ describe("Babysitter preset runtime", () => {
       try {
         await f.reconcile();
         expect(place).toHaveBeenCalledOnce();
+        expect(f.install).not.toHaveBeenCalled();
         expect(vi.mocked(prepareGitHubRepairBase).mock.invocationCallOrder[0]).toBeLessThan(place.mock.invocationCallOrder[0]!);
         expect(vi.mocked(prepareGitHubRepairBase).mock.calls.at(-1)?.[0]).toBe(f.checkout);
         expect(sandboxDefinitions).toHaveBeenCalled();
@@ -5314,6 +5403,16 @@ describe("Babysitter preset runtime", () => {
     }, 60_000);
   });
 
+  it("denies CI reads after the repair pass loses its lease", async () => {
+    const f = await fixture(false, false, { mergeableState: "dirty", expectedOperationErrorAt: 0 });
+    f.choose("readBaseCheckEvidence");
+    f.onRepair(() => { vi.spyOn(f.runtime.inbox, "claimState").mockResolvedValueOnce(undefined); });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[0])).toContain("Pull request lease lost");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it.each([
     [false, "readBaseCheckEvidence"], [true, "readBaseCheckEvidence"],
     [false, "readBaseCheckLogs"], [true, "readBaseCheckLogs"],
@@ -5334,6 +5433,9 @@ describe("Babysitter preset runtime", () => {
         return { stdout: JSON.stringify({ id: 42, name: "CI", status: "completed", conclusion: "failure", head_sha: liveBase, head_branch: "main", html_url: "https://github.com/acme/app/actions/runs/42", run_attempt: 1, repository: { full_name: "acme/app" } }), stderr: "" };
       return await command(args, request);
     });
+    const snapshots = vi.spyOn(f.runtime.inbox, "get");
+    f.onRepair(() => { snapshots.mockClear(); });
+    f.beforeResult(() => { expect(snapshots).not.toHaveBeenCalled(); });
     f.choose(operation, operation === "readBaseCheckLogs" ? { runId: 42 } : {});
     try {
       await f.reconcile();
@@ -5438,9 +5540,9 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("keeps direct merges available under webhook pressure with no remote slots", async () => {
+  it.each([false, true])("keeps direct merges available with no worker slots (local paused: %s)", async paused => {
     const place = vi.fn(() => ({ release() {} }));
-    const f = await fixture(false, false, { merge: "direct", localPaused: () => true, placement: { place, admitted: () => 0 } });
+    const f = await fixture(false, false, { merge: "direct", localPaused: () => paused, placement: { place, admitted: () => 0 } });
     try {
       await f.reconcile();
       expect(merged(f)).toBe(true);

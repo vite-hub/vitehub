@@ -16,7 +16,7 @@ icon: i-lucide-plug
 
 Tool names, descriptions, and schemas come from the server. Put guidance on when to use it in the Driver Instructions.
 
-If a server's contract is incomplete or unstable, `toolOverrides` fixes the part your app needs. Key each override by server name and original tool name. It changes the description or schema the Agent sees, not the arguments sent to the server. Use overrides only for a contract you own and review:
+If a server's contract is incomplete or unstable, `toolOverrides` fixes the part your app needs. Key each override by server name and original tool name. It changes the description, schema, or replay policy the Agent sees, not the arguments sent to the server. Use overrides only for a contract you own and review:
 
 ```ts [server/agents/support.ts] fragment
 mcp({
@@ -38,6 +38,7 @@ mcp({
 
 - They do not make an unavailable server available or change server-side validation.
 - Input overrides use object JSON Schema, without transforms or coercion.
+- `replay: 'safe'` or `replay: 'never'` sets what the retry of an interrupted turn does with an interrupted call of the tool when the journal sets [`stepLog`](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). It wins over the `readOnlyHint` and `idempotentHint` annotations of the server. Set `'never'` when a hint of the server is wrong. Set `'safe'` only when a second call with the same input does no harm. Another value makes resolution fail with an error.
 - An unknown server name makes resolution fail.
 - An unknown tool name fails only for servers whose discovery succeeded.
 

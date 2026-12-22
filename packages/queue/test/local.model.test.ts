@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createLocalQueueEngine } from "../src/drivers/local.ts"
+import { defaultQueueRetries } from "../src/internal/retries.ts"
 
 import { checkRetryDead, finish, jobKey, keys, type Key, type Result } from "./fixtures/queue-model.ts"
 
@@ -18,7 +19,7 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 const queue = "jobs"
 
 type Command =
-  | { kind: "send", keys: Key[] }
+  | { kind: "send", keys: Key[], together: boolean }
   | { kind: "finish", pick: number, result: Result }
   | { kind: "crash" }
   | { kind: "retry", pick: number }
@@ -28,7 +29,7 @@ const stopped = "[vitehub] The process stopped during the last attempt of this j
 const handlerErrors = new Set(["Handler failed", queueErrorDiagnostics.QUEUE_JOB_DUPLICATE().why])
 
 const command: fc.Arbitrary<Command> = fc.oneof(
-  { arbitrary: fc.record({ kind: fc.constant("send"), keys: fc.array(jobKey, { minLength: 1, maxLength: 2 }) }), weight: 3 },
+  { arbitrary: fc.record({ kind: fc.constant("send"), keys: fc.array(jobKey, { minLength: 1, maxLength: 2 }), together: fc.boolean() }), weight: 3 },
   { arbitrary: finish, weight: 6 },
   { arbitrary: fc.record({ kind: fc.constant("crash") }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("retry"), pick: fc.nat({ max: 15 }) }), weight: 2 },
@@ -40,6 +41,7 @@ interface ModelJob {
   death?: "crash" | "handler"
   id: string
   key: Key
+  payload: number
   runs: number
   state: "dead" | "done" | "live"
   succeeded: boolean
@@ -50,6 +52,7 @@ interface Handler {
   engine: number
   finish: (result: Result) => void
   id: string
+  payload: unknown
 }
 
 interface Process {
@@ -57,6 +60,7 @@ interface Process {
   generation: number
   handlers: Handler[]
   limit: number
+  retries: number | undefined
 }
 
 interface World extends Process {
@@ -77,9 +81,10 @@ function definition(world: Process): QueueDefinition {
           else reject(result === "fatal" ? queueErrorDiagnostics.QUEUE_JOB_DUPLICATE() : new Error("Handler failed"))
         },
         id: job.id,
+        payload: job.payload,
       })
     }),
-    retries: { delay: "1s", limit: world.limit },
+    ...(world.retries === undefined ? {} : { retries: { delay: "1s", limit: world.retries } }),
   }
 }
 
@@ -138,7 +143,9 @@ function revive(job: ModelJob): void {
 async function apply(world: World, step: Command): Promise<void> {
   if (step.kind === "send") {
     const entries = step.keys.map(key => ({ id: `m${world.sent++}`, idempotencyKey: key, payload: world.sent }))
-    const ids = await world.engine.enqueue(queue, entries)
+    const ids = step.together
+      ? await Promise.all(entries.map(async entry => (await world.engine.enqueue(queue, [entry]))[0]))
+      : await world.engine.enqueue(queue, entries)
     entries.forEach((entry, index) => {
       const holder = live(world, entry.idempotencyKey)
       if (holder) {
@@ -146,7 +153,7 @@ async function apply(world: World, step: Command): Promise<void> {
         return
       }
       expect(ids[index]).toBe(entry.id)
-      world.jobs.push({ attempts: 1, id: entry.id, key: entry.idempotencyKey, runs: 1, state: "live", succeeded: false })
+      world.jobs.push({ attempts: 1, id: entry.id, key: entry.idempotencyKey, payload: entry.payload, runs: 1, state: "live", succeeded: false })
     })
     return
   }
@@ -188,8 +195,14 @@ async function apply(world: World, step: Command): Promise<void> {
     return
   }
   const dead = world.jobs.filter(job => job.state === "dead")
+  const failedAt = new Map((await world.engine.jobs({ state: "dead" })).map(job => [job.id, job.failedAt?.getTime() ?? 0]))
+  expect(await world.engine.retryDead("other"), "retryDead() of another queue revives no job").toEqual({ retried: 0, skipped: [] })
   const result = await world.engine.retryDead(queue)
   const skipped = checkRetryDead(result, dead, name => live(world, name) !== undefined)
+  for (const job of dead.filter(job => skipped.has(job.id))) {
+    const revived = dead.find(other => other.key === job.key && !skipped.has(other.id))
+    if (revived) expect(failedAt.get(revived.id), `retryDead() revives the newest dead job of key ${job.key}`).toBeGreaterThanOrEqual(failedAt.get(job.id)!)
+  }
   for (const job of dead) if (!skipped.has(job.id)) revive(job)
 }
 
@@ -206,8 +219,8 @@ async function check(world: World): Promise<void> {
     expect(job.runs, `${job.id} runs at most retries.limit + 1 times`).toBeLessThanOrEqual(world.limit + 1)
   }
   const waiting = world.handlers.filter(handler => handler.engine === world.generation)
-  expect(waiting.map(handler => `${handler.id}@${handler.attempts}`).sort(), "one handler for each live job, with its attempt number")
-    .toEqual(world.jobs.filter(job => job.state === "live").map(job => `${job.id}@${job.attempts}`).sort())
+  expect(waiting.map(handler => `${handler.id}@${handler.attempts}:${handler.payload}`).sort(), "one handler for each live job, with its attempt number and payload")
+    .toEqual(world.jobs.filter(job => job.state === "live").map(job => `${job.id}@${job.attempts}:${job.payload}`).sort())
   for (const name of keys) {
     const holders = stored.filter(job => job.state !== "dead" && world.jobs.find(other => other.id === job.id)?.key === name)
     expect(holders.length, `live jobs with key ${name}`).toBeLessThanOrEqual(1)
@@ -215,18 +228,27 @@ async function check(world: World): Promise<void> {
 }
 
 const retryOfDeadWhileKeyIsHeld: Command[] = [
-  { kind: "send", keys: ["a"] },
+  { kind: "send", keys: ["a"], together: false },
   { kind: "finish", pick: 0, result: "fatal" },
-  { kind: "send", keys: ["a"] },
+  { kind: "send", keys: ["a"], together: false },
   { kind: "retry", pick: 0 },
 ]
 
 const crashOnEveryAttempt: Command[] = [
-  { kind: "send", keys: [undefined] },
+  { kind: "send", keys: [undefined], together: false },
   { kind: "crash" },
   { kind: "crash" },
   { kind: "crash" },
   { kind: "crash" },
+]
+
+const retryDeadOfOneKeyTwice: Command[] = [
+  { kind: "send", keys: ["a"], together: false },
+  { kind: "finish", pick: 0, result: "fatal" },
+  { kind: "send", keys: ["a"], together: false },
+  { kind: "finish", pick: 0, result: "fatal" },
+  { kind: "retryDead" },
+  { kind: "retryDead" },
 ]
 
 let base: string
@@ -244,8 +266,8 @@ afterEach(async () => {
 describe("the local Queue provider conforms to QueueJobs.tla", () => {
   it("loses no job, runs no dead job, keeps one live job per key, and runs a job at most retries.limit + 1 times", async () => {
     let run = 0
-    await fc.assert(fc.asyncProperty(fc.constantFrom(0, 1, 2), fc.array(command, { minLength: 1, maxLength: 30 }), async (limit, commands) => {
-      const process: Process = { base: join(base, String(run++)), generation: 0, handlers: [], limit }
+    await fc.assert(fc.asyncProperty(fc.constantFrom(0, 1, 2, undefined), fc.array(command, { minLength: 1, maxLength: 30 }), async (retries, commands) => {
+      const process: Process = { base: join(base, String(run++)), generation: 0, handlers: [], limit: retries ?? defaultQueueRetries.limit, retries }
       const world: World = Object.assign(process, { engine: startEngine(process), jobs: [], sent: 0 })
       try {
         await world.engine.start()
@@ -258,6 +280,6 @@ describe("the local Queue provider conforms to QueueJobs.tla", () => {
       finally {
         world.engine.close()
       }
-    }), { ...propertyRuns(), examples: [[1, retryOfDeadWhileKeyIsHeld], [1, crashOnEveryAttempt]] })
+    }), { ...propertyRuns(), examples: [[1, retryOfDeadWhileKeyIsHeld], [1, crashOnEveryAttempt], [1, retryDeadOfOneKeyTwice]] })
   }, 600_000)
 })

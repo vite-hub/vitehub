@@ -531,7 +531,7 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
   signal?.throwIfAborted()
   const { clientDir, staticIndex } = resolveClientOutput(options.rootDir, options.clientOutDir)
   const outputRoot = options.outputRoot ?? createDefaultVercelOutputRoot(options.rootDir)
-  const stagedOutputRoot = `${outputRoot}.pending`
+  const stagedOutputRoot = resolve(`${outputRoot}.pending`)
   const previousOutputRoot = `${outputRoot}.previous`
   const functionOutput = options.function ?? { kind: "root" }
   const serverFunctionName = functionOutput.kind === "root" ? "__server.func" : functionOutput.name
@@ -556,12 +556,14 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
   try {
     await rm(stagedOutputRoot, { force: true, recursive: true })
     try {
-      await cp(outputRoot, stagedOutputRoot, { recursive: true })
+      await cp(outputRoot, stagedOutputRoot, {
+        recursive: true,
+        filter: (_, target) => target !== serverDir && (!staticIndex || target !== stagedStaticOutputDir),
+      })
     }
     catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
     }
-    await mkdir(serverDir, { recursive: true })
     await rm(serverDir, { force: true, recursive: true })
     await mkdir(serverDir, { recursive: true })
     try {

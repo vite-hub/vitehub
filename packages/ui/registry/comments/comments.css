@@ -1171,6 +1171,12 @@
     margin-block: -0.25rem;
   }
 
+  [data-slot="comment-panel-sources"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
   [data-slot="comment-panel-actions"]:empty {
     display: none;
   }
@@ -1388,6 +1394,16 @@
   [data-slot="comment-panel"] > [data-slot="comment-thread"] [data-slot="comment-thread-messages"] {
     flex: 1;
     max-height: none;
+  }
+
+  /* An inline thread takes the place of its row, so the list scrolls and the thread does not. */
+  [data-slot="comment-panel-items"] > li > [data-slot="comment-thread"] {
+    background: var(--vh-bg-elevated);
+    border-block-end: 1px solid var(--vh-border);
+
+    & [data-slot="comment-thread-messages"] {
+      max-height: none;
+    }
   }
 }
 

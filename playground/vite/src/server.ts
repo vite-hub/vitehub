@@ -5,6 +5,7 @@ import { kv } from "@vite-hub/kv"
 import { useQueue } from "@vite-hub/queue"
 import { getQueueMarkerKey, getQueueMarkerValue, queueMarkerStages, resolveTrustedMarkerCallbackUrl, runInBackground } from "../../_shared/queue-test"
 import { scheduleMarkerKey } from "./schedule-marker"
+import agentRetry from "../server/api/tests/agent-retry.post"
 
 const app = new H3()
 const queueMarkers = new Map<string, string | true>()
@@ -55,6 +56,8 @@ app.post("/api/queues/welcome-defer", async (event) => {
   }
   return { ok: true }
 })
+
+app.post("/api/tests/agent-retry", agentRetry)
 
 app.get("/api/tests/queue", async (event) => {
   const marker = event.req.query?.marker

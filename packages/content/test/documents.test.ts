@@ -82,6 +82,31 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 }
 
 describe("document collections", { timeout: 30_000 }, () => {
+  it("keeps published reads independent of values that a caller changes in a read result", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", hello)
+    await content.publish()
+    const draft = (await posts.get("hello", { ref: "draft" }))!
+    draft.data.tags.push("unreleased")
+    draft.nodes?.push(["p", {}, "unreleased"])
+    draft.data.date.setFullYear(1999)
+    const published = (await posts.get("hello"))!
+    expect(published.data.tags).toEqual(["vue"])
+    expect(published.data.date.getFullYear()).toBe(2026)
+    expect(JSON.stringify(published.nodes)).not.toContain("unreleased")
+    published.data.tags.push("again")
+    published.nodes?.push(["p", {}, "again"])
+    const second = (await posts.get("hello"))!
+    expect(second.data.tags).toEqual(["vue"])
+    expect(JSON.stringify(second.nodes)).not.toContain("again")
+    const page = await posts.list()
+    page.items[0]!.data.tags.push("listed")
+    expect((await posts.list()).items[0]!.data.tags).toEqual(["vue"])
+    expect((await posts.list({ filter: { tags: "listed" } })).total).toBe(0)
+    expect((await posts.list({ filter: { tags: "unreleased" } })).total).toBe(0)
+    expect((await posts.list({ filter: { tags: "vue" } })).total).toBe(1)
+  })
+
   it("get() returns the parsed nodes that renderContentHtml() renders, on draft and published", async () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
@@ -895,7 +920,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })).toBe(true)
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "publish" })).toBe(false)
     expect(await guarded.can({ user: null, collection: "posts", action: "read-draft" })).toBe(false)
-    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })
+    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello", tenant: null })
     // @ts-expect-error unknown collection
     await expect(guarded.can({ user: null, collection: "pages", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_COLLECTION_UNKNOWN" })
   })
@@ -905,9 +930,9 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { content } = await setup({ authorize: policy })
     const actor = { id: "agent:writer", kind: "agent", meta: { authUserId: "u1" } }
     expect(await content.can({ actor, collection: "posts", action: "read-draft" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft", tenant: null })
     expect(await content.can({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })
+    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello", tenant: null })
     expect(await content.can({ actor, collection: "posts", action: "write" })).toBe(false)
     await expect(content.can({ actor: { kind: "agent" } as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })
     await expect(content.can({ user: "editor" as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })

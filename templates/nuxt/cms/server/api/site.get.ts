@@ -7,7 +7,7 @@ export default defineEventHandler(async () => {
     content.collection("pages").all(),
   ])
   return {
-    title: settings?.data.title ?? "Journal",
+    title: settings?.data.title ?? "Site",
     description: settings?.data.description,
     pages: pages.map(page => ({ title: page.data.title, url: page.url! })),
   }

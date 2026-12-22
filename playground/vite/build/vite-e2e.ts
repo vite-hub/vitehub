@@ -703,14 +703,15 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   const alias: Record<string, string> = {}
   let workspaceAssetsRegistryFile: string | undefined
   let workspaceAssetsRuntimeFile: string | undefined
+  const includeAgentRetryProbe = process.env.VITEHUB_AGENT_RETRY_TEST === "1"
   const queueDefinitions = options.queue
-    ? discoverQueueDefinitions({ mode: "server-queues", scanDirs: [resolve(options.rootDir, "server")] })
+    ? discoverQueueDefinitions({ mode: "server-queues", scanDirs: [resolve(options.rootDir, "server")] }).filter(definition => includeAgentRetryProbe || definition.name !== "agent-retry")
     : []
   const scheduleDefinitions = options.schedule
     ? discoverScheduleDefinitions({ rootDir: options.rootDir })
     : []
   const workflowDefinitions = options.workflow
-    ? discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [resolve(options.rootDir, "server")] })
+    ? discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [resolve(options.rootDir, "server")] }).filter(definition => includeAgentRetryProbe || definition.name !== "agent-retry")
     : []
   const sandboxTaskDefinitions = options.sandbox
     ? discoverServerSandboxTaskDefinitions([resolve(options.rootDir, "server")])

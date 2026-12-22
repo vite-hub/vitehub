@@ -134,11 +134,7 @@ A save returns `{ ok: true, document }` without the body. A publish returns `{ o
 
 A person with a document open in the [Console](/docs/content/console) holds its [edit lease](/docs/content/editing-together#writes-and-leases). `content_save_draft` then returns `CONTENT_LEASE_HELD` and saves nothing. The model cannot override the lease from tool input.
 
-To let the Agent save over a held lease, opt in on the Capability. The person's next save then fails with `WORKSPACE_CONFLICT`, because the Console saves with `ifDigest`:
-
-```ts [server/agents/editor.ts] fragment
-content({ lease: 'override' })
-```
+To let the Agent save over a held lease, pass `content({ lease: 'override' })` on the Capability. The person's next save then fails with `WORKSPACE_CONFLICT`, because the Console saves with `ifDigest`.
 
 `content_publish` and `content_schedule` do not check leases. They publish the reviewed digests, so a save after review fails them with `WORKSPACE_CONFLICT`.
 
@@ -169,19 +165,7 @@ The user follows the Agent's [`invoker`](/docs/agents/trusted-invokers), so the 
 | A Channel, such as Discord or Slack | `kind: 'chat'`, with the platform user id | `null`, unless your `invoker` maps it |
 | An Agent without `invoker` | Anonymous, or the trusted `context.invoker` of a custom route | `null`, unless the Invoker has `meta.authUserId` |
 
-```ts [server/agents/editor.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { content } from 'vite-hub/agent/capabilities'
-import { authenticated } from 'vite-hub/auth/agent'
-
-export default defineAgent({
-  invoker: authenticated({ required: false }),
-  driver: { model },
-  capabilities: [content()],
-})
-```
-
-A Channel message has no session. Its Invoker names the platform user, and `authorize` receives it with `kind: 'chat'` and `user: null`. To act for an Auth user, map the platform user in `invoker.resolve`, for example through an account the person linked when they signed in:
+For HTTP chat or Agent routes that also allow anonymous visitors, pass `invoker: authenticated({ required: false })` on `defineAgent()` alongside `capabilities: [content()]`. A Channel message has no session. Its Invoker names the platform user, and `authorize` receives it with `kind: 'chat'` and `user: null`. To act for an Auth user, map the platform user in `invoker.resolve`, for example through an account the person linked when they signed in:
 
 ```ts [server/agents/editor.ts] fragment
 invoker: {
@@ -197,15 +181,7 @@ invoker: {
 Do not grant `write` or `publish` to an unmapped chat identity.
 ::
 
-`content_publish`, `content_schedule`, and `content_unschedule` use `policy: 'require-approval'`. The call stops with `APPROVAL_REQUIRED` and an Approval Request that shows the input, such as documents and digests, and runs after approval. `content_save_draft` needs none, because drafts are not served. `policy` replaces all four defaults. A function gets `{ name, input }`:
-
-```ts
-import { content } from 'vite-hub/agent/capabilities'
-
-content({
-  policy: ({ name }) => name === 'content_save_draft' ? 'allow' : 'require-approval',
-})
-```
+`content_publish`, `content_schedule`, and `content_unschedule` use `policy: 'require-approval'`. The call stops with `APPROVAL_REQUIRED` and an Approval Request that shows the input, such as documents and digests, and runs after approval. `content_save_draft` needs none, because drafts are not served. `policy` replaces all four defaults; a function gets `{ name, input }` (for example, `content({ policy: ({ name }) => name === 'content_save_draft' ? 'allow' : 'require-approval' })`).
 
 The tools check `content.can()` before the policy, so a denied call fails at once without waiting for an approver. They check again when the approved call runs. Approval cannot grant what `authorize` denies.
 
@@ -244,13 +220,4 @@ The Capability reports `mode: 'write'` when `write` or `publish` is enabled. Its
 
 `content()` tools are written for a model. For any other [operation](/docs/console/operations), use `operations({ include: ['content.*'] })`. Each operation becomes a tool named after it (`content_publish`). It checks `content.can()` with the same user and actor, and asks approval for destructive operations, except a dry run. It also runs `console.authorize` and drops operations of denied sections. Without `console.authorize`, `include` is the only gate. `content.save`, `content.remove`, `content.rename`, and `content.restore` take `lease: 'override'` from an Agent or MCP client only with `operations({ overrideLeases: true })`. `content()` keeps its own `lease: 'override'` option.
 
-## Related pages
-
-- [Content configuration](/docs/content/configure)
-- [Content server API](/docs/content/server-api)
-- [Scheduling](/docs/content/scheduling)
-- [Operations](/docs/console/operations)
-- [Editing together](/docs/content/editing-together)
-- [Trusted Invokers](/docs/agents/trusted-invokers)
-- [Official capabilities](/docs/agents/capabilities/official)
-- [Runtime policy, approvals, and traces](/docs/agents/runtime-policy)
+See also [Official capabilities](/docs/agents/capabilities/official) and [Runtime policy, approvals, and traces](/docs/agents/runtime-policy).

@@ -33,6 +33,8 @@ Retained-history methods need a Store with `history`.
 - `WORKSPACE_R0077`: the `database` of the Blob + Database Store is not a Drizzle database on SQLite, libSQL, D1, or Postgres, for example a Database Definition.
 - `WORKSPACE_CONFLICT`: `ifHead` is stale. The error has the ref and the expected and actual revision ids.
 - `WORKSPACE_NOT_FOUND`: a revision or workspace identity is gone, or a change commit deletes a missing file.
+- [`WORKSPACE_PARTITION_INVALID`](/docs/workspace/diagnostics/workspace_partition_invalid): a `partition` is not 1 to 128 letters, numbers, `_`, `-`, and `.`, in parts joined by single `/`.
+- [`WORKSPACE_PARTITION_UNSUPPORTED`](/docs/workspace/diagnostics/workspace_partition_unsupported): the Workspace was opened with a `partition`, or asked to list or delete partitions, but its Store has no partitions. Only the Blob + Database Store has them.
 
 Blob operations keep their `BLOB_*` error codes. If workspace deletion fails, fix the storage error and retry.
 

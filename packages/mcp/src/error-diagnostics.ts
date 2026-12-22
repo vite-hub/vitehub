@@ -22,6 +22,10 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `mcp: { auth: \"optional\" }` in `vitehub()` to serve the tool without sign-in on the same route, set `mcp: { route: \"/mcp/account\", publicRoute: \"/mcp\" }` to serve it on a second route, or remove `access` from the tool.",
     },
     MCP_B0004: { ...dynamicError, fix: "Keep one `mcp.ts` with the `defineMcpHooks()` default export, in one server directory." },
+    MCP_CACHE_TTL_INVALID: {
+      why: ({ ttlMs }: { ttlMs: unknown }) => `mcp.cache.ttlMs is ${JSON.stringify(ttlMs)}, but MCP clients take only a whole number of milliseconds of 0 or more as a cache hint.`,
+      fix: "Set `mcp.cache.ttlMs` in `vitehub()` to a whole number of milliseconds of 0 or more, such as `mcp: { cache: { ttlMs: 300_000 } }`.",
+    },
     MCP_ELICITATION_CLIENT_UNSUPPORTED: {
       why: ({ tool }: { tool: string }) => `The MCP tool ${tool} asks the person for input, but this MCP client cannot ask the person: it did not declare the elicitation capability.`,
       fix: "Use an MCP client that supports elicitation in form mode. Or catch the error in the tool and take the values as tool arguments.",

@@ -1,5 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { H3Event } from "h3"
+import { H3Event, HTTPError } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
@@ -281,6 +281,36 @@ describe("editor codec guard", () => {
     expect(memory.store.get("page")).toMatchObject({ body, digest: "v1" })
   })
 
+  it("gives the codec the stored body on each save, so it can keep the lines an edit left alone", async () => {
+    const { editor: base } = createLossyEditor()
+    const blocks = (markdown: string) => markdown.replace(/\n+$/, "").split("\n\n")
+    const previous: (string | undefined)[] = []
+    const editor = defineRealtimeEditor({
+      ...base,
+      async toMarkdown(document, stored) {
+        previous.push(stored)
+        const before = blocks(stored ?? "")
+        return blocks(await base.toMarkdown(document)).map(block => before.find(kept => kept.replace(/^\* /, "- ") === block) ?? block).join("\n\n")
+      },
+    })
+    const body = "* one\n\nTwo\n"
+    const memory = createMemoryAdapter({ page: { body } })
+    const server = createTestServer({ access: "public", document: memory.adapter, editor })
+    const client = await server.connect("page")
+    await settle()
+    await pace()
+
+    appendParagraph(client.doc, "Three")
+    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect(memory.adapter.save.mock.calls[0]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n" })
+
+    appendParagraph(client.doc, "Four")
+    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect(memory.adapter.save.mock.calls[1]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n\nFour\n" })
+    expect(previous).toEqual([body, "* one\n\nTwo\n\nThree\n"])
+    client.close()
+  })
+
   it("opens writable again after the stored document is fixed", async () => {
     const { editor } = createLossyEditor()
     const memory = createMemoryAdapter({ page: { body: "Intro\n\n::callout" } })
@@ -456,7 +486,7 @@ describe("saves that do not fit the schema", () => {
     expect(editor.toMarkdown).toHaveBeenLastCalledWith({
       type: "page",
       content: [{ type: "paragraph", content: [{ type: "text", text: "Start" }] }],
-    })
+    }, "Start")
     client.close()
   })
 
@@ -725,6 +755,30 @@ describe("identity and authorization", () => {
 
     const editor = await server.connect("page", { headers: { "x-user": "ana" } })
     expect(paragraphs(editor.doc)).toEqual(["Start"])
+  })
+
+  it("joins the room that room() returns, and gives that room to authorize()", async () => {
+    const memory = createMemoryAdapter({ "a/page": { body: "In a" }, "b/page": { body: "In b" } })
+    const authorize = vi.fn(() => true)
+    const server = createTestServer({ ...secured(memory, { authorize }), room: ({ documentId, request }) => `${request.headers.get("x-site")}/${documentId}` })
+    const ana = await server.connect("page", { headers: { "x-site": "a", "x-user": "ana" } })
+    const ben = await server.connect("page", { headers: { "x-site": "a", "x-user": "ben" } })
+    const cy = await server.connect("page", { headers: { "x-site": "b", "x-user": "cy" } })
+    await settle()
+    await pace()
+    appendParagraph(ana.doc, "Ana")
+    await pace()
+    expect(paragraphs(ben.doc)).toEqual(["In a", "Ana"])
+    expect(paragraphs(cy.doc)).toEqual(["In b"])
+    expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ documentId: "a/page" }))
+    expect(authorize).not.toHaveBeenCalledWith(expect.objectContaining({ documentId: "page" }))
+
+    const refusing = createTestServer({ ...secured(memory), room: () => {
+      throw new HTTPError({ status: 403 })
+    } })
+    expect((await refusing.connect("page", { headers: { "x-user": "ana" } })).closed).toEqual({ code: 403, reason: "rejected" })
+    expect((await refusing.post("page", "refresh", { headers: { "x-user": "ana" } })).status).toBe(403)
+    for (const client of [ana, ben, cy]) client.close()
   })
 
   it("denies when authorize() returns undefined", async () => {

@@ -139,7 +139,7 @@ async function requiredPeerSpecs() {
     ...agentCatalog,
     ...browserCatalog,
     ...chatCatalog,
-    ...await catalogDependencySpecs("markdown-ui", ["comark-ui"]),
+    ...await catalogDependencySpecs("markdown-ui", ["comark-ui", "markshape"]),
     ...await catalogDependencySpecs("nuxt", ["nuxt"]),
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),

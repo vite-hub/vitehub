@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
+import { SidebarFooter } from "@vite-hub/ui";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleNavigation } from "../client/sections";
 import type { ConsoleSectionId } from "../sections";
 import { setConsoleNavigationName, useConsoleApp } from "../client/app-identity";
+import { commentOnSiteUrl } from "../client/comment-on-site";
 import { operationItems } from "../client/operation-view";
+import { projectAppUrl } from "../client/project";
 import { showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { isConsoleSignInRequired, requestConsoleOperation } from "../client/request";
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
-import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, openConsoleSearch } from "../client/sidebar";
+import { consoleSiteAccessProject } from "../client/site-access";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarLabels, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
@@ -46,6 +50,7 @@ const sections = computed(() =>
     return details ? [{ id: section, ...details, shortcut: consoleSectionShortcut(section) }] : [];
   }),
 );
+const commentUrl = computed(() => navigation.value?.sections.includes("comments") ? commentOnSiteUrl(undefined, consoleSiteAccessProject()) : undefined);
 const setup = computed(() => sections.value.find(section => section.id === "setup"));
 const groups = computed(() => {
   const standard = [];
@@ -221,16 +226,20 @@ onBeforeUnmount(() => {
       </ConsoleSidebarItem>
     </div>
 
-    <div v-if="navigation" class="vitehub-sidebar__group">
-      <ConsoleSidebarItem class="vitehub-sidebar__quiet" label="Add primitive" icon="i-lucide-plus" @click="addPrimitive" />
-    </div>
-
     <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />
 
     <template #footer>
-      <!-- An `account` Console signs people in to itself, not to the app. -->
-      <ConsoleAccountMenu v-if="projects.mode === 'account'" />
-      <ConsoleUserMenu v-else />
+      <SidebarFooter class="p-0" :stacked="!consoleSidebarLabels">
+        <template #actions>
+          <ConsoleAccountMenu v-if="projects.mode === 'account'" icon-only />
+          <ConsoleUserMenu v-else />
+          <ConsoleSidebarItem v-if="projects.current.value" icon-only label="Visit site" icon="i-lucide-external-link" :href="projectAppUrl('/')" target="_blank" rel="noreferrer" />
+          <ConsoleSidebarItem v-if="commentUrl" icon-only label="Comment on site" icon="i-lucide-message-square-plus" :href="commentUrl" target="_blank" rel="noopener" />
+        </template>
+        <template v-if="navigation" #trailing>
+          <ConsoleSidebarItem icon-only label="Add primitive" icon="i-lucide-plus" class="vitehub-sidebar__add" aria-haspopup="dialog" @click="addPrimitive" />
+        </template>
+      </SidebarFooter>
     </template>
   </ConsoleSidebar>
 </template>

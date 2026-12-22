@@ -25,8 +25,8 @@ import {
   resolveStaticCapabilityTools,
 } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { withAgentToolStepReporting, withJsonCompatibleToolOutputs, applyAgentToolPolicies } from "../tool-runtime.ts"
-import { withAgentToolJsonSchemas } from "../tool-schema.ts"
+import { prepareAgentTools } from "../tool-runtime.ts"
+import { withAgentToolJsonSchema } from "../tool-schema.ts"
 import type {
   AgentDefinition,
   AgentRuntimeConfig,
@@ -220,8 +220,12 @@ export function defineBaseAgent<
     driverKind: driver.kind,
     hasWorkspace: false,
   })
-  if (driver.kind === "provider") assertProviderExecutionOptions(driver.provider, { ...driver, sandbox })
-  if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
+  if (driver.kind === "provider") {
+    for (const each of [driver, ...driver.fallbacks ?? []]) assertProviderExecutionOptions(each.provider, { ...each, sandbox })
+  }
+  if (sandbox !== undefined) {
+    for (const each of [driver, ...driver.kind === "provider" ? driver.fallbacks ?? [] : []]) validateAgentSandbox(sandbox, each, { hasWorkspace: Boolean(workspace) })
+  }
   const modelGateway = driver.kind === "model" ? driver.gateway : undefined
   const inheritedModel: AgentModelResolver<TRuntimeConfig> | undefined = driver.kind === "model"
     ? modelGateway
@@ -247,9 +251,11 @@ export function defineBaseAgent<
             cwd: driver.cwd,
             env: driver.env,
             execution: driver.execution,
+            fallbacks: driver.fallbacks,
             gateway: driver.gateway,
             instructions: driver.instructions,
             isolated: driver.isolated,
+            onFallback: driver.onFallback,
             launch: driver.launch,
             model: driver.model,
             permissions: driver.permissions,
@@ -327,8 +333,8 @@ export function defineBaseAgent<
       const resolvedTools = driver.kind === "model" && normalizedCapabilities.length && !workspace
         ? await resolveStaticCapabilityTools({ capabilities: normalizedCapabilities }, resolvedContext)
         : undefined
-      const capabilityTools = Object.keys(resolvedTools || {}).length
-        ? withAgentToolStepReporting(withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(resolvedTools) || {})), context.toolStepReporter)
+      const capabilityTools = resolvedTools && Object.keys(resolvedTools).length
+        ? prepareAgentTools(resolvedTools, { normalizeSchema: withAgentToolJsonSchema, reportToolStep: context.toolStepReporter })
         : undefined
       return capabilityTools
         ? { ...adapterInstance, tools: capabilityTools }
