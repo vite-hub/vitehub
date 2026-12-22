@@ -131,8 +131,9 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
       `SELECT ${[...by ? [`${field(by)} AS grouped`] : [], ...every ? [`${step(every)} AS step`] : [], `${value} AS value`].join(", ")}`,
       `FROM ${dataset} WHERE ${conditions.join(" AND ")}`,
       ...keys.length ? [`GROUP BY ${keys.join(", ")}`] : [],
-      by && !every ? `ORDER BY value DESC, grouped LIMIT ${limit}` : `LIMIT ${maxRows}`,
+      by && !every ? `ORDER BY value DESC, grouped LIMIT ${limit + 1}` : `LIMIT ${maxRows + 1}`,
     ].join(" "))
+    if (rows.length > maxRows) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ limit: maxRows, unit: "rows of Analytics Engine" })
     return rows.map((row) => {
       const group = String(Reflect.get(Object(row), "grouped") ?? "")
       return {
@@ -152,7 +153,7 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
       if (metric === "sessions") return aggregate(await events(query), query)
       const plain = { ...query, metric }
       if (!query.by) return (await read(plain)).map(({ row }) => row)
-      const ranking = (await read({ ...plain, every: undefined })).filter(({ row }) => row.value > 0).sort((left, right) => compareGroups(left.row, right.row))
+      const ranking = (await read({ ...plain, every: undefined })).filter(({ row }) => row.value > 0).sort((left, right) => compareGroups(left.row, right.row)).slice(0, query.limit)
       if (!query.every || !ranking.length) return ranking.map(({ row }) => row)
       const rows = await read(plain, ranking.map(({ group }) => group))
       return ranking.flatMap(({ group }) => rows.filter(other => other.group === group).map(({ row }) => row))

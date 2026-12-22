@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest"
 
-import { cloudflareFromEnv } from "../src/drivers/cloudflare.ts"
+import { cloudflareFromEnv, createCloudflareAnalyticsDriver } from "../src/drivers/cloudflare.ts"
 import { createPlausibleAnalyticsDriver } from "../src/drivers/plausible.ts"
 import { createUmamiAnalyticsDriver } from "../src/drivers/umami.ts"
 import { createAnalytics } from "../src/index.ts"
@@ -58,6 +58,54 @@ it("reads a series for each value from Plausible, and turns its labels into fiel
     date_range: ["2026-12-21T00:00:00Z", "2026-12-22T23:59:59Z"],
     filters: [["is", "visit:referrer", ["Direct / None"]], ["is", "visit:device", ["Mobile", "(not set)"]]],
   })
+})
+
+it("reads every page of a long series from Plausible, and refuses one that is still longer", async () => {
+  let total = 10_800
+  const start = Date.parse("2026-11-01T00:00:00Z")
+  const { fetch } = platform((_, body) => {
+    const { dimensions, pagination: { limit, offset } } = JSON.parse(body)
+    if (dimensions.length === 1) return { results: Array.from({ length: 15 }, (_, path) => ({ dimensions: [`/${path}`], metrics: [720] })) }
+    return { results: Array.from({ length: Math.min(limit, total - offset) }, (_, index) => {
+      const row = offset + index
+      return { dimensions: [new Date(start + Math.floor(row / 15) * 3_600_000).toISOString().slice(0, 19).replace("T", " "), `/${row % 15}`], metrics: [1] }
+    }) }
+  })
+  const analytics = createAnalytics(createPlausibleAnalyticsDriver({ domain: "shop.example", apiKey: "key", fetch }))
+  const query = { by: "path", every: "hour", limit: 15, since: new Date(start), until: new Date(start + 720 * 3_600_000) } as const
+  const [, rows] = await analytics.query(query)
+  expect([rows?.length, rows?.filter(row => row.value === 1).length]).toEqual([10_800, 10_800])
+  total = 60_000
+  expect((await analytics.query(query))[0]).toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
+})
+
+it("finds when Plausible last saw a name that is not in the first page", async () => {
+  const { fetch } = platform((_, body) => {
+    const { dimensions, pagination: { offset } } = JSON.parse(body)
+    if (dimensions.length === 1) return { results: [{ dimensions: ["pageview"], metrics: [10_000] }, { dimensions: ["signup"], metrics: [1] }] }
+    return { results: offset === 0 ? Array.from({ length: 10_000 }, () => ({ dimensions: ["pageview", "2026-12-22 05:00:00"], metrics: [1] })) : [{ dimensions: ["signup", "2026-12-21 03:00:00"], metrics: [1] }] }
+  })
+  const analytics = createAnalytics(createPlausibleAnalyticsDriver({ domain: "shop.example", apiKey: "key", fetch }))
+  const [, names] = await analytics.names(range)
+  expect(names?.map(({ lastSeen, name }) => [name, new Date(lastSeen).toISOString()])).toEqual([["pageview", "2026-12-22T05:00:00.000Z"], ["signup", "2026-12-21T03:00:00.000Z"]])
+})
+
+it.each([
+  ["Plausible", "Direct / None", (fetch: typeof globalThis.fetch) => createPlausibleAnalyticsDriver({ domain: "shop.example", apiKey: "key", fetch })],
+  ["Analytics Engine", "", (fetch: typeof globalThis.fetch) => createCloudflareAnalyticsDriver({ accountId: "account", apiToken: "token", binding: { writeDataPoint: () => {} }, dataset: "shop", fetch })],
+])("keeps a named group over the empty one on a tie in %s", async (_, empty, create) => {
+  const { fetch } = platform((_, body) => {
+    const limit = Number(/"limit":(\d+)|LIMIT (\d+)/.exec(body)?.slice(1).find(Boolean))
+    const labels = [empty, "example.org"].slice(0, limit)
+    return { results: labels.map(label => ({ dimensions: [label], metrics: [1] })), data: labels.map(label => ({ grouped: label, value: 1 })) }
+  })
+  expect(await createAnalytics(create(fetch)).query({ by: "referrer", limit: 1 })).toEqual([undefined, [{ group: "example.org", value: 1 }]])
+})
+
+it("refuses a series that Analytics Engine would cut", async () => {
+  const { fetch } = platform(() => ({ data: Array.from({ length: 50_001 }, () => ({ grouped: "/", step: 0, value: 1 })) }))
+  const analytics = createAnalytics(createCloudflareAnalyticsDriver({ accountId: "account", apiToken: "token", binding: { writeDataPoint: () => {} }, dataset: "shop", fetch }))
+  expect((await analytics.query({ ...range, by: "path", every: "hour" }))[0]).toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
 })
 
 it("sends Umami a page view without a name, and the browser of the visitor in the body", async () => {

@@ -132,14 +132,14 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
       rows = values.map(row => ({ group: text(row, "value"), value: number(row, "total") }))
     }
     else if (field === "name" && event === undefined) {
-      const events = await rowsOf(await get("metrics/expanded", range, { ...filters, type: "event", limit: String(limit) }))
+      const events = await rowsOf(await get("metrics/expanded", range, { ...filters, type: "event", limit: String(limit + 1) }))
       rows = [
         { group: "pageview", value: await pageviews(range, filters, metric) },
         ...events.map(row => ({ group: text(row, "name"), value: number(row, measures[metric]) })),
       ]
     }
     else if (type && field !== "name" && (event === "pageview" || (event === undefined && metric !== "events"))) {
-      const values = await rowsOf(await get("metrics/expanded", range, { ...filters, type, limit: String(limit) }))
+      const values = await rowsOf(await get("metrics/expanded", range, { ...filters, type, limit: String(limit + 1) }))
       rows = values.map(row => ({ group: Reflect.get(Object(row), "name") ? text(row, "name") : null, value: number(row, measures[metric]) }))
     }
     else {
@@ -167,7 +167,7 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
         const known = names.get(name) ?? { name, count: 0, lastSeen: 0 }
         if (value > 0) names.set(name, { name, count: known.count + value, lastSeen: Math.max(known.lastSeen, time) })
       }
-      return [...names.values()].sort((left, right) => right.count - left.count || (left.name < right.name ? -1 : 1))
+      return [...names.values()].sort((left, right) => right.count - left.count || (left.name < right.name ? -1 : 1)).slice(0, 1000)
     },
   }
 
