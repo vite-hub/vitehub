@@ -37,9 +37,8 @@ The browser route limits each client address to 120 events per minute in memory 
 | Capability | `database` | `kv` | `posthog` | `memory` (`vite dev` / tests) |
 | --- | --- | --- | --- | --- |
 | `write` | Yes | Yes | Yes (`/batch/`) | Yes (last 10,000 events) |
-| `query` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (HogQL), with personal key + project ID | Yes |
-| `funnel` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (HogQL), with personal key + project ID | Yes |
-| `names` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (HogQL), with personal key + project ID | Yes |
+| `query` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (HogQL), with personal key + project ID | Yes |
+| `funnel` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (HogQL), with personal key + project ID | Yes |
 | `deleteUser` | Yes (sets `user = null`) | Yes (rewrites matching keys) | No | Yes |
 | `retention` | `365d` default, cleaned daily | `90d` default, key `expiresAt` | Managed in PostHog | Fixed 10,000-event cap |
 | Daily salt | Random UUID in `vitehub_analytics_salts`, deleted next UTC day | Random UUID in KV, 2-day TTL | Derived from `POSTHOG_API_KEY` and UTC day | Random UUID per process + UTC day |
@@ -54,7 +53,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 | Variable | Format / example | Scope | Used for |
 | --- | --- | --- | --- |
 | `POSTHOG_API_KEY` | Project API key (`phc_...`) | Project write key | Required. Sends events to `<ingest>/batch/`. |
-| `POSTHOG_PERSONAL_API_KEY` | Personal API key (`phx_...`) | **Query Read** | Optional. Required with `POSTHOG_PROJECT_ID` to run `query()`, `funnel()`, and `names()`. |
+| `POSTHOG_PERSONAL_API_KEY` | Personal API key (`phx_...`) | **Query Read** | Optional. Required with `POSTHOG_PROJECT_ID` to run `query()` and `funnel()`. |
 | `POSTHOG_PROJECT_ID` | Numeric project ID (for example `12345`) | Project settings | Optional. Required with `POSTHOG_PERSONAL_API_KEY` for reads. |
 | `POSTHOG_HOST` | `https://us.posthog.com` (default), `https://eu.posthog.com`, or self-hosted URL | Login host | Optional. ViteHub routes writes to `us.i.posthog.com` or `eu.i.posthog.com` automatically and keeps the login host for HogQL queries. |
 

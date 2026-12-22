@@ -1,4 +1,4 @@
-import type { AnalyticsEvent, AnalyticsEventName, AnalyticsField, AnalyticsFunnelStep, AnalyticsInterval, AnalyticsMetric, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "./types.ts"
+import type { AnalyticsEvent, AnalyticsField, AnalyticsFunnelStep, AnalyticsInterval, AnalyticsMetric, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "./types.ts"
 
 /** A visit ends after this time without an event. */
 export const sessionGap = 30 * 60_000
@@ -129,12 +129,4 @@ export function aggregateFunnel(all: readonly AnalyticsEvent[], query: Analytics
     reached = next
     return { event: name, visitors: next.size }
   })
-}
-
-/** Lists the 1,000 most frequent event names in memory. */
-export function aggregateNames(all: readonly AnalyticsEvent[], range: AnalyticsRange): AnalyticsEventName[] {
-  return [...groupBy(inRange(all, range), event => event.name)]
-    .map(([name, events]) => ({ name, count: events.length, lastSeen: events.reduce((latest, event) => Math.max(latest, event.time), 0) }))
-    .sort((left, right) => right.count - left.count || (left.name < right.name ? -1 : 1))
-    .slice(0, 1000)
 }

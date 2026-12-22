@@ -15,6 +15,7 @@ import { analyticsTableNames } from "./table-names.ts"
 import type { AnalyticsDriver, AnalyticsProperties } from "./types.ts"
 
 const maxBytes = 16_384
+const primitiveEventPrefix = "vitehub."
 const policy = { limit: 120, window: "1m" }
 
 /** Server variables by name: `process.env`, the Cloudflare bindings, and the values of `setEnv()` in app tests. */
@@ -30,18 +31,17 @@ function serverEnv(): AnalyticsEnv {
 function lazyDriver(name: string, create: AnalyticsDriverFactory): AnalyticsDriver {
   let driver: AnalyticsDriver | undefined
   const get = () => driver ??= create(serverEnv())
-  const read = <T>(operation: "funnel" | "names" | "query", call: (driver: AnalyticsDriver) => Promise<T> | undefined): Promise<T> => {
+  const read = <T>(operation: "funnel" | "query", call: (driver: AnalyticsDriver) => Promise<T> | undefined): Promise<T> => {
     const result = call(get())
-    if (!result) throw analyticsErrors.ANALYTICS_OPERATION_UNSUPPORTED({ driver: name, operation })
+    if (!result) throw analyticsErrors.ANALYTICS_OPERATION_UNSUPPORTED({ driver: get().name, operation })
     return result
   }
   return {
-    name,
+    get name() { return driver?.name ?? name },
     write: async events => await get().write(events),
     salt: async day => await get().salt(day),
     query: async query => await read("query", target => target.query?.(query)),
     funnel: async query => await read("funnel", target => target.funnel?.(query)),
-    names: async range => await read("names", target => target.names?.(range)),
     deleteUser: async user => await get().deleteUser?.(user),
   }
 }
@@ -83,7 +83,7 @@ function parseBody(text: string): { name: string, props: AnalyticsProperties, pa
   }
   if (!isRecord(body)) return undefined
   const { name, props, referrer, url } = body
-  if (typeof name !== "string" || typeof url !== "string" || typeof referrer !== "string" || !isRecord(props)) return undefined
+  if (typeof name !== "string" || name.startsWith(primitiveEventPrefix) || typeof url !== "string" || typeof referrer !== "string" || !isRecord(props)) return undefined
   // SAFETY: collect() checks each property before it stores the event.
   return { name, props: props as AnalyticsProperties, page: { url, referrer } }
 }

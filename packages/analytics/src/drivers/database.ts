@@ -1,5 +1,5 @@
 import { parseDuration } from "@vite-hub/runtime"
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, is, isNotNull, isNull, lt, max, min, or, sql } from "drizzle-orm"
+import { and, count, countDistinct, desc, eq, gte, inArray, is, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
 import { compareGroups, intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
@@ -153,11 +153,6 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
         const [row] = await db().select({ visitors: count() }).from(from)
         return { event: query.steps[index]!, visitors: Number(row?.visitors ?? 0) }
       }))
-    }),
-    names: range => guarded(async () => {
-      const table = events()
-      const rows = await db().select({ name: table.name, count: count(), lastSeen: max(table.time) }).from(table).where(inRange(range)).groupBy(table.name).orderBy(desc(count()), asc(table.name)).limit(1000)
-      return rows.map(row => ({ name: row.name, count: Number(row.count), lastSeen: Number(row.lastSeen) }))
     }),
     deleteUser: user => guarded(async () => {
       await db().update(events()).set({ user: null }).where(eq(events().user, user))

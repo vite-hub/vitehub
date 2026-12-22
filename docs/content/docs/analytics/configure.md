@@ -66,7 +66,7 @@ Stores events in the app's default [Database](/docs/database) (SQLite, D1, libSQ
 - Setting `analytics: true` or `driver: 'database'` turns on `database` automatically when `database` is unset.
 - If you also set `database: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Run `vitehub database generate` and `vitehub database migrate` after enabling Analytics so both tables exist.
-- Supports all read operations (`query`, `funnel`, `names`), daily salt rotation, user deletion cleanup, and retention cleanup.
+- Supports all read operations (`query`, `funnel`), daily salt rotation, user deletion cleanup, and retention cleanup.
 
 ### KV
 
@@ -76,7 +76,7 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Each write stores its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
 - The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key and deletes the individual event keys.
-- Best suited for low-traffic sites: every query loads the keys in its time range and fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large) if a read exceeds 2,000 keys.
+- Best suited for low-traffic sites: every query loads the events in its time range. Until a UTC day ends, each event is one key, and a read of more than 2,000 keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). Use `database` above about 2,000 events a day.
 
 ### PostHog
 
@@ -119,11 +119,11 @@ When `driver: 'posthog'` is active (in production builds, or in `vite dev` with 
 | Variable | Secret | Required for | Description |
 | --- | --- | --- | --- |
 | `POSTHOG_API_KEY` | Yes | Writes | Project API key (starts with `phc_`) used to send events to `/batch/`. |
-| `POSTHOG_PERSONAL_API_KEY` | Yes | Reads | Personal API key with the **Query Read** scope, used for `query()`, `funnel()`, and `names()`. |
+| `POSTHOG_PERSONAL_API_KEY` | Yes | Reads | Personal API key with the **Query Read** scope, used for `query()` and `funnel()`. |
 | `POSTHOG_PROJECT_ID` | No | Reads | Numeric PostHog project ID from your project settings. |
 | `POSTHOG_HOST` | No | Optional | PostHog login host, such as `https://eu.posthog.com`. Defaults to `https://us.posthog.com`. |
 
-If `POSTHOG_PERSONAL_API_KEY` or `POSTHOG_PROJECT_ID` is not set, Analytics still records events, and `query()`, `funnel()`, and `names()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [PostHog keys and scopes](/docs/analytics/hosts#posthog-keys-and-scopes) for details.
+If `POSTHOG_PERSONAL_API_KEY` or `POSTHOG_PROJECT_ID` is not set, Analytics still records events, and `query()` and `funnel()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [PostHog keys and scopes](/docs/analytics/hosts#posthog-keys-and-scopes) for details.
 
 ## Retention
 
@@ -217,10 +217,9 @@ export default function createMyDriver(env: Readonly<Record<string, unknown>>): 
 | `salt(day)` | Yes | Return the hashing secret for a UTC day string (`YYYY-MM-DD`). |
 | `query(query)` | No | Run a `ResolvedAnalyticsQuery` and return `AnalyticsRow[]`. ViteHub fills missing zero-count steps when `every` is set. Omit for write-only drivers. |
 | `funnel(query)` | No | Return `AnalyticsFunnelStep[]` for `{ since, until, steps }`. |
-| `names(range)` | No | Return `AnalyticsEventName[]` for `{ since, until }`. |
 | `deleteUser(user)` | No | Clear a deleted user ID from stored events when ViteHub Auth deletes that account. |
 
-If a driver omits `query`, `funnel`, or `names`, calling that method returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported).
+If a driver omits `query` or `funnel`, calling that method returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported).
 
 ## Integration with Auth
 

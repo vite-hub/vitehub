@@ -20,11 +20,10 @@ icon: i-lucide-circle-alert
 | Browser rate limit | 120 events per minute per address | Counted in memory per server process. IPv6 addresses are grouped by `/64`. Over-limit requests return HTTP `429`. |
 | Query `limit` | 1 to 1,000 (default 10) | Applies to `by` groups. |
 | Query time steps (`every`) | 1,000 steps | Longer ranges return `ANALYTICS_QUERY_INVALID`. |
-| `names()` results | 1,000 event names | Ordered by count descending, then name ascending. |
 | `funnel()` steps | 2 to 10 distinct event names | Duplicate or fewer than 2 steps return `ANALYTICS_QUERY_INVALID`. |
 | Session gap | 30 minutes | Two events from the same visitor 30 minutes or more apart start a new session. |
 | `database` retention | `365d` default | Configurable with `analytics.retention`. Cleaned on the first event of each UTC day. |
-| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. Days compact 1 hour after midnight UTC. Exceeding 2,000 keys returns `ANALYTICS_RANGE_TOO_LARGE`. |
+| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. Each event of the current UTC day is one key, and a finished day is one key, so a read fails with `ANALYTICS_RANGE_TOO_LARGE` once the day passes about 2,000 events. |
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
 | `posthog` requests | 30-second HTTP timeout | Unbounded HogQL queries cap at 50,000 rows. |
 
@@ -66,4 +65,4 @@ When Auth deletes a user account, ViteHub calls `deleteUser()` on the driver to 
 
 ## Errors
 
-A wrong option fails when the app starts or builds. `analytics.track()`, `query()`, `funnel()`, and `names()` never throw for a failure of the event or the store: they return `[error, undefined]`, and `error.code` names what failed. See [Analytics diagnostics](/docs/analytics/diagnostics) for every code and how to fix it.
+A wrong option fails when the app starts or builds. `analytics.track()`, `query()`, and `funnel()` never throw for a failure of the event or the store: they return `[error, undefined]`, and `error.code` names what failed. See [Analytics diagnostics](/docs/analytics/diagnostics) for every code and how to fix it.
