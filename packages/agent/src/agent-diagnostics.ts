@@ -1088,7 +1088,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0705: attachmentTooLarge,
     AGENT_R0706: attachmentTooLarge,
     AGENT_R0707: attachmentTooLarge,
-    AGENT_R0708: withFix("Send only image attachments to a Provider Driver, or use a model-backed Driver for other files."),
+    AGENT_R0708: withFix("Send only images to a Provider Driver, or PDF files to Claude Code, or use a model-backed Driver for other files."),
     AGENT_R0709: withFix("Run a Provider Driver, such as codexDriver(), on a Node.js host, or use a model-backed Driver on Cloudflare Workers and Deno."),
     AGENT_R0710: withFix("Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver()."),
     AGENT_R0711: withFix("Set the Invocation timeout to 2147483647 milliseconds or less."),
