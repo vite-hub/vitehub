@@ -27,7 +27,7 @@ icon: i-lucide-circle-alert
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
 | `cloudflare` properties | 12,000 bytes per event | All properties of one event together may have at most 12,000 bytes, else `ANALYTICS_EVENT_INVALID`. |
 | `cloudflare` retention and reads | 3 months; 50,000 events for `sessions` and `funnel` | Exceeding 50,000 raw events returns `ANALYTICS_RANGE_TOO_LARGE`. New events take up to about 1 minute to appear in reads, and counts are sampled at high traffic. Free plan: 100,000 events a day. |
-| Hosted HTTP requests (`cloudflare`, `plausible`, `posthog`, `umami`) | 30-second HTTP timeout | Unbounded PostHog HogQL queries cap at 50,000 rows. |
+| Hosted HTTP requests (`cloudflare`, `plausible`, `posthog`, `umami`) | 30-second HTTP timeout | PostHog reads of 50,000 rows or more return `ANALYTICS_RANGE_TOO_LARGE`. |
 
 ## UTC time and boundaries
 

@@ -1,4 +1,5 @@
 import { intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
+import { analyticsErrors } from "../errors.ts"
 import { optionalEnv, postJson, requiredEnv, rowsOf } from "./http.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsProperty, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "../types.ts"
@@ -31,6 +32,9 @@ const columns = new Map<AnalyticsField, string>([
   ["campaign", "utm_campaign"],
   ["user", "$vitehub_user"],
 ])
+
+/** PostHog answers at most this many rows, and says nothing about the rest. */
+const maxRows = 50_000
 
 const devices = { __proto__: null, desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
 
@@ -130,8 +134,9 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
       `from ${metric === "sessions" ? sessions(query) : "events"}`,
       `where ${conditions.join(" and ")}`,
       ...keys.length ? [`group by ${keys.join(", ")}`] : [],
-      by && !every ? `order by value desc, isNull(grouped), grouped limit ${query.limit}` : "limit 50000",
+      by && !every ? `order by value desc, isNull(grouped), grouped limit ${query.limit}` : `limit ${maxRows}`,
     ].join(" "))
+    if (rows.length >= maxRows) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ limit: maxRows, unit: "rows of PostHog" })
     return rows.map(([name, time, value]) => ({
       ...every ? { time: new Date(Number(time)).toISOString() } : {},
       ...by ? { group: name === null || name === undefined ? null : String(name) } : {},

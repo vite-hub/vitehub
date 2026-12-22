@@ -109,9 +109,9 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 - Built-in fields map to PostHog properties: `$pathname`, `$current_url`, `$referring_domain`, `$geoip_country_code`, `$device_type` (`Desktop`, `Mobile`, `Tablet`), `$browser`, `$os`, `utm_source`, `utm_medium`, `utm_campaign`, `$vitehub_user`, and `$vitehub_visitor`.
 - A custom property whose name starts with `$` or `utm_` is stored in PostHog as `props.<key>`, so it never replaces a built-in field. Queries still name it `props.<key>`.
 - Every event includes `$lib: 'vitehub'`, `$geoip_disable: true`, and `$process_person_profile: user !== null`.
-- `distinct_id` is set to `user` when present, else the daily `visitor` hash, else `'server'`. PostHog receives only the daily visitor hash, not the visitor's IP address or raw `User-Agent`.
+- `distinct_id` is set to `user` when present, else the daily `visitor` hash, else `'server'`. PostHog receives only the daily visitor hash, not the visitor's IP address or raw `User-Agent`. PostHog knows the project key that salts this hash, so treat the hash as a pseudonym, not as anonymous data.
 - PostHog can take about 10 minutes to show an event, so `query()` and `funnel()` can miss the newest ones.
-- PostHog HTTP requests time out after 30 seconds. HogQL reads without `by` (or with `every`) cap at 50,000 rows per query.
+- PostHog HTTP requests time out after 30 seconds. A read with `every` that would return 50,000 rows or more returns [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large).
 
 ## Umami
 
@@ -135,6 +135,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
   - `by: 'name'` together with `event`
   - Ranking by a property (`props.<key>`) with a metric other than `events`, without a custom `event` name, or with `where` filters
   - `where` filters on `name`, `user`, properties (`props.<key>`), `null`, or values that contain a comma
+- Umami accepts event names of at most 50 characters. ViteHub accepts 100, so keep names short.
 - Rankings leave out events without a value for the grouped field, so there is no `null` row.
 - `visitors` and `sessions` without `event` count page views only.
 - `browser` and `os` values use Umami's own names, such as `chrome`.
