@@ -11,6 +11,7 @@
  */
 
 import { bytes, type Edit, type Point, readEdits, type Span } from "./codec.ts"
+import { raise } from "./errors.ts"
 
 export { bindDocument } from "./bind.ts"
 
@@ -40,7 +41,7 @@ function validEdit([actor, sequence, clock, value, after]: Edit) {
 }
 
 export function createDocument(actor: string) {
-  if (!writer(actor)) throw new TypeError("Expected a non-empty actor")
+  if (!writer(actor)) raise("DOCUMENT_ACTOR_INVALID")
   const histories = new Map<string, History>()
   const head: Block = { runs: [], size: 0 }
   let tail = head
@@ -135,7 +136,7 @@ export function createDocument(actor: string) {
     clock = Math.max(clock, time)
     if (value === null) {
       const target = log.undo.pop()
-      if (!target) throw new TypeError("Missing undo target")
+      if (!target) raise("DOCUMENT_UNDO_TARGET")
       const previous = target[3]
       if (typeof previous === "string") cover([[id, target[1], 0, previous.length]], 1)
       else if (previous) cover(previous, -1)
@@ -168,8 +169,8 @@ export function createDocument(actor: string) {
   }
 
   function publish(value: Edit[3], after?: Point) {
-    if (clock >= Number.MAX_SAFE_INTEGER - 1) throw new RangeError("Document clock exhausted")
-    if (local.pending.size) throw new Error("Missing edits from this actor")
+    if (clock >= Number.MAX_SAFE_INTEGER - 1) raise("DOCUMENT_CLOCK_EXHAUSTED")
+    if (local.pending.size) raise("DOCUMENT_ACTOR_BEHIND")
     const edit: Edit = [actor, local.edits.length + 1, clock + 1, value]
     if (after) edit[4] = after
     accept(edit, local)
@@ -200,7 +201,7 @@ export function createDocument(actor: string) {
 
   function apply(update: Uint8Array) {
     const edits = readEdits(update)
-    if (!edits.every(validEdit)) throw new TypeError("Invalid document update")
+    if (!edits.every(validEdit)) raise("DOCUMENT_UPDATE_INVALID")
     const buffered = new Set<Edit>()
     const resolved: Edit[] = []
     const invalid: Edit[] = []
@@ -209,11 +210,11 @@ export function createDocument(actor: string) {
         const log = history(edit[0])
         const existing = known(log, edit[1])
         if (existing) {
-          if (JSON.stringify(existing) !== JSON.stringify(edit)) throw new TypeError("Conflicting document edit")
+          if (JSON.stringify(existing) !== JSON.stringify(edit)) raise("DOCUMENT_EDIT_CONFLICT")
           continue
         }
         const state = edit[1] === log.edits.length + 1 ? editState(edit, log) : "waiting"
-        if (state === "invalid") throw new TypeError("Invalid document edit")
+        if (state === "invalid") raise("DOCUMENT_EDIT_INVALID")
         if (state === "ready") {
           accept(edit, log)
           resolved.push(edit)
@@ -233,7 +234,7 @@ export function createDocument(actor: string) {
             const state = editState(edit, log)
             if (state === "waiting") break
             if (state === "invalid") {
-              if (buffered.has(edit)) throw new TypeError("Invalid document edit")
+              if (buffered.has(edit)) raise("DOCUMENT_EDIT_INVALID")
               invalid.push(edit)
               break
             }
@@ -267,8 +268,8 @@ export function createDocument(actor: string) {
 
   return {
     insert(offset: number, text: string) {
-      if (!natural(offset) || offset > size) throw new RangeError("Invalid insert offset")
-      if (typeof text !== "string") throw new TypeError("Expected text")
+      if (!natural(offset) || offset > size) raise("DOCUMENT_INSERT_OFFSET")
+      if (typeof text !== "string") raise("DOCUMENT_TEXT_INVALID")
       if (!text) return
       if (!offset) return publish(text)
       let block = head
@@ -287,7 +288,7 @@ export function createDocument(actor: string) {
       }
     },
     delete(offset: number, length: number) {
-      if (!natural(offset) || !natural(length) || offset + length > size) throw new RangeError("Invalid delete range")
+      if (!natural(offset) || !natural(length) || offset + length > size) raise("DOCUMENT_DELETE_RANGE")
       if (!length) return
       const spans: Span[] = []
       for (let block = head; length; block = block.next!) {
@@ -327,7 +328,7 @@ export function createDocument(actor: string) {
     },
     apply,
     encode(vector: Vector = {}, onPending?: (update: Uint8Array) => void) {
-      if (!vector || typeof vector !== "object" || Array.isArray(vector) || !Object.values(vector).every(natural)) throw new TypeError("Invalid state vector")
+      if (!vector || typeof vector !== "object" || Array.isArray(vector) || !Object.values(vector).every(natural)) raise("DOCUMENT_VECTOR_INVALID")
       const edits: Edit[] = []
       for (const [id, log] of histories) {
         const since = Object.hasOwn(vector, id) ? vector[id] : 0

@@ -1,3 +1,5 @@
+import { raise } from "./errors.ts"
+
 export type Point = [actor: string, sequence: number, end: number]
 export type Span = [actor: string, sequence: number, start: number, end: number]
 export type Edit = [actor: string, sequence: number, clock: number, value: string | Span[] | null, after?: Point]
@@ -21,7 +23,7 @@ let scratch = new Uint8Array(INITIAL_SCRATCH)
 let rpos = 0
 
 function fail(): never {
-  throw new TypeError("Invalid document update")
+  raise("DOCUMENT_UPDATE_INVALID")
 }
 
 function grow(needed: number): Uint8Array {
@@ -419,7 +421,12 @@ function decodeUtf8(input: Uint8Array, start: number, len: number): string {
       return String.fromCharCode(...CODE_BUF)
     }
   }
-  return textDecoder.decode(input.subarray(start, start + len))
+  try {
+    return textDecoder.decode(input.subarray(start, start + len))
+  }
+  catch {
+    fail()
+  }
 }
 
 function decodeText(input: Uint8Array, end: number): string {
