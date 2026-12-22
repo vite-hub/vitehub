@@ -9,6 +9,414 @@ const providerFailure = withFix("Read the message for the error that the provide
 export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
   ...agentDiagnosticOptions,
   codes: {
+    AGENT_BUDGET_CAPACITY_UNSUPPORTED: {
+      why: "[vitehub] budget capability does not support capacity; configure it on defineAgent({ budget }).",
+      fix: "Remove `capacity` from the `budget()` Capability and set it in `defineAgent({ budget })`.",
+    },
+    AGENT_BUDGET_LIMIT_INVALID: {
+      why: ({ name }: { name: string }) => `[vitehub] budget ${name} must be a finite, non-negative number.`,
+      fix: "Set each `budget()` limit that the message names to a finite number of 0 or more.",
+    },
+    AGENT_BUDGET_LIMIT_MISSING: {
+      why: "[vitehub] budget requires tokens or usd.",
+      fix: "Pass `tokens` or `usd` to `budget()`, such as `budget({ usd: \"0.50\" })`.",
+    },
+    AGENT_BUDGET_USD_INVALID: {
+      why: "[vitehub] budget usd must be a non-negative decimal.",
+      fix: "Set `budget({ usd })` to a decimal of 0 or more, such as `\"0.50\"` or `2`.",
+    },
+    AGENT_C0001: {
+      why: "[vitehub] Invalid agent definition.",
+      fix: "Pass an Agent Definition created with defineAgent().",
+    },
+    AGENT_C0002: {
+      why: "[vitehub] defineCapability() requires a capability definition.",
+      fix: "Pass an object with a non-empty id to defineCapability().",
+    },
+    AGENT_C0003: {
+      why: "[vitehub] Capability definitions require a non-empty string id.",
+      fix: "Set the Capability id to a string that starts with a letter.",
+    },
+    AGENT_C0004: {
+      why: ({ id }: { id: string }) => `[vitehub] Capability id "${id}" must be a stable identifier.`,
+      fix: "Start the id with a letter. Use only letters, numbers, hyphens, underscores, and dots.",
+    },
+    AGENT_C0005: {
+      why: ({ capability }: { capability: string }) => `[vitehub] Capability "${capability}" trigger names must be non-empty strings.`,
+      fix: "Set each trigger name to a non-empty string that starts with a letter.",
+    },
+    AGENT_C0006: {
+      why: ({ capability, name }: { capability: string, name: string }) => `[vitehub] Capability "${capability}" trigger "${name}" must be a stable local identifier.`,
+      fix: "Start the trigger name with a letter. Use only letters, numbers, hyphens, and underscores.",
+    },
+    AGENT_C0007: {
+      why: ({ label }: { label: string }) => `[vitehub] ${label} mode must be "read" or "write".`,
+      fix: 'Set mode to "read" or "write", or omit it to use "read".',
+    },
+    AGENT_C0008: {
+      why: "[vitehub] defineAgent({ capabilities }) must be an ordered array.",
+      fix: "Pass an array of Capabilities in execution order.",
+    },
+    AGENT_C0009: {
+      why: ({ id }: { id: string }) => `[vitehub] Duplicate capability id "${id}" in one agent.`,
+      fix: "Remove the duplicate Capability or give each Capability a unique id.",
+    },
+    AGENT_C0010: {
+      why: ({ id, unsupported }: { id: string, unsupported: string[] }) => `[vitehub] Invocation-resolved Capability "${id}" cannot contribute ${unsupported.join(", ")}. Attach definition-time behavior in a static capabilities array.`,
+      fix: "Move triggers, workspaceSources, and chat access to a static capabilities array.",
+    },
+    AGENT_CAPABILITY_EXTEND_ID_CHANGED: {
+      why: ({ id }: { id: string }) => `[vitehub] Capability "${id}" extend() must return a Capability with the same id.`,
+      fix: "Return a Capability with the same `id` from the Capability `extend()` function, such as `{ ...inherited, tools }`.",
+    },
+    AGENT_CAPABILITY_ID_MISSING: {
+      why: "[vitehub] Agent layers require explicit capability definitions with stable IDs.",
+      fix: "Pass Capability objects with a string `id` in `defineAgent({ capabilities })` when the Agent uses `extends`.",
+    },
+    AGENT_CHANNEL_ACTIVITY_UNSUPPORTED: {
+      why: ({ channelId }: { channelId: string }) => `Agent channel ${channelId} does not support activity.`,
+      fix: "Pass the id of a Channel that has an `activity` adapter to `publishAgentActivity({ channelId })`.",
+    },
+    AGENT_CHANNEL_DRIVER_EXTERNAL: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" sets driver: "external". An external Driver runs outside the app, so a Channel cannot start Invocations with it.`,
+      fix: "Set `driver` of the Channel to a Driver that ViteHub runs, such as `codexDriver()` or `claudeCodeDriver()`, or remove it.",
+    },
+    AGENT_CHANNEL_DRIVER_OUTPUT: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" cannot replace the Agent Driver's output contract.`,
+      fix: "Reuse the Agent Driver's output schema or remove the Channel output override. If the Agent uses `driver.ask`, remove the Channel Driver override or use a separate Agent.",
+    },
+    AGENT_CHANNEL_HISTORY_INVALID: {
+      why: ({ kind, detail }: { kind: string, detail: string }) => `[vitehub] channelAdapter("${kind}", { history }) ${detail}`,
+      fix: "Pass `history` in `channelAdapter(kind, { history })` as `{ collection, key }` with a Collection from `defineCollection()`, and set `history.trigger` to a trigger of the Channel when it has more than one.",
+    },
+    AGENT_CHANNEL_HISTORY_MISSING: {
+      why: ({ channel }: { channel: string }) => `[vitehub] Channel "${channel}" has no history. Add history to its defineChannel() or channelAdapter() options.`,
+      fix: "Add `history` to the `defineChannel()` or `channelAdapter()` options of the Channel, or replay a Channel that has it.",
+    },
+    AGENT_CHANNEL_HISTORY_TRIGGER_UNKNOWN: {
+      why: ({ channel, triggers }: { channel: string, triggers: string }) => `[vitehub] Channel "${channel}" history trigger must name one of the Channel triggers: ${triggers}.`,
+      fix: "Set `history.trigger` of the Channel to the name of one of its triggers.",
+    },
+    AGENT_CHANNEL_MESSAGE_INVALID: {
+      why: ({ kind, option }: { kind: string, option: "message" | "message: { methods }" }) => `[vitehub] channelAdapter("${kind}", { ${option} }) expects an object.`,
+      fix: "Pass `message` in `channelAdapter(kind, { message })` as an object, and `message.methods` as an object of functions.",
+    },
+    AGENT_CHANNEL_MESSAGE_METHOD_INVALID: {
+      why: ({ kind, name }: { kind: string, name: string }) => `[vitehub] Channel "${kind}" message method "${name}" must be a function or { read: true, handler }.`,
+      fix: "Give each entry of `message.methods` in `channelAdapter(kind, { message })` a function or `{ read: true, handler }`.",
+    },
+    AGENT_CHANNEL_NOT_FOUND: {
+      why: ({ channel }: { channel: string }) => `[vitehub] Agent has no Channel "${channel}".`,
+      fix: "Pass the name of a Channel that the Agent uses, and check the spelling of the name in the message.",
+    },
+    AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN: {
+      why: ({ name }: { name: string }) => `[vitehub] "${name}" is the trigger that runs the \`on\` handlers. Give the "${name}" trigger another name.`,
+      fix: "Rename the Channel trigger that the message names.",
+    },
+    AGENT_CHANNEL_ON_WEBHOOK_TRIGGER: {
+      why: ({ kind, trigger }: { kind: string, trigger: string }) => `[vitehub] The \`on\` handlers of the "${kind}" Channel receive its webhook, so the trigger "${trigger}" cannot. Set \`webhooks: []\` on it to run it only through dispatch, pull, or sendChannelTrigger().`,
+      fix: "Set `webhooks: []` on the trigger that the message names, or make it an `on` handler.",
+    },
+    AGENT_CHANNEL_PULL_CURSOR_INVALID: {
+      why: ({ key, cursor, next, kind }: { key: string, cursor: string | number, next: string | number | undefined, kind: "back" | "gap" | "repeated" | "stuck" }) => kind === "gap"
+        ? `[vitehub] context.pull("${key}") has a gap: expected cursor ${cursor}, received ${next}.`
+        : kind === "back"
+          ? `[vitehub] context.pull("${key}") moved its cursor back from ${cursor} to ${next}.`
+          : kind === "stuck"
+            ? `[vitehub] context.pull("${key}") reported more items without advancing its cursor ${cursor}.`
+            : `[vitehub] context.pull("${key}") repeated cursor ${next}.`,
+      fix: "Make the `context.pull()` fetch function start each page at the given cursor, move `next` forward, and return `more: false` on the last page.",
+    },
+    AGENT_CHANNEL_PULL_CURSOR_TYPE_CHANGED: {
+      why: ({ key, cursorType }: { key: string, cursorType: string }) => `[vitehub] The saved cursor of context.pull("${key}") is not a ${cursorType}.`,
+      fix: "Keep `initialCursor` of `context.pull()` the same type as the saved cursor, or pass a new `key` to start a new cursor.",
+    },
+    AGENT_CHANNEL_PULL_OPTIONS_INVALID: {
+      why: ({ key, need }: { key: string, need: "a fetch function" | "a non-empty key" | "a string or finite number initialCursor" | "the trigger that admits its items" }) => key ? `[vitehub] context.pull("${key}") needs ${need}.` : `[vitehub] context.pull() needs ${need}.`,
+      fix: "Pass `key`, `initialCursor` (a string or a number), `fetch`, and `trigger` to `context.pull({ key, initialCursor, fetch, trigger })`.",
+    },
+    AGENT_CHANNEL_PULL_PAGE_INVALID: {
+      why: ({ key, cursorType }: { key: string, cursorType: string }) => `[vitehub] context.pull("${key}") fetch must return { items, next, more } with a ${cursorType} next cursor.`,
+      fix: "Return `{ items, next, more }` from the `context.pull()` fetch function, with `next` of the same type as `initialCursor`.",
+    },
+    AGENT_CHANNEL_PULL_STATE_MISSING: {
+      why: ({ triggerId }: { triggerId: string }) => `[vitehub] Channel trigger "${triggerId}" can pull only with the Channel's State. Run it through the Channel's webhook route.`,
+      fix: "Call `context.pull()` only in a trigger that runs from the Channel webhook route, where the Channel State is bound.",
+    },
+    AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING: {
+      why: ({ name }: { name: string }) => `[vitehub] ${name} requires a non-empty reason.`,
+      fix: "The model called the skip reply tool that the message names without a reason. It reads this error and can call the tool again; if it does not, tell it in the Agent instructions to give a short `reason` when it skips a reply.",
+    },
+    AGENT_CHANNEL_STATE_DURATION_INVALID: {
+      why: ({ name, allowZero }: { name: "ttlMs" | "waitMs", allowZero: boolean }) => `[vitehub] channelState.transaction() ${name} must be a ${allowZero ? "non-negative" : "positive"} finite number.`,
+      fix: "Pass `ttlMs` as a number above 0 and `waitMs` as a number of 0 or more to `channelState.transaction(key, run, { ttlMs, waitMs })`.",
+    },
+    AGENT_CHANNEL_STATE_LOCK_BUSY: {
+      why: ({ key, waitMs }: { key: string, waitMs: number }) => `[vitehub] Channel State lock "${key}" is still held after ${waitMs} ms.`,
+      fix: "Retry later: a webhook delivery retries by itself. If the lock stays busy, raise `waitMs` of `channelState.transaction()` or make the work that holds the lock shorter.",
+    },
+    AGENT_CHANNEL_STATE_QUEUE_MISSING: {
+      why: "[vitehub] Channel State writes with a delivery need a queue-capable State.",
+      fix: "Use a queue-capable Agent State, such as `vitehub({ agent: { providers: { state: { driver: \"sqlite\" } } } })`, for Channels that queue deliveries.",
+    },
+    AGENT_CHANNEL_STATE_TRANSACTION_INVALID: {
+      why: ({ need }: { need: "a callback" | "a non-empty key" }) => `[vitehub] channelState.transaction() needs ${need}.`,
+      fix: "Call `channelState.transaction(key, run)` with a non-empty string key and a callback function.",
+    },
+    AGENT_CHANNEL_STATE_TRANSACTION_NESTED: {
+      why: ({ key }: { key: string }) => `[vitehub] Channel State key "${key}" already has a transaction in this trigger call.`,
+      fix: "Use one `channelState.transaction()` per key in a trigger call, and read and write that key inside its callback.",
+    },
+    AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
+      why: "[vitehub] Codex launch arguments conflict with isolated mode.",
+      fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
+    },
+    AGENT_CONFIGURED_OPTIONS_INVALID: {
+      why: "[vitehub] A configured Agent requires only options defaults and a configure callback.",
+      fix: "Pass only `options` (an object), `configure` (a function), and an optional `configKey` to `defineAgent({ options, configure })`.",
+    },
+    AGENT_CONFIGURE_RESULT_INVALID: {
+      why: "[vitehub] Agent configure must return an Agent Definition created by defineAgent().",
+      fix: "Return `defineAgent({ ... })` from the `configure` callback of `defineAgent({ options, configure })`.",
+    },
+    AGENT_CONFIG_KEY_INVALID: {
+      why: "[vitehub] Agent configKey must be a non-reserved configuration key.",
+      fix: "Set `configKey` in `defineAgent({ options, configure, configKey })` to a camelCase name that is not an Agent option, such as `\"babysitter\"`.",
+    },
+    AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING: {
+      why: "[vitehub] context.customInstructions must be a string.",
+      fix: "Pass the custom instructions as a Markdown string in `context.customInstructions`, or omit the value.",
+    },
+    AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID: {
+      why: "[vitehub] context.customInstructions is available only through the authored {{{ context.customInstructions }}} slot.",
+      fix: "Remove `data.context.customInstructions` bindings from the Agent instructions and write the exact `{{{ context.customInstructions }}}` slot instead.",
+    },
+    AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING: {
+      why: "[vitehub] context.customInstructions requires a {{{ context.customInstructions }}} slot outside code in the Agent instructions.",
+      fix: "Add a `{{{ context.customInstructions }}}` line outside code blocks to the Agent instructions, or do not pass `context.customInstructions`.",
+    },
+    AGENT_DISPATCH_DRY_RUN_WITH_QUEUE: {
+      why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" cannot combine dispatch dryRun with queue.`,
+      fix: "Remove `dryRun` or `queue` from the `dispatch()` options. A queued dispatch cannot be a dry run.",
+    },
+    AGENT_DISPATCH_QUEUE_UNAVAILABLE: {
+      why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" can queue dispatched items only from its webhook route with a queue-capable State.`,
+      fix: "Call `dispatch(items, { queue: true })` only in a trigger that runs from the Channel webhook route, and give the Agent SQLite or libSQL Agent State.",
+    },
+    AGENT_DISPATCH_TRIGGER_UNKNOWN: {
+      why: ({ channel, trigger }: { channel: string, trigger: string }) => `[vitehub] Channel "${channel}" has no trigger "${trigger}" to dispatch to.`,
+      fix: "Set `dispatch(items, { trigger })` to the name of a trigger of the Channel.",
+    },
+    AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
+      why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
+      fix: "Upgrade the `ai` package to a version that exports `wrapLanguageModel`, or turn the execution budget off.",
+    },
+    AGENT_EXTENDS_INVALID: {
+      why: "[vitehub] defineAgent({ extends }) requires an Agent Definition created by defineAgent().",
+      fix: "Import the parent Agent Definition that `defineAgent()` returns and pass it to `defineAgent({ extends })`.",
+    },
+    AGENT_EXTERNAL_DRIVER_RUN: {
+      why: ({ agent }: { agent: string }) => `[vitehub] Agent ${JSON.stringify(agent)} has driver: "external", so a process outside this app runs it. ViteHub does not run it.`,
+      fix: "Run the Agent where it lives, such as Codex or Claude Code on a laptop or a CI runner, and import its session with `importAgentSession()` from `@vite-hub/agent/sessions`. To run the Agent in this app, give it a model, provider, run, or ask Driver.",
+    },
+    AGENT_EXTERNAL_DRIVER_RUNTIME: {
+      why: "[vitehub] defineAgent({ driver: \"external\" }) cannot have a Workflow runtime. A process outside the app runs the Agent, so no Workflow can run it.",
+      fix: "Remove `runtime` from the Agent Definition. An external Agent has no runtime.",
+    },
+    AGENT_FORGE_ACTIVITY_FAILED: {
+      why: "[vitehub] Forge pull request activity initialization failed.",
+      fix: "Check that the Forge token can write comments in the repository. Read `error.cause` for the Forge error.",
+    },
+    AGENT_FORGE_ACTIVITY_TARGET_INVALID: {
+      why: "[vitehub] Forge Agent activity requires a target with repository and issue.",
+      fix: "Set `run.activity.target` to `{ repository: \"owner/name\", issue: <number> }` when you start the Invocation.",
+    },
+    AGENT_FORGE_AGENT_IDENTITY_MISSING: {
+      why: "[vitehub] Forge activity session links require an Agent identity.",
+      fix: "Start the Invocation through a named Agent, or remove `publicUrl` from the `activity` option of the Channel.",
+    },
+    AGENT_FORGE_EFFECT_FAILED: {
+      why: ({ status }: { status: number }) => `[vitehub] Forge delivery effect failed with ${status}.`,
+      fix: "Check that the Forge token can write issues and merge requests or pull requests in the repository. Read `error.cause` for the Forge error. A retry helps only for 429 or 5xx.",
+    },
+    AGENT_FORGE_IDENTITY_UNRESOLVED: {
+      why: "[vitehub] Forge Agent activity could not resolve the authenticated identity.",
+      fix: "Set the Channel `token`, VITEHUB_GITLAB_TOKEN, or VITEHUB_FORGEJO_TOKEN to a token that can read its own user.",
+    },
+    AGENT_FORGE_LIFECYCLE_UPDATE_UNSUPPORTED: {
+      why: "[vitehub] Forge pull request lifecycle invocations cannot update a triggering comment.",
+      fix: "Call `message.reply()` instead of `message.update()` when a pull request event starts the Invocation, because no triggering comment exists.",
+    },
+    AGENT_FORGE_METADATA_FAILED: {
+      why: ({ status }: { status: number }) => `[vitehub] Forge metadata request failed with ${status}.`,
+      fix: "Check that the Forge token can read the repository and its merge requests or pull requests. Read `error.cause` for the Forge error. A retry helps only for 429 or 5xx.",
+    },
+    AGENT_FORGE_REVIEW_UNSUPPORTED: {
+      why: "[vitehub] GitLab has no request changes review. Use an approve or comment review.",
+      fix: "Send an `APPROVE` or `COMMENT` review effect to a `gitlab()` Channel.",
+    },
+    AGENT_FORGE_WEBHOOK_SECRET_MISSING: {
+      why: ({ kind }: { kind: "forgejo" | "gitlab" }) => `[vitehub] ${kind}() requires webhookSecret or ${kind.toUpperCase()}_WEBHOOK_SECRET.`,
+      fix: "Set `webhookSecret` in the Channel options, or set VITEHUB_GITLAB_WEBHOOK_SECRET or VITEHUB_FORGEJO_WEBHOOK_SECRET.",
+    },
+    AGENT_GITHUB_ACTIVITY_AGENT_MISSING: {
+      why: "GitHub activity session links require an Agent identity.",
+      fix: "Run the GitHub Channel from an Agent Definition so the activity has an Agent identity, or remove `activity.publicUrl` from the GitHub Channel options.",
+    },
+    AGENT_GITHUB_PULL_REQUEST_TRIGGER_DISABLED: {
+      why: ({ trigger }: { trigger: string }) => `[vitehub] The github() Channel has the pull request trigger "${trigger}", but \`pullRequest\` is not set, so the Channel does not read pull request events.`,
+      fix: "Set `pullRequest` on the github() Channel, such as `pullRequest: { reply: false }`, or remove the trigger.",
+    },
+    AGENT_GITHUB_PULL_REQUEST_TRIGGER_INPUT_INVALID: {
+      why: ({ trigger }: { trigger: string }) => `[vitehub] sendChannelTrigger() for the GitHub pull request trigger "${trigger}" needs \`{ pullRequest: { repository: "owner/repo", number } }\`, with an optional string \`id\` and \`body\`.`,
+      fix: "Pass `{ pullRequest: { repository: \"owner/repo\", number: 42 } }`. Set `id` to a non-empty string to send the run once, and `body` to the request text.",
+    },
+    AGENT_GITHUB_PULL_REQUEST_TRIGGER_QUEUED_INPUT_INVALID: {
+      why: ({ trigger }: { trigger: string }) => `[vitehub] A queued sendChannelTrigger() run of the GitHub pull request trigger "${trigger}" has no stored command or pull request. A deploy can change the stored input while the run waits.`,
+      fix: "Call sendChannelTrigger() again. Before you deploy a change to the trigger, let queued server sends finish.",
+    },
+    AGENT_GMAIL_AGENT_AMBIGUOUS: {
+      why: ({ agents }: { agents: string }) => `[vitehub] gmailChannelStatus() found more than one Agent that uses this Channel: ${agents}. Pass the \`agent\` option.`,
+      fix: "Pass `gmailChannelStatus(channel, { agent })` with the name of one Agent that the message lists.",
+    },
+    AGENT_GMAIL_AGENT_MISSING: {
+      why: "[vitehub] pollGmailChannel() found no Agent that uses this Channel.",
+      fix: "Pass `pollGmailChannel()` a Gmail Channel that an Agent of the app uses.",
+    },
+    AGENT_GMAIL_CHANNEL_EXPECTED: {
+      why: ({ method }: { method: "gmailChannelStatus" | "gmailClient" | "pollGmailChannel" | "syncGmailChannel" }) => `[vitehub] ${method}() expects a Channel from gmail().`,
+      fix: "Pass the Channel that `gmail()` returns to the function that the message names.",
+    },
+    AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED: {
+      why: ({ agents, connection }: { agents: string, connection: string }) => agents
+        ? `[vitehub] More than one Agent uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel: ${agents}. A Gmail call outside a push, a poll, or an Invocation needs one Agent to act as.`
+        : `[vitehub] No Agent of the app uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel, so no Agent can call the Connection.`,
+      fix: "Add the Channel to the `channels` of exactly one Agent. Give each other Agent its own `gmail()` Channel.",
+    },
+    AGENT_GMAIL_CONNECTION_HOST_MISSING: {
+      why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
+      fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
+    },
+    AGENT_GMAIL_DISPATCH_FAILED: {
+      why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
+      fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
+    },
+    AGENT_GMAIL_LOCK_LOST: {
+      why: ({ lock }: { lock: "mailbox" | "skipped messages" }) => lock === "mailbox" ? "Lost ownership of the Gmail mailbox lease." : "Lost the lock of the Gmail skipped messages.",
+      fix: "Poll the Gmail Channel again. Another process took the lock after it expired, which a slow Agent State can cause.",
+    },
+    AGENT_GMAIL_POLL_HOST_MISSING: {
+      why: "[vitehub] pollGmailChannel() needs the Agent webhook routes of this app in the same process, with durable Agent State: libSQL with VITEHUB_AGENT_STATE_URL or Cloudflare Durable Objects.",
+      fix: "Call `pollGmailChannel()` in the app that serves the Agent webhook routes, and set VITEHUB_AGENT_STATE_URL to a libSQL database or use Cloudflare Durable Objects.",
+    },
+    AGENT_GMAIL_SYNC_BUSY: {
+      why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
+      fix: "Poll the Gmail Channel again after the running synchronization completes.",
+    },
+    AGENT_INLINE_INVOCATION_WORKFLOW: {
+      why: ({ capabilities }: { capabilities: boolean }) => capabilities
+        ? "[vitehub] Invocation capabilities cannot be used with an explicit Agent Workflow. They require inline execution."
+        : "[vitehub] Invocation tools cannot be used with an explicit Agent Workflow. Callable tools require inline execution.",
+      fix: "Remove `tools` and `capabilities` from the `runAgent()` options, or run an Agent that has no explicit Workflow.",
+    },
+    AGENT_INSTRUCTIONS_EXTEND_INVALID: {
+      why: "[vitehub] driver.instructions extend() must return a string.",
+      fix: "Return the instructions text as a string from the `driver.instructions` `extend()` function.",
+    },
+    AGENT_INSTRUCTION_SLOT_INVALID: {
+      why: "[vitehub] Instruction templates require exactly one {{{ instructions }}} slot outside code.",
+      fix: "Write exactly one `{{{ instructions }}}` slot outside code blocks in the `driver.instructions.template` text.",
+    },
+    AGENT_INVOCATIONS_DATABASE_WITHOUT_STORE: {
+      why: "[vitehub] Agent invocations accept `database` only with `store: \"database\"`.",
+      fix: "Set `store: \"database\"` next to `database` in the Agent `invocations` option, or remove `database`.",
+    },
+    AGENT_INVOCATION_CLAIM_CONFLICT: {
+      why: "Invocation already exists or is claimed.",
+      fix: "Another run already holds this Invocation, so this duplicate does not run. Read it with `invocations.get(id)`, or pass `force` to Channel replay to start it again.",
+    },
+    AGENT_INVOCATION_CLAIM_UNAVAILABLE: {
+      why: "Could not acquire the Invocation execution claim.",
+      fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation.",
+    },
+    AGENT_INVOCATION_DRIVER_INTERRUPTED: {
+      why: ({ id }: { id: string }) => `[vitehub] Agent Invocation ${JSON.stringify(id)} was interrupted while its Driver ran, and ViteHub did not run the Driver again. A second run could repeat model calls and tool side effects.`,
+      fix: "Start a new turn. Before you do, check the work that the interrupted Driver did, such as tool calls with side effects. The journal record and its observations show how far it got. For a model Driver, set `stepLog: true` in the Invocations journal, and a Workflow retry continues the turn from its last finished step.",
+    },
+    AGENT_INVOCATION_STORED_ROW_INVALID: {
+      why: ({ store, field, problem }: { store: string, field: string, problem: string }) => `[vitehub] ${store} Agent Invocation ${field} ${problem}.`,
+      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
+    },
+    AGENT_INVOCATION_STORE_OPEN_FAILED: {
+      why: "[vitehub] The Agent Invocation store could not open, so the Invocation did not start.",
+      fix: "Read `error.cause` for the store error. Check that the Invocations store in `defineAgentInvocations({ store })` or the file of `agent.invocations.databaseUrl` can open, then retry the Invocation.",
+    },
+    AGENT_INVOCATION_STORE_TIMEOUT: {
+      why: ({ step, ms }: { step: "store open" | "store operation" | "cancellation store operation", ms: number }) => `[vitehub] Agent Invocation ${step} timed out after ${ms} ms.`,
+      fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
+    },
+    AGENT_INVOCATION_STORE_UNCONFIRMED: {
+      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "read the interrupted Workflow steps" | "record a step of the turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
+      fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
+    },
+    AGENT_INVOCATION_TOOL_NAME_TAKEN: {
+      why: ({ names }: { names: string[] }) => `[vitehub] Invocation tool name already exists: ${names.join(", ")}.`,
+      fix: "Rename the tools in `runAgent({ tools })` so that no name matches a tool of the Agent's Capabilities.",
+    },
+    AGENT_MAX_RETRIES_INVALID: {
+      why: "maxRetries must be a non-negative integer",
+      fix: "Set `maxRetries` of the model call settings to an integer of 0 or more.",
+    },
+    AGENT_MODELS_EMULATE_ASK_UNSUPPORTED: {
+      why: "[vitehub] VITEHUB_MODELS=emulate is set, but this Agent asks Jev questions. The AI emulator does not answer Jev questions, and ViteHub does not send them to a real provider while the switch is on.",
+      fix: "Unset `VITEHUB_MODELS` to ask Jev, or give the Agent a model Driver, such as `driver: { model: 'openai/gpt-5.1' }`, while you run it on the emulator.",
+    },
+    AGENT_MODELS_EMULATE_IN_PRODUCTION: {
+      why: "[vitehub] VITEHUB_MODELS=emulate is set in a production build or while NODE_ENV is production. The AI emulator is for dev and tests, so ViteHub does not send model requests to it in production.",
+      fix: "Remove `VITEHUB_MODELS` from the production environment. Set it only in dev and tests.",
+    },
+    AGENT_MODELS_EMULATE_MODEL_UNSUPPORTED: {
+      why: ({ provider }: { provider: string }) => `[vitehub] VITEHUB_MODELS=emulate is set, but the Agent model of provider "${provider}" cannot be sent to the AI emulator. ViteHub does not call the real provider while the switch is on.`,
+      fix: "Set the model as a model ID, such as `'openai/gpt-5.1'`, or build it with `languageModel(gateway, id)` from `vite-hub/gateways/ai-sdk`. ViteHub sends those to the emulator. A model from an AI SDK provider, such as `createOpenAI()`, always calls its provider.",
+    },
+    AGENT_MODELS_EMULATE_PROVIDER_TOOL_DROPPED: {
+      why: ({ source, tool }: { source: "gateway" | "switch", tool: string }) => `[vitehub] ${source === "switch" ? "VITEHUB_MODELS=emulate is set" : "The Agent model uses the emulate() gateway"}, so the Agent ran without the hosted provider tool "${tool}". The AI emulator rejects hosted tools, such as the web search of webSearch({ mode: "model" }).`,
+      fix: ({ source }: { source: "gateway" | "switch", tool: string }) => source === "switch"
+        ? "Use `webSearch({ mode: 'tool', provider })` to search through a search provider on the emulator, or unset `VITEHUB_MODELS` to run with the hosted tool. The run continues without it."
+        : "Use `webSearch({ mode: 'tool', provider })` to search through a search provider on the emulator, or set the Agent model to one that supports hosted tools, such as `'openai/gpt-5.1'`, instead of `languageModel(emulate(), id)`. The run continues without it.",
+    },
+    AGENT_MODELS_EMULATE_TOOL_CHOICE_RELAXED: {
+      why: ({ choice, source }: { choice: string, source: "gateway" | "switch" }) => `[vitehub] The Agent tool choice is ${choice}, but ${source === "switch" ? "VITEHUB_MODELS=emulate is set" : "the Agent model uses the emulate() gateway"} and the AI emulator rejects the hosted tool that it needs. The run uses tool choice "auto".`,
+      fix: "Use `webSearch({ mode: 'tool', provider })`, which gives the emulator a `web_search` tool that the tool choice can name. The run continues with tool choice \"auto\".",
+    },
+    AGENT_MODELS_INVALID: {
+      why: ({ value }: { value: string }) => `[vitehub] VITEHUB_MODELS must be "emulate" or unset, not "${value}".`,
+      fix: "Set `VITEHUB_MODELS=emulate` to send model requests to the AI emulator, or unset it to call the real providers.",
+    },
+    AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED: {
+      why: "[vitehub] OpenCode cannot apply driver.gateway to an attached server, because the server already has its own providers.",
+      fix: "Remove `providerSettings.serverUrl` so `opencodeDriver({ gateway, model })` starts its own server with the gateway, or remove `gateway` and configure the provider on the attached server.",
+    },
+    AGENT_PRESET_OPTIONS_CONFLICT: {
+      why: "[vitehub] Select preset options with options or a named block/tuple, not both.",
+      fix: "Pass the preset options once: in `options`, in the preset's named block, or in the `extends` tuple.",
+    },
+    AGENT_PRESET_OPTIONS_INVALID: {
+      why: ({ name }: { name: string }) => `[vitehub] Agent ${name} options must be an object.`,
+      fix: "Pass an object as the preset options in `defineAgent({ extends, options })` or in the preset's named block.",
+    },
+    AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE: {
+      why: "[vitehub] Agent options require a preset with options and configure.",
+      fix: "Remove `options` from `defineAgent()`, or extend a preset that `defineAgent({ options, configure })` creates.",
+    },
+    AGENT_PRESET_OPTION_UNSUPPORTED: {
+      why: "[vitehub] defineAgent() has no preset or presets option. Pass the parent Agent Definition as extends, such as defineAgent({ extends: babysitter }).",
+      fix: "Replace `preset` or `presets` with `extends` and pass the imported Agent Definition, such as `defineAgent({ extends: babysitter })`.",
+    },
+    AGENT_PRESET_UNKNOWN: {
+      why: ({ name }: { name: string }) => `[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`,
+      fix: "Import the preset Agent Definition and pass it to `defineAgent({ extends })` instead of its name.",
+    },
     AGENT_R0907: withFix("Set the observations option of the Agent Invocation journal to whole numbers inside the range that the message names, or remove the option to use its default."),
     AGENT_R0908: withFix("Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or keep fewer or smaller observations."),
     AGENT_R0909: withFix("Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or append smaller observations."),
@@ -293,10 +701,6 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0869: withFix("Name each trigger with a letter followed by letters, digits, -, or _, such as \"review-pr\"."),
     AGENT_R0870: withFix("Give each trigger of the Channel that the message names a different name, or list that Channel only once in defineAgent({ channels })."),
     AGENT_R0871: withFix("Use a trigger id that a Channel of this Agent defines, such as \"slack.message\"."),
-    AGENT_INVOCATION_DRIVER_INTERRUPTED: {
-      why: ({ id }: { id: string }) => `[vitehub] Agent Invocation ${JSON.stringify(id)} was interrupted while its Driver ran, and ViteHub did not run the Driver again. A second run could repeat model calls and tool side effects.`,
-      fix: "Start a new turn. Before you do, check the work that the interrupted Driver did, such as tool calls with side effects. The journal record and its observations show how far it got. For a model Driver, set `stepLog: true` in the Invocations journal, and a Workflow retry continues the turn from its last finished step.",
-    },
     AGENT_R0878: withFix("Give the Workspace reference a non-empty name, such as the file name of the Workspace Definition without .ts."),
     AGENT_R0879: withFix("Remove the options that the message names from the Workspace reference, or put them in the Workspace Definition."),
     AGENT_R0880: withFix("Pass defineWorkspace() an object, such as defineWorkspace({ sources })."),
@@ -334,38 +738,6 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0002: {
       why: ({ name }: { name: string }) => `[vitehub] Agent "${name}" did not export a valid default agent.`,
       fix: "Export the result of defineAgent() as the default export of the Agent Definition.",
-    },
-    AGENT_C0001: {
-      why: "[vitehub] Invalid agent definition.",
-      fix: "Pass an Agent Definition created with defineAgent().",
-    },
-    AGENT_C0002: {
-      why: "[vitehub] defineCapability() requires a capability definition.",
-      fix: "Pass an object with a non-empty id to defineCapability().",
-    },
-    AGENT_C0003: {
-      why: "[vitehub] Capability definitions require a non-empty string id.",
-      fix: "Set the Capability id to a string that starts with a letter.",
-    },
-    AGENT_C0004: {
-      why: ({ id }: { id: string }) => `[vitehub] Capability id "${id}" must be a stable identifier.`,
-      fix: "Start the id with a letter. Use only letters, numbers, hyphens, underscores, and dots.",
-    },
-    AGENT_C0005: {
-      why: ({ capability }: { capability: string }) => `[vitehub] Capability "${capability}" trigger names must be non-empty strings.`,
-      fix: "Set each trigger name to a non-empty string that starts with a letter.",
-    },
-    AGENT_C0006: {
-      why: ({ capability, name }: { capability: string, name: string }) => `[vitehub] Capability "${capability}" trigger "${name}" must be a stable local identifier.`,
-      fix: "Start the trigger name with a letter. Use only letters, numbers, hyphens, and underscores.",
-    },
-    AGENT_C0007: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} mode must be "read" or "write".`,
-      fix: 'Set mode to "read" or "write", or omit it to use "read".',
-    },
-    AGENT_C0008: {
-      why: "[vitehub] defineAgent({ capabilities }) must be an ordered array.",
-      fix: "Pass an array of Capabilities in execution order.",
     },
     AGENT_R0941: withFix("Set the Forge credentials that the message names in Server Env, such as VITEHUB_GITHUB_TOKEN."),
     AGENT_R1005: {
@@ -427,14 +799,6 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "ChatGPT plan inference failed without a provider error code. Codex can discard error codes from failed response streams.",
       fix: "Check https://chatgpt.com/settings/usage, OpenAI status, the selected model and Connection scopes. Review completed tool effects before retrying. ViteHub has not switched billing or erased the grant.",
     },
-    AGENT_C0009: {
-      why: ({ id }: { id: string }) => `[vitehub] Duplicate capability id "${id}" in one agent.`,
-      fix: "Remove the duplicate Capability or give each Capability a unique id.",
-    },
-    AGENT_C0010: {
-      why: ({ id, unsupported }: { id: string, unsupported: string[] }) => `[vitehub] Invocation-resolved Capability "${id}" cannot contribute ${unsupported.join(", ")}. Attach definition-time behavior in a static capabilities array.`,
-      fix: "Move triggers, workspaceSources, and chat access to a static capabilities array.",
-    },
     AGENT_R1038: {
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
       fix: "Pass driver.workspaceWrite as { network?: boolean, packageCaches?: boolean }, or remove it.",
@@ -454,256 +818,6 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0003: {
       why: ({ name }: { name: string }) => `[vitehub:agent] Tool "${name}" failed with a retryable policy decision.`,
       fix: "Retry the tool when its policy permits execution. Do not bypass the policy.",
-    },
-    AGENT_BUDGET_CAPACITY_UNSUPPORTED: {
-      why: "[vitehub] budget capability does not support capacity; configure it on defineAgent({ budget }).",
-      fix: "Remove `capacity` from the `budget()` Capability and set it in `defineAgent({ budget })`.",
-    },
-    AGENT_BUDGET_LIMIT_INVALID: {
-      why: ({ name }: { name: string }) => `[vitehub] budget ${name} must be a finite, non-negative number.`,
-      fix: "Set each `budget()` limit that the message names to a finite number of 0 or more.",
-    },
-    AGENT_BUDGET_LIMIT_MISSING: {
-      why: "[vitehub] budget requires tokens or usd.",
-      fix: "Pass `tokens` or `usd` to `budget()`, such as `budget({ usd: \"0.50\" })`.",
-    },
-    AGENT_BUDGET_USD_INVALID: {
-      why: "[vitehub] budget usd must be a non-negative decimal.",
-      fix: "Set `budget({ usd })` to a decimal of 0 or more, such as `\"0.50\"` or `2`.",
-    },
-    AGENT_CAPABILITY_EXTEND_ID_CHANGED: {
-      why: ({ id }: { id: string }) => `[vitehub] Capability "${id}" extend() must return a Capability with the same id.`,
-      fix: "Return a Capability with the same `id` from the Capability `extend()` function, such as `{ ...inherited, tools }`.",
-    },
-    AGENT_CAPABILITY_ID_MISSING: {
-      why: "[vitehub] Agent layers require explicit capability definitions with stable IDs.",
-      fix: "Pass Capability objects with a string `id` in `defineAgent({ capabilities })` when the Agent uses `extends`.",
-    },
-    AGENT_CHANNEL_ACTIVITY_UNSUPPORTED: {
-      why: ({ channelId }: { channelId: string }) => `Agent channel ${channelId} does not support activity.`,
-      fix: "Pass the id of a Channel that has an `activity` adapter to `publishAgentActivity({ channelId })`.",
-    },
-    AGENT_CHANNEL_DRIVER_EXTERNAL: {
-      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" sets driver: "external". An external Driver runs outside the app, so a Channel cannot start Invocations with it.`,
-      fix: "Set `driver` of the Channel to a Driver that ViteHub runs, such as `codexDriver()` or `claudeCodeDriver()`, or remove it.",
-    },
-    AGENT_CHANNEL_DRIVER_OUTPUT: {
-      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" cannot replace the Agent Driver's output contract.`,
-      fix: "Reuse the Agent Driver's output schema or remove the Channel output override. If the Agent uses `driver.ask`, remove the Channel Driver override or use a separate Agent.",
-    },
-    AGENT_CHANNEL_PULL_CURSOR_INVALID: {
-      why: ({ key, cursor, next, kind }: { key: string, cursor: string | number, next: string | number | undefined, kind: "back" | "gap" | "repeated" | "stuck" }) => kind === "gap"
-        ? `[vitehub] context.pull("${key}") has a gap: expected cursor ${cursor}, received ${next}.`
-        : kind === "back"
-          ? `[vitehub] context.pull("${key}") moved its cursor back from ${cursor} to ${next}.`
-          : kind === "stuck"
-            ? `[vitehub] context.pull("${key}") reported more items without advancing its cursor ${cursor}.`
-            : `[vitehub] context.pull("${key}") repeated cursor ${next}.`,
-      fix: "Make the `context.pull()` fetch function start each page at the given cursor, move `next` forward, and return `more: false` on the last page.",
-    },
-    AGENT_CHANNEL_PULL_CURSOR_TYPE_CHANGED: {
-      why: ({ key, cursorType }: { key: string, cursorType: string }) => `[vitehub] The saved cursor of context.pull("${key}") is not a ${cursorType}.`,
-      fix: "Keep `initialCursor` of `context.pull()` the same type as the saved cursor, or pass a new `key` to start a new cursor.",
-    },
-    AGENT_CHANNEL_PULL_OPTIONS_INVALID: {
-      why: ({ key, need }: { key: string, need: "a fetch function" | "a non-empty key" | "a string or finite number initialCursor" | "the trigger that admits its items" }) => key ? `[vitehub] context.pull("${key}") needs ${need}.` : `[vitehub] context.pull() needs ${need}.`,
-      fix: "Pass `key`, `initialCursor` (a string or a number), `fetch`, and `trigger` to `context.pull({ key, initialCursor, fetch, trigger })`.",
-    },
-    AGENT_CHANNEL_PULL_PAGE_INVALID: {
-      why: ({ key, cursorType }: { key: string, cursorType: string }) => `[vitehub] context.pull("${key}") fetch must return { items, next, more } with a ${cursorType} next cursor.`,
-      fix: "Return `{ items, next, more }` from the `context.pull()` fetch function, with `next` of the same type as `initialCursor`.",
-    },
-    AGENT_CHANNEL_PULL_STATE_MISSING: {
-      why: ({ triggerId }: { triggerId: string }) => `[vitehub] Channel trigger "${triggerId}" can pull only with the Channel's State. Run it through the Channel's webhook route.`,
-      fix: "Call `context.pull()` only in a trigger that runs from the Channel webhook route, where the Channel State is bound.",
-    },
-    AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING: {
-      why: ({ name }: { name: string }) => `[vitehub] ${name} requires a non-empty reason.`,
-      fix: "The model called the skip reply tool that the message names without a reason. It reads this error and can call the tool again; if it does not, tell it in the Agent instructions to give a short `reason` when it skips a reply.",
-    },
-    AGENT_CHANNEL_STATE_DURATION_INVALID: {
-      why: ({ name, allowZero }: { name: "ttlMs" | "waitMs", allowZero: boolean }) => `[vitehub] channelState.transaction() ${name} must be a ${allowZero ? "non-negative" : "positive"} finite number.`,
-      fix: "Pass `ttlMs` as a number above 0 and `waitMs` as a number of 0 or more to `channelState.transaction(key, run, { ttlMs, waitMs })`.",
-    },
-    AGENT_CHANNEL_STATE_LOCK_BUSY: {
-      why: ({ key, waitMs }: { key: string, waitMs: number }) => `[vitehub] Channel State lock "${key}" is still held after ${waitMs} ms.`,
-      fix: "Retry later: a webhook delivery retries by itself. If the lock stays busy, raise `waitMs` of `channelState.transaction()` or make the work that holds the lock shorter.",
-    },
-    AGENT_CHANNEL_STATE_QUEUE_MISSING: {
-      why: "[vitehub] Channel State writes with a delivery need a queue-capable State.",
-      fix: "Use a queue-capable Agent State, such as `vitehub({ agent: { providers: { state: { driver: \"sqlite\" } } } })`, for Channels that queue deliveries.",
-    },
-    AGENT_CHANNEL_STATE_TRANSACTION_INVALID: {
-      why: ({ need }: { need: "a callback" | "a non-empty key" }) => `[vitehub] channelState.transaction() needs ${need}.`,
-      fix: "Call `channelState.transaction(key, run)` with a non-empty string key and a callback function.",
-    },
-    AGENT_CHANNEL_STATE_TRANSACTION_NESTED: {
-      why: ({ key }: { key: string }) => `[vitehub] Channel State key "${key}" already has a transaction in this trigger call.`,
-      fix: "Use one `channelState.transaction()` per key in a trigger call, and read and write that key inside its callback.",
-    },
-    AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
-      why: "[vitehub] Codex launch arguments conflict with isolated mode.",
-      fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
-    },
-    AGENT_CONFIGURED_OPTIONS_INVALID: {
-      why: "[vitehub] A configured Agent requires only options defaults and a configure callback.",
-      fix: "Pass only `options` (an object), `configure` (a function), and an optional `configKey` to `defineAgent({ options, configure })`.",
-    },
-    AGENT_CONFIGURE_RESULT_INVALID: {
-      why: "[vitehub] Agent configure must return an Agent Definition created by defineAgent().",
-      fix: "Return `defineAgent({ ... })` from the `configure` callback of `defineAgent({ options, configure })`.",
-    },
-    AGENT_CONFIG_KEY_INVALID: {
-      why: "[vitehub] Agent configKey must be a non-reserved configuration key.",
-      fix: "Set `configKey` in `defineAgent({ options, configure, configKey })` to a camelCase name that is not an Agent option, such as `\"babysitter\"`.",
-    },
-    AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING: {
-      why: "[vitehub] context.customInstructions must be a string.",
-      fix: "Pass the custom instructions as a Markdown string in `context.customInstructions`, or omit the value.",
-    },
-    AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID: {
-      why: "[vitehub] context.customInstructions is available only through the authored {{{ context.customInstructions }}} slot.",
-      fix: "Remove `data.context.customInstructions` bindings from the Agent instructions and write the exact `{{{ context.customInstructions }}}` slot instead.",
-    },
-    AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING: {
-      why: "[vitehub] context.customInstructions requires a {{{ context.customInstructions }}} slot outside code in the Agent instructions.",
-      fix: "Add a `{{{ context.customInstructions }}}` line outside code blocks to the Agent instructions, or do not pass `context.customInstructions`.",
-    },
-    AGENT_DISPATCH_DRY_RUN_WITH_QUEUE: {
-      why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" cannot combine dispatch dryRun with queue.`,
-      fix: "Remove `dryRun` or `queue` from the `dispatch()` options. A queued dispatch cannot be a dry run.",
-    },
-    AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
-      why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
-      fix: "Upgrade the `ai` package to a version that exports `wrapLanguageModel`, or turn the execution budget off.",
-    },
-    AGENT_EXTENDS_INVALID: {
-      why: "[vitehub] defineAgent({ extends }) requires an Agent Definition created by defineAgent().",
-      fix: "Import the parent Agent Definition that `defineAgent()` returns and pass it to `defineAgent({ extends })`.",
-    },
-    AGENT_EXTERNAL_DRIVER_RUN: {
-      why: ({ agent }: { agent: string }) => `[vitehub] Agent ${JSON.stringify(agent)} has driver: "external", so a process outside this app runs it. ViteHub does not run it.`,
-      fix: "Run the Agent where it lives, such as Codex or Claude Code on a laptop or a CI runner, and import its session with `importAgentSession()` from `@vite-hub/agent/sessions`. To run the Agent in this app, give it a model, provider, run, or ask Driver.",
-    },
-    AGENT_EXTERNAL_DRIVER_RUNTIME: {
-      why: "[vitehub] defineAgent({ driver: \"external\" }) cannot have a Workflow runtime. A process outside the app runs the Agent, so no Workflow can run it.",
-      fix: "Remove `runtime` from the Agent Definition. An external Agent has no runtime.",
-    },
-    AGENT_GITHUB_ACTIVITY_AGENT_MISSING: {
-      why: "GitHub activity session links require an Agent identity.",
-      fix: "Run the GitHub Channel from an Agent Definition so the activity has an Agent identity, or remove `activity.publicUrl` from the GitHub Channel options.",
-    },
-    AGENT_GMAIL_DISPATCH_FAILED: {
-      why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
-      fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
-    },
-    AGENT_GMAIL_LOCK_LOST: {
-      why: ({ lock }: { lock: "mailbox" | "skipped messages" }) => lock === "mailbox" ? "Lost ownership of the Gmail mailbox lease." : "Lost the lock of the Gmail skipped messages.",
-      fix: "Poll the Gmail Channel again. Another process took the lock after it expired, which a slow Agent State can cause.",
-    },
-    AGENT_GMAIL_SYNC_BUSY: {
-      why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
-      fix: "Poll the Gmail Channel again after the running synchronization completes.",
-    },
-    AGENT_INLINE_INVOCATION_WORKFLOW: {
-      why: ({ capabilities }: { capabilities: boolean }) => capabilities
-        ? "[vitehub] Invocation capabilities cannot be used with an explicit Agent Workflow. They require inline execution."
-        : "[vitehub] Invocation tools cannot be used with an explicit Agent Workflow. Callable tools require inline execution.",
-      fix: "Remove `tools` and `capabilities` from the `runAgent()` options, or run an Agent that has no explicit Workflow.",
-    },
-    AGENT_INSTRUCTIONS_EXTEND_INVALID: {
-      why: "[vitehub] driver.instructions extend() must return a string.",
-      fix: "Return the instructions text as a string from the `driver.instructions` `extend()` function.",
-    },
-    AGENT_INSTRUCTION_SLOT_INVALID: {
-      why: "[vitehub] Instruction templates require exactly one {{{ instructions }}} slot outside code.",
-      fix: "Write exactly one `{{{ instructions }}}` slot outside code blocks in the `driver.instructions.template` text.",
-    },
-    AGENT_INVOCATIONS_DATABASE_WITHOUT_STORE: {
-      why: "[vitehub] Agent invocations accept `database` only with `store: \"database\"`.",
-      fix: "Set `store: \"database\"` next to `database` in the Agent `invocations` option, or remove `database`.",
-    },
-    AGENT_INVOCATION_CLAIM_CONFLICT: {
-      why: "Invocation already exists or is claimed.",
-      fix: "Another run already holds this Invocation, so this duplicate does not run. Read it with `invocations.get(id)`, or pass `force` to Channel replay to start it again.",
-    },
-    AGENT_INVOCATION_CLAIM_UNAVAILABLE: {
-      why: "Could not acquire the Invocation execution claim.",
-      fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation.",
-    },
-    AGENT_INVOCATION_STORED_ROW_INVALID: {
-      why: ({ store, field, problem }: { store: string, field: string, problem: string }) => `[vitehub] ${store} Agent Invocation ${field} ${problem}.`,
-      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
-    },
-    AGENT_INVOCATION_STORE_OPEN_FAILED: {
-      why: "[vitehub] The Agent Invocation store could not open, so the Invocation did not start.",
-      fix: "Read `error.cause` for the store error. Check that the Invocations store in `defineAgentInvocations({ store })` or the file of `agent.invocations.databaseUrl` can open, then retry the Invocation.",
-    },
-    AGENT_INVOCATION_STORE_TIMEOUT: {
-      why: ({ step, ms }: { step: "store open" | "store operation" | "cancellation store operation", ms: number }) => `[vitehub] Agent Invocation ${step} timed out after ${ms} ms.`,
-      fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
-    },
-    AGENT_INVOCATION_STORE_UNCONFIRMED: {
-      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "read the interrupted Workflow steps" | "record a step of the turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
-      fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
-    },
-    AGENT_INVOCATION_TOOL_NAME_TAKEN: {
-      why: ({ names }: { names: string[] }) => `[vitehub] Invocation tool name already exists: ${names.join(", ")}.`,
-      fix: "Rename the tools in `runAgent({ tools })` so that no name matches a tool of the Agent's Capabilities.",
-    },
-    AGENT_MAX_RETRIES_INVALID: {
-      why: "maxRetries must be a non-negative integer",
-      fix: "Set `maxRetries` of the model call settings to an integer of 0 or more.",
-    },
-    AGENT_MODELS_EMULATE_ASK_UNSUPPORTED: {
-      why: "[vitehub] VITEHUB_MODELS=emulate is set, but this Agent asks Jev questions. The AI emulator does not answer Jev questions, and ViteHub does not send them to a real provider while the switch is on.",
-      fix: "Unset `VITEHUB_MODELS` to ask Jev, or give the Agent a model Driver, such as `driver: { model: 'openai/gpt-5.1' }`, while you run it on the emulator.",
-    },
-    AGENT_MODELS_EMULATE_IN_PRODUCTION: {
-      why: "[vitehub] VITEHUB_MODELS=emulate is set in a production build or while NODE_ENV is production. The AI emulator is for dev and tests, so ViteHub does not send model requests to it in production.",
-      fix: "Remove `VITEHUB_MODELS` from the production environment. Set it only in dev and tests.",
-    },
-    AGENT_MODELS_EMULATE_MODEL_UNSUPPORTED: {
-      why: ({ provider }: { provider: string }) => `[vitehub] VITEHUB_MODELS=emulate is set, but the Agent model of provider "${provider}" cannot be sent to the AI emulator. ViteHub does not call the real provider while the switch is on.`,
-      fix: "Set the model as a model ID, such as `'openai/gpt-5.1'`, or build it with `languageModel(gateway, id)` from `vite-hub/gateways/ai-sdk`. ViteHub sends those to the emulator. A model from an AI SDK provider, such as `createOpenAI()`, always calls its provider.",
-    },
-    AGENT_MODELS_EMULATE_PROVIDER_TOOL_DROPPED: {
-      why: ({ source, tool }: { source: "gateway" | "switch", tool: string }) => `[vitehub] ${source === "switch" ? "VITEHUB_MODELS=emulate is set" : "The Agent model uses the emulate() gateway"}, so the Agent ran without the hosted provider tool "${tool}". The AI emulator rejects hosted tools, such as the web search of webSearch({ mode: "model" }).`,
-      fix: ({ source }: { source: "gateway" | "switch", tool: string }) => source === "switch"
-        ? "Use `webSearch({ mode: 'tool', provider })` to search through a search provider on the emulator, or unset `VITEHUB_MODELS` to run with the hosted tool. The run continues without it."
-        : "Use `webSearch({ mode: 'tool', provider })` to search through a search provider on the emulator, or set the Agent model to one that supports hosted tools, such as `'openai/gpt-5.1'`, instead of `languageModel(emulate(), id)`. The run continues without it.",
-    },
-    AGENT_MODELS_EMULATE_TOOL_CHOICE_RELAXED: {
-      why: ({ choice, source }: { choice: string, source: "gateway" | "switch" }) => `[vitehub] The Agent tool choice is ${choice}, but ${source === "switch" ? "VITEHUB_MODELS=emulate is set" : "the Agent model uses the emulate() gateway"} and the AI emulator rejects the hosted tool that it needs. The run uses tool choice "auto".`,
-      fix: "Use `webSearch({ mode: 'tool', provider })`, which gives the emulator a `web_search` tool that the tool choice can name. The run continues with tool choice \"auto\".",
-    },
-    AGENT_MODELS_INVALID: {
-      why: ({ value }: { value: string }) => `[vitehub] VITEHUB_MODELS must be "emulate" or unset, not "${value}".`,
-      fix: "Set `VITEHUB_MODELS=emulate` to send model requests to the AI emulator, or unset it to call the real providers.",
-    },
-    AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED: {
-      why: "[vitehub] OpenCode cannot apply driver.gateway to an attached server, because the server already has its own providers.",
-      fix: "Remove `providerSettings.serverUrl` so `opencodeDriver({ gateway, model })` starts its own server with the gateway, or remove `gateway` and configure the provider on the attached server.",
-    },
-    AGENT_PRESET_OPTIONS_CONFLICT: {
-      why: "[vitehub] Select preset options with options or a named block/tuple, not both.",
-      fix: "Pass the preset options once: in `options`, in the preset's named block, or in the `extends` tuple.",
-    },
-    AGENT_PRESET_OPTIONS_INVALID: {
-      why: ({ name }: { name: string }) => `[vitehub] Agent ${name} options must be an object.`,
-      fix: "Pass an object as the preset options in `defineAgent({ extends, options })` or in the preset's named block.",
-    },
-    AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE: {
-      why: "[vitehub] Agent options require a preset with options and configure.",
-      fix: "Remove `options` from `defineAgent()`, or extend a preset that `defineAgent({ options, configure })` creates.",
-    },
-    AGENT_PRESET_OPTION_UNSUPPORTED: {
-      why: "[vitehub] defineAgent() has no preset or presets option. Pass the parent Agent Definition as extends, such as defineAgent({ extends: babysitter }).",
-      fix: "Replace `preset` or `presets` with `extends` and pass the imported Agent Definition, such as `defineAgent({ extends: babysitter })`.",
-    },
-    AGENT_PRESET_UNKNOWN: {
-      why: ({ name }: { name: string }) => `[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`,
-      fix: "Import the preset Agent Definition and pass it to `defineAgent({ extends })` instead of its name.",
     },
     AGENT_REPLAY_TASK_OTHER_AGENT: {
       why: ({ task }: { task: string | undefined }) => `Task "${task}" runs another Agent. Replay and dispatch() run tasks with run, or tasks of the replaying Agent; send this item through the Channel's webhook queue.`,
@@ -772,120 +886,6 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,
       fix: "Find the Workflow run of this Invocation in the Workflow provider and finish or cancel it there. A replay does not help; keep the Workflow provider and Agent name unchanged while runs are pending.",
-    },
-    AGENT_CHANNEL_HISTORY_INVALID: {
-      why: ({ kind, detail }: { kind: string, detail: string }) => `[vitehub] channelAdapter("${kind}", { history }) ${detail}`,
-      fix: "Pass `history` in `channelAdapter(kind, { history })` as `{ collection, key }` with a Collection from `defineCollection()`, and set `history.trigger` to a trigger of the Channel when it has more than one.",
-    },
-    AGENT_CHANNEL_HISTORY_MISSING: {
-      why: ({ channel }: { channel: string }) => `[vitehub] Channel "${channel}" has no history. Add history to its defineChannel() or channelAdapter() options.`,
-      fix: "Add `history` to the `defineChannel()` or `channelAdapter()` options of the Channel, or replay a Channel that has it.",
-    },
-    AGENT_CHANNEL_HISTORY_TRIGGER_UNKNOWN: {
-      why: ({ channel, triggers }: { channel: string, triggers: string }) => `[vitehub] Channel "${channel}" history trigger must name one of the Channel triggers: ${triggers}.`,
-      fix: "Set `history.trigger` of the Channel to the name of one of its triggers.",
-    },
-    AGENT_CHANNEL_MESSAGE_INVALID: {
-      why: ({ kind, option }: { kind: string, option: "message" | "message: { methods }" }) => `[vitehub] channelAdapter("${kind}", { ${option} }) expects an object.`,
-      fix: "Pass `message` in `channelAdapter(kind, { message })` as an object, and `message.methods` as an object of functions.",
-    },
-    AGENT_CHANNEL_MESSAGE_METHOD_INVALID: {
-      why: ({ kind, name }: { kind: string, name: string }) => `[vitehub] Channel "${kind}" message method "${name}" must be a function or { read: true, handler }.`,
-      fix: "Give each entry of `message.methods` in `channelAdapter(kind, { message })` a function or `{ read: true, handler }`.",
-    },
-    AGENT_CHANNEL_NOT_FOUND: {
-      why: ({ channel }: { channel: string }) => `[vitehub] Agent has no Channel "${channel}".`,
-      fix: "Pass the name of a Channel that the Agent uses, and check the spelling of the name in the message.",
-    },
-    AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN: {
-      why: ({ name }: { name: string }) => `[vitehub] "${name}" is the trigger that runs the \`on\` handlers. Give the "${name}" trigger another name.`,
-      fix: "Rename the Channel trigger that the message names.",
-    },
-    AGENT_CHANNEL_ON_WEBHOOK_TRIGGER: {
-      why: ({ kind, trigger }: { kind: string, trigger: string }) => `[vitehub] The \`on\` handlers of the "${kind}" Channel receive its webhook, so the trigger "${trigger}" cannot. Set \`webhooks: []\` on it to run it only through dispatch, pull, or sendChannelTrigger().`,
-      fix: "Set `webhooks: []` on the trigger that the message names, or make it an `on` handler.",
-    },
-    AGENT_DISPATCH_QUEUE_UNAVAILABLE: {
-      why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" can queue dispatched items only from its webhook route with a queue-capable State.`,
-      fix: "Call `dispatch(items, { queue: true })` only in a trigger that runs from the Channel webhook route, and give the Agent SQLite or libSQL Agent State.",
-    },
-    AGENT_DISPATCH_TRIGGER_UNKNOWN: {
-      why: ({ channel, trigger }: { channel: string, trigger: string }) => `[vitehub] Channel "${channel}" has no trigger "${trigger}" to dispatch to.`,
-      fix: "Set `dispatch(items, { trigger })` to the name of a trigger of the Channel.",
-    },
-    AGENT_FORGE_ACTIVITY_FAILED: {
-      why: "[vitehub] Forge pull request activity initialization failed.",
-      fix: "Check that the Forge token can write comments in the repository. Read `error.cause` for the Forge error.",
-    },
-    AGENT_FORGE_ACTIVITY_TARGET_INVALID: {
-      why: "[vitehub] Forge Agent activity requires a target with repository and issue.",
-      fix: "Set `run.activity.target` to `{ repository: \"owner/name\", issue: <number> }` when you start the Invocation.",
-    },
-    AGENT_FORGE_AGENT_IDENTITY_MISSING: {
-      why: "[vitehub] Forge activity session links require an Agent identity.",
-      fix: "Start the Invocation through a named Agent, or remove `publicUrl` from the `activity` option of the Channel.",
-    },
-    AGENT_FORGE_EFFECT_FAILED: {
-      why: ({ status }: { status: number }) => `[vitehub] Forge delivery effect failed with ${status}.`,
-      fix: "Check that the Forge token can write issues and merge requests or pull requests in the repository. Read `error.cause` for the Forge error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_FORGE_IDENTITY_UNRESOLVED: {
-      why: "[vitehub] Forge Agent activity could not resolve the authenticated identity.",
-      fix: "Set the Channel `token`, VITEHUB_GITLAB_TOKEN, or VITEHUB_FORGEJO_TOKEN to a token that can read its own user.",
-    },
-    AGENT_FORGE_LIFECYCLE_UPDATE_UNSUPPORTED: {
-      why: "[vitehub] Forge pull request lifecycle invocations cannot update a triggering comment.",
-      fix: "Call `message.reply()` instead of `message.update()` when a pull request event starts the Invocation, because no triggering comment exists.",
-    },
-    AGENT_FORGE_METADATA_FAILED: {
-      why: ({ status }: { status: number }) => `[vitehub] Forge metadata request failed with ${status}.`,
-      fix: "Check that the Forge token can read the repository and its merge requests or pull requests. Read `error.cause` for the Forge error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_FORGE_REVIEW_UNSUPPORTED: {
-      why: "[vitehub] GitLab has no request changes review. Use an approve or comment review.",
-      fix: "Send an `APPROVE` or `COMMENT` review effect to a `gitlab()` Channel.",
-    },
-    AGENT_FORGE_WEBHOOK_SECRET_MISSING: {
-      why: ({ kind }: { kind: "forgejo" | "gitlab" }) => `[vitehub] ${kind}() requires webhookSecret or ${kind.toUpperCase()}_WEBHOOK_SECRET.`,
-      fix: "Set `webhookSecret` in the Channel options, or set VITEHUB_GITLAB_WEBHOOK_SECRET or VITEHUB_FORGEJO_WEBHOOK_SECRET.",
-    },
-    AGENT_GITHUB_PULL_REQUEST_TRIGGER_DISABLED: {
-      why: ({ trigger }: { trigger: string }) => `[vitehub] The github() Channel has the pull request trigger "${trigger}", but \`pullRequest\` is not set, so the Channel does not read pull request events.`,
-      fix: "Set `pullRequest` on the github() Channel, such as `pullRequest: { reply: false }`, or remove the trigger.",
-    },
-    AGENT_GITHUB_PULL_REQUEST_TRIGGER_INPUT_INVALID: {
-      why: ({ trigger }: { trigger: string }) => `[vitehub] sendChannelTrigger() for the GitHub pull request trigger "${trigger}" needs \`{ pullRequest: { repository: "owner/repo", number } }\`, with an optional string \`id\` and \`body\`.`,
-      fix: "Pass `{ pullRequest: { repository: \"owner/repo\", number: 42 } }`. Set `id` to a non-empty string to send the run once, and `body` to the request text.",
-    },
-    AGENT_GITHUB_PULL_REQUEST_TRIGGER_QUEUED_INPUT_INVALID: {
-      why: ({ trigger }: { trigger: string }) => `[vitehub] A queued sendChannelTrigger() run of the GitHub pull request trigger "${trigger}" has no stored command or pull request. A deploy can change the stored input while the run waits.`,
-      fix: "Call sendChannelTrigger() again. Before you deploy a change to the trigger, let queued server sends finish.",
-    },
-    AGENT_GMAIL_AGENT_AMBIGUOUS: {
-      why: ({ agents }: { agents: string }) => `[vitehub] gmailChannelStatus() found more than one Agent that uses this Channel: ${agents}. Pass the \`agent\` option.`,
-      fix: "Pass `gmailChannelStatus(channel, { agent })` with the name of one Agent that the message lists.",
-    },
-    AGENT_GMAIL_AGENT_MISSING: {
-      why: "[vitehub] pollGmailChannel() found no Agent that uses this Channel.",
-      fix: "Pass `pollGmailChannel()` a Gmail Channel that an Agent of the app uses.",
-    },
-    AGENT_GMAIL_CHANNEL_EXPECTED: {
-      why: ({ method }: { method: "gmailChannelStatus" | "gmailClient" | "pollGmailChannel" | "syncGmailChannel" }) => `[vitehub] ${method}() expects a Channel from gmail().`,
-      fix: "Pass the Channel that `gmail()` returns to the function that the message names.",
-    },
-    AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED: {
-      why: ({ agents, connection }: { agents: string, connection: string }) => agents
-        ? `[vitehub] More than one Agent uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel: ${agents}. A Gmail call outside a push, a poll, or an Invocation needs one Agent to act as.`
-        : `[vitehub] No Agent of the app uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel, so no Agent can call the Connection.`,
-      fix: "Add the Channel to the `channels` of exactly one Agent. Give each other Agent its own `gmail()` Channel.",
-    },
-    AGENT_GMAIL_CONNECTION_HOST_MISSING: {
-      why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
-      fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
-    },
-    AGENT_GMAIL_POLL_HOST_MISSING: {
-      why: "[vitehub] pollGmailChannel() needs the Agent webhook routes of this app in the same process, with durable Agent State: libSQL with VITEHUB_AGENT_STATE_URL or Cloudflare Durable Objects.",
-      fix: "Call `pollGmailChannel()` in the app that serves the Agent webhook routes, and set VITEHUB_AGENT_STATE_URL to a libSQL database or use Cloudflare Durable Objects.",
     },
   },
 })
