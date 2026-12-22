@@ -8,7 +8,7 @@ export type ReactProps<Props, Emits = NoEmits, Slots = NoEmits> = ValueProps<Pro
 
 export function useModel<Value>(controlled: Value | undefined, initial: Value, onChange?: (value: Value) => void): [Value, (next: Value) => void] {
   const [local, setLocal] = useState(initial);
-  return [controlled ?? local, (next) => {
+  return [controlled === undefined ? local : controlled, (next) => {
     setLocal(next);
     onChange?.(next);
   }];

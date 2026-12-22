@@ -231,7 +231,21 @@ for (const example of examples) {
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
-          const unexpected = differences(expected.steps, actual.steps).filter(difference => !accepted(framework, difference))
+          const normalized = actual.steps.map(step => ({
+            ...step,
+            tree: step.tree.map(line => {
+              if (!line.trimStart().startsWith("<svg ")) return line
+              return line.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => {
+                  const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "tree" && (!item.step || item.step === step.step) && item.match === token)
+                  if (entry) used.add(entry)
+                  return !entry
+                })
+                return classes.length ? ` class="${classes.join(" ")}"` : ""
+              })
+            }),
+          }))
+          const unexpected = differences(expected.steps, normalized).filter(difference => !accepted(framework, difference))
           if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
         }
         for (const [position, { page }] of [expected, ...actuals].entries()) {
