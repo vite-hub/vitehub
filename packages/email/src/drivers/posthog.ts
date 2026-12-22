@@ -44,7 +44,8 @@ function responseError(response: Response, body: Record<string, unknown>, retrya
   const { status } = response
   const quota = body.code === "quota_limited" ? "monthly" : body.code === "upload_quota_exceeded" ? "daily" : undefined
   const code = httpStatusErrorCode(status)
-  return emailProviderError("posthog", code, isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`, {
+  const detail = isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`
+  return emailProviderError("posthog", code, isString(body.attr) && body.attr.trim() ? `\`${body.attr}\`: ${detail}` : detail, {
     cause,
     quota,
     retryable: (code === "RATE_LIMIT" && !quota)

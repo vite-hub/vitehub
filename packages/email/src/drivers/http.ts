@@ -45,6 +45,7 @@ export function isString(value: unknown): value is string {
 }
 
 export function httpStatusErrorCode(status: number): EmailProviderErrorCode {
+  if (status === 400 || status === 422) return "INVALID_OPTIONS"
   if (status === 401 || status === 403) return "AUTH"
   if (status === 408) return "TIMEOUT"
   if (status === 429) return "RATE_LIMIT"
