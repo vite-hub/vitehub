@@ -191,16 +191,27 @@ for (const example of examples) {
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
-          const normalized = actual.steps.map(step => ({
+          const accepted = (field, step, match) => {
+            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === field && (!item.step || item.step === step) && item.match === match)
+            if (entry) used.add(entry)
+            return entry
+          }
+          const normalized = actual.steps.map((step, index) => ({
             ...step,
-            tree: step.tree.map(line => {
-              if (!line.trimStart().startsWith("<svg ")) return line
-              return line.replace(/ class="([^"]*)"/, (_, value) => {
-                const classes = value.split(" ").filter(token => {
-                  const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "tree" && (!item.step || item.step === step.step) && item.match === token)
-                  if (entry) used.add(entry)
-                  return !entry
-                })
+            styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
+              const base = expected.steps[index]?.styles[part]
+              if (!base) return [part, values]
+              return [part, Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value !== base[name] && accepted("styles", step.step, name) ? base[name] : value]))]
+            })),
+            tree: step.tree.map((line, row) => {
+              const base = expected.steps[index]?.tree[row]?.match(/ style="([^"]*)"/)?.[1].split("; ") ?? []
+              const styled = line.replace(/ style="([^"]*)"/, (_, value) => {
+                const declarations = value.split("; ").filter(declaration => base.includes(declaration) || !accepted("tree", step.step, declaration.split(": ")[0]))
+                return declarations.length ? ` style="${declarations.join("; ")}"` : ""
+              })
+              if (!styled.trimStart().startsWith("<svg ")) return styled
+              return styled.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => !accepted("tree", step.step, token))
                 return classes.length ? ` class="${classes.join(" ")}"` : ""
               })
             }),
