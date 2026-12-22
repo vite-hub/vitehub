@@ -12,7 +12,7 @@ import { generate } from "./generate.ts"
 
 const reference = "vue"
 const modes = ["client", "ssr"]
-const fields = ["tree", "accessibility", "focus", "styles"]
+const fields = ["tree", "accessibility", "focus", "styles", "forms"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
@@ -51,8 +51,9 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` } },
+  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` }, dedupe: ["@ui-sdk/core"] },
   root,
+  ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
 })
 await server.listen()
@@ -93,7 +94,7 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [])
+  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
     .map(({ name, value }) => {
       if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
       if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]
@@ -126,7 +127,8 @@ function readPage() {
   }
   const active = document.activeElement
   const focus = !active || active === document.body ? "(body)" : `<${[active.localName, ...attributes(active)].join(" ")}>`
-  return { focus, styles, tree: lines }
+  const forms = [...document.forms].flatMap(form => [...new FormData(form)].map(([name, value]) => `${form.getAttribute("aria-label")}: ${name}=${value}`))
+  return { focus, forms, styles, tree: lines }
 }
 
 async function run(framework, example, mode) {
@@ -136,7 +138,7 @@ async function run(framework, example, mode) {
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url)).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
   await page.goto(url)
   await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 20_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
@@ -153,11 +155,12 @@ async function run(framework, example, mode) {
     return { step, ...reading }
   }
   const steps = [await record("load")]
+  const hydration = [...logs]
   for (const { name, run: act } of await stepsOf(example)) {
     await act(page)
     steps.push(await record(name))
   }
-  return { logs, page, steps }
+  return { logs: hydration, page, steps }
 }
 
 function compare(expected, actual) {

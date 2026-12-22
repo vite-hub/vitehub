@@ -4,5 +4,32 @@
     "field": "tree",
     "match": "lucide-icon",
     "reason": "@lucide/svelte adds the class lucide-icon to each icon. @lucide/vue and lucide-react do not. No ViteHub style uses the class."
+  },
+  {
+    "framework": "svelte",
+    "field": "tree",
+    "match": "data-slot=\"number-input-hidden-input\"",
+    "reason": "@ui-sdk/svelte renders the hidden form input after the number input's root. @ui-sdk/vue and @ui-sdk/react render it as the root's last child. The input is hidden and submits the same value, and no ViteHub style selects it by position."
+  },
+  {
+    "example": "controlled-controls",
+    "framework": "svelte",
+    "field": "tree",
+    "match": "data-slot=\"combobox-input\"",
+    "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
+  },
+  {
+    "example": "controlled-controls",
+    "framework": "svelte",
+    "field": "accessibility",
+    "match": "combobox \"Combobox\"",
+    "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
+  },
+  {
+    "example": "controlled-controls",
+    "framework": "svelte",
+    "field": "focus",
+    "match": "data-slot=\"combobox-input\"",
+    "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
   }
 ]
