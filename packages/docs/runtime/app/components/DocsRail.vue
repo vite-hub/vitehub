@@ -196,9 +196,9 @@ onBeforeUnmount(() => {
   --vh-docs-rail-fade-bottom: 1.5rem;
 }
 
-/* The labeled rail of the mobile menu: a fixed column with every label. Long labels wrap. */
+/* The labeled rail of the mobile menu: a column with every label. On a phone it gets 40% of the menu, so the page list keeps the larger part. Long labels wrap. */
 .vh-docs-rail-labeled.vh-primitive-rail {
-  width: 10.5rem;
+  width: min(40%, 10.5rem);
 }
 
 .vh-docs-rail-labeled.vh-primitive-rail :deep(.vh-primitive-rail__surface) {
