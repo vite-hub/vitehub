@@ -27,7 +27,7 @@ export function readStoredSize(key: string | undefined): DeviceFrameSize | undef
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!value || typeof value !== "object") return undefined;
-    const { on, id, width, height, zoom } = value as Record<string, unknown>;
+    const { on, id, width, height, zoom }: Record<string, unknown> = { ...value };
     if (typeof width !== "number" || typeof height !== "number" || typeof id !== "string") return undefined;
     return { on: on === true, id, width: clampSize(width), height: clampSize(height), zoom: typeof zoom === "number" ? clampZoom(zoom) : null };
   }

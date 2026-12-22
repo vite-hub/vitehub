@@ -28,8 +28,10 @@ interface DeviceFrameContext {
 }
 
 const Context = createContext<DeviceFrameContext | undefined>(undefined);
-const icons = { phone: Smartphone, tablet: Tablet, laptop: Laptop, desktop: Monitor, custom: PanelsTopLeft };
-const at = (offset: number) => ({ "--vh-device-frame-ruler-at": `${offset}px` }) as CSSProperties;
+const icons = new Map([["phone", Smartphone], ["tablet", Tablet], ["laptop", Laptop], ["desktop", Monitor]]);
+function at(offset: number): CSSProperties & { "--vh-device-frame-ruler-at": string } {
+  return { "--vh-device-frame-ruler-at": `${offset}px` };
+}
 
 export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_FRAME_PRESETS, breakpoints = DEVICE_FRAME_BREAKPOINTS, disabled, rulers, insetBottom = 16, onValueChange, toolbar, children, ref }: DeviceFrameProps) {
   const [first] = useState(presets);
@@ -156,7 +158,7 @@ export function DeviceFrameToolbar({ label = "Device", start, end, "device-icon"
   if (!frame) return null;
   const { size } = frame;
   const kind = frame.preset?.kind ?? "custom";
-  const Icon = icons[kind];
+  const Icon = icons.get(kind) ?? PanelsTopLeft;
 
   return (
     <div aria-label={label} data-slot="device-frame-toolbar" role="toolbar">
