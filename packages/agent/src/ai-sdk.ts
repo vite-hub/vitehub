@@ -810,8 +810,9 @@ async function composeInstructions(
   instructions: string,
   context: AgentAdapterMetadataContext,
   workspace?: Record<string, unknown>,
+  literal?: string,
 ) {
-  return await composeInstructionDocument(instructions, { context: context.context.toJSON(), workspace })
+  return await composeInstructionDocument(instructions, { literal, context: context.context.toJSON(), workspace })
 }
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
@@ -1433,12 +1434,13 @@ async function createAgent(
   const instructions = await composeInstructions(
     joinInstructions(
       await resolveInstructions(options, metadataContext),
-      context.instructions,
+      context.instructionParts?.template ?? context.instructions,
       resolveMessageChannelInstructions(context.context, context),
       agentOutputInstructions(context.output),
     ),
     metadataContext,
     context.workspaceInstructionBindings,
+    context.instructionParts?.literal,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
   const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})

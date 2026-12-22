@@ -5,6 +5,7 @@ const instructionMarkdown = () => import("./internal/instruction-markdown.ts")
 export interface ComposeInstructionDocumentOptions {
   context?: Record<string, unknown>
   coverage?: InstructionCoverage
+  literal?: string
   workspace?: Record<string, unknown>
 }
 
@@ -79,8 +80,9 @@ export async function composeInstructionDocument(content: string, options: Compo
       stripped = stripped.replace(/<(code|pre)([^>]*)>[\s\S]*?<\/\1>/i, block)
     }
     stripped = stripped.replace(new RegExp(`${indentedCustomPrefix}(\\d+)END`, "g"), (_match, index: string) => indentedCustomLiterals[Number(index)]!)
-    return stripped.replace(new RegExp(`${customPrefix}(\\d+)END`, "g"), (_match, index: string) =>
+    const composed = stripped.replace(new RegExp(`${customPrefix}(\\d+)END`, "g"), (_match, index: string) =>
       customInCode.has(Number(index)) ? customMatches[Number(index)]![0] : customInstructions || "")
+    return options.literal ? [composed, options.literal].filter(Boolean).join("\n\n") : composed
   }
   catch (error) {
     rethrowInstructionCompositionError(error)

@@ -2308,7 +2308,8 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
-    const instructions = [workspaceInstructions, ...capabilities.registries.instructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
+    const literal = capabilities.registries.instructions.join("\n\n")
+    const instructions = [workspaceInstructions, literal || undefined, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
       // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
@@ -2418,6 +2419,7 @@ async function createAgentInvocationContext<
       // SAFETY: Invocation context stores the capability-resolved input with the caller's CALL_OPTIONS generic.
       input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
       instructions,
+      instructionParts: literal ? { template: [workspaceInstructions, channelInstructions].filter(Boolean).join("\n\n"), literal } : undefined,
       invoker,
       invocationJournal,
       messages: capabilities.messages,
