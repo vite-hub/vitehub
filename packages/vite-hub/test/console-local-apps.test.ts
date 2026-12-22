@@ -66,6 +66,8 @@ it("uses the logo next to the pages and rejects one that is too large", async ()
   const { sections } = await buildConsoleApps(root, [])
   const logo = `data:image/svg+xml,${encodeURIComponent(svg)}`
   expect(Object.fromEntries(sections.map(section => [section.id, section.icon]))).toEqual({ customers: logo, shop: logo, partners: "i-lucide-panels-top-left" })
+  await writeFile(join(root, "console/customers.svg"), `<svg>${'<rect width="1" height="1"/>'.repeat(800)}</svg>`)
+  await expect(buildConsoleApps(root, [])).resolves.toBeDefined()
   await writeFile(join(root, "console/customers.svg"), "x".repeat(40_000))
   await expect(buildConsoleApps(root, [])).rejects.toThrow("smaller than 32 KB")
 })

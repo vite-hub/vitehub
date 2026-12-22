@@ -27,13 +27,13 @@ function invalid(file: string, reason: string) {
   return viteHubErrorDiagnostics.VITE_HUB_CONSOLE_APP_INVALID({ file, reason })
 }
 
-const maxLogoLength = 32_768
+const maxLogoBytes = 32_768
 
 function logo(file: string) {
   if (!existsSync(file)) return "i-lucide-panels-top-left"
-  const icon = `data:image/svg+xml,${encodeURIComponent(readFileSync(file, "utf8").trim())}`
-  if (icon.length > maxLogoLength) throw invalid(file, "Use a logo smaller than 32 KB.")
-  return icon
+  const svg = readFileSync(file)
+  if (svg.length > maxLogoBytes) throw invalid(file, "Use a logo smaller than 32 KB.")
+  return `data:image/svg+xml,${encodeURIComponent(svg.toString().trim())}`
 }
 
 export async function buildConsoleApps(root: string, taken: readonly string[]) {
