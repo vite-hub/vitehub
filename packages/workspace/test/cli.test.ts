@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createServer } from "vite"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { runWorkspaceDevCli } from "../src/cli.ts"
 import { readWorkspaceDevToken, refreshWorkspaceDevToken, runWorkspaceDevCommand, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevTokenHeader } from "../src/server.ts"
 import { hubWorkspace } from "../src/vite.ts"
+import { tempDir } from "./support/store.ts"
 
 const devServerEnv: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 
@@ -36,71 +36,63 @@ function ndjsonResponse(lines: unknown[]) {
 }
 
 
-async function profileResettingHost() {
-  const home = await mkdtemp(join(tmpdir(), "vitehub-workspace-profile-"))
+async function profileResettingExec() {
+  const home = await tempDir("vitehub-workspace-profile-")
   await writeFile(join(home, ".profile"), "export PATH=/from/profile\n")
-  const exec = async (command: string, args: string[] = []) => await new Promise<{ args: string[], command: string, exitCode: number, stderr: string, stdout: string }>((resolve) => {
+  return async (command: string, args: string[] = []) => await new Promise<{ args: string[], command: string, exitCode: number, stderr: string, stdout: string }>((resolve) => {
     execFile(command, args, { env: { ...process.env, HOME: home } }, (error, stdout, stderr) => {
       resolve({ args, command, exitCode: error ? Number(error.code ?? 1) : 0, stderr, stdout })
     })
   })
-  return { cleanup: () => rm(home, { force: true, recursive: true }), exec }
+}
+
+function devSession(entries: { path: string }[] = []) {
+  const exec = vi.fn(async () => ({
+    exitCode: 0,
+    stderr: "",
+    stdout: "ok\n",
+  }))
+  const diff = vi.fn(async () => ({ entries }))
+  const commit = vi.fn(async () => {})
+  const close = vi.fn(async () => {})
+  return { close, commit, diff, exec, workspace: { startSession: vi.fn(async () => ({ close, commit, diff, exec })) } }
 }
 
 describe("workspace CLI", () => {
   it("discovers the standalone Workspace Vite listener without an app URL", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-listener-"))
-    try {
-      const server = await createServer({
-        appType: "custom",
-        configFile: false,
-        logLevel: "silent",
-        plugins: [hubWorkspace()],
-        root: rootDir,
-        server: { host: "127.0.0.1", port: 0, watch: null, ws: false },
-      })
-      try {
-        await server.listen()
-        const stderr = stream()
-        const exitCode = await runWorkspaceDevCli(["missing"], { cwd: rootDir, env: {}, rootDir, stderr, stdout: stream() })
-        expect(exitCode).toBe(1)
-        expect(stderr.output()).toBe("Unknown Workspace Dev target: missing\n")
-      }
-      finally {
-        await server.close()
-      }
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = await tempDir("vitehub-workspace-listener-")
+    const server = await createServer({
+      appType: "custom",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubWorkspace()],
+      root: rootDir,
+      server: { host: "127.0.0.1", port: 0, watch: null, ws: false },
+    })
+    onTestFinished(() => server.close())
+    await server.listen()
+    const stderr = stream()
+    const exitCode = await runWorkspaceDevCli(["missing"], { cwd: rootDir, env: {}, rootDir, stderr, stdout: stream() })
+    expect(exitCode).toBe(1)
+    expect(stderr.output()).toBe("Unknown Workspace Dev target: missing\n")
   })
 
   it("keeps the private Workspace Dev token outside the Vite root", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-token-"))
-    try {
-      const token = await refreshWorkspaceDevToken(rootDir)
+    const rootDir = await tempDir("vitehub-workspace-token-")
+    const token = await refreshWorkspaceDevToken(rootDir)
 
-      await expect(readWorkspaceDevToken(rootDir)).resolves.toBe(token)
-      await expect(readdir(rootDir, { recursive: true })).resolves.toEqual([])
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    await expect(readWorkspaceDevToken(rootDir)).resolves.toBe(token)
+    await expect(readdir(rootDir, { recursive: true })).resolves.toEqual([])
   })
 
   it("keeps private Workspace Dev tokens server-specific for one project root", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-token-server-"))
-    try {
-      const first = await refreshWorkspaceDevToken(rootDir, { serverId: "pid-1:5173" })
-      const second = await refreshWorkspaceDevToken(rootDir, { serverId: "pid-2:5174" })
+    const rootDir = await tempDir("vitehub-workspace-token-server-")
+    const first = await refreshWorkspaceDevToken(rootDir, { serverId: "pid-1:5173" })
+    const second = await refreshWorkspaceDevToken(rootDir, { serverId: "pid-2:5174" })
 
-      expect(first).not.toBe(second)
-      await expect(readWorkspaceDevToken(rootDir, { serverId: "pid-1:5173" })).resolves.toBe(first)
-      await expect(readWorkspaceDevToken(rootDir, { serverId: "pid-2:5174" })).resolves.toBe(second)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(first).not.toBe(second)
+    await expect(readWorkspaceDevToken(rootDir, { serverId: "pid-1:5173" })).resolves.toBe(first)
+    await expect(readWorkspaceDevToken(rootDir, { serverId: "pid-2:5174" })).resolves.toBe(second)
   })
 
   it("contributes the Workspace CLI namespace from plain hubWorkspace", async () => {
@@ -133,7 +125,7 @@ describe("workspace CLI", () => {
   })
 
   it("opens the Workspace Dev command loop when no command is provided", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-cli-loop-"))
+    const rootDir = await tempDir("vitehub-workspace-cli-loop-")
     const stderr = stream()
     const stdout = stream()
     const close = vi.fn()
@@ -143,36 +135,33 @@ describe("workspace CLI", () => {
       createInterface: vi.fn(() => ({ close, question })),
     }))
     process.stdin.isTTY = true
-    try {
-      const fetchWorkspaceDev = vi.fn(async () => Response.json({
-        root: rootDir,
-        workspaces: [{ name: "docs" }],
-      }))
-
-      const exitCode = await runWorkspaceDevCli([
-        "--url",
-        "http://127.0.0.1:4321",
-        "docs",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        stderr,
-        stdout,
-      }, { fetch: fetchWorkspaceDev as never })
-
-      expect(exitCode).toBe(0)
-      expect(stderr.output()).toBe("")
-      expect(stdout.output()).toContain("Connected to docs at http://127.0.0.1:4321\n")
-      expect(question).toHaveBeenCalledWith("> ")
-      expect(close).toHaveBeenCalledOnce()
-      expect(fetchWorkspaceDev).toHaveBeenCalledOnce()
-    }
-    finally {
+    onTestFinished(() => {
       process.stdin.isTTY = originalIsTTY
       vi.doUnmock("node:readline/promises")
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    })
+    const fetchWorkspaceDev = vi.fn(async () => Response.json({
+      root: rootDir,
+      workspaces: [{ name: "docs" }],
+    }))
+
+    const exitCode = await runWorkspaceDevCli([
+      "--url",
+      "http://127.0.0.1:4321",
+      "docs",
+    ], {
+      cwd: rootDir,
+      env: { ...devServerEnv },
+      rootDir,
+      stderr,
+      stdout,
+    }, { fetch: fetchWorkspaceDev as never })
+
+    expect(exitCode).toBe(0)
+    expect(stderr.output()).toBe("")
+    expect(stdout.output()).toContain("Connected to docs at http://127.0.0.1:4321\n")
+    expect(question).toHaveBeenCalledWith("> ")
+    expect(close).toHaveBeenCalledOnce()
+    expect(fetchWorkspaceDev).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -195,112 +184,107 @@ describe("workspace CLI", () => {
   })
 
   it("runs Workspace Dev commands through the Workspace dev endpoint", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-cli-"))
+    const rootDir = await tempDir("vitehub-workspace-cli-")
     const stderr = stream()
     const stdout = stream()
     const tokenServerId = "pid-1:4321"
     const token = await refreshWorkspaceDevToken(rootDir, { serverId: tokenServerId })
-    try {
-      const fetchWorkspaceDev = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return ndjsonResponse([
-            {
-              event: {
-                id: "workspace.dev.materialize",
-                label: "Materializing workspace sources",
-                status: "started",
-              },
-              type: "progress",
+    const fetchWorkspaceDev = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return ndjsonResponse([
+          {
+            event: {
+              id: "workspace.dev.materialize",
+              label: "Materializing workspace sources",
+              status: "started",
             },
-            {
-              event: {
-                data: { bytes: 12, files: 1 },
-                id: "workspace.dev.materialize.docs",
-                label: "Materializing source docs",
-                status: "updating",
-              },
-              type: "progress",
+            type: "progress",
+          },
+          {
+            event: {
+              data: { bytes: 12, files: 1 },
+              id: "workspace.dev.materialize.docs",
+              label: "Materializing source docs",
+              status: "updating",
             },
-            {
-              event: {
-                data: { directories: 3, entries: 12, listingMs: 5_000 },
-                id: "workspace.prepare.entries",
-                label: "Resolving workspace entries",
-                status: "updating",
-              },
-              type: "progress",
+            type: "progress",
+          },
+          {
+            event: {
+              data: { directories: 3, entries: 12, listingMs: 5_000 },
+              id: "workspace.prepare.entries",
+              label: "Resolving workspace entries",
+              status: "updating",
             },
-            {
-              result: {
-                args: ["README.md"],
-                command: "cat",
-                exitCode: 0,
-                stderr: "",
-                stdout: "ok\n",
-              },
-              type: "result",
+            type: "progress",
+          },
+          {
+            result: {
+              args: ["README.md"],
+              command: "cat",
+              exitCode: 0,
+              stderr: "",
+              stdout: "ok\n",
             },
-          ])
-        }
-        return Response.json({
-          root: rootDir,
-          workspaceDevTokenServerId: tokenServerId,
-          workspaces: [{ name: "docs" }],
-        })
+            type: "result",
+          },
+        ])
+      }
+      return Response.json({
+        root: rootDir,
+        workspaceDevTokenServerId: tokenServerId,
+        workspaces: [{ name: "docs" }],
       })
+    })
 
-      const exitCode = await runWorkspaceDevCli([
-        "--url",
-        "http://127.0.0.1:4321",
-        "--timeout",
-        "10000",
-        "--path",
-        "AGENTS.md",
-        "--path=backlog",
-        "docs",
-        "exec",
-        "cat",
-        "README.md",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        stderr,
-        stdout,
-      }, { fetch: fetchWorkspaceDev as never })
+    const exitCode = await runWorkspaceDevCli([
+      "--url",
+      "http://127.0.0.1:4321",
+      "--timeout",
+      "10000",
+      "--path",
+      "AGENTS.md",
+      "--path=backlog",
+      "docs",
+      "exec",
+      "cat",
+      "README.md",
+    ], {
+      cwd: rootDir,
+      env: { ...devServerEnv },
+      rootDir,
+      stderr,
+      stdout,
+    }, { fetch: fetchWorkspaceDev as never })
 
-      expect(exitCode).toBe(0)
-      expect(stderr.output()).toContain("[workspace] command started; first run may materialize sources.\n")
-      expect(stderr.output()).toContain("[workspace] Materializing workspace sources...\n")
-      expect(stderr.output()).toContain("[workspace] Materializing source docs: 1 file, 12 bytes\n")
-      expect(stderr.output()).toContain("[workspace] Resolving workspace entries: 3 directories, 12 entries, 5.0s listing\n")
-      expect(stderr.output()).toContain("[workspace] command completed")
-      expect(stdout.output()).toBe("ok\n")
-      const [get, post] = fetchWorkspaceDev.mock.calls
-      expect(String(get?.[0])).toBe("http://127.0.0.1:4321/__vitehub/workspace/dev")
-      expect(get?.[1]?.headers).toMatchObject({
-        accept: "application/json",
-        [workspaceDevHeader]: workspaceDevHeaderValue,
-      })
-      expect(post?.[1]?.headers).toMatchObject({
-        accept: "application/x-ndjson, application/json",
-        "content-type": "application/json",
-        [workspaceDevHeader]: workspaceDevHeaderValue,
-        [workspaceDevTokenHeader]: token,
-      })
-      expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-        workspaceCommand: {
-          args: ["README.md"],
-          command: "cat",
-          paths: ["AGENTS.md", "backlog"],
-          timeout: 10000,
-          workspace: "docs",
-        },
-      })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(stderr.output()).toContain("[workspace] command started; first run may materialize sources.\n")
+    expect(stderr.output()).toContain("[workspace] Materializing workspace sources...\n")
+    expect(stderr.output()).toContain("[workspace] Materializing source docs: 1 file, 12 bytes\n")
+    expect(stderr.output()).toContain("[workspace] Resolving workspace entries: 3 directories, 12 entries, 5.0s listing\n")
+    expect(stderr.output()).toContain("[workspace] command completed")
+    expect(stdout.output()).toBe("ok\n")
+    const [get, post] = fetchWorkspaceDev.mock.calls
+    expect(String(get?.[0])).toBe("http://127.0.0.1:4321/__vitehub/workspace/dev")
+    expect(get?.[1]?.headers).toMatchObject({
+      accept: "application/json",
+      [workspaceDevHeader]: workspaceDevHeaderValue,
+    })
+    expect(post?.[1]?.headers).toMatchObject({
+      accept: "application/x-ndjson, application/json",
+      "content-type": "application/json",
+      [workspaceDevHeader]: workspaceDevHeaderValue,
+      [workspaceDevTokenHeader]: token,
+    })
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      workspaceCommand: {
+        args: ["README.md"],
+        command: "cat",
+        paths: ["AGENTS.md", "backlog"],
+        timeout: 10000,
+        workspace: "docs",
+      },
+    })
   })
 
   it("rejects bare Workspace Dev command args with exec guidance", async () => {
@@ -394,33 +378,18 @@ describe("workspace CLI", () => {
   })
 
   it("runs string Workspace Dev commands without a login shell, so a profile keeps the PATH", async () => {
-    const host = await profileResettingHost()
-    try {
-      const workspace = {
-        startSession: vi.fn(async () => ({ close: vi.fn(), commit: vi.fn(), diff: vi.fn(async () => ({ entries: [] })), exec: host.exec })),
-      }
-      await expect(runWorkspaceDevCommand({ command: "printenv PATH", workspace: workspace as never })).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: `${process.env.PATH}\n`,
-      })
+    const exec = await profileResettingExec()
+    const workspace = {
+      startSession: vi.fn(async () => ({ close: vi.fn(), commit: vi.fn(), diff: vi.fn(async () => ({ entries: [] })), exec })),
     }
-    finally {
-      await host.cleanup()
-    }
+    await expect(runWorkspaceDevCommand({ command: "printenv PATH", workspace: workspace as never })).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: `${process.env.PATH}\n`,
+    })
   })
 
   it("uses the portable Workspace shell for string Workspace Dev commands", async () => {
-    const exec = vi.fn(async () => ({
-      exitCode: 0,
-      stderr: "",
-      stdout: "ok\n",
-    }))
-    const diff = vi.fn(async () => ({ entries: [] }))
-    const commit = vi.fn(async () => {})
-    const close = vi.fn(async () => {})
-    const workspace = {
-      startSession: vi.fn(async () => ({ close, commit, diff, exec })),
-    }
+    const { close, commit, diff, exec, workspace } = devSession()
 
     await expect(runWorkspaceDevCommand({
       command: "echo ok",
@@ -439,93 +408,51 @@ describe("workspace CLI", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
-  it("commits changed Workspace Dev command sessions", async () => {
-    const exec = vi.fn(async () => ({
-      exitCode: 0,
-      stderr: "",
-      stdout: "ok\n",
-    }))
-    const diff = vi.fn(async () => ({ entries: [{ path: "README.md" }] }))
-    const commit = vi.fn(async () => {})
-    const close = vi.fn(async () => {})
-    const workspace = {
-      startSession: vi.fn(async () => ({ close, commit, diff, exec })),
-    }
-
-    await expect(runWorkspaceDevCommand({
-      command: "echo ok > README.md",
-      workspace: workspace as never,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "ok\n",
-    })
-
-    expect(diff).toHaveBeenCalledOnce()
-    expect(commit).toHaveBeenCalledWith({ message: "workspace dev command" })
-    expect(close).toHaveBeenCalledOnce()
-  })
-
-  it("commits changed Workspace Dev command sessions for definitions without commit rules", async () => {
-    const exec = vi.fn(async () => ({
-      exitCode: 0,
-      stderr: "",
-      stdout: "ok\n",
-    }))
-    const diff = vi.fn(async () => ({ entries: [{ path: "README.md" }] }))
-    const commit = vi.fn(async () => {})
-    const close = vi.fn(async () => {})
-    const workspace = {
-      startSession: vi.fn(async () => ({ close, commit, diff, exec })),
-    }
-
-    await expect(runWorkspaceDevCommand({
-      command: "echo ok > README.md",
-      definition: {
-        name: "docs",
-        rules: {
-          "**": { write: true },
+  it.each([
+    [
+      "commits changed Workspace Dev command sessions",
+      { command: "echo ok > README.md" },
+      "README.md",
+      "workspace dev command",
+    ],
+    [
+      "commits changed Workspace Dev command sessions for definitions without commit rules",
+      {
+        command: "echo ok > README.md",
+        definition: {
+          name: "docs",
+          rules: {
+            "**": { write: true },
+          },
         },
       },
-      workspace: workspace as never,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "ok\n",
-    })
-
-    expect(diff).toHaveBeenCalledOnce()
-    expect(commit).toHaveBeenCalledWith({ message: "workspace dev command" })
-    expect(close).toHaveBeenCalledOnce()
-  })
-
-  it("uses Workspace rules for changed Workspace Dev command commits", async () => {
-    const exec = vi.fn(async () => ({
-      exitCode: 0,
-      stderr: "",
-      stdout: "ok\n",
-    }))
-    const diff = vi.fn(async () => ({ entries: [{ path: "trazas/note.md" }] }))
-    const commit = vi.fn(async () => {})
-    const close = vi.fn(async () => {})
-    const workspace = {
-      startSession: vi.fn(async () => ({ close, commit, diff, exec })),
-    }
-
-    await expect(runWorkspaceDevCommand({
-      command: "echo ok > trazas/note.md",
-      definition: {
-        name: "bitacora",
-        rules: {
-          "trazas/**": { commit: "chore(bitacora): update traces" },
+      "README.md",
+      "workspace dev command",
+    ],
+    [
+      "uses Workspace rules for changed Workspace Dev command commits",
+      {
+        command: "echo ok > trazas/note.md",
+        definition: {
+          name: "bitacora",
+          rules: {
+            "trazas/**": { commit: "chore(bitacora): update traces" },
+          },
         },
       },
-      workspace: workspace as never,
-    })).resolves.toMatchObject({
+      "trazas/note.md",
+      "chore(bitacora): update traces",
+    ],
+  ] satisfies [string, Omit<Parameters<typeof runWorkspaceDevCommand>[0], "workspace">, string, string][])("%s", async (_title, options, path, message) => {
+    const { close, commit, diff, workspace } = devSession([{ path }])
+
+    await expect(runWorkspaceDevCommand({ ...options, workspace: workspace as never })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "ok\n",
     })
 
     expect(diff).toHaveBeenCalledOnce()
-    expect(commit).toHaveBeenCalledWith({ message: "chore(bitacora): update traces" })
+    expect(commit).toHaveBeenCalledWith({ message })
     expect(close).toHaveBeenCalledOnce()
   })
 
