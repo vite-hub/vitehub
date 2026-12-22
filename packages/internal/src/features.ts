@@ -455,12 +455,12 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
   email: {
     docs: "/docs/email",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend is also supported."),
-      deno: explicit("email.driver", "Resend", "Configure the built-in fetch-based Resend driver."),
+      cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend and PostHog are also supported."),
+      deno: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver. Both send with fetch."),
       dev: native("log", "Log", "`email: true` keeps each message in the development outbox and sends nothing. Set `email.driver` for a production build.", "process-local"),
-      netlify: explicit("email.driver", "Resend", "Configure the built-in Resend driver."),
-      node: explicit("email.driver", "Resend / SMTP / custom", "Configure Resend, `smtp` with the `nodemailer` package, or a driver module for another provider."),
-      vercel: explicit("email.driver", "Resend", "Configure the built-in Resend driver."),
+      netlify: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver."),
+      node: explicit("email.driver", "Resend / PostHog / SMTP / custom", "Configure Resend, PostHog, `smtp` with the `nodemailer` package, or a driver module for another provider."),
+      vercel: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver."),
     },
     developmentOverrides: ["deno", "netlify", "vercel"],
     packages: ["@vite-hub/email"],
