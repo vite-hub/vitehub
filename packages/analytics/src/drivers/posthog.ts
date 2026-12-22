@@ -33,7 +33,6 @@ const columns = new Map<AnalyticsField, string>([
   ["user", "$vitehub_user"],
 ])
 
-/** PostHog answers at most this many rows, and says nothing about the rest. */
 const maxRows = 50_000
 
 const devices = { __proto__: null, desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
