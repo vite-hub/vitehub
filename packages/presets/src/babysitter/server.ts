@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -69,7 +69,8 @@ import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEn
 import type { BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { isTransientNetworkError, retryTransient } from "./transient.ts";
-import { babysitterQueueHealth } from "./queue-health.ts";
+import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
+export type { BabysitterSchedulerHealth } from "./queue-health.ts";
 import { isFailedBaseRun, mainRepairWorkerContext, repairBaseBranch } from "./main-repair.ts";
 import { createGitHubRest } from "./github-rest.ts";
 
@@ -176,20 +177,6 @@ function mergeResultStatus(error: MergeBlockedError): string | undefined {
 }
 
 const providerFailureReleaseMs = 10 * 60_000;
-
-/**
- * Whether the reconcile loop still makes progress, for the health route. `stalled`: the last reconcile
- * waited longer than `stallMs` and was stopped. `silent`: no reconcile finished for `stallMs` plus one
- * minute while the host accepts work.
- */
-export interface BabysitterSchedulerHealth {
-  status: "ok" | "stalled" | "silent";
-  /** The reconcile that runs now and the step it waits on. */
-  running?: { reason: string; step: string; subject?: string; startedAt: string; stepAt: string };
-  lastFinishedAt?: string;
-  /** The last stopped reconcile, and how many reconciles in a row were stopped. */
-  lastStall?: { at: string; step: string; subject?: string; count: number };
-}
 
 /** Own one durable PR inbox and its repair passes inside a process host. */
 export interface BabysitterRuntime {
@@ -1744,6 +1731,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   let lastFinishedAt: number | undefined;
   let lastStall: { at: number; step: string; subject?: string; count: number } | undefined;
   let stallsInRow = 0;
+  let lastHeartbeat: number | undefined;
 
   function scheduler(accepting = true): BabysitterSchedulerHealth {
     const now = Date.now();
@@ -1819,6 +1807,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     runningTick = tick;
     try {
       await Promise.race([reconcileTick(reason, context, isAccepting, step, signal), stalled]);
+      const now = Date.now();
+      if (lastHeartbeat === undefined || now - lastHeartbeat >= 5 * 60_000) {
+        lastHeartbeat = now;
+        schedulerEvent("babysitter.reconcile.heartbeat", { reason });
+      }
     } finally {
       clearTimeout(timer);
       if (!signal.aborted) {
@@ -2069,7 +2062,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         };
         let placementLease: BabysitterPlacementLease | undefined;
         let workspaceEntry: PullRequestWorkspaceEntry | undefined;
-        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string; snapshot?: Record<string, string>; baseBranch?: string } = { prepared: false, ok: false };
+        const workspaceRun: { preparedAt?: number; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string; snapshot?: Record<string, string>; baseBranch?: string } = { ok: false };
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
@@ -2512,7 +2505,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           }
           workspaceEntry = await workspaces?.acquire(repository, number, passSignal);
           const workspacePlan = workspaceEntry && workspaceDecision(workspaceEntry.previous, pullRequest.headRefOid, workspaceEntry.existed);
-          workspaceRun.head = pullRequest.headRefOid;
           workspaceRun.base = pullRequest.baseRefOid;
           workspaceRun.baseBranch = pullRequest.baseRefName;
           await github.withPullRequestCheckout(
@@ -2526,6 +2518,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             },
             async (prepared) => {
               const checkout = prepared.path;
+              workspaceRun.head = pullRequest.headRefOid;
               schedulerEvent("babysitter.checkout.ready", {
                 repository,
                 pull_request: pullRequest.number,
@@ -2642,13 +2635,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   throw changed;
                 }
               };
-              const keptWorkspace = (directory: string) => workspaceRun.prepared && workspaceEntry !== undefined && resolve(directory) === resolve(workspaceEntry.work);
+              const keptWorkspace = (directory: string) => workspaceRun.preparedAt !== undefined && workspaceEntry !== undefined && resolve(directory) === resolve(workspaceEntry.work);
               const prepareKeptWorkspace = async (entry: PullRequestWorkspaceEntry, plan: { reuse: boolean; reason: string }) => {
-                workspaceRun.prepared = true;
-                const preparedAt = Date.now();
+                await mkdir(entry.work, { recursive: true });
+                workspaceRun.preparedAt = Date.now();
                 const result = await prepared.prepareWorkspace(entry.work, { reuse: plan.reuse, reason: plan.reason });
                 workspaceRun.reason = result?.reason ?? plan.reason;
-                workspaceRun.durationMs = Date.now() - preparedAt;
+                workspaceRun.durationMs = Date.now() - workspaceRun.preparedAt;
                 schedulerEvent("babysitter.workspace.prepared", { ...owner, head_sha: pullRequest.headRefOid, workspace: result?.reused ? "warm" : "reset", reason: workspaceRun.reason, durationMs: workspaceRun.durationMs });
               };
               const prepareRepairWorkspace = async (directory: string, nodeOptions?: string) => {
@@ -3315,10 +3308,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (conflictWork) await rm(conflictWork, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
           if (workspaceEntry) {
             try {
-              if (workspaceRun.prepared && workspaceRun.head) {
+              if (workspaceRun.preparedAt !== undefined && workspaceRun.head) {
                 await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, baseBranch: workspaceRun.baseBranch, snapshot: workspaceRun.snapshot, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
-              }
-              else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
+              } else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
+              else if (workspaceRun.head) await workspaceEntry.record({ head: workspaceRun.head, ok: false });
             } catch (error) {
               schedulerError("babysitter.workspace.record_failed", error, owner);
             } finally {
