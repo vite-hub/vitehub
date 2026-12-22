@@ -2068,7 +2068,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       ...options.analytics === true ? {} : options.analytics,
       auth: Boolean(options.auth),
       imports: {
-        auth: "vite-hub/auth/server",
         client: "vite-hub/analytics/client",
         database: "vite-hub/analytics/database",
         databases: "@vite-hub/database/runtime/registry",

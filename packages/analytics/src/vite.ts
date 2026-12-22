@@ -225,7 +225,8 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         const handler = join(directory, "handler.mjs")
         const plugin = join(directory, "plugin.mjs")
         await writeFile(handler, renderAnalyticsHandler({ imports, ...auth ? { auth } : {} }))
-        const { mount } = viteHubPageToolsBase(config)
+        const { base, mount } = viteHubPageToolsBase(config)
+        config.define = { ...config.define, __VITEHUB_APP_BASE_URL__: JSON.stringify(`${base}/`) }
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler, method: "POST", route: `${mount}/_vitehub/analytics` })
         addViteHubRouteBaseModule(kit, config)
