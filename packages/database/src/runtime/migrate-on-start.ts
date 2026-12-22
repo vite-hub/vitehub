@@ -295,6 +295,7 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
 }
 
 function lacksReservableSession(client: PostgresMigrationClient): boolean {
+  // SAFETY: postgres.js exposes its parsed options, where host and port are lists. Another client has no such lists, and the optional reads below return undefined.
   const { host, port } = (Reflect.get(client, "options") ?? {}) as { host?: string[], port?: number[] }
   return isSupabaseTransactionPooler(`postgres://${host?.[0]}:${port?.[0]}`)
 }
