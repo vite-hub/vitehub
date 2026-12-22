@@ -141,7 +141,8 @@ export async function parseContentDocuments(name: string, input: ContentSourceIn
     return { manifest: await instance.manifest(), items }
   }
   catch (error) {
-    return error instanceof Error ? error.message : String(error)
+    const reason = Reflect.get(Object(error), "code") === "CONTENT_R0060" ? Reflect.get(Object(error), "cause") : error
+    return reason instanceof Error ? reason.message : String(reason)
   }
   finally {
     await instance.dispose()

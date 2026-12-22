@@ -86,7 +86,7 @@ describe("collection.rename()", () => {
     await posts.save("hello", hello)
     await posts.save("hi", hello)
     await expect(posts.rename("hello", "hi")).rejects.toMatchObject({ code: "CONTENT_RENAME_TARGET_EXISTS", fix: expect.stringContaining("another id") })
-    await expect(posts.rename("missing", "other")).rejects.toMatchObject({ code: "CONTENT_NOT_FOUND" })
+    await expect(posts.rename("missing", "other")).rejects.toMatchObject({ code: "CONTENT_NOT_FOUND", fix: expect.stringContaining("vitehub content status posts") })
     await expect(posts.rename("hello", "../hi")).rejects.toMatchObject({ code: "CONTENT_DOCUMENT_ID_INVALID" })
     expect(await posts.get("hello", { ref: "draft" })).not.toBeNull()
 
