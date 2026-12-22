@@ -11,6 +11,7 @@ import {
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
@@ -750,11 +751,7 @@ export function discoverAgentDefinitions(options:
   }
 
   const roots = new Set([options.rootDir, ...(options.scanDirs || [])].filter(Boolean))
-  return discoverDefinitions("agent", [{
-    kind: "suffix",
-    normalizeName: normalizeSuffixAgentName,
-    pattern: agentSuffixPattern,
-    roots: [...roots].map(root => resolve(root)),
-    source: "vite-suffix",
-  }])
+  return discoverDefinitions("agent", [
+    createModuleSuffixDefinitionSource("vite-suffix", [...roots].map(root => resolve(root)), agentSuffixPattern, normalizeSuffixAgentName),
+  ])
 }

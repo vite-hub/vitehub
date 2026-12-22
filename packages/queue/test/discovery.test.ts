@@ -179,3 +179,15 @@ describe("discoverQueueDefinitions", () => {
     ])
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .queue.ts to its framework", async () => {
+    const rootDir = await createTempDir("vitehub-queue-route-file-")
+    await mkdir(join(rootDir, "app", "routes"), { recursive: true })
+    await mkdir(join(rootDir, "src"), { recursive: true })
+    await writeFile(join(rootDir, "app", "routes", "jobs.queue.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n", "utf8")
+    await writeFile(join(rootDir, "src", "welcome.queue.ts"), "export default null\n", "utf8")
+
+    expect(discoverQueueDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["welcome"])
+  })
+})

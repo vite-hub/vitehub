@@ -269,6 +269,17 @@ describe("agent discovery", () => {
     ])
   })
 
+  it("leaves a route file that ends in .agent.ts to its framework", async () => {
+    const root = await createTempRoot("vitehub-agent-route-file-")
+    await mkdir(join(root, "app", "routes"), { recursive: true })
+    await mkdir(join(root, "src"), { recursive: true })
+    await writeFile(join(root, "app", "routes", "api.agent.ts"), "export async function action() {\n  return Response.json({ default: 1 })\n}\n", "utf8")
+    await writeFile(join(root, "src", "triager.agent.ts"), "export default defineAgent({})\n", "utf8")
+    await writeFile(join(root, "src", "shared.agent.ts"), "export { default } from \"./triager.agent.ts\"\n", "utf8")
+
+    expect(discoverAgentDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["shared", "triager"])
+  })
+
   it("normalizes file-derived Agent identities", async () => {
     const root = await createTempRoot("vitehub-agent-normalized-name-")
     await writeFile(join(root, "review .agent.ts"), "export default {}", "utf8")

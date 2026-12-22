@@ -4,13 +4,13 @@ import { dirname, relative, resolve } from "pathe"
 import {
   createDirectoryDefinitionSource,
   createGeneratedDefinitionPath,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   normalizeSuffixDefinitionName,
   sanitizeDefinitionFilename,
   serverDatabaseDefinitionName,
   writeFileIfChangedSync,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
@@ -676,7 +676,7 @@ function discoverViteDatabases(rootDir: string) {
     ? [createDatabaseDefinition("vite-database-default", defaultFile, "default", "default")]
     : []
   const suffixDefinitions = discoverDefinitions<FoundDatabaseDefinition>("database", [
-    createSuffixDefinitionSource("vite-database-suffix", [rootDir], viteDatabaseSuffixPattern, (root, file) => {
+    createModuleSuffixDefinitionSource("vite-database-suffix", [rootDir], viteDatabaseSuffixPattern, (root, file) => {
       const name = normalizeSuffixDefinitionName(root, file, viteDatabaseSuffixPattern, { stripPrefix: "src/" })
       return name === "database" ? undefined : name
     }, {
