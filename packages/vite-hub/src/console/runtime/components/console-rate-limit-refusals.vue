@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import { LineChart } from "@vite-hub/ui";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+
+import { analyticsPeriods, readAnalytics } from "../client/analytics";
+import type { ConsoleAnalyticsRow } from "../client/analytics";
+import { consoleNumber } from "../client/format";
+import ConsoleSection from "./console-section.vue";
+import ConsoleState from "./console-state.vue";
+import { formatConsoleUsagePeriod } from "./console-usage-model";
+
+const props = defineProps<{ name: string }>();
+
+const rows = ref<ConsoleAnalyticsRow[]>();
+const error = ref<unknown>();
+let request: AbortController | undefined;
+
+async function load(): Promise<void> {
+  request?.abort();
+  const controller = new AbortController();
+  request = controller;
+  rows.value = undefined;
+  error.value = undefined;
+  const { every, since, until } = analyticsPeriods("30d", Date.now()).current;
+  try {
+    const read = await readAnalytics({ event: "rate_limited", every, since, until, where: { "props.name": props.name } }, controller.signal);
+    if (!controller.signal.aborted) rows.value = read;
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = cause;
+  }
+}
+
+watch(() => props.name, () => void load(), { immediate: true });
+onBeforeUnmount(() => request?.abort());
+
+const total = computed(() => rows.value?.reduce((sum, row) => sum + row.value, 0));
+const points = computed(() => rows.value?.map((row, x) => ({ x, y: row.value })) ?? []);
+const stepLabel = (x: number) => {
+  const time = rows.value?.[x]?.time;
+  return time ? formatConsoleUsagePeriod(time, "day") : "";
+};
+const ticks = computed(() => {
+  const last = points.value.length - 1;
+  return last > 0 ? [0, last].map(x => ({ x, label: x === last ? `${stepLabel(x)} UTC` : stepLabel(x) })) : [];
+});
+</script>
+
+<template>
+  <ConsoleSection :level="3" title="Reached the limit" :count="total">
+    <ConsoleState v-if="error" compact :error="error" title="Could not load the refused clients" :retry="load" />
+    <div v-else-if="!rows" data-slot="skeleton" aria-hidden="true" class="h-28" />
+    <p v-else-if="!total" class="text-[13px] text-muted">No client reached this limit in the last 30 days.</p>
+    <LineChart
+      v-else
+      class="h-28"
+      label="Clients that reached the limit by day"
+      description="Each client counts once per window. Days are in UTC."
+      :series="[{ id: 'limited', label: 'Reached the limit', points, area: true, color: 'var(--ui-primary)', dashedFrom: points.length - 2 }]"
+      :ticks="ticks"
+      :format="consoleNumber"
+      :format-x="stepLabel"
+    />
+  </ConsoleSection>
+</template>

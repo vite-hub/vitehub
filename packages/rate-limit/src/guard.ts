@@ -1,3 +1,5 @@
+import { memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
+import { recordPrimitiveEvent } from "@vite-hub/internal/runtime/primitive-analytics"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { isObject } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -86,6 +88,14 @@ function validateRateLimitCall(
   return { id, policy: normalizeRateLimitPolicy(options) }
 }
 
+const maxReportsPerMinute = 120
+const reported = memoryClientRateLimit()
+
+function reportLimited(event: RateLimitRequestEvent, name: string, key: string, windowMs: number): void {
+  const firstOfClientInWindow = reported(JSON.stringify([name, key]), { limit: 1, window: `${windowMs}ms` }).allowed
+  if (firstOfClientInWindow && reported("all", { limit: maxReportsPerMinute, window: "1m" }).allowed) recordPrimitiveEvent("rate_limited", { name }, event)
+}
+
 async function consumeRateLimit(
   event: RateLimitRequestEvent,
   name: string,
@@ -103,6 +113,7 @@ async function consumeRateLimit(
   }
   const result = await handle.check(key, checkOptions)
   const [refused, decision] = result
+  if (refused?.code === "RATE_LIMIT_LIMITED") reportLimited(event, id, key, policy.windowMs)
   if (refused || decision.cause !== undefined) {
     const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined
     requestLog(event)?.set({ rateLimit: [{
