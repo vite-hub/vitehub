@@ -63,7 +63,7 @@ function resolveQuery(query: AnalyticsQuery): ResolvedAnalyticsQuery {
   const range = resolveRange(query)
   if (!metrics.includes(metric)) throw invalidQuery(`\`metric\` must be one of ${metrics.join(", ")}.`)
   if (every !== undefined && !intervals.includes(every)) throw invalidQuery(`\`every\` must be one of ${intervals.join(", ")}.`)
-  if (every && (range.until - range.since) / 3_600_000 > maxSteps && steps(range, every).length > maxSteps) throw invalidQuery(`the range has more than ${maxSteps} steps of one ${every}.`)
+  if (every && steps(range, every, maxSteps + 1).length > maxSteps) throw invalidQuery(`the range has more than ${maxSteps} steps of one ${every}.`)
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw invalidQuery("`limit` must be a whole number from 1 to 1,000.")
   return {
     ...range,

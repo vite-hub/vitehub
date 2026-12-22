@@ -24,10 +24,10 @@ function nextStep(start: number, every: AnalyticsInterval): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1)
 }
 
-/** The start of every step from `since` up to `until`. */
-export function steps(range: AnalyticsRange, every: AnalyticsInterval): number[] {
+/** The start of every step from `since` up to `until`, and at most `limit` of them. */
+export function steps(range: AnalyticsRange, every: AnalyticsInterval, limit = Number.POSITIVE_INFINITY): number[] {
   const starts: number[] = []
-  for (let start = stepStart(range.since, every); start < range.until; start = nextStep(start, every)) starts.push(start)
+  for (let start = stepStart(range.since, every); start < range.until && starts.length < limit; start = nextStep(start, every)) starts.push(start)
   return starts
 }
 
@@ -131,9 +131,10 @@ export function aggregateFunnel(all: readonly AnalyticsEvent[], query: Analytics
   })
 }
 
-/** Lists the event names in memory. */
+/** Lists the 1,000 most frequent event names in memory. */
 export function aggregateNames(all: readonly AnalyticsEvent[], range: AnalyticsRange): AnalyticsEventName[] {
   return [...groupBy(inRange(all, range), event => event.name)]
     .map(([name, events]) => ({ name, count: events.length, lastSeen: events.reduce((latest, event) => Math.max(latest, event.time), 0) }))
     .sort((left, right) => right.count - left.count || (left.name < right.name ? -1 : 1))
+    .slice(0, 1000)
 }

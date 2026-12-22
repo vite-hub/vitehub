@@ -62,6 +62,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 
 - `pageview` is sent as `$pageview` so PostHog's built-in dashboards recognize it, and translated back to `pageview` in ViteHub query results.
 - Built-in fields map to PostHog properties: `$pathname`, `$current_url`, `$referring_domain`, `$geoip_country_code`, `$device_type` (`Desktop`, `Mobile`, `Tablet`), `$browser`, `$os`, `utm_source`, `utm_medium`, `utm_campaign`, `$vitehub_user`, and `$vitehub_visitor`.
+- A custom property whose name starts with `$` or `utm_` is stored in PostHog as `props.<key>`, so it never replaces a built-in field. Queries still name it `props.<key>`.
 - Every event includes `$lib: 'vitehub'`, `$geoip_disable: true`, and `$process_person_profile: user !== null`.
 - `distinct_id` is set to `user` when present, else the daily `visitor` hash, else `'server'`.
 - PostHog HTTP requests time out after 30 seconds. HogQL reads without `by` (or with `every`) cap at 50,000 rows per query.
