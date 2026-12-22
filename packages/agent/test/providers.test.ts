@@ -19508,14 +19508,16 @@ describe("server helpers", () => {
 
   it("lets access() reject app-specific chat invokers", async () => {
     const state = await createChannelState()
-    let eventAppends = 0
+    let rejectedAppends = 0
     const failingRejectionState = new Proxy(state, {
       get(target, property, receiver) {
         if (property !== "appendToList") return Reflect.get(target, property, receiver)
         return async (...args: Parameters<typeof state.appendToList>) => {
-          if (String(args[0]).includes("transcripts:")) return await state.appendToList(...args)
-          eventAppends += 1
-          if (eventAppends > 2) throw new Error("journal unavailable")
+          const [key, event] = args
+          if (key.endsWith(":events") && typeof event === "object" && event !== null && "type" in event && event.type === "rejected") {
+            rejectedAppends += 1
+            throw new Error("journal unavailable")
+          }
           return await state.appendToList(...args)
         }
       },
@@ -19553,7 +19555,7 @@ describe("server helpers", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ ok: true })
-    expect(eventAppends).toBe(3)
+    expect(rejectedAppends).toBe(1)
     expect(run).not.toHaveBeenCalled()
     expect(adapter.postMessage).not.toHaveBeenCalled()
   })
