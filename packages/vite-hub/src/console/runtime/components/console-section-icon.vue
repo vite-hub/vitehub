@@ -26,7 +26,7 @@ const mask = computed(() => logo.value?.includes("currentColor") ? `url("${logo.
     :innerHTML="primitiveBody"
   />
   <!-- A logo comes from the project, so it never renders inline. A logo with `currentColor` takes the text color of its row. -->
-  <span v-else-if="mask" aria-hidden="true" class="vh-section-logo" :style="{ maskImage: mask }" />
+  <span v-else-if="mask" aria-hidden="true" class="vh-section-logo" :style="{ '--vh-section-logo': mask }" />
   <img v-else-if="logo" :src="logo" alt="" class="vh-section-logo">
   <span v-else-if="letter" aria-hidden="true" class="vh-section-letter">{{ letter }}</span>
   <Icon v-else :name="icon" aria-hidden="true" />
@@ -40,6 +40,7 @@ img.vh-section-logo {
 span.vh-section-logo {
   background: currentColor;
   display: inline-block;
+  mask-image: var(--vh-section-logo);
   mask-position: center;
   mask-repeat: no-repeat;
   mask-size: contain;
