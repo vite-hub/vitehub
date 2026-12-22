@@ -188,7 +188,7 @@ The upstream work is finished or replaced. Check the lowest supported version of
 
 ### nitrojs/nitro
 
-`v3.0.261211-rc` includes these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
+`v3.0.261211-rc` and later include these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
