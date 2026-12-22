@@ -152,6 +152,14 @@ describe("vitehub init --template", () => {
     expect(manifest.dependencies["vite-hub"]).toBe(templateVersion())
   })
 
+  it("declines the builds in the parent pnpm workspace that includes the app", async () => {
+    const parent = await createProject({ "pnpm-workspace.yaml": "packages: [apps/*]\n" })
+    const result = await run(["apps/site", "--template", "cms", "--yes", "--no-install"], parent)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(existsSync(join(parent, "apps/site/pnpm-workspace.yaml"))).toBe(false)
+    expect(parse(await readText(parent, "pnpm-workspace.yaml"))).toEqual({ allowBuilds: { esbuild: false }, packages: ["apps/*"] })
+  })
+
   it("preserves the template's own pnpm workspace settings", async () => {
     const parent = await createProject()
     const workspace = "allowBuilds:\n  esbuild: true\n"
