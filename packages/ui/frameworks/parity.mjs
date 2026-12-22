@@ -51,6 +51,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
+  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` } },
   root,
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
 })
@@ -110,7 +111,7 @@ function readPage() {
         if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
       } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
         lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
-        if (child.localName !== "svg") walk(child, depth + 1)
+        if (child.localName !== "svg" && child.localName !== "textarea") walk(child, depth + 1)
       }
     }
   }

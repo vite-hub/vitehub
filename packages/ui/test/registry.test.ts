@@ -211,7 +211,10 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
   });
 
   it("stops when an item needs an item that has no port", () => {
-    const broken: RegistrySource = { list, read: (path) => (path.endsWith(`/button/${port}/index.ts`) ? `export * from "../../status/index.ts";\n` : read(path)) };
+    const broken: RegistrySource = {
+      list: (directory) => (directory === `registry/status/${port}/` ? [] : list(directory)),
+      read: (path) => (path.endsWith(`/button/${port}/index.ts`) ? `export * from "../../status/index.ts";\n` : read(path)),
+    };
     expect(() => buildRegistry(broken, port)).toThrow(`The ${port} item "button" needs @vitehub/status, which has no ${port} port. Add registry/status/${port}/.`);
   });
 });
