@@ -120,6 +120,10 @@ it("includes live SQLite observations and exposes retained-journal accounting af
   await store.create({ id: "live", traceId: "live", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
   await store.update("live", { timestamp, appendObservation: { name: "usage", type: "run", timestamp, attributes: { "usage.inputTokens": 6, "vitehub.observation.id": "usage-1" } } });
   expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accepting: false, state: { hourlyInputTokens: 6 } });
+  const get = vi.spyOn(invocations, "get");
+  await client.execute("UPDATE vitehub_agent_invocations SET summary = json_remove(summary, '$.inputTokens')");
+  expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accepting: false, state: { hourlyInputTokens: 6 } });
+  expect(get).not.toHaveBeenCalled();
   await store.update("live", { timestamp, status: "completed" });
   await store.create({ id: "next", traceId: "next", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
   await store.update("next", { timestamp, status: "completed" });
