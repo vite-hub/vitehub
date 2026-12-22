@@ -16,12 +16,14 @@ import type { BlobStorage } from "../../src/types.ts"
 describe("GCS with a service account key", () => {
   const gcs = fakeGcs("media")
   let storage: BlobStorage
+  let afterRead: (() => void) | undefined
 
   beforeAll(async () => {
     const server = createServer(async (request, response) => {
       const url = new URL(request.url!.replace(/^\/b\//, "/storage/v1/b/"), "https://storage.googleapis.com")
       const body = request.method === "GET" ? undefined : new Uint8Array(await buffer(request))
       const answer = await gcs.handle(new Request(url, { body, headers: Object.entries(request.headersDistinct).map(([name, values]) => [name, values!.join(", ")]), method: request.method }))
+      if (request.method === "GET") afterRead?.()
       response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(new Uint8Array(await answer.arrayBuffer()))
     })
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
@@ -49,11 +51,12 @@ describe("GCS with a service account key", () => {
 
   it("keeps a write that lands between the ETag check and the replacement", async () => {
     const first = ok(await storage.put("race.txt", "first"))
-    const seen = gcs.requests.length
-    const replacing = storage.put("race.txt", "stale", { ifMatch: first.etag })
-    await vi.waitUntil(() => gcs.requests.length > seen, { interval: 0 })
-    gcs.table.put("race.txt", new TextEncoder().encode("other"), { contentType: "text/plain", metadata: {} })
-    expect((await replacing)[0]?.code).toBe("BLOB_CONFLICT")
+    afterRead = () => {
+      afterRead = undefined
+      gcs.table.put("race.txt", new TextEncoder().encode("other"), { contentType: "text/plain", metadata: {} })
+    }
+    expect((await storage.put("race.txt", "stale", { ifMatch: first.etag }))[0]?.code).toBe("BLOB_CONFLICT")
+    expect(afterRead).toBeUndefined()
     expect(await ok(await storage.get("race.txt"))?.text()).toBe("other")
   })
 })

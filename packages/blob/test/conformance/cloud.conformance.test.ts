@@ -14,7 +14,7 @@ import type { BlobDriverAdapter } from "../../src/types.ts"
 
 const { BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: connectionString, BLOB_CONFORMANCE_AZURE_CONTAINER: container = "vitehub-conformance", BLOB_CONFORMANCE_GCS_BUCKET: gcsBucket, BLOB_CONFORMANCE_S3_BUCKET: s3Bucket } = process.env
 
-function defineCloudStore(name: string, capabilities: BlobCapabilities, driver: BlobDriverAdapter<unknown> | undefined, createBucket?: () => Promise<unknown>): void {
+function defineCloudStore(name: string, capabilities: BlobCapabilities, driver: BlobDriverAdapter<unknown> | undefined, options: { createBucket?: () => Promise<unknown>, signedLinksReachable?: boolean } = {}): void {
   if (!driver) {
     describe.skip(name, () => {
       it("runs when the BLOB_CONFORMANCE_* variables of the provider point to a test bucket")
@@ -25,15 +25,18 @@ function defineCloudStore(name: string, capabilities: BlobCapabilities, driver: 
     const storage = createBlobStorage(driver, "default", { images: false })
     const clean = async () => { ok(await storage.delete({ prefix: "conformance/" })) }
     beforeAll(async () => {
-      await createBucket?.()
+      await options.createBucket?.()
       await clean()
       return clean
     })
     defineBlobConformance(capabilities, () => storage)
-    defineBlobRoundTrips(capabilities, () => storage, { signedLinksReachable: !connectionString?.includes("http://") })
+    defineBlobRoundTrips(capabilities, () => storage, options)
   })
 }
 
 defineCloudStore("AWS S3", s3Capabilities, s3Bucket ? createS3Driver({ bucket: s3Bucket, driver: "s3" }) : undefined)
 defineCloudStore("Google Cloud Storage", gcsCapabilities, gcsBucket ? createGcsDriver({ bucket: gcsBucket, driver: "gcs" }) : undefined)
-defineCloudStore("Azure Blob Storage", azureCapabilities, connectionString ? createAzureDriver({ connectionString, container, driver: "azure" }) : undefined, () => BlobServiceClient.fromConnectionString(connectionString!).getContainerClient(container).createIfNotExists())
+defineCloudStore("Azure Blob Storage", azureCapabilities, connectionString ? createAzureDriver({ connectionString, container, driver: "azure" }) : undefined, {
+  createBucket: () => BlobServiceClient.fromConnectionString(connectionString!).getContainerClient(container).createIfNotExists(),
+  signedLinksReachable: !connectionString?.includes("http://"),
+})
