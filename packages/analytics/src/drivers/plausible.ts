@@ -106,17 +106,17 @@ export function createPlausibleAnalyticsDriver(options: PlausibleAnalyticsOption
     })
   }
 
-  const readPages = async (range: AnalyticsRange, body: Parameters<typeof read>[1], enough: (rows: Awaited<ReturnType<typeof read>>) => boolean = () => false) => {
+  const readPages = async (range: AnalyticsRange, body: Parameters<typeof read>[1]) => {
     const rows: Awaited<ReturnType<typeof read>> = []
     for (let offset = 0; offset < maxRows; offset += pageRows) {
       const page = await read(range, { ...body, offset })
       rows.push(...page)
-      if (page.length < pageRows || enough(rows)) return rows
+      if (page.length < pageRows) return rows
     }
     throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ limit: maxRows, unit: "rows of Plausible" })
   }
 
-  const reads: Pick<AnalyticsDriver, "names" | "query"> = {
+  const reads: Pick<AnalyticsDriver, "query"> = {
     async query({ by, event, every, limit, metric, where, ...range }) {
       if (metric === "users") throw unsupported("plausible", "read users")
       const name = metrics[metric]
@@ -147,19 +147,6 @@ export function createPlausibleAnalyticsDriver(options: PlausibleAnalyticsOption
       const series = ({ labels: [time = ""], value }: (typeof rows)[number], extra: Pick<AnalyticsRow, "group">): AnalyticsRow => ({ time: new Date(stepStart(labelTime(time), every)).toISOString(), ...extra, value })
       if (!by) return rows.map(row => series(row, {}))
       return groups.flatMap(({ group, label }) => rows.filter(row => row.labels[1] === label).map(row => series(row, { group })))
-    },
-    async names(range) {
-      const step = range.until - range.since > 31 * 86_400_000 ? "time:day" : "time:hour"
-      const totals = await read(range, { metric: "events", dimensions: ["event:name"], order: [["events", "desc"], ["event:name", "asc"]], limit: 1000 })
-      const seen = await readPages(range, { metric: "events", dimensions: ["event:name", step], order: [[step, "desc"], ["event:name", "asc"]] }, (rows) => {
-        const found = new Set(rows.map(row => row.labels[0]))
-        return totals.every(({ labels: [name] }) => found.has(name))
-      })
-      return totals.map(({ labels: [name = ""], value }) => ({
-        name,
-        count: value,
-        lastSeen: seen.reduce((latest, { labels: [other, time = ""] }) => other === name ? Math.max(latest, labelTime(time)) : latest, 0),
-      }))
     },
   }
 

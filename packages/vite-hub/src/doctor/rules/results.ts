@@ -8,7 +8,7 @@ import { diagnostics } from "../diagnostics.ts"
 type HandleKind = "analytics" | "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
 
 const tupleMethods: Record<HandleKind, Set<string>> = {
-  analytics: new Set(["funnel", "names", "query"]),
+  analytics: new Set(["funnel", "query"]),
   kv: new Set(["clear", "delete", "get", "getAndDelete", "getMany", "has", "increment", "list", "set", "setIfAbsent", "setMany"]),
   blob: new Set(["copy", "createMultipartUpload", "delete", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
   media: new Set(["createFolder", "get", "handleUpload", "list", "move", "moveFolder", "put", "remove", "removeFolder", "replaceCrop", "update", "variants"]),

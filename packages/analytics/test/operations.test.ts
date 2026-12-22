@@ -32,7 +32,7 @@ it.each([
 })
 
 it("lists the event names of a range", async () => {
-  expect(await call("analytics.names", { since: "1d" })).toMatchObject({ ok: true, output: [{ count: 1, name: "signup" }] })
+  expect(await call("analytics.query", { by: "name", since: "1d" })).toMatchObject({ ok: true, output: [{ group: "signup", value: 1 }] })
 })
 
 it("explains a range that it cannot read", async () => {

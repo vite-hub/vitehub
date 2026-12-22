@@ -147,7 +147,7 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
     })
   }
 
-  const reads: Pick<AnalyticsDriver, "funnel" | "names" | "query"> = {
+  const reads: Pick<AnalyticsDriver, "funnel" | "query"> = {
     async query(query) {
       const { metric } = query
       if (metric === "sessions") return aggregate(await events(query), query)
@@ -160,10 +160,6 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
     },
     async funnel(query) {
       return aggregateFunnel(await events(query, [`${blob("name")} IN (${query.steps.map(quote).join(", ")})`]), query)
-    },
-    async names(range) {
-      const rows = await sql(`SELECT ${blob("name")} AS name, sum(_sample_interval) AS count, max(double1) AS seen FROM ${dataset} WHERE ${inRange(range)} GROUP BY name ORDER BY count DESC, name LIMIT 1000`)
-      return rows.map(row => ({ name: decodeFromSqlString(String(Reflect.get(Object(row), "name"))), count: Number(Reflect.get(Object(row), "count")), lastSeen: Number(Reflect.get(Object(row), "seen")) }))
     },
   }
 

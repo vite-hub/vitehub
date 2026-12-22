@@ -148,7 +148,7 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
     return rows.filter(row => row.value > 0).sort(compareGroups).slice(0, limit)
   }
 
-  const reads: Pick<AnalyticsDriver, "names" | "query"> = {
+  const reads: Pick<AnalyticsDriver, "query"> = {
     async query(query) {
       const { by, event, every, metric, where } = query
       if (metric === "users") throw unsupported("umami", "read users")
@@ -159,15 +159,6 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
       const custom = async () => await customEvents(query, { ...filters, ...event === undefined ? {} : { event } }, metric)
       if (event === undefined && metric === "events") return [{ value: await pageviews(query, filters, metric) + await custom() }]
       return [{ value: event === undefined || event === "pageview" ? await pageviews(query, filters, metric) : await custom() }]
-    },
-    async names(range) {
-      const unit = range.until - range.since > 31 * day ? "day" : "hour"
-      const names = new Map<string, { name: string, count: number, lastSeen: number }>()
-      for (const { name, time, value } of [...await pageviewSteps(range, unit, {}, "pageviews"), ...await eventSteps(range, unit, {})]) {
-        const known = names.get(name) ?? { name, count: 0, lastSeen: 0 }
-        if (value > 0) names.set(name, { name, count: known.count + value, lastSeen: Math.max(known.lastSeen, time) })
-      }
-      return [...names.values()].sort((left, right) => right.count - left.count || (left.name < right.name ? -1 : 1)).slice(0, 1000)
     },
   }
 

@@ -139,7 +139,7 @@ order_paid  1
 pageview    1
 ```
 
-You can also list recorded event names with timestamps using `pnpm vitehub analytics names`, or read funnels with `pnpm vitehub analytics funnel pageview order_paid`. The same operations appear in the [Console](/docs/console) and over MCP.
+Read a funnel with `pnpm vitehub analytics funnel --steps pageview --steps order_paid`. The same operations appear in the [Console](/docs/console) and over MCP.
 
 ::
 

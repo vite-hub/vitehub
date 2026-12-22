@@ -32,7 +32,7 @@ Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to
 
 - Event names allow 1 to 100 characters, with up to 30 flat properties of at most 1,000 characters each.
 - The browser route accepts bodies up to 16 KiB and 120 events per minute per address.
-- Queries return up to 1,000 groups or time steps. KV reads load at most 2,000 keys per query.
+- Queries return up to 1,000 groups or time steps. KV holds about 2,000 events a day.
 
 See [Limits and errors](/docs/analytics/limits-and-errors).
 
@@ -49,5 +49,5 @@ Import server APIs from `vite-hub/analytics` (`analytics`, `createAnalytics`) an
 
 Page views are automatic in Nuxt and in Vite apps with `index.html` unless `pageviews: false`. Other frameworks call `trackPageviews()` once in the client entry. With a hosted driver (`cloudflare`, `plausible`, `posthog`, or `umami`), `vite dev` keeps up to 10,000 events in memory unless `remote: true`.
 
-Inspect events from the CLI with `vitehub analytics`, `vitehub analytics --by name`, `vitehub analytics names`, and `vitehub analytics funnel pageview signup order_paid`.
+Inspect events from the CLI with `vitehub analytics`, `vitehub analytics --by name`, and `vitehub analytics funnel --steps pageview --steps signup`.
 ::

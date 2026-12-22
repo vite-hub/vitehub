@@ -79,17 +79,6 @@ it("reads every page of a long series from Plausible, and refuses one that is st
   expect((await analytics.query(query))[0]).toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
 })
 
-it("finds when Plausible last saw a name that is not in the first page", async () => {
-  const { fetch } = platform((_, body) => {
-    const { dimensions, pagination: { offset } } = JSON.parse(body)
-    if (dimensions.length === 1) return { results: [{ dimensions: ["pageview"], metrics: [10_000] }, { dimensions: ["signup"], metrics: [1] }] }
-    return { results: offset === 0 ? Array.from({ length: 10_000 }, () => ({ dimensions: ["pageview", "2026-12-22 05:00:00"], metrics: [1] })) : [{ dimensions: ["signup", "2026-12-21 03:00:00"], metrics: [1] }] }
-  })
-  const analytics = createAnalytics(createPlausibleAnalyticsDriver({ domain: "shop.example", apiKey: "key", fetch }))
-  const [, names] = await analytics.names(range)
-  expect(names?.map(({ lastSeen, name }) => [name, new Date(lastSeen).toISOString()])).toEqual([["pageview", "2026-12-22T05:00:00.000Z"], ["signup", "2026-12-21T03:00:00.000Z"]])
-})
-
 it.each([
   ["Plausible", "Direct / None", (fetch: typeof globalThis.fetch) => createPlausibleAnalyticsDriver({ domain: "shop.example", apiKey: "key", fetch })],
   ["Analytics Engine", "", (fetch: typeof globalThis.fetch) => createCloudflareAnalyticsDriver({ accountId: "account", apiToken: "token", binding: { writeDataPoint: () => {} }, dataset: "shop", fetch })],

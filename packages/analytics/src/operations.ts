@@ -4,7 +4,7 @@ import * as v from "valibot"
 import { analytics } from "./index.ts"
 import { analyticsColumns } from "./types.ts"
 
-import type { AnalyticsEventName, AnalyticsField, AnalyticsFunnelStep, AnalyticsRow } from "./types.ts"
+import type { AnalyticsField, AnalyticsFunnelStep, AnalyticsRow } from "./types.ts"
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { Duration, Result } from "@vite-hub/runtime"
 
@@ -14,16 +14,14 @@ async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
   return data
 }
 
-const date = v.pipe(v.string(), v.isoTimestamp(), v.transform(text => new Date(text)))
+const time = v.pipe(v.string(), v.isoTimestamp())
 const since = v.optional(v.pipe(
-  v.union([
-    date,
-    // SAFETY: The query checks the text and answers ANALYTICS_QUERY_INVALID when it is not a duration.
-    v.pipe(v.string(), v.transform(text => text as Duration)),
-  ]),
+  v.string(),
   v.description("The start: a time before now, such as 24h, 7d, or 30d, or an ISO time in UTC. Default 30d."),
+  // SAFETY: The query checks the text and answers ANALYTICS_QUERY_INVALID when it is not a duration.
+  v.transform(text => v.is(time, text) ? new Date(text) : text as Duration),
 ))
-const until = v.optional(v.pipe(date, v.description("The end, as an ISO time in UTC. Default now.")))
+const until = v.optional(v.pipe(time, v.description("The end, as an ISO time in UTC. Default now."), v.transform(text => new Date(text))))
 const value = v.union([v.string(), v.number(), v.boolean(), v.null()])
 const fields = `${analyticsColumns.join(", ")}, or props.<key>`
 // SAFETY: The query checks the name and answers ANALYTICS_QUERY_INVALID when it is not a field.
@@ -42,7 +40,7 @@ function formatRows(rows: AnalyticsRow[]): string {
 
 const query = defineOperation({
   cli: { default: true, format: formatRows },
-  description: "Count events, visitors, sessions, or users: one number, a time series with `every`, or a ranking with `by`.",
+  description: "Count events, visitors, sessions, or users: one number, a time series with `every`, or a ranking with `by`. With `by: \"name\"` it lists the event names of the app.",
   input: v.object({
     metric: v.optional(v.picklist(["events", "visitors", "sessions", "users"])),
     event: v.optional(v.pipe(v.string(), v.description("Only events with this name, such as pageview."))),
@@ -61,26 +59,10 @@ const query = defineOperation({
   user: false,
 })
 
-const names = defineOperation({
-  cli: {
-    format: (rows: AnalyticsEventName[]) => rows.length
-      ? `${table([["EVENT", "COUNT", "LAST SEEN"], ...rows.map(row => [row.name, String(row.count), new Date(row.lastSeen).toISOString()])])}\n`
-      : "No events.\n",
-  },
-  description: "List the event names that the app recorded, most frequent first.",
-  input: v.object({ since, until }),
-  kind: "read",
-  mcp: { catalog: true },
-  name: "analytics.names",
-  run: async input => await unwrap(analytics.names(input)),
-  section: "analytics",
-  user: false,
-})
-
 const funnel = defineOperation({
-  cli: { format: (rows: AnalyticsFunnelStep[]) => `${table([["STEP", "VISITORS"], ...rows.map(row => [row.event, String(row.visitors)])])}\n`, positional: ["steps"] },
+  cli: { format: (rows: AnalyticsFunnelStep[]) => `${table([["STEP", "VISITORS"], ...rows.map(row => [row.event, String(row.visitors)])])}\n` },
   description: "Count the visitors who reached each event in order, on the same day.",
-  input: v.object({ steps: v.pipe(v.array(v.string()), v.minLength(2), v.maxLength(10)), since, until }),
+  input: v.object({ steps: v.pipe(v.array(v.string()), v.minLength(2), v.maxLength(10), v.description("The event names, in order, from 2 to 10.")), since, until }),
   kind: "read",
   mcp: { catalog: true },
   name: "analytics.funnel",
@@ -89,7 +71,7 @@ const funnel = defineOperation({
   user: false,
 })
 
-/** The `analytics.*` operations: query, names, and funnel. The Console, `vitehub analytics`, and MCP run them. */
-export const analyticsOperations: readonly AnyOperation[] = [query, names, funnel]
+/** The `analytics.*` operations: query and funnel. The Console, `vitehub analytics`, and MCP run them. */
+export const analyticsOperations: readonly AnyOperation[] = [query, funnel]
 
 export { createStandaloneOperationHandler } from "@vite-hub/internal/operations-dev"

@@ -66,7 +66,7 @@ Stores events in the app's default [Database](/docs/database) (SQLite, D1, libSQ
 - Setting `analytics: true` or `driver: 'database'` turns on `database` automatically when `database` is unset.
 - If you also set `database: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Run `vitehub database generate` and `vitehub database migrate` after enabling Analytics so both tables exist.
-- Supports all read operations (`query`, `funnel`, `names`), daily salt rotation, user deletion cleanup, and retention cleanup.
+- Supports all read operations (`query`, `funnel`), daily salt rotation, user deletion cleanup, and retention cleanup.
 
 ### KV
 
@@ -76,7 +76,7 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Each write stores its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
 - The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key and deletes the individual event keys.
-- Best suited for low-traffic sites: every query loads the keys in its time range and fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large) if a read exceeds 2,000 keys.
+- Best suited for low-traffic sites: every query loads the events in its time range. Until a UTC day ends, each event is one key, and a read of more than 2,000 keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). Use `database` above about 2,000 events a day.
 
 ### Cloudflare
 
@@ -123,7 +123,7 @@ When `driver: 'cloudflare'` is active (in production builds, or in `vite dev` wi
 | `CLOUDFLARE_ACCOUNT_ID` | No | Yes | Cloudflare account ID whose Analytics Engine keeps the events. |
 | `CLOUDFLARE_API_TOKEN` | Yes | Yes | Cloudflare API token with the **Account Analytics: Read** permission. |
 
-Cloudflare answers `query()`, `funnel()`, and `names()`. See [Cloudflare Analytics Engine](/docs/analytics/hosts#cloudflare-analytics-engine) for retention, read delay, sampling, and query limits.
+Cloudflare answers `query()` and `funnel()`. See [Cloudflare Analytics Engine](/docs/analytics/hosts#cloudflare-analytics-engine) for retention, read delay, sampling, and query limits.
 
 ### Plausible
 
@@ -166,10 +166,10 @@ When `driver: 'plausible'` is active (in production builds, or in `vite dev` wit
 | Variable | Secret | Required for | Description |
 | --- | --- | --- | --- |
 | `PLAUSIBLE_DOMAIN` | No | Writes and reads | Required. Site domain in Plausible, such as `shop.example`. |
-| `PLAUSIBLE_API_KEY` | Yes | Reads | Optional. Stats API key for `query()` and `names()`. Plausible Cloud sells the Stats API with its Business plan; Community Edition includes it. |
+| `PLAUSIBLE_API_KEY` | Yes | Reads | Optional. Stats API key for `query()`. Plausible Cloud sells the Stats API with its Business plan; Community Edition includes it. |
 | `PLAUSIBLE_HOST` | No | Optional | URL of your own Plausible server. Defaults to `https://plausible.io`. |
 
-If `PLAUSIBLE_API_KEY` is not set, Analytics still records events, and `query()` and `names()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). Set the site time zone in Plausible to UTC because ViteHub time steps are in UTC. See [Plausible](/docs/analytics/hosts#plausible) for supported queries and limits.
+If `PLAUSIBLE_API_KEY` is not set, Analytics still records events, and `query()` returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). Set the site time zone in Plausible to UTC because ViteHub time steps are in UTC. See [Plausible](/docs/analytics/hosts#plausible) for supported queries and limits.
 
 ### PostHog
 
@@ -212,11 +212,11 @@ When `driver: 'posthog'` is active (in production builds, or in `vite dev` with 
 | Variable | Secret | Required for | Description |
 | --- | --- | --- | --- |
 | `POSTHOG_API_KEY` | Yes | Writes | Project API key (starts with `phc_`) used to send events to `/batch/`. |
-| `POSTHOG_PERSONAL_API_KEY` | Yes | Reads | Personal API key with the **Query Read** scope, used for `query()`, `funnel()`, and `names()`. |
+| `POSTHOG_PERSONAL_API_KEY` | Yes | Reads | Personal API key with the **Query Read** scope, used for `query()` and `funnel()`. |
 | `POSTHOG_PROJECT_ID` | No | Reads | Numeric PostHog project ID from your project settings. |
 | `POSTHOG_HOST` | No | Optional | PostHog login host, such as `https://eu.posthog.com`. Defaults to `https://us.posthog.com`. |
 
-If `POSTHOG_PERSONAL_API_KEY` or `POSTHOG_PROJECT_ID` is not set, Analytics still records events, and `query()`, `funnel()`, and `names()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [PostHog keys and scopes](/docs/analytics/hosts#posthog-keys-and-scopes) for details.
+If `POSTHOG_PERSONAL_API_KEY` or `POSTHOG_PROJECT_ID` is not set, Analytics still records events, and `query()` and `funnel()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [PostHog keys and scopes](/docs/analytics/hosts#posthog-keys-and-scopes) for details.
 
 ### Umami
 
@@ -259,10 +259,10 @@ When `driver: 'umami'` is active (in production builds, or in `vite dev` with `r
 | Variable | Secret | Required for | Description |
 | --- | --- | --- | --- |
 | `UMAMI_WEBSITE_ID` | No | Writes and reads | Required. Website ID in Umami. |
-| `UMAMI_API_KEY` | Yes | Reads | Optional. API key for `query()` and `names()`. |
+| `UMAMI_API_KEY` | Yes | Reads | Optional. API key for `query()`. |
 | `UMAMI_HOST` | No | Optional | URL of your own Umami server. Without it, ViteHub uses Umami Cloud. |
 
-If `UMAMI_API_KEY` is not set, Analytics still records events, and `query()` and `names()` return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [Umami](/docs/analytics/hosts#umami) for supported queries and limits.
+If `UMAMI_API_KEY` is not set, Analytics still records events, and `query()` returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported). See [Umami](/docs/analytics/hosts#umami) for supported queries and limits.
 
 ## Retention
 
@@ -356,10 +356,9 @@ export default function createMyDriver(env: Readonly<Record<string, unknown>>): 
 | `salt(day)` | Yes | Return the hashing secret for a UTC day string (`YYYY-MM-DD`). |
 | `query(query)` | No | Run a `ResolvedAnalyticsQuery` and return `AnalyticsRow[]`. ViteHub fills missing zero-count steps when `every` is set. Omit for write-only drivers. |
 | `funnel(query)` | No | Return `AnalyticsFunnelStep[]` for `{ since, until, steps }`. |
-| `names(range)` | No | Return `AnalyticsEventName[]` for `{ since, until }`. |
 | `deleteUser(user)` | No | Clear a deleted user ID from stored events when ViteHub Auth deletes that account. |
 
-If a driver omits `query`, `funnel`, or `names`, calling that method returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported).
+If a driver omits `query` or `funnel`, calling that method returns [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported).
 
 ## Integration with Auth
 

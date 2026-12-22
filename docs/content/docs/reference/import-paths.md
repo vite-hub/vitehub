@@ -97,7 +97,7 @@ the same behavior.
 | `vite-hub/analytics/drivers/plausible` | `createPlausibleAnalyticsDriver()`: events in Plausible, read back with its Stats API. |
 | `vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()`: events in PostHog, read back with HogQL. |
 | `vite-hub/analytics/drivers/umami` | `createUmamiAnalyticsDriver()`: events in Umami, read back with its API. |
-| `vite-hub/analytics/operations` | The `analytics.query`, `analytics.names`, and `analytics.funnel` operations of `vitehub analytics`, the Console, and MCP. Re-exports `@vite-hub/analytics/operations`. |
+| `vite-hub/analytics/operations` | The `analytics.query` and `analytics.funnel` operations of `vitehub analytics`, the Console, and MCP. Re-exports `@vite-hub/analytics/operations`. |
 | `vite-hub/analytics/runtime` | The browser route and the server setup that generated files import. Re-exports `@vite-hub/analytics/runtime`. |
 | `vite-hub/auth` and `vite-hub/auth/server` | Auth Definitions and server runtime helpers. |
 | `vite-hub/auth/abilities` | [`defineAbilities()`, `guest()`, and `deny()`](/docs/auth/abilities) for permission rules shared by server and app. |

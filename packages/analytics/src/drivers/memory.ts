@@ -1,4 +1,4 @@
-import { aggregate, aggregateFunnel, aggregateNames } from "../aggregate.ts"
+import { aggregate, aggregateFunnel } from "../aggregate.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent } from "../types.ts"
 
@@ -14,7 +14,6 @@ export function createMemoryAnalyticsDriver(): AnalyticsDriver {
     salt: async day => `${salt}:${day}`,
     query: async query => aggregate(events, query),
     funnel: async query => aggregateFunnel(events, query),
-    names: async range => aggregateNames(events, range),
     deleteUser: async (user) => { events = events.map(event => event.user === user ? { ...event, user: null } : event) },
   }
 }

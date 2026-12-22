@@ -6,7 +6,7 @@
 
 | Entry | Purpose |
 | --- | --- |
-| `@vite-hub/analytics` | `analytics` with `track()`, `query()`, `funnel()`, and `names()`, and `createAnalytics(driver)` for a script or a test |
+| `@vite-hub/analytics` | `analytics` with `track()`, `query()`, and `funnel()`, and `createAnalytics(driver)` for a script or a test |
 | `@vite-hub/analytics/client` | `track()` and `trackPageviews()` for the browser |
 | `@vite-hub/analytics/database` | `analyticsTables` and `analyticsPostgresTables`, the Drizzle table of the `database` driver |
 | `@vite-hub/analytics/drivers/cloudflare` | `createCloudflareAnalyticsDriver()` for Workers Analytics Engine |
@@ -16,7 +16,7 @@
 | `@vite-hub/analytics/drivers/plausible` | `createPlausibleAnalyticsDriver()` |
 | `@vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()` |
 | `@vite-hub/analytics/drivers/umami` | `createUmamiAnalyticsDriver()` |
-| `@vite-hub/analytics/operations` | `analyticsOperations` for `analytics.query`, `analytics.names`, and `analytics.funnel` |
+| `@vite-hub/analytics/operations` | `analyticsOperations` for `analytics.query` and `analytics.funnel` |
 | `@vite-hub/analytics/runtime` | `createAnalyticsHandler()`, the route of the browser events |
 | `@vite-hub/analytics/vite` | `hubAnalytics()`, which `vitehub()` adds for you |
 

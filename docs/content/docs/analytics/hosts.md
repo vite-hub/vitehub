@@ -38,9 +38,8 @@ The browser route limits each client address to 120 events per minute in memory 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Hosts | All | All | Cloudflare only | All | All | All | Local dev and tests |
 | `write` | Yes | Yes | Yes (`ANALYTICS` binding) | Yes (`/api/event`) | Yes (`/batch/`) | Yes (`/api/send`) | Yes (last 10,000 events) |
-| `query` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (SQL API; `sessions` caps at 50,000 events) | Yes (Stats API, with key; no `users`) | Yes (HogQL, with personal key + project ID) | Partial (with key; no `users`, limits below) | Yes |
-| `funnel` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (up to 50,000 events) | No | Yes (HogQL, with personal key + project ID) | No | Yes |
-| `names` | Yes (SQL) | Yes (in memory, up to 2,000 keys) | Yes (exact `lastSeen`) | Yes (with key; hour/day `lastSeen`) | Yes (HogQL, with personal key + project ID) | Yes (with key; hour/day `lastSeen`) | Yes |
+| `query` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (SQL API; `sessions` caps at 50,000 events) | Yes (Stats API, with key; no `users`) | Yes (HogQL, with personal key + project ID) | Partial (with key; no `users`, limits below) | Yes |
+| `funnel` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (up to 50,000 events) | No | Yes (HogQL, with personal key + project ID) | No | Yes |
 | `deleteUser` | Yes (sets `user = null`) | Yes (rewrites matching keys) | No | No (user ID not sent) | No | No (user ID not sent) | Yes |
 | `retention` | `365d` default, cleaned daily | `90d` default, key `expiresAt` | 3 months | Managed in Plausible | Managed in PostHog | Managed in Umami | Fixed 10,000-event cap |
 | Visitor data sent | Daily hash only | Daily hash only | Daily hash only | Visitor IP address and `User-Agent` | Daily hash only | Visitor IP address and `User-Agent` | Daily hash only |
@@ -63,7 +62,7 @@ Set both environment variables in `.env` for local runs with `remote: true`, and
 
 ### Behavior and limits
 
-- Answers `query()`, `funnel()`, and `names()`, with exact `lastSeen` timestamps in `names()`. Does not implement `deleteUser()`.
+- Answers `query()` and `funnel()`. Does not implement `deleteUser()`.
 - Keeps events for 3 months.
 - A new event takes up to about 1 minute to appear in reads.
 - Samples events at high traffic, so counts become estimates.
@@ -79,17 +78,16 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 | Variable | Format / example | Required | Used for |
 | --- | --- | --- | --- |
 | `PLAUSIBLE_DOMAIN` | Site domain (for example `shop.example`) | Yes | Identifies the site for writes and reads. |
-| `PLAUSIBLE_API_KEY` | Plausible Stats API key | For reads | Optional. Enables `query()` and `names()`. Plausible Cloud sells the Stats API with its Business plan; Community Edition includes it. |
+| `PLAUSIBLE_API_KEY` | Plausible Stats API key | For reads | Optional. Enables `query()`. Plausible Cloud sells the Stats API with its Business plan; Community Edition includes it. |
 | `PLAUSIBLE_HOST` | `https://plausible.io` (default) or own server URL | No | Optional. Base URL of your own Plausible server. |
 
 ### Behavior and limits
 
-- Supports `query()` and `names()` when `PLAUSIBLE_API_KEY` is set. Does not support `metric: 'users'`, filtering or grouping by `user`, `funnel()`, or `deleteUser()`. The user ID is not sent.
+- Supports `query()` when `PLAUSIBLE_API_KEY` is set. Does not support `metric: 'users'`, filtering or grouping by `user`, `funnel()`, or `deleteUser()`. The user ID is not sent.
 - Set the time zone of the Plausible site to UTC, because ViteHub time steps are in UTC.
 - Events without a request (such as a background job) count as one more visitor when `event` is not set.
 - `referrer`, `country`, and UTM values (`source`, `medium`, `campaign`) belong to the visit, so a ranking by any of them counts every page view of that visit.
 - `country` comes from the visitor's IP address.
-- `lastSeen` in `names()` is the start of the hour, or the start of the day for ranges longer than 31 days.
 - `browser` and `os` values use Plausible's own names, such as `Mac`.
 - Your server sends the visitor's IP address and `User-Agent` to Plausible, as Plausible's own script would, because Plausible tells visitors apart itself.
 - When Plausible silently drops an event (such as for an unknown site or a bot), the driver returns [`ANALYTICS_OPERATION_FAILED`](/docs/analytics/diagnostics/analytics_operation_failed). HTTP requests time out after 30 seconds.
@@ -101,7 +99,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 | Variable | Format / example | Scope | Used for |
 | --- | --- | --- | --- |
 | `POSTHOG_API_KEY` | Project API key (`phc_...`) | Project write key | Required. Sends events to `<ingest>/batch/`. |
-| `POSTHOG_PERSONAL_API_KEY` | Personal API key (`phx_...`) | **Query Read** | Optional. Required with `POSTHOG_PROJECT_ID` to run `query()`, `funnel()`, and `names()`. |
+| `POSTHOG_PERSONAL_API_KEY` | Personal API key (`phx_...`) | **Query Read** | Optional. Required with `POSTHOG_PROJECT_ID` to run `query()` and `funnel()`. |
 | `POSTHOG_PROJECT_ID` | Numeric project ID (for example `12345`) | Project settings | Optional. Required with `POSTHOG_PERSONAL_API_KEY` for reads. |
 | `POSTHOG_HOST` | `https://us.posthog.com` (default), `https://eu.posthog.com`, or self-hosted URL | Login host | Optional. ViteHub routes writes to `us.i.posthog.com` or `eu.i.posthog.com` automatically and keeps the login host for HogQL queries. |
 
@@ -112,7 +110,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 - A custom property whose name starts with `$` or `utm_` is stored in PostHog as `props.<key>`, so it never replaces a built-in field. Queries still name it `props.<key>`.
 - Every event includes `$lib: 'vitehub'`, `$geoip_disable: true`, and `$process_person_profile: user !== null`.
 - `distinct_id` is set to `user` when present, else the daily `visitor` hash, else `'server'`. PostHog receives only the daily visitor hash, not the visitor's IP address or raw `User-Agent`.
-- PostHog can take about 10 minutes to show an event, so `query()`, `funnel()`, and `names()` can miss the newest ones.
+- PostHog can take about 10 minutes to show an event, so `query()` and `funnel()` can miss the newest ones.
 - PostHog HTTP requests time out after 30 seconds. HogQL reads without `by` (or with `every`) cap at 50,000 rows per query.
 
 ## Umami
@@ -122,12 +120,12 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 | Variable | Format / example | Required | Used for |
 | --- | --- | --- | --- |
 | `UMAMI_WEBSITE_ID` | Website ID from Umami | Yes | Identifies the website for writes and reads. |
-| `UMAMI_API_KEY` | Umami API key | For reads | Optional. Enables `query()` and `names()`. |
+| `UMAMI_API_KEY` | Umami API key | For reads | Optional. Enables `query()`. |
 | `UMAMI_HOST` | Own server URL (for example `https://umami.example.com`) | No | Optional. Without it, ViteHub uses Umami Cloud. |
 
 ### Behavior and limits
 
-- Supports `query()` and `names()` when `UMAMI_API_KEY` is set. Does not support `metric: 'users'`, `funnel()`, or `deleteUser()`. The user ID is not sent.
+- Supports `query()` when `UMAMI_API_KEY` is set. Does not support `metric: 'users'`, `funnel()`, or `deleteUser()`. The user ID is not sent.
 - These queries return [`ANALYTICS_OPERATION_UNSUPPORTED`](/docs/analytics/diagnostics/analytics_operation_unsupported):
   - `by` together with `every`
   - `metric: 'sessions'` with `every`
@@ -137,7 +135,6 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
   - `where` filters on `name`, `user`, properties (`props.<key>`), `null`, or values that contain a comma
 - Rankings leave out events without a value for the grouped field, so there is no `null` row.
 - `visitors` and `sessions` without `event` count page views only.
-- `lastSeen` in `names()` is the start of the hour, or the start of the day for ranges longer than 31 days.
 - `browser` and `os` values use Umami's own names, such as `chrome`.
 - Your server sends the visitor's IP address and `User-Agent` to Umami, as Umami's own script would, because Umami tells visitors apart itself.
 - When Umami silently drops an event (such as when Umami treats the browser as a bot), the driver returns [`ANALYTICS_OPERATION_FAILED`](/docs/analytics/diagnostics/analytics_operation_failed). HTTP requests time out after 30 seconds.

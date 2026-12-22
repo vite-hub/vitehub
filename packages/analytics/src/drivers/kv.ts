@@ -1,6 +1,6 @@
 import { parseDuration } from "@vite-hub/runtime"
 
-import { aggregate, aggregateFunnel, aggregateNames } from "../aggregate.ts"
+import { aggregate, aggregateFunnel } from "../aggregate.ts"
 import { analyticsErrors } from "../errors.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent, AnalyticsRange } from "../types.ts"
@@ -12,7 +12,7 @@ export interface KVAnalyticsOptions {
   retention?: Duration
 }
 
-/** The keys that one read may load. Past it, a read fails instead of counting a part of the events. */
+/** The keys that one read may load from days that are not joined yet. Past it, a read fails instead of counting a part of the events. */
 export const maxKeys = 2_000
 
 const prefix = "vitehub:analytics:"
@@ -64,13 +64,14 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "de
   }
 
   const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
+    const settled = Date.now() > Date.parse(day) + dayMs + settledMs
+    const parts = await listParts(day, settled ? { left: Number.POSITIVE_INFINITY } : budget)
     const joined = await readKey(dayKey(day))
-    const parts = await listParts(day, budget)
     if (!parts.length) return joined
     const events = [...new Map([...joined, ...parts.flatMap(part => part.events)].map(event => [event.id, event])).values()]
-    if (Date.now() > Date.parse(day) + dayMs + settledMs) {
+    if (settled) {
       await unwrap(kv.set(dayKey(day), events, expiry(day)))
-      await Promise.all(parts.map(part => unwrap(kv.delete(part.key))))
+      await Promise.all(parts.map(part => kv.delete(part.key)))
     }
     return events
   }
@@ -107,7 +108,6 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "de
     },
     query: async query => aggregate(await load(query), query),
     funnel: async query => aggregateFunnel(await load(query), query),
-    names: async range => aggregateNames(await load(range), range),
     async deleteUser(user) {
       const now = Date.now()
       for (const day of daysOf({ since: now - retention, until: now + 1 })) {

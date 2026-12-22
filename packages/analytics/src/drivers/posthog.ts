@@ -139,7 +139,7 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
     }))
   }
 
-  const reads: Pick<AnalyticsDriver, "funnel" | "names" | "query"> = {
+  const reads: Pick<AnalyticsDriver, "funnel" | "query"> = {
     async query(query) {
       if (!query.by || !query.every) return (await read(query)).filter(row => !query.by || row.value > 0)
       const names = (await read({ ...query, every: undefined })).filter(row => row.value > 0).map(row => row.group ?? null)
@@ -158,10 +158,6 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
       })
       const [row = []] = await hogql(`select ${counts.join(", ")}`)
       return query.steps.map((event, index) => ({ event, visitors: Number(row[index] ?? 0) }))
-    },
-    async names(range) {
-      const rows = await hogql(`select ${field("name")} as name, count() as total, max(${milliseconds}) as seen from events where ${inRange(range)} group by name order by total desc, name limit 1000`)
-      return rows.map(([name, count, lastSeen]) => ({ name: String(name), count: Number(count), lastSeen: Number(lastSeen) }))
     },
   }
 
