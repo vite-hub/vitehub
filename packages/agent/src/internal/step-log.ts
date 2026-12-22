@@ -4,7 +4,7 @@
  * The log holds each finished model call and each tool call of the main loop under a key, so that a
  * retry of an interrupted turn gives the loop the recorded results and continues after them.
  * `put` adds a step only while this attempt holds the Invocation and the key is new. It resolves to
- * `undefined` when the store did not answer in time, because that write can still land. When a model step
+ * `undefined` when the write timed out or its result is unknown. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
  * could run a second time. When the store did not answer the write of the first step, the turn fails
  * before the model runs, because a late first step makes an attempt that ran without a log look like
@@ -50,7 +50,7 @@ export interface AgentStepToolCall {
 export interface AgentStepLog {
   /**
    * Starts the log before the main loop. Returns false when the store refused the first step and the turn runs without a log.
-   * Throws `AGENT_INVOCATION_STORE_UNCONFIRMED` when the store did not answer the write of the first step.
+   * Throws `AGENT_INVOCATION_STORE_UNCONFIRMED` when the result of the first write is unknown.
    * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
    */
   begin(definition: string): Promise<boolean>

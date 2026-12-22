@@ -519,6 +519,30 @@ it("stops the turn before the model runs when the store does not answer the writ
   expect(charge).not.toHaveBeenCalled()
 })
 
+it("stops before the model runs when the store saves the first step but loses the acknowledgement", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  const charge = vi.fn(async () => ({ ok: true }))
+  let saved = false
+  const { agent, attempt, model } = workflowTurn({
+    steps: [{ id: "call-1", tool: "charge" }, "Done."],
+    store: {
+      ...backing,
+      async putStep(id, claimId, step) {
+        const recorded = await backing.putStep(id, claimId, step)
+        if (step.key !== "begin") return recorded
+        saved = recorded
+        throw new Error("Connection closed after write")
+      },
+    },
+    tools: { charge: { execute: charge } },
+  })
+
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+  expect(saved).toBe(true)
+  expect(model.prompts).toEqual([])
+  expect(charge).not.toHaveBeenCalled()
+})
+
 it("does not dispatch a completed Workflow turn again", async () => {
   const { agent, attempt, model } = workflowTurn({ steps: ["Done.", "Repeated."], store: createMemoryAgentInvocationStore(), tools: {} })
   await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
