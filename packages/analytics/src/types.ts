@@ -91,14 +91,6 @@ export interface AnalyticsFunnelStep {
   visitors: number
 }
 
-/** One event name that the app recorded. */
-export interface AnalyticsEventName {
-  name: string
-  count: number
-  /** Milliseconds since the Unix epoch. */
-  lastSeen: number
-}
-
 /** A query with its defaults filled in and its times resolved. A driver receives this. */
 export interface ResolvedAnalyticsQuery {
   metric: AnalyticsMetric
@@ -129,7 +121,6 @@ export interface AnalyticsDriver {
   salt: (day: string) => Promise<string>
   query?: (query: ResolvedAnalyticsQuery) => Promise<AnalyticsRow[]>
   funnel?: (query: AnalyticsRange & { steps: readonly string[] }) => Promise<AnalyticsFunnelStep[]>
-  names?: (range: AnalyticsRange) => Promise<AnalyticsEventName[]>
   /** Removes the user from their events when the account is deleted. */
   deleteUser?: (user: string) => Promise<void>
 }
@@ -160,6 +151,4 @@ export interface Analytics {
   query: (query?: AnalyticsQuery) => Promise<Result<AnalyticsRow[], AnalyticsErrorCode>>
   /** Counts the visitors who reached each step in order. */
   funnel: (query: AnalyticsFunnelQuery) => Promise<Result<AnalyticsFunnelStep[], AnalyticsErrorCode>>
-  /** Lists the event names that the app recorded, most frequent first. */
-  names: (range?: Pick<AnalyticsQuery, "since" | "until">) => Promise<Result<AnalyticsEventName[], AnalyticsErrorCode>>
 }

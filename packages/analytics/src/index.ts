@@ -157,10 +157,6 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
       if (names.length < 2 || names.length > 10 || new Set(names).size !== names.length) throw invalidQuery("a funnel needs 2 to 10 different steps.")
       return await driver.funnel({ ...resolveRange(query), steps: names })
     }),
-    names: (range = {}) => run("list the events", async () => {
-      if (!driver.names) throw unsupported("names")
-      return await driver.names(resolveRange(range))
-    }),
   }
 }
 
@@ -192,5 +188,4 @@ export const analytics: Analytics = {
   track: (name, props, options) => withInstalled(instance => instance.track(name, props, options)),
   query: query => withInstalled(instance => instance.query(query)),
   funnel: query => withInstalled(instance => instance.funnel(query)),
-  names: range => withInstalled(instance => instance.names(range)),
 }

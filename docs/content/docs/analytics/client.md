@@ -18,7 +18,7 @@ With `pageviews: true` (the default), ViteHub records a `pageview` event when a 
 `trackPageviews()` handles browser navigation details automatically:
 
 - If the browser is prerendering the page (`document.prerendering === true`), it waits for `prerenderingchange` before sending the first `pageview`.
-- It wraps `history.pushState` and listens to `popstate`, sending a new `pageview` only when `location.pathname` changes. Changing only query parameters or the hash does not send a second `pageview`.
+- It wraps `history.pushState` and `history.replaceState`, and listens to `popstate`, sending a new `pageview` only when `location.pathname` changes. Changing only query parameters or the hash does not send a second `pageview`.
 - On the first load, it sends `document.referrer`. On client-side navigations, it sends `location.origin` as the referrer so the server treats the navigation as internal (`referrer: null`) instead of repeating the original external referrer on every page.
 - Calling `trackPageviews()` more than once does nothing.
 
@@ -51,12 +51,14 @@ Every browser event posts JSON `{ name, props, url, referrer }` to `POST <base>/
 | Empty `User-Agent`, or an automated agent (crawlers, monitors, `curl/`, `wget/`, headless browsers, HTTP libraries) | `204` | No |
 | Client address exceeded 120 events in 1 minute (in-memory per server process; IPv6 grouped by `/64`) | `429` (with `Retry-After`) | No |
 | Request body larger than 16,384 bytes (16 KiB) | `413` | No |
-| Invalid JSON, missing required fields (`name`, `url`, `referrer`, `props`), or invalid event name/properties (`ANALYTICS_EVENT_INVALID`) | `400` | No |
+| Invalid JSON, missing required fields (`name`, `url`, `referrer`, `props`), or invalid event name/properties (`ANALYTICS_EVENT_INVALID`), or a name that starts with `vitehub.` | `400` | No |
 | Analytics is not installed on the server | `503` | No |
 | Driver threw an error (logged to the server console) | `502` | No |
 | Valid event recorded | `204` | Yes |
 
 Because `403` checks `Origin` against the request origin, apps running on Node behind a TLS-terminating reverse proxy should enable `trustProxy: true` (or `VITEHUB_TRUST_PROXY=1`) so the server sees the public `https:` origin and the client's real address.
+
+The route has no login, so anyone who opens your site can send it any other event name with any properties. Record events you act on, such as a payment, from the server with [`analytics.track()`](/docs/analytics/server-api). Names that start with `vitehub.` belong to ViteHub's own primitives.
 
 ## Other frameworks
 

@@ -44,7 +44,7 @@ const drivers: Record<string, () => Promise<{ driver: AnalyticsDriver, clear: ()
   },
   async memory() {
     let driver = createMemoryAnalyticsDriver()
-    const forward: AnalyticsDriver = { ...driver, write: events => driver.write(events), query: value => driver.query!(value), funnel: value => driver.funnel!(value), names: value => driver.names!(value), deleteUser: user => driver.deleteUser!(user) }
+    const forward: AnalyticsDriver = { ...driver, write: events => driver.write(events), query: value => driver.query!(value), funnel: value => driver.funnel!(value), deleteUser: user => driver.deleteUser!(user) }
     return { driver: forward, clear: async () => { driver = createMemoryAnalyticsDriver() } }
   },
 }
@@ -118,14 +118,7 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
       }
       const steps = ["pageview", "signup", "order_paid"]
       expect(await target.driver.funnel!({ ...range, steps })).toEqual(await reference.funnel!({ ...range, steps }))
-      expect(await target.driver.names!(range)).toEqual(await reference.names!(range))
     }), { numRuns: name === "memory" ? 1 : 40 })
-  })
-
-  it("lists the 1,000 most frequent names", async () => {
-    await target.driver.write(Array.from({ length: 1001 }, (_, index) => event({ name: `event-${String(index).padStart(4, "0")}`, time: now - 1 })))
-    const names = await target.driver.names!(range)
-    expect([names.length, names.at(-1)?.name]).toEqual([1000, "event-0999"])
   })
 
   it("removes a deleted user and keeps the counts", async () => {
@@ -141,4 +134,16 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
     expect(await target.driver.salt("2026-12-22")).toBe(today)
     expect(await target.driver.salt("2026-12-23")).not.toBe(today)
   })
+})
+
+it("reads a finished day of any size from KV, and refuses a running day of more than 2,000 keys", async () => {
+  vi.useFakeTimers({ now, toFake: ["Date"] })
+  const kv = memoryKV()
+  const driver = createKVAnalyticsDriver(kv)
+  await Promise.all(Array.from({ length: 2001 }, () => driver.write([event({ time: now })])))
+  await expect(driver.query!(query({ until: now + 1 }))).rejects.toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
+  vi.setSystemTime(now + day)
+  expect(await driver.query!(query({ until: now + 1 }))).toEqual([{ value: 2001 }])
+  expect([...kv.values.keys()]).toEqual(["vitehub:analytics:day:2026-12-22"])
+  vi.useRealTimers()
 })

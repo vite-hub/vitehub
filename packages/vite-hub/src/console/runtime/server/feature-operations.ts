@@ -30,7 +30,7 @@ export const consoleFeatureOperations = {
   },
   analyticsOperations: {
     fix: setFeature("analytics"),
-    operations: { analytics: ["funnel", "names", "query"] },
+    operations: { analytics: ["funnel", "query"] },
   },
   bundleOperations: {
     fix: setFeature("bundle"),

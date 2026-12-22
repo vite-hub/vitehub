@@ -47,7 +47,7 @@ const spec: CodeResultSpec = {
     },
     {
       "id": "read",
-      "req": "vitehub analytics funnel pageview order_paid",
+      "req": "vitehub analytics funnel --steps pageview --steps order_paid",
       "body": "pageview 1  ·  order_paid 1",
       "note": "The same visitor did both."
     }
