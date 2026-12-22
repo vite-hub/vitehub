@@ -6,6 +6,28 @@ import { createChannel, defineChannel, useChannel } from "../src/index.ts"
 import { setChannelRuntimeRegistry } from "../src/runtime/state.ts"
 import { silenceConsoleInfo, useRegistry } from "./support/runtime.ts"
 
+import type { ChannelAdapter } from "../src/index.ts"
+
+type AdapterSend = NonNullable<ChannelAdapter<never, never>["send"]>
+
+const configuredDef = <T extends AdapterSend>(send: T, kind = "configured") =>
+  defineChannel({ adapter: { kind, send } })
+
+const alertsChannel = <T extends AdapterSend>(send: T, kind = "configured") =>
+  createChannel("alerts", { adapter: { kind, send } })
+
+const failingAlerts = (failure: unknown, kind = "configured") =>
+  alertsChannel(async () => { throw failure }, kind)
+
+const namedChannel = (name: string) => useChannel(name)
+
+async function expectMissingDefinition(name: string) {
+  const [error, receipt] = await namedChannel(name).send("Build finished.")
+  expect(error?.code).toBe("CHANNEL_DEFINITION_FAILED")
+  expect(error?.cause).toHaveProperty("message", expect.stringContaining(`No Channel Definition was discovered for "${name}"`))
+  expect(receipt).toBeUndefined()
+}
+
 describe("createChannel", () => {
   it("prints one readable line per delivery in development", async () => {
     const info = silenceConsoleInfo()
@@ -14,7 +36,7 @@ describe("createChannel", () => {
     const sent = createChannel("release", { adapter: { kind: "slack", send: async () => ({ id: "m-1\r\nqueued" }) } })
     await sent.send("Build finished.")
     const error = "provider unavailable\nretry later"
-    const failing = createChannel("alerts", { adapter: { kind: "slack", send: async () => { throw new Error(error) } } })
+    const failing = failingAlerts(new Error(error), "slack")
     await failing.send("Build finished.")
     expect(info.mock.calls.map(([line]) => String(line).replace(/delivery [^)]+/, "delivery <id>"))).toEqual([
       "[channels] release: sent with slack, message m-1 queued (delivery <id>)",
@@ -29,11 +51,8 @@ describe("createChannel", () => {
     const info = silenceConsoleInfo()
     const failure = runInNewContext("Object.assign(new Error('provider unavailable'), { code: 'RATE_LIMIT', cause: new Error('quota reached') })")
     expect(failure).not.toBeInstanceOf(Error)
-    const channel = createChannel("alerts", {
-      adapter: { kind: "configured", send: async () => { throw failure } },
-    })
 
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts(failure).send("Build finished.")
     expect(error?.code).toBe("CHANNEL_SEND_FAILED")
     expect(error?.cause).toBe(failure)
     expect(receipt).toBeUndefined()
@@ -43,11 +62,8 @@ describe("createChannel", () => {
   it("wraps objects that spoof the Error brand", async () => {
     silenceConsoleInfo()
     const failure = { message: "spoofed", [Symbol.toStringTag]: "Error" }
-    const channel = createChannel("alerts", {
-      adapter: { kind: "configured", send: async () => { throw failure } },
-    })
 
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts(failure).send("Build finished.")
     expect(error?.cause).toBeInstanceOf(Error)
     expect(error?.cause).not.toBe(failure)
     expect(receipt).toBeUndefined()
@@ -66,11 +82,8 @@ describe("createChannel", () => {
       if (descriptor) Object.defineProperty(Error, "isError", descriptor)
       else Reflect.deleteProperty(Error, "isError")
     })
-    const channel = createChannel("alerts", {
-      adapter: { kind: "configured", send: async () => { throw failure } },
-    })
 
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts(failure).send("Build finished.")
     expect(error?.cause).toBeInstanceOf(Error)
     expect(error?.cause).not.toBe(failure)
     expect(receipt).toBeUndefined()
@@ -115,9 +128,7 @@ describe("createChannel", () => {
 
   it.each([[], "text", 1])("rejects send options that are not an object: %j", async (options) => {
     const send = vi.fn(() => ({}))
-    const channel = createChannel("alerts", { adapter: { kind: "configured", send } })
-
-    const [error, receipt] = await channel.send("Build finished.", options as never)
+    const [error, receipt] = await alertsChannel(send).send("Build finished.", options as never)
     expect(error?.code).toBe("CHANNEL_INVALID_SEND")
     expect(receipt).toBeUndefined()
     expect(send).not.toHaveBeenCalled()
@@ -137,8 +148,7 @@ describe("createChannel", () => {
     info.mockImplementation(() => { throw new Error("log unavailable") })
     if (event === "completed") info.mockImplementationOnce(() => {})
     const send = vi.fn(() => ({ id: "delivered" }))
-    const channel = createChannel("alerts", { adapter: { kind: "configured", send } })
-    await expect(channel.send("Build finished.")).resolves.toMatchObject([undefined, { id: "delivered" }])
+    await expect(alertsChannel(send).send("Build finished.")).resolves.toMatchObject([undefined, { id: "delivered" }])
     expect(send).toHaveBeenCalledOnce()
   })
 
@@ -154,8 +164,7 @@ describe("createChannel", () => {
       get providerMetadata() { return this.raw },
     }, "id", { enumerable, get: readId })
     const send = vi.fn(() => result)
-    const channel = createChannel("alerts", { adapter: { kind: "configured", send } })
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await alertsChannel(send).send("Build finished.")
 
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({
@@ -178,8 +187,7 @@ describe("createChannel", () => {
       .mockReturnValueOnce("delivered")
       .mockImplementation(() => { throw new Error("message id was read again") })
     const result = Object.defineProperty({ raw: { accepted: true } }, "id", { enumerable: true, get: readId })
-    const channel = createChannel("alerts", { adapter: { kind: "configured", send: () => result } })
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await alertsChannel(() => result).send("Build finished.")
 
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ id: "delivered", raw: { accepted: true } })
@@ -205,8 +213,7 @@ describe("createChannel", () => {
       },
     })
     const send = vi.fn(() => result)
-    const channel = createChannel("alerts", { adapter: { kind: "configured", send } })
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await alertsChannel(send).send("Build finished.")
 
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ id: "delivered", channel: "alerts" })
@@ -218,9 +225,7 @@ describe("createChannel", () => {
 
   it.each([123, null, false, {}, ["provider-id"], new String("provider-id")].map(id => ({ id })))("omits a non-string message ID without retrying delivery: $id", async ({ id }) => {
     const send = vi.fn(() => ({ id, status: "accepted" }))
-    const channel = createChannel("alerts", defineChannel({ adapter: { kind: "webhook", send: send as never } }))
-
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await createChannel("alerts", configuredDef(send as never, "webhook")).send("Build finished.")
 
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ channel: "alerts", status: "accepted" })
@@ -229,18 +234,16 @@ describe("createChannel", () => {
   })
 
   it("returns an error for empty text", async () => {
-    const channel = createChannel("alerts", { adapter: { kind: "telegram", send: async () => ({ id: "delivery-1" }) } })
-    const [error, receipt] = await channel.send("")
+    const [error, receipt] = await alertsChannel(async () => ({ id: "delivery-1" }), "telegram").send("")
     expect(error?.message).toContain("non-empty")
     expect(receipt).toBeUndefined()
   })
 
   it("passes an object message to the adapter as is", async () => {
     const send = vi.fn(async (_message: { card: { type: "card" }, fallbackText: string }) => ({ id: "card-1" }))
-    const channel = createChannel("alerts", { adapter: { kind: "teams", send } })
     const message = { card: { type: "card" as const }, fallbackText: "Build finished" }
 
-    const [error, receipt] = await channel.send(message)
+    const [error, receipt] = await alertsChannel(send, "teams").send(message)
 
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ channel: "alerts", id: "card-1" })
@@ -249,8 +252,7 @@ describe("createChannel", () => {
 
   it.each([" ", null, ["Build finished."], 42].map(message => ({ message })))("returns an error for a message that is not text or an object: $message", async ({ message }) => {
     const send = vi.fn(async () => ({ id: "delivery-1" }))
-    const channel = createChannel("alerts", { adapter: { kind: "telegram", send } })
-    const [error, receipt] = await channel.send(message as never)
+    const [error, receipt] = await alertsChannel(send, "telegram").send(message as never)
     expect(error).toMatchObject({ code: "CHANNEL_INVALID_SEND" })
     expect(receipt).toBeUndefined()
     expect(send).not.toHaveBeenCalled()
@@ -258,11 +260,7 @@ describe("createChannel", () => {
 
   it("records failed deliveries without logging message content or send options", async () => {
     const info = silenceConsoleInfo()
-    const channel = createChannel("alerts", defineChannel({
-      adapter: { kind: "telegram", send: async () => { throw new Error("provider unavailable") } },
-    }))
-
-    const [error, receipt] = await channel.send("private build output", { token: "private-token" } as never)
+    const [error, receipt] = await failingAlerts(new Error("provider unavailable"), "telegram").send("private build output", { token: "private-token" } as never)
     expect(error).toMatchObject({
       code: "CHANNEL_SEND_FAILED",
       docs: "https://vitehub.dev/docs/channels/diagnostics/channel_send_failed",
@@ -283,10 +281,7 @@ describe("createChannel", () => {
   ])("returns the original error when its message is %s", async (_label, descriptor) => {
     const info = silenceConsoleInfo()
     const failure = Object.defineProperty(new Error(), "message", descriptor)
-    const channel = createChannel("alerts", defineChannel({
-      adapter: { kind: "telegram", send: async () => { throw failure } },
-    }))
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts(failure, "telegram").send("Build finished.")
     expect(error?.code).toBe("CHANNEL_SEND_FAILED")
     expect(error?.cause).toBe(failure)
     expect(receipt).toBeUndefined()
@@ -295,21 +290,18 @@ describe("createChannel", () => {
 
   it("returns discovery failures in the tuple", async () => {
     useRegistry({})
-    const [error, receipt] = await useChannel("missing" as string).send("Build finished.")
-    expect(error?.code).toBe("CHANNEL_DEFINITION_FAILED")
-    expect(error?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "missing"'))
-    expect(receipt).toBeUndefined()
+    await expectMissingDefinition("missing")
   })
 
   it("sends through a Channel that an Agent defines inline when no Channel file has the name", async () => {
     const send = vi.fn(() => ({ id: "inline-1" }))
     const loadAgentChannel = vi.fn(async (name: string) => name === "slack" ? { kind: "slack", send } : undefined)
     useRegistry({}, loadAgentChannel)
-    const [error, receipt] = await useChannel("slack" as string).send("Deploy finished.", { recipient: { user: "U1" } })
+    const [error, receipt] = await namedChannel("slack").send("Deploy finished.", { recipient: { user: "U1" } })
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ id: "inline-1", channel: "slack" })
     expect(send).toHaveBeenCalledWith("Deploy finished.", { recipient: { user: "U1" } })
-    const [missing] = await useChannel("teams" as string).send("Deploy finished.")
+    const [missing] = await namedChannel("teams").send("Deploy finished.")
     expect(missing?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "teams", and no Agent defines it inline'))
   })
 
@@ -317,7 +309,7 @@ describe("createChannel", () => {
     const send = vi.fn(() => ({ id: "raw-1" }))
     const options = { adapter: { kind: "configured", send } }
     useRegistry({ alerts: async () => shape === "direct" ? options : { default: options } })
-    const [error, receipt] = await useChannel("alerts" as string).send("Build finished.")
+    const [error, receipt] = await namedChannel("alerts").send("Build finished.")
     expect(error).toBeUndefined()
     expect(receipt).toMatchObject({ id: "raw-1", channel: "alerts" })
     expect(send).toHaveBeenCalledWith("Build finished.", {})
@@ -328,25 +320,14 @@ describe("createChannel", () => {
     const registry = {}
     Object.setPrototypeOf(registry, { inherited: load })
     useRegistry(registry)
-    const [error, receipt] = await useChannel("inherited" as string).send("Build finished.")
-    expect(error?.code).toBe("CHANNEL_DEFINITION_FAILED")
-    expect(error?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "inherited"'))
-    expect(receipt).toBeUndefined()
+    await expectMissingDefinition("inherited")
     expect(load).not.toHaveBeenCalled()
   })
 
   it("rejects inherited channel definition markers", async () => {
     const send = vi.fn(() => ({ id: "inherited" }))
-    const inherited = {
-      default: defineChannel({ adapter: { kind: "configured", send } }),
-    }
-    useRegistry({
-      inherited: async () => Object.create(inherited),
-    })
-    const [error, receipt] = await useChannel("inherited" as string).send("Build finished.")
-    expect(error?.code).toBe("CHANNEL_DEFINITION_FAILED")
-    expect(error?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "inherited"'))
-    expect(receipt).toBeUndefined()
+    useRegistry({ inherited: async () => Object.create({ default: configuredDef(send) }) })
+    await expectMissingDefinition("inherited")
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -355,9 +336,9 @@ describe("createChannel", () => {
     const send = vi.fn(() => ({ id: "delivered" }))
     const load = vi.fn()
       .mockRejectedValueOnce(new Error("temporary loader failure"))
-      .mockResolvedValue(defineChannel({ adapter: { kind: "configured", send } }))
+      .mockResolvedValue(configuredDef(send))
     useRegistry({ alerts: load })
-    const channel = useChannel("alerts" as string)
+    const channel = namedChannel("alerts")
     await expect(channel.send("Build finished.")).resolves.toMatchObject([expect.objectContaining({ code: "CHANNEL_DEFINITION_FAILED" }), undefined])
     await expect(channel.send("Build finished.")).resolves.toMatchObject([undefined, { id: "delivered" }])
     expect(load).toHaveBeenCalledTimes(2)
@@ -367,11 +348,9 @@ describe("createChannel", () => {
   it("shares definition loading across named clients and concurrent sends", async () => {
     silenceConsoleInfo()
     const send = vi.fn(() => ({ id: "delivered" }))
-    const load = vi.fn(async () => defineChannel({ adapter: { kind: "configured", send } }))
+    const load = vi.fn(async () => configuredDef(send))
     useRegistry({ alerts: load })
-    const first = useChannel("alerts" as string)
-    const second = useChannel("alerts" as string)
-    const results = await Promise.all([first.send("First"), second.send("Second")])
+    const results = await Promise.all([namedChannel("alerts").send("First"), namedChannel("alerts").send("Second")])
     expect(results.every(([error]) => error === undefined)).toBe(true)
     expect(load).toHaveBeenCalledOnce()
     expect(send).toHaveBeenCalledTimes(2)
@@ -381,10 +360,10 @@ describe("createChannel", () => {
     silenceConsoleInfo()
     const first = vi.fn(() => ({ id: "old" }))
     const second = vi.fn(() => ({ id: "new" }))
-    useRegistry({ alerts: async () => defineChannel({ adapter: { kind: "configured", send: first } }) })
-    const channel = useChannel("alerts" as string)
+    useRegistry({ alerts: async () => configuredDef(first) })
+    const channel = namedChannel("alerts")
     await expect(channel.send("First")).resolves.toMatchObject([undefined, { id: "old" }])
-    setChannelRuntimeRegistry({ alerts: async () => defineChannel({ adapter: { kind: "configured", send: second } }) })
+    setChannelRuntimeRegistry({ alerts: async () => configuredDef(second) })
     await expect(channel.send("Second")).resolves.toMatchObject([undefined, { id: "new" }])
     expect(first).toHaveBeenCalledOnce()
     expect(second).toHaveBeenCalledOnce()
@@ -395,9 +374,9 @@ describe("createChannel", () => {
     let fail!: (error: Error) => void
     const old = new Promise<never>((_resolve, reject) => { fail = reject })
     useRegistry({ alerts: () => old })
-    const channel = useChannel("alerts" as string)
+    const channel = namedChannel("alerts")
     const pending = channel.send("First")
-    const load = vi.fn(async () => defineChannel({ adapter: { kind: "configured", send: () => ({ id: "new" }) } }))
+    const load = vi.fn(async () => configuredDef(() => ({ id: "new" })))
     setChannelRuntimeRegistry({ alerts: load })
     await expect(channel.send("Second")).resolves.toMatchObject([undefined, { id: "new" }])
     fail(new Error("old registry failed"))
@@ -408,10 +387,7 @@ describe("createChannel", () => {
 
   it("normalizes non-Error adapter failures", async () => {
     silenceConsoleInfo()
-    const channel = createChannel("alerts", defineChannel({
-      adapter: { kind: "telegram", send: async () => { throw "provider unavailable" } },
-    }))
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts("provider unavailable", "telegram").send("Build finished.")
     expect(error?.cause).toBeInstanceOf(Error)
     expect(error?.cause).toHaveProperty("message", "provider unavailable")
     expect(receipt).toBeUndefined()
@@ -421,10 +397,7 @@ describe("createChannel", () => {
     silenceConsoleInfo()
     const { proxy, revoke } = Proxy.revocable({}, {})
     revoke()
-    const channel = createChannel("alerts", defineChannel({
-      adapter: { kind: "telegram", send: async () => { throw proxy } },
-    }))
-    const [error, receipt] = await channel.send("Build finished.")
+    const [error, receipt] = await failingAlerts(proxy, "telegram").send("Build finished.")
     expect(error?.cause).toHaveProperty("message", "Channel send failed with an uninspectable value.")
     expect(receipt).toBeUndefined()
   })
