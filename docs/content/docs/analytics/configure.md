@@ -75,7 +75,7 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 - Setting `driver: 'kv'` turns on `kv` automatically when `kv` is unset.
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Each write stores its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
-- The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key and deletes the individual event keys.
+- The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. The individual event keys stay until they expire.
 - Best suited for low-traffic sites: every query loads the events in its time range. Until a UTC day ends, each event is one key, and a read of more than 2,000 keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). Use `database` above about 2,000 events a day.
 
 ### Cloudflare

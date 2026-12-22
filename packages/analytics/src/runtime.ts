@@ -15,7 +15,7 @@ import { analyticsTableNames } from "./table-names.ts"
 import type { AnalyticsDriver, AnalyticsProperties } from "./types.ts"
 
 const maxBytes = 16_384
-const primitiveEventPrefix = "vitehub."
+const reservedEventName = /^(?:\$|vitehub\.)/
 const policy = { limit: 120, window: "1m" }
 
 /** Server variables by name: `process.env`, the Cloudflare bindings, and the values of `setEnv()` in app tests. */
@@ -83,7 +83,7 @@ function parseBody(text: string): { name: string, props: AnalyticsProperties, pa
   }
   if (!isRecord(body)) return undefined
   const { name, props, referrer, url } = body
-  if (typeof name !== "string" || name.startsWith(primitiveEventPrefix) || typeof url !== "string" || typeof referrer !== "string" || !isRecord(props)) return undefined
+  if (typeof name !== "string" || reservedEventName.test(name) || typeof url !== "string" || typeof referrer !== "string" || !isRecord(props)) return undefined
   // SAFETY: collect() checks each property before it stores the event.
   return { name, props: props as AnalyticsProperties, page: { url, referrer } }
 }

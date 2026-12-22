@@ -42,9 +42,11 @@ function daysOf(range: AnalyticsRange): string[] {
 
 /**
  * Keeps events in a KV store: each write adds one key, so two servers never overwrite each other. The first read after
- * a day ends joins the keys of that day into one. A read loads the events of its range, so it suits a small site.
+ * a day ends joins the keys of that day into one. The joined keys stay until they expire: a store that is slow to show
+ * a write would lose events if one read deleted them during another. A read loads the events of its range, so it suits a
+ * small site.
  */
-export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "delete" | "get" | "list" | "set" | "setIfAbsent">, options: KVAnalyticsOptions = {}): AnalyticsDriver {
+export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "get" | "list" | "set" | "setIfAbsent">, options: KVAnalyticsOptions = {}): AnalyticsDriver {
   const retention = parseDuration(options.retention ?? "90d", "retention")
   const expiry = (day: string) => ({ expiresAt: new Date(Date.parse(day) + dayMs + retention) })
   const dayKey = (day: string) => `${prefix}day:${day}`
@@ -65,14 +67,10 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "de
 
   const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
     const settled = Date.now() > Date.parse(day) + dayMs + settledMs
-    const parts = await listParts(day, settled ? { left: Number.POSITIVE_INFINITY } : budget)
-    const joined = await readKey(dayKey(day))
-    if (!parts.length) return joined
-    const events = [...new Map([...joined, ...parts.flatMap(part => part.events)].map(event => [event.id, event])).values()]
-    if (settled) {
-      await unwrap(kv.set(dayKey(day), events, expiry(day)))
-      await Promise.all(parts.map(part => kv.delete(part.key)))
-    }
+    const joined = settled ? await readKey(dayKey(day)) : []
+    if (joined.length) return joined
+    const events = (await listParts(day, settled ? { left: Number.POSITIVE_INFINITY } : budget)).flatMap(part => part.events)
+    if (settled && events.length) await unwrap(kv.set(dayKey(day), events, expiry(day)))
     return events
   }
 
