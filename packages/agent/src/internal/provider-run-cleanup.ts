@@ -13,7 +13,7 @@
  * - finishProviderRun runs once, from the run's finally block. It releases the
  *   locks only after every deferred cleanup that can still touch the provider
  *   root settles. After a successful turn, teardown errors are recoverable
- *   once required exit evidence and Workspace write-back have succeeded.
+ *   once exit evidence, Workspace write-back and Sandbox sync have succeeded.
  * - cleanupRoot runs at most once for a run. Later calls share its promise.
  * - Cleanup that continues after the run returns goes to context.runtime.waitUntil.
  *
@@ -270,7 +270,9 @@ export function createProviderRunState(input: Pick<ProviderRunState, "context" |
 async function closeProviderSandbox(state: ProviderRunState) {
   await Promise.all([
     state.providerSandboxRelay?.close().catch(() => undefined),
-    state.providerSandbox?.session.close(),
+    state.providerSandbox?.session.close().then(() => {
+      state.providerSandbox = undefined
+    }),
   ])
 }
 
@@ -595,7 +597,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
   else releaseLocks()
   if (cleanupErrors.length) {
     const cleanupError = new AggregateError(state.caught === undefined ? cleanupErrors : [state.caught, ...cleanupErrors], "[vitehub] Provider Agent Driver cleanup failed.")
-    const recoverable = state.completed && state.caught === undefined && exitComplete && writeBackComplete
+    const recoverable = state.completed && state.caught === undefined && exitComplete && writeBackComplete && !state.providerSandbox
     console.warn(cleanupError.message, cleanupError.errors)
     await traceAgentEvent({ ...state.context, run: state.context.runtime.run }, {
       activity: { owner: "vitehub", phase: "teardown" },
