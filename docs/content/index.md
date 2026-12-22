@@ -33,7 +33,7 @@ The route stays the same on each host. Some hosts pick a default provider. Other
 - **KV:** Cloudflare defaults to Workers KV, Vercel to Upstash (with credentials), and Deno to Deno KV. Node and Netlify use an existing Postgres Database or fall back to fs-lite. To use Redis or Upstash on Node or Netlify, configure the store or set Upstash credentials.
 - **Database:** Cloudflare defaults to D1 and Node to SQLite. On Node you can configure libSQL or Postgres. On Vercel, Netlify, and Deno, configure hosted libSQL, D1, or Postgres.
 - **Blob:** Cloudflare defaults to R2, Vercel to Vercel Blob, Node to fs, and Netlify to Netlify Blobs. To use S3 on Node or Deno, configure an S3 store. Deno has no built-in Blob provider.
-- **Queue:** Cloudflare defaults to Queues and Vercel to Vercel Queues. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Netlify or Deno.
+- **Queue:** Cloudflare defaults to Queues, Vercel to Vercel Queues, and Netlify to Async Workloads. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Deno.
 
 Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/support-matrix).
 
