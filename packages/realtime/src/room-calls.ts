@@ -1,4 +1,5 @@
 import availability from "#vitehub/realtime/availability"
+import { isObject } from "@vite-hub/internal/object"
 
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { logRealtime, realtimeRoomLabel } from "./log.ts"
@@ -13,13 +14,17 @@ export const internalRefreshHeader = "x-vitehub-realtime-refresh"
 
 export type LocalRefresh = (definitionName: string, documentId: string) => Promise<boolean>
 export type LocalPeople = (definitionName: string, documentId: string, user: string | null | undefined) => Promise<RealtimePerson[]>
-export type LocalConnections = (definitionName: string, documentId: string, user: string | null | undefined) => Promise<number>
 export type LocalClose = (definitionName: string, documentId: string, user: RealtimeNoticeTarget) => Promise<number>
 
 const localRefreshKey: unique symbol = Symbol.for("vitehub.realtime.local-refresh")
 const localPeopleKey: unique symbol = Symbol.for("vitehub.realtime.local-people")
 const localConnectionsKey: unique symbol = Symbol.for("vitehub.realtime.local-connections")
 const localCloseKey: unique symbol = Symbol.for("vitehub.realtime.local-close")
+
+interface LocalConnections {
+  count(definition: string, documentId: string, user: string | null | undefined): Promise<number>
+  users(definition: string, documentId: string, user: string | null | undefined): (string | null)[]
+}
 
 interface LocalRegistries {
   [localRefreshKey]?: Set<WeakRef<LocalRefresh>>
@@ -40,20 +45,24 @@ export function refreshLogFields(definition: string, documentId: string): Realti
   return { definition, room: realtimeRoomLabel(documentId, true) }
 }
 
+function* liveHandlers<THandler extends WeakKey>(registry: Set<WeakRef<THandler>>) {
+  for (const reference of registry) {
+    const handler = reference.deref()
+    if (handler) yield handler
+    else registry.delete(reference)
+  }
+}
+
 async function callLocalHandlers<THandler extends WeakKey, TResult>(
-  registry: Set<WeakRef<THandler>>,
-  visit: (handler: THandler) => Promise<void>,
+  handlers: Iterable<THandler>,
+  visit: (handler: THandler) => Promise<void> | void,
   finish: () => TResult,
 ): Promise<Result<TResult, RealtimeRoomErrorCode>> {
   let reached = false
-  for (const reference of registry) {
-    const handler = reference.deref()
-    if (!handler) {
-      registry.delete(reference)
-      continue
-    }
+  for (const handler of handlers) {
     reached = true
-    await visit(handler)
+    const pending = visit(handler)
+    if (pending) await pending
   }
   if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
   return [undefined, finish()]
@@ -65,12 +74,12 @@ async function callDurableRoom<TResult>(
   documentId: string,
   operation: "people" | "connections" | "close",
   user: unknown,
-  parse: (reply: object) => TResult | undefined,
+  parse: (reply: Record<string, unknown>) => TResult | undefined,
 ): Promise<Result<TResult, RealtimeRoomErrorCode>> {
   try {
     const response = await durableRoomRequest(binding, definition, documentId, `${operation}=1`, { body: JSON.stringify(user !== undefined ? { user } : {}) })
     const reply: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
-    const parsed = reply && typeof reply === "object" ? parse(reply) : undefined
+    const parsed = isObject(reply) ? parse(reply) : undefined
     if (parsed !== undefined) return [undefined, parsed]
     return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation, status: response.status }), undefined]
   }
@@ -88,7 +97,7 @@ export async function refreshRooms(definition: string, documentId: string): Prom
   if (binding) return await refreshDurableRoom(binding, definition, documentId)
   let reseeded = false
   try {
-    return await callLocalHandlers(localRefreshers(), async (refresh) => {
+    return await callLocalHandlers(liveHandlers(localRefreshers()), async (refresh) => {
       if (await refresh(definition, documentId)) reseeded = true
     }, () => ({ reseeded }))
   }
@@ -124,10 +133,10 @@ function isRealtimePerson(value: unknown): value is RealtimePerson {
 export async function readRoomPeople(definition: string, documentId: string, user: string | null | undefined): Promise<Result<RealtimePerson[], RealtimeRoomErrorCode>> {
   const binding = roomsBinding()
   if (binding) {
-    return callDurableRoom(binding, definition, documentId, "people", user, reply => "people" in reply && Array.isArray(reply.people) ? reply.people.filter(isRealtimePerson) : undefined)
+    return callDurableRoom(binding, definition, documentId, "people", user, reply => Array.isArray(reply.people) ? reply.people.filter(isRealtimePerson) : undefined)
   }
   const people = new Map<number, RealtimePerson>()
-  return callLocalHandlers(localPeopleReaders(), async (read) => {
+  return callLocalHandlers(liveHandlers(localPeopleReaders()), async (read) => {
     for (const person of await read(definition, documentId, user)) people.set(person.clientId, person)
   }, () => [...people.values()])
 }
@@ -136,22 +145,41 @@ export async function readRoomPeople(definition: string, documentId: string, use
 export async function countRoomConnections(definition: string, documentId: string, user: string | null | undefined): Promise<Result<number, RealtimeRoomErrorCode>> {
   const binding = roomsBinding()
   if (binding) {
-    return callDurableRoom(binding, definition, documentId, "connections", user, reply => "connections" in reply && typeof reply.connections === "number" ? reply.connections : undefined)
+    return callDurableRoom(binding, definition, documentId, "connections", user, reply => typeof reply.connections === "number" ? reply.connections : undefined)
   }
   let connections = 0
-  return callLocalHandlers(localConnectionCounters(), async (count) => {
-    connections += await count(definition, documentId, user)
+  return callLocalHandlers([...liveHandlers(localConnectionCounters())], async (reader) => {
+    connections += await reader.count(definition, documentId, user)
   }, () => connections)
+}
+
+export async function readConnectedUsers(definition: string, documentId: string, user: string | null | undefined): Promise<Result<(string | null)[], RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
+  if (binding) {
+    try {
+      const response = await durableRoomRequest(binding, definition, documentId, "connectedUsers=1", { body: JSON.stringify({ user }) })
+      const reply: unknown = response.ok ? await response.json() : undefined
+      if (reply && typeof reply === "object" && "users" in reply && Array.isArray(reply.users) && reply.users.every(id => typeof id === "string" || id === null)) return [undefined, reply.users]
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "connectedUsers", status: response.status }), undefined]
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "connectedUsers" }), undefined]
+    }
+  }
+  const users = new Set<string | null>()
+  return callLocalHandlers([...liveHandlers(localConnectionCounters())], (reader) => {
+    for (const id of reader.users(definition, documentId, user)) users.add(id)
+  }, () => [...users])
 }
 
 /** Closes the WebSockets open to one room, or to the listed user rooms, on this server. */
 export async function closeRoomSockets(definition: string, documentId: string, user: RealtimeNoticeTarget): Promise<Result<{ closed: number }, RealtimeRoomErrorCode>> {
   const binding = roomsBinding()
   if (binding) {
-    return callDurableRoom(binding, definition, documentId, "close", user, reply => "closed" in reply && typeof reply.closed === "number" ? { closed: reply.closed } : undefined)
+    return callDurableRoom(binding, definition, documentId, "close", user, reply => typeof reply.closed === "number" ? { closed: reply.closed } : undefined)
   }
   let closed = 0
-  return callLocalHandlers(localClosers(), async (close) => {
+  return callLocalHandlers(liveHandlers(localClosers()), async (close) => {
     closed += await close(definition, documentId, user)
   }, () => ({ closed }))
 }
