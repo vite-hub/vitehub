@@ -15,6 +15,8 @@ import { raise } from "./errors.ts"
 
 export { bindDocument } from "./bind.ts"
 
+export type SyncDocument = ReturnType<typeof createDocument>
+type UpdateListener = (update: Uint8Array, source?: unknown) => void
 type Vector = Record<string, number>
 type History = { edits: Edit[], runs: Run[][], pending: Map<number, Edit>, undo: Edit[], depth: number }
 type Block = { first?: Run, count: number, size: number, next?: Block }
@@ -49,12 +51,12 @@ function validEdit(edit: Edit) {
   return value.length > 0
 }
 
-export function createDocument(actor: string) {
+export function createDocument(actor: string = crypto.randomUUID()) {
   if (!writer(actor)) raise("DOCUMENT_ACTOR_INVALID")
   const histories = new Map<string, History>()
   const head: Block = { first: undefined, count: 0, size: 0, next: undefined }
   let tail = head
-  const listeners = new Set<(update: Uint8Array) => void>()
+  const listeners = new Set<UpdateListener>()
   let clock = 0
   let size = 0
 
@@ -220,7 +222,7 @@ export function createDocument(actor: string) {
     return waiting ? "waiting" : "ready"
   }
 
-  function apply(update: Uint8Array) {
+  function apply(update: Uint8Array, source: unknown = "remote") {
     const edits = readEdits(update)
     let buffered: Set<Edit> | undefined
     const resolved: Edit[] = []
@@ -287,6 +289,7 @@ export function createDocument(actor: string) {
       if (log.pending.size) log.pending.delete(edit[1])
       integrate(edit, log)
     }
+    for (const listener of listeners) listener(update, source)
     return true
   }
 
@@ -372,7 +375,7 @@ export function createDocument(actor: string) {
       }
       return Object.fromEntries(entries)
     },
-    onUpdate(listener: (update: Uint8Array) => void) {
+    onUpdate(listener: UpdateListener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },

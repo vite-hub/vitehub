@@ -7,24 +7,36 @@ export interface PresenceOptions {
 
 type Channel = Pick<SyncConnection, "send" | "on" | "status" | "onStatus">
 
+export type Presence<State> = ReturnType<typeof createPresence<State>>
+type Frame = [string, number, unknown]
+
+function isFrame(message: unknown): message is Frame {
+  return Array.isArray(message) && message.length === 3 && typeof message[0] === "string" && Number.isSafeInteger(message[1]) && message[1] > 0
+}
+
 let lastSequence = 0
 
-export function createPresence<State>(channel: Channel, actor: string, { topic = "presence", timeout = 30_000 }: PresenceOptions = {}) {
+function nextSequence() {
+  lastSequence = Math.max(Date.now() * 1000, lastSequence + 1)
+  return lastSequence
+}
+
+export function createPresence<State>(channel: Channel, actor: string = crypto.randomUUID(), { topic = "presence", timeout = 30_000 }: PresenceOptions = {}) {
   const states = new Map<string, State>()
   const peers = new Map<string, { sequence: number, seen: number }>()
   const listeners = new Set<(states: ReadonlyMap<string, State>) => void>()
+  let snapshot: ReadonlyMap<string, State> | undefined
   let sequence = 0
   let timer: ReturnType<typeof setInterval> | undefined
   let destroyed = false
 
-  function changed() {
-    for (const listener of listeners) listener(states)
+  function current() {
+    return snapshot ??= new Map(states)
   }
 
-  function next() {
-    sequence = Math.max(Date.now() * 1000, lastSequence + 1)
-    lastSequence = sequence
-    return sequence
+  function changed() {
+    snapshot = undefined
+    for (const listener of listeners) listener(current())
   }
 
   function publish() {
@@ -37,15 +49,15 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
       if (!states.delete(actor)) return
     }
     else states.set(actor, state)
-    channel.send(topic, [actor, next(), state])
+    sequence = nextSequence()
+    channel.send(topic, [actor, sequence, state])
     changed()
   }
 
   const off = channel.on(topic, (message) => {
     if (message === null) return publish()
-    if (!Array.isArray(message) || message.length !== 3) return
+    if (!isFrame(message) || message[0] === actor) return
     const [id, seq, state] = message
-    if (typeof id !== "string" || id === actor || !Number.isSafeInteger(seq) || seq < 1) return
     const previous = peers.get(id)
     if (previous && seq <= previous.sequence) {
       if (seq === previous.sequence) previous.seen = Date.now()
@@ -55,7 +67,7 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
     if (state === null) {
       if (!states.delete(id)) return
     }
-    else states.set(id, state)
+    else states.set(id, state as State)
     changed()
   })
 
@@ -90,8 +102,9 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
   update(channel.status())
 
   return {
+    actor,
     set,
-    states: (): ReadonlyMap<string, State> => states,
+    states: current,
     onChange(listener: (states: ReadonlyMap<string, State>) => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -102,10 +115,84 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
       clearInterval(timer)
       off()
       offStatus()
-      if (states.has(actor)) channel.send(topic, [actor, next(), null])
+      if (states.has(actor)) channel.send(topic, [actor, nextSequence(), null])
       listeners.clear()
       states.clear()
+      snapshot = undefined
       peers.clear()
     },
   }
+}
+
+export function createPresenceRoom({ topic = "presence", timeout = 30_000 }: PresenceOptions = {}) {
+  const members = new Set<Channel>()
+  const active = new Map<string, { frame: Frame, seen: number }>()
+
+  function bind(channel: Channel) {
+    let actor: string | undefined
+    let lastReceived = 0
+
+    function relay(frame: Frame) {
+      for (const peer of members) {
+        if (peer !== channel) peer.send(topic, frame)
+      }
+    }
+
+    function leave() {
+      if (actor !== undefined && active.delete(actor)) relay([actor, nextSequence(), null])
+      actor = undefined
+    }
+
+    function replay() {
+      const cutoff = Date.now() - timeout
+      for (const { frame, seen } of active.values()) {
+        if (frame[0] !== actor && seen > cutoff) channel.send(topic, frame)
+      }
+    }
+
+    const off = channel.on(topic, (message) => {
+      if (message === null) return replay()
+      if (!isFrame(message)) return
+      const [id, seq, state] = message
+      if (actor === undefined) {
+        if (state === null || seq <= lastReceived || active.has(id)) return
+        actor = id
+      }
+      if (id !== actor || seq < lastReceived) return
+      const previous = active.get(id)
+      if (seq === lastReceived) {
+        if (!previous) return
+        previous.seen = Date.now()
+        return relay(previous.frame)
+      }
+      lastReceived = seq
+      if (state === null) return leave()
+      const frame: Frame = [id, nextSequence(), state]
+      active.set(id, { frame, seen: Date.now() })
+      relay(frame)
+    })
+
+    function update(status: SyncStatus) {
+      if (status === "connected") {
+        members.add(channel)
+        replay()
+        channel.send(topic, null)
+      }
+      else {
+        members.delete(channel)
+        leave()
+        lastReceived = 0
+      }
+    }
+
+    const offStatus = channel.onStatus(update)
+    update(channel.status())
+    return () => {
+      off()
+      offStatus()
+      update("disconnected")
+    }
+  }
+
+  return { bind }
 }

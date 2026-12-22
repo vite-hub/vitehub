@@ -1,7 +1,21 @@
 import { expect, it, vi } from "vitest"
 
 import { bytes, type Edit } from "../src/codec.ts"
-import { createDocument } from "../src/document.ts"
+import { createDocument, type SyncDocument } from "../src/document.ts"
+
+it("gives concurrent tabs independent writers and encodes a web response body", async () => {
+  const first: SyncDocument = createDocument()
+  const second = createDocument()
+  first.insert(0, "a")
+  second.insert(0, "b")
+  const response = new Response(first.encode())
+  second.apply(new Uint8Array(await response.arrayBuffer()))
+  first.apply(second.encode(first.stateVector()))
+  expect(first.text()).toBe(second.text())
+  expect(Object.keys(first.stateVector())).toHaveLength(2)
+  first.undo()
+  expect(first.text()).toBe("b")
+})
 
 it("rejects whole batches without keeping edits, undo entries or pending conflicts", () => {
   const doc = createDocument("a")
@@ -105,7 +119,7 @@ it("retains unresolved deltas across snapshots without acknowledging gaps or ech
     expect(peer.stateVector()).toEqual(b.stateVector())
     expect(peer.apply(b.encode(peer.stateVector()))).toBe(false)
   }
-  expect(remote).not.toHaveBeenCalled()
+  expect(remote.mock.calls).toEqual([[last, "remote"], [updates[2], "remote"], [updates[0], "remote"], [delta, "remote"]])
   off()
   a.undo()
   expect(updates).toHaveLength(3)
@@ -220,7 +234,9 @@ it("converges after shuffled repeated edits from four disconnected writers", () 
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return Math.floor(seed * n / 2 ** 32)
   }
-  for (const peer of peers) peer.onUpdate(update => edits.push(update))
+  for (const peer of peers) peer.onUpdate((update, source) => {
+    if (source === undefined) edits.push(update)
+  })
   for (let i = 0; i < 500; i++) {
     const peer = peers[pick(peers.length)]
     const before = peer.text()

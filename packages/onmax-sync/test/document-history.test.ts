@@ -47,9 +47,11 @@ it("converges when two writers fragment the same paste offline and edits arrive 
   const b = createDocument("b")
   a.insert(0, "abcdefghij".repeat(50))
   b.apply(a.encode())
-  const updates = [a.encode()]
+  const updates: Uint8Array[] = [a.encode()]
   for (const peer of [a, b]) {
-    peer.onUpdate(update => updates.push(update))
+    peer.onUpdate((update, source) => {
+      if (source === undefined) updates.push(update)
+    })
     for (let i = 0; i < 300; i++) {
       const size = peer.text().length
       const offset = pick(size)

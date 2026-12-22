@@ -76,7 +76,7 @@ function runTrace(create, trace) {
   const w = create("writer"), r = create("reader"), q = []
   let remoteEmits = 0
   w.onUpdate((u) => q.push(u))
-  r.onUpdate((u) => { remoteEmits += u.byteLength })
+  r.onUpdate((u, source) => { if (source === undefined) remoteEmits += u.byteLength })
   w.insert(0, trace.initial); q.length = 0; r.apply(w.encode())
   const localUs = [], remoteUs = [], deltaB = []
   for (let i = 0; i < trace.ops.length; i++) {
@@ -124,7 +124,8 @@ function runSyncAndUndo(create, coldTrace, incTrace) {
     if (i > 0) { incEnc.push(Number(s1 - s0) / 1e3); incApply.push(Number(s2 - s1) / 1e3) }
   }
   const initial = seedText(10_000), a = create("alice"), b = create("bob"), qa = [], qb = []
-  a.onUpdate((u) => qa.push(u)); b.onUpdate((u) => qb.push(u))
+  a.onUpdate((u, source) => { if (source === undefined) qa.push(u) })
+  b.onUpdate((u, source) => { if (source === undefined) qb.push(u) })
   a.insert(0, initial); b.apply(a.encode()); qa.length = qb.length = 0
   let ref = initial, ca = 200, cb = 8_000
   const undoUs = [], remoteUs = [], undoB = []

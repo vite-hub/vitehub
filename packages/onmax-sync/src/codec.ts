@@ -186,7 +186,7 @@ function isSingleActor(edits: Edit[], firstActor: string): boolean {
   return true
 }
 
-export function bytes(edits: Edit[], singleActorStart?: number): Uint8Array {
+export function bytes(edits: Edit[], singleActorStart?: number) {
   const start = singleActorStart ?? 0
   if (start >= edits.length) return new Uint8Array([MAGIC, 0, 0])
 

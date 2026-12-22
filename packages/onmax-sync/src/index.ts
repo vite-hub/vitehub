@@ -1,8 +1,12 @@
+export { createSocket } from "./socket.ts"
+
 export type SyncStatus = "connecting" | "connected" | "disconnected"
 
 export interface SyncOptions {
   timeout?: number
   reconnect?: number | false
+  heartbeat?: number
+  onError?: (error: unknown) => void
 }
 
 export interface SyncSocket {
@@ -10,11 +14,12 @@ export interface SyncSocket {
   send(data: string): void
   close(): void
   addEventListener(type: "open" | "close" | "error", listener: () => void): void
-  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void
+  addEventListener(type: "message", listener: (event: unknown) => void): void
   removeEventListener(type: "open" | "close" | "error", listener: () => void): void
-  removeEventListener(type: "message", listener: (event: { data: unknown }) => void): void
+  removeEventListener(type: "message", listener: (event: unknown) => void): void
 }
 
+type StatusListener = (status: SyncStatus, closeCode?: number) => void
 type Listener = (value: unknown) => void
 type Handler = (value: unknown) => unknown
 export type SyncConnection = ReturnType<typeof connect>
@@ -28,30 +33,57 @@ function closeSocket(socket: SyncSocket) {
   }
   socket.addEventListener("error", ignoreCloseError)
   socket.addEventListener("close", closed)
-  if (socket.readyState < 2) socket.close()
+  socket.close()
 }
 
-export function connect(target: string | SyncSocket, { timeout = 10_000, reconnect = 100 }: SyncOptions = {}) {
+export function connect(target: string | SyncSocket, { timeout = 10_000, reconnect = 100, heartbeat = 0, onError }: SyncOptions = {}) {
   const events = new Map<string, Set<Listener>>()
   const handlers = new Map<string, Handler>()
-  const statuses = new Set<(status: SyncStatus) => void>()
+  const statuses = new Set<StatusListener>()
   const pending = new Map<number, (ok: boolean, value: unknown) => void>()
   let status: SyncStatus = "disconnected"
   let socket: SyncSocket | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let attempts = 0
+  let opened = Infinity
+  let pulse: ReturnType<typeof setInterval> | undefined
+  let awaitingPong = false
   let nextId = 0
   let destroyed = false
 
-  function change(next: SyncStatus) {
+  function emit<Args extends unknown[]>(listeners: Set<(...args: Args) => void>, ...args: Args) {
+    const current = socket
+    for (const listener of listeners) {
+      if (socket !== current) break
+      try {
+        listener(...args)
+      }
+      catch (error) {
+        onError?.(error)
+      }
+    }
+  }
+
+  function change(next: SyncStatus, code?: number) {
     status = next
-    for (const listener of statuses) listener(next)
+    emit(statuses, next, code)
+  }
+
+  function write(data: string) {
+    if (socket?.readyState !== 1) return false
+    try {
+      socket.send(data)
+      return true
+    }
+    catch (error) {
+      disconnect()
+      onError?.(error)
+      return false
+    }
   }
 
   function send(frame: unknown[]) {
-    if (socket?.readyState !== 1) return false
-    socket.send(JSON.stringify(frame))
-    return true
+    return socket?.readyState === 1 && write(JSON.stringify(frame))
   }
 
   async function answer(source: SyncSocket, id: number, method: string, value: unknown) {
@@ -61,25 +93,32 @@ export function connect(target: string | SyncSocket, { timeout = 10_000, reconne
       const result = await handler(value)
       if (socket === source) send([2, id, true, result])
     }
-    catch {
+    catch (error) {
       if (socket === source) send([2, id, false, "Request failed"])
+      onError?.(error)
     }
   }
 
-  function receive({ data }: { data: unknown }) {
-    if (typeof data !== "string" || !socket) return
+  function receive(event: unknown) {
+    if (!socket || !event || typeof event !== "object" || !("data" in event) || typeof event.data !== "string") return
     let frame: unknown
     try {
-      frame = JSON.parse(data)
+      frame = JSON.parse(event.data)
     }
     catch {
       return
     }
     if (!Array.isArray(frame)) return
     const [kind, key, value, body] = frame
+    if (frame.length === 1) {
+      if (kind === 3) send([4])
+      if (kind === 4) awaitingPong = false
+      return
+    }
     if (kind === 0 && frame.length === 3 && typeof key === "string") {
       const listeners = events.get(key)
-      if (listeners) for (const listener of listeners) listener(value)
+      if (listeners) emit(listeners, value)
+      return
     }
     if (frame.length !== 4 || !Number.isSafeInteger(key)) return
     if (kind === 1 && typeof value === "string") void answer(socket, key, value, body)
@@ -87,24 +126,42 @@ export function connect(target: string | SyncSocket, { timeout = 10_000, reconne
   }
 
   function open() {
-    attempts = 0
+    opened = Date.now()
+    if (heartbeat > 0) {
+      awaitingPong = false
+      pulse = setInterval(() => {
+        if (awaitingPong) return disconnect()
+        awaitingPong = true
+        send([3])
+      }, heartbeat)
+    }
     change("connected")
   }
 
-  function disconnect() {
+  function disconnect(event?: unknown) {
     const current = socket
     if (!current) return
     socket = undefined
+    clearInterval(pulse)
+    if (Date.now() - opened >= 5000) attempts = 0
+    opened = Infinity
     current.removeEventListener("open", open)
     current.removeEventListener("message", receive)
     current.removeEventListener("close", disconnect)
     current.removeEventListener("error", disconnect)
-    closeSocket(current)
+    try {
+      closeSocket(current)
+    }
+    catch (error) {
+      onError?.(error)
+    }
     for (const settle of pending.values()) settle(false, "Disconnected")
     if (!destroyed && typeof target === "string" && reconnect !== false) {
-      retry = setTimeout(start, Math.min(2500, reconnect * 2 ** attempts++))
+      const delay = Math.min(2500, reconnect * 2 ** Math.min(attempts++, 16))
+      retry = setTimeout(start, delay * (0.8 + Math.random() * 0.4))
     }
-    change("disconnected")
+    const code = event && typeof event === "object" && "code" in event ? event.code : undefined
+    change("disconnected", typeof code === "number" ? code : undefined)
   }
 
   function start() {
@@ -121,7 +178,7 @@ export function connect(target: string | SyncSocket, { timeout = 10_000, reconne
   start()
   return {
     status: (): SyncStatus => status,
-    onStatus(listener: (status: SyncStatus) => void) {
+    onStatus(listener: StatusListener) {
       statuses.add(listener)
       return () => { statuses.delete(listener) }
     },
@@ -136,16 +193,25 @@ export function connect(target: string | SyncSocket, { timeout = 10_000, reconne
     },
     request(method: string, value: unknown) {
       return new Promise<unknown>((resolve, reject) => {
+        if (!socket) return reject(new Error("Disconnected"))
         const id = ++nextId
-        if (!send([1, id, method, value])) return reject(new Error("Disconnected"))
+        const data = JSON.stringify([1, id, method, value])
+        function transmit() {
+          if (status === "connecting") return
+          statuses.delete(transmit)
+          if (!write(data)) settle(false, "Disconnected")
+        }
         const timer = setTimeout(() => settle(false, "Request timed out"), timeout)
         function settle(ok: boolean, body: unknown) {
           clearTimeout(timer)
+          statuses.delete(transmit)
           pending.delete(id)
           if (ok) resolve(body)
           else reject(new Error(typeof body === "string" ? body : "Request failed"))
         }
         pending.set(id, settle)
+        if (status === "connecting") statuses.add(transmit)
+        else transmit()
       })
     },
     handle(method: string, handler: Handler) {
