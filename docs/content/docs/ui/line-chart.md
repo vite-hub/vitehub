@@ -82,18 +82,18 @@ Renders a `div` with `data-slot="line-chart"`. Slot: `tooltip`, with `x` and `va
 
 #### Props
 
-| Prop          | Type                          | Default            | Description                                                        |
-| ------------- | ----------------------------- | ------------------ | ------------------------------------------------------------------ |
-| `label`       | `string`                      | Required           | The accessible name of the chart.                                  |
-| `description` | `string`                      |                    | A short text alternative, such as the range and the peak.          |
-| `series`      | `readonly LineChartSeries[]`  | Required           | The lines, with `id`, `label`, `points`, `color`, `area` and `dashedFrom`. |
-| `max`         | `number`                      | The highest value  | The top of the vertical axis, rounded up to a tick.                |
-| `ticks`       | `readonly LineChartTick[]`    | `[]`               | The labels of the horizontal axis, as `{ x, label }`.              |
-| `bands`       | `readonly LineChartBand[]`    | `[]`               | Shaded ranges, as `{ from, to, tone }`.                            |
-| `markers`     | `readonly LineChartMarker[]`  | `[]`               | Vertical lines and dots, with `x`, `y`, `label`, `side`, `tone`, `color` and `dashed`. |
-| `legend`      | `boolean`                     | `false`            | Shows the label of each series above the plot.                     |
-| `format`      | `(value: number) => string`   | English number     | Formats a value on the axis and in the tooltip.                    |
-| `formatX`     | `(x: number) => string`       | English number     | Formats `x` in the tooltip.                                        |
+| Prop          | Type                         | Default  | Description                                                                                                               |
+| ------------- | ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | `string`                     | Required | The accessible name of the chart.                                                                                         |
+| `description` | `string`                     |          | A short text alternative, such as the range and the peak.                                                                 |
+| `series`      | `readonly LineChartSeries[]` | Required | The lines, with `id`, `label`, `points`, `color`, `area` and `dashedFrom`.                                                |
+| `max`         | `number`                     |          | The top of the vertical axis, rounded up to a tick. Without it, the axis ends at the highest value, rounded up to a tick. |
+| `ticks`       | `readonly LineChartTick[]`   | `[]`     | The labels of the horizontal axis, as `{ x, label }`.                                                                     |
+| `bands`       | `readonly LineChartBand[]`   | `[]`     | Shaded ranges, as `{ from, to, tone }`.                                                                                   |
+| `markers`     | `readonly LineChartMarker[]` | `[]`     | Vertical lines and dots, with `x`, `y`, `label`, `side`, `tone`, `color` and `dashed`.                                    |
+| `legend`      | `boolean`                    | `false`  | Shows the label of each series above the plot.                                                                            |
+| `format`      | `(value: number) => string`  |          | Formats a value on the axis and in the tooltip. Without it, numbers use the English format.                               |
+| `formatX`     | `(x: number) => string`      |          | Formats `x` in the tooltip. Without it, numbers use the English format.                                                   |
 
 ## Related
 
