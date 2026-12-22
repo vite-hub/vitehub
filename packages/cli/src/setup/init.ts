@@ -205,6 +205,8 @@ function appGitignore(host: InitHost): string[] {
   return ["node_modules", ".output", ...ignoredFolders(host), ".env*", "!.env.example"]
 }
 
+const sampleRoute = { path: "server/api/health.get.ts", url: "http://localhost:3000/api/health", source: "import { defineEventHandler } from \"vite-hub/server\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n" }
+
 function viteAppFiles(name: string, host: InitHost): Record<string, string> {
   return {
     ".gitignore": [...appGitignore(host), ""].join("\n"),
@@ -214,7 +216,6 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
       type: "module",
       scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", start: "node .output/server/index.mjs" },
     }, null, 2)}\n`,
-    "server/api/health.get.ts": "import { defineEventHandler } from \"vite-hub/server\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
     "tsconfig.json": `{
   "extends": ["vite-hub/tsconfig"],
   "compilerOptions": {
@@ -235,7 +236,7 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
 
 function nuxtAppFiles(name: string, host: InitHost): Record<string, string> {
   return {
-    "nuxt.config.ts": `import viteHubNuxt from "vite-hub/nuxt"\n\nexport default defineNuxtConfig({\n  modules: [\n    [viteHubNuxt, { host: "${host}" }],\n  ],\n})\n`,
+    "nuxt.config.ts": `export default defineNuxtConfig({\n  modules: ["vite-hub/nuxt"],\n  vitehub: { host: "${host}" },\n})\n`,
     "package.json": `${JSON.stringify({ name, private: true, type: "module" }, null, 2)}\n`,
   }
 }
@@ -323,7 +324,7 @@ async function readOptional(file: string): Promise<string | undefined> {
 }
 
 function manualConfig(file: string, reason: string, host: InitHost, framework: InitFramework): SetupFailure {
-  const snippet = framework === "nuxt" ? `[viteHubNuxt, { host: "${host}" }],` : `vitehub({ host: "${host}" }),`
+  const snippet = framework === "nuxt" ? `modules: ["vite-hub/nuxt"],\nvitehub: { host: "${host}" },` : `vitehub({ host: "${host}" }),`
   return setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
 }
 
@@ -367,6 +368,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
   if (state.kind === "create") {
     const files = framework === "vite" ? viteAppFiles(name, args.host) : nuxtAppFiles(name, args.host)
     for (const [path, after] of Object.entries(files)) base.set(path, { after })
+    base.set(sampleRoute.path, { after: sampleRoute.source })
     configFile = framework === "vite" ? "vite.config.ts" : "nuxt.config.ts"
   }
   else {
@@ -453,6 +455,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
     ...(command && !args.install ? [`Install the packages: ${command}`] : []),
     `Start the dev server: ${runScript(packageManager, "dev")}`,
+    ...(state.kind === "create" ? [`Open ${sampleRoute.url}. It answers {"ok":true}.`] : []),
     ...added.plan.nextSteps,
   ]
   const finalConfig = base.get(configFile)!.after

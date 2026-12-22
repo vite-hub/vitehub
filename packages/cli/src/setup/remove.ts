@@ -12,7 +12,7 @@ import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDif
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
-import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs, vitehubCommand } from "./status.ts"
 
 import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -423,7 +423,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   if (hosted.length) nextSteps.push(`ViteHub does not delete host resources. Delete the resources of ${hosted.join(", ")} on ${host} by hand when you no longer need them.`)
   if (existsSync(join(project.root, ".vitehub/data"))) nextSteps.push("Local data in .vitehub/data stays. Delete it by hand when you no longer need it.")
   if (existsSync(join(project.root, ".vitehub/link.json"))) nextSteps.push("The host credentials and .vitehub/link.json stay unchanged.")
-  nextSteps.push("Run `vitehub status` to check the result.")
+  nextSteps.push(`Run \`${vitehubCommand(project.packageManager, "status")}\` to check the result.`)
 
   const plan: SetupRemovePlan = {
     changes,

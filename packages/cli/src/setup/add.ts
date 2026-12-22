@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -651,7 +651,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     nextSteps.push(`In the Default Database Definition (create \`${defaultFile}\` if none exists), import the table from \`${syncFile}\` and add it to the \`schema\` object in \`defineDatabase({ schema: { … } })\`.`)
   }
   for (const id of args.features) nextSteps.push(...((id === "content" || id === "cms") && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
-  nextSteps.push("Run `vitehub status` to check the result.")
+  nextSteps.push(`Run \`${vitehubCommand(project.packageManager, "status")}\` to check the result.`)
 
   const plan: SetupAddPlan = {
     changes,

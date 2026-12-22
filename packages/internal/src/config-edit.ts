@@ -586,8 +586,8 @@ export function editViteHubConfig(file: string, code: string, edits: readonly Co
 }
 
 /**
- * Registers ViteHub with `options` in a config that has no ViteHub yet: `vitehub()` in the Vite `plugins`, or the
- * `[viteHubNuxt, options]` tuple in the Nuxt `modules`, and the import. Keeps the rest of the file byte for byte.
+ * Registers ViteHub with `options` in a config that has no ViteHub yet: `vitehub()` in the Vite `plugins` and its
+ * import, or `"vite-hub/nuxt"` in the Nuxt `modules` and a `vitehub` key. Keeps the rest of the file byte for byte.
  * A config that already registers ViteHub comes back unchanged.
  */
 export function insertViteHubConfig(file: string, code: string, options: { readonly [key: string]: JsonValue }): EditResult {
@@ -604,10 +604,9 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
 
   const nuxt = isNuxtFile(file)
   const style = detectStyle(code, program)
-  const source = nuxt ? nuxtModule : viteModule
-  const imported = importedNames(program, source, name => nuxt ? name === undefined : name === "vitehub")
-  const local = [...imported][0] ?? (nuxt ? "viteHubNuxt" : "vitehub")
-  const item = nuxt ? `[${local}, ${serialize(options, style)}]` : `${local}(${serialize(options, style)})`
+  const imported = importedNames(program, viteModule, name => name === "vitehub")
+  const local = [...imported][0] ?? "vitehub"
+  const item = nuxt ? quoteString(nuxtModule, style) : `${local}(${serialize(options, style)})`
   const key = nuxt ? "modules" : "plugins"
   const output = new MagicString(code)
 
@@ -626,10 +625,11 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
   else {
     appendMember(output, code, root, `${key}: [${item}]`, style)
   }
+  if (nuxt) appendMember(output, code, root, `vitehub: ${serialize(options, style)}`, style)
 
-  if (!imported.size) {
+  if (!nuxt && !imported.size) {
     const semicolon = style.semicolons ? ";" : ""
-    const statement = nuxt ? `import ${local} from ${quoteString(source, style)}${semicolon}` : `import { ${local} } from ${quoteString(source, style)}${semicolon}`
+    const statement = `import { ${local} } from ${quoteString(viteModule, style)}${semicolon}`
     const imports = program.program.body.filter(node => node.type === "ImportDeclaration")
     const lastImport = imports.at(-1)
     if (lastImport) output.appendLeft(end(lastImport), `${code.includes("\r\n") ? "\r\n" : "\n"}${statement}`)
