@@ -352,7 +352,7 @@ function adoptConfig(project: SetupProject, host: InitHost, framework: InitFrame
   return { after: edited.code, before, file }
 }
 
-async function planInit(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<InitPlanned> {
+async function planInit(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">, afterScaffold = false): Promise<InitPlanned> {
   const name = packageNameOf(root)
   const found = state.kind === "adopt" ? state.project.framework : undefined
   const framework: InitFramework = args.framework ?? (found === "nuxt" ? "nuxt" : "vite")
@@ -368,7 +368,6 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
   if (state.kind === "create") {
     const files = framework === "vite" ? viteAppFiles(name, args.host) : nuxtAppFiles(name, args.host)
     for (const [path, after] of Object.entries(files)) base.set(path, { after })
-    base.set(sampleRoute.path, { after: sampleRoute.source })
     configFile = framework === "vite" ? "vite.config.ts" : "nuxt.config.ts"
   }
   else {
@@ -440,6 +439,9 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     base.set(".gitignore", { ...(gitignore === undefined ? {} : { before: gitignore }), after: gitignoreWith(gitignore ?? "", appGitignore(args.host)) ?? gitignore ?? "" })
   }
 
+  const created = state.kind === "create" || afterScaffold
+  if (created) base.set(sampleRoute.path, { after: sampleRoute.source })
+
   const scaffolded = state.kind === "create" && framework === "nuxt"
   const ordered = [...base.entries()]
     .filter(([path]) => !scaffolded || !Object.hasOwn(nuxtAppFiles(name, args.host), path))
@@ -455,7 +457,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
     ...(command && !args.install ? [`Install the packages: ${command}`] : []),
     `Start the dev server: ${runScript(packageManager, "dev")}`,
-    ...(state.kind === "create" ? [`Open ${sampleRoute.url}. It answers {"ok":true}.`] : []),
+    ...(created ? [`Open ${sampleRoute.url}. It answers {"ok":true}.`] : []),
     ...added.plan.nextSteps,
   ]
   const finalConfig = base.get(configFile)!.after
@@ -925,7 +927,7 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
     }
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
-      planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context)
+      planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context, true)
     }
     await applyInit(planned, args.install, context, !!plan.scaffold)
     const project = await readSetupProject(root, context.env)
