@@ -67,7 +67,7 @@ const chips = computed(() => [
 const now = ref(Date.now());
 const periods = computed(() => analyticsPeriods(range.value, now.value));
 const rankingInput = computed(() => analyticsQueryInput(metric.value, periods.value.current, filters.value, event.value));
-const eventsInput = computed(() => ({ ...analyticsQueryInput("views", periods.value.current, filters.value, event.value), event: event.value }));
+const eventsInput = computed(() => ({ ...analyticsQueryInput("views", periods.value.current, filters.value), event: undefined }));
 
 type Totals = Record<ConsoleAnalyticsMetric, { current: number; previous: number | undefined }>;
 const totals = ref<Totals>();
@@ -164,7 +164,7 @@ function pick(field: ConsoleAnalyticsField | "name", value: string): void {
   <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
   <ConsoleDashboardPanel id="console-analytics">
     <template #header>
-      <ConsolePageHeader :title="details.label">
+      <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
           <ConsoleTabs v-model="range" :items="rangeItems" segmented size="xs" aria-label="Period" />
           <ConsoleTooltip text="Refresh analytics">

@@ -21,7 +21,7 @@ It shows:
 - **Time series chart**: plots the selected metric over time in UTC, with the current incomplete hour or day drawn as a dashed line.
 - **Four ranking panels**: **Pages** (`path`), **Sources** (`referrer`, `source`, and `campaign`), **Events** (`name`), and **Visitors** (`country`, `device`, `browser`, and `os`). Each panel lists the top 8 rows and expands to 100 with **Show more**.
 
-Select any ranking row to filter the whole page by that value. Active filters appear as removable chips at the top and stay in the URL query string. Visitors are counted per UTC day without cookies, so a person who returns on another day counts again.
+Select any ranking row to filter the whole page by that value. The **Events** panel keeps listing every event, so you can switch to another one. Active filters appear as removable chips at the top and stay in the URL query string. Visitors are counted per UTC day without cookies, so a person who returns on another day counts again.
 
 ### Access
 
