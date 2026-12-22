@@ -21,8 +21,12 @@ export function createCiQueueLimit(
         onReadError(error, repository);
         return undefined;
       });
-      queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : 0 };
-      queuedRuns.set(repository, queue);
+      const concurrentQueue = queuedRuns.get(repository);
+      if (concurrentQueue && concurrentQueue !== queue) queue = concurrentQueue;
+      else {
+        queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : 0 };
+        queuedRuns.set(repository, queue);
+      }
     }
     if (queue.count >= queuedRunLimit) return false;
     queue.count += 1;

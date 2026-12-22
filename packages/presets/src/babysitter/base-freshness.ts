@@ -100,9 +100,13 @@ export async function staleBaseOverlap(reader: BaseFreshnessReader, snapshot: Sn
   return [...new Set(baseFiles.filter((file): file is string => hasRuntimeType(file, "string") && changed.has(file)))];
 }
 
-const baseHistoryQuery = `query BabysitterBaseChecks($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{history(first:50){nodes{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}}}}`;
+const baseHistoryQuery = `query BabysitterBaseChecks($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{history(first:50){nodes{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}}`;
+const baseContext = v.union([
+  v.object({ name: v.string(), conclusion: v.nullable(v.string()) }),
+  v.pipe(v.object({ context: v.string(), state: v.string() }), v.transform(status => ({ name: status.context, conclusion: status.state }))),
+]);
 const baseHistorySchema = v.object({ data: v.object({ repository: v.object({ object: v.object({ history: v.object({ nodes: v.array(v.object({
-  statusCheckRollup: v.nullable(v.object({ contexts: v.object({ nodes: v.array(v.object({ name: v.string(), conclusion: v.nullable(v.string()) })) }) })),
+  statusCheckRollup: v.nullable(v.object({ contexts: v.object({ nodes: v.array(baseContext) }) })),
 })) }) }) }) }) });
 
 /**

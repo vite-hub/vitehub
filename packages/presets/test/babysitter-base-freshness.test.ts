@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "../src/babysitter/base-freshness.ts";
+import { createCiQueueLimit } from "../src/babysitter/ci-queue.ts";
 import { failedConclusions } from "../src/babysitter/wait.ts";
 
 const head = "a".repeat(40);
@@ -131,6 +132,24 @@ describe("Babysitter base freshness", () => {
     ["the PR already ran on the commit that recovered", 1, [{}, { test: "SUCCESS" }, { test: "FAILURE" }], undefined],
   ])("decides a retest when %s", async (_, ahead, base, expected) => {
     expect(await baseFixedSinceFailure(reader({ compare: { ahead }, base }), snapshot("failure"), failedConclusions, signal)).toBe(expected);
+  });
+
+  it("recognizes commit statuses alongside check runs", async () => {
+    const source = reader({ compare: { ahead: 2 } });
+    source.graphql = () => async query => {
+      expect(query).toMatch(/StatusContext\s*\{\s*context\s+state\s*\}/);
+      const nodes = ["SUCCESS", "FAILURE"].map(state => ({
+        statusCheckRollup: { contexts: { nodes: [{ context: "test", state }, { name: "other", conclusion: null }] } },
+      }));
+      return { data: { repository: { object: { history: { nodes } } } } };
+    };
+    expect(await baseFixedSinceFailure(source, snapshot("failure"), failedConclusions, signal)).toBe(2);
+  });
+
+  it("reserves the last queue slot only once across concurrent reads", async () => {
+    const room = createCiQueueLimit(async () => ({ total_count: 19 }), error => { throw error; });
+    const admitted = await Promise.all([room("acme/app", signal), room("acme/app", signal)]);
+    expect(admitted.filter(Boolean)).toHaveLength(1);
   });
 
   it("needs one recovered check and no check that still fails on the base", async () => {
