@@ -111,6 +111,7 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
 - Built-in fields map to PostHog properties: `$pathname`, `$current_url`, `$referring_domain`, `$geoip_country_code`, `$device_type` (`Desktop`, `Mobile`, `Tablet`), `$browser`, `$os`, `utm_source`, `utm_medium`, `utm_campaign`, `$vitehub_user`, and `$vitehub_visitor`.
 - Every event includes `$lib: 'vitehub'`, `$geoip_disable: true`, and `$process_person_profile: user !== null`.
 - `distinct_id` is set to `user` when present, else the daily `visitor` hash, else `'server'`. PostHog receives only the daily visitor hash, not the visitor's IP address or raw `User-Agent`.
+- PostHog can take about 10 minutes to show an event, so `query()`, `funnel()`, and `names()` can miss the newest ones.
 - PostHog HTTP requests time out after 30 seconds. HogQL reads without `by` (or with `every`) cap at 50,000 rows per query.
 
 ## Umami
