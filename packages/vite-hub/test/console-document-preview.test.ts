@@ -305,6 +305,20 @@ describe("Console document preview links body blocks", () => {
     expect(fallback).toHaveBeenCalledWith({ block: "center" })
   })
 
+  it("skips repeated field text and tries the next line", async () => {
+    rects()
+    const { wrapper, state } = setup([Promise.resolve(tokenOf("one"))])
+    await flushPromises()
+    const page = await openPage(wrapper, '<p data-content-field="posts:hello#a">Continue</p><p data-content-field="posts:hello#b"> CONTINUE </p><p data-content-field="posts:hello#title">Title</p>')
+    const scrolls = Array.from(page.querySelectorAll("p"), item => vi.spyOn(item, "scrollIntoView").mockImplementation(() => {}))
+    state.block = { text: ["Continue"] }
+    await flushPromises()
+    for (const scroll of scrolls) expect(scroll).not.toHaveBeenCalled()
+    state.block = { text: ["Continue", "Title"] }
+    await flushPromises()
+    expect(scrolls[2]).toHaveBeenCalledWith({ block: "center" })
+  })
+
   it("tells the editor which block the pointer is over, and which block a click lands on", async () => {
     const { wrapper } = setup([Promise.resolve(tokenOf("one"))])
     await flushPromises()
