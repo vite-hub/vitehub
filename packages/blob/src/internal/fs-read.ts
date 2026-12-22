@@ -44,7 +44,7 @@ export async function streamPayload(path: string, stats: BigIntStats, range?: Bl
     const size = Number(stats.size)
     const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
     if (!bounds) return new Blob([]).stream()
-    // SAFETY: Node returns a Web stream of Buffer chunks, which are Uint8Arrays. The Node and DOM BYOB reader types differ.
+    // SAFETY: An unencoded file stream yields bytes. Node returns a native web stream but declares its own stream type.
     const body = Readable.toWeb(file.createReadStream(bounds)) as ReadableStream<Uint8Array>
     streaming = true
     return body

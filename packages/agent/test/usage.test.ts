@@ -22,6 +22,8 @@ function modelsDevCatalog(provider: string, model: string, cost: Record<string, 
   }
 }
 
+const tokenUsage = () => ({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+
 const customCost = () => ({
   usd: "0.02",
   estimated: true,
@@ -31,13 +33,17 @@ const customCost = () => ({
 const usageEvent = () => ({
   type: "usage" as const,
   usageRecord: {
-    usage: {
-      inputTokens: 10,
-      outputTokens: 2,
-      totalTokens: 12,
-    },
+    usage: tokenUsage(),
   },
 })
+
+function usageAgent(capability: ReturnType<typeof usageCapability>, run: () => unknown, finish?: () => void) {
+  return defineAgent({
+    capabilities: [capability],
+    driver: { run },
+    ...(finish ? { hooks: { "agent:finish": finish } } : {}),
+  })
+}
 
 function deferredUsage() {
   let resolveUsage!: (usage: { totalTokens: number }) => void
@@ -154,28 +160,20 @@ describe("usage Capability", () => {
     vi.stubGlobal("fetch", fetch)
 
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "zai/glm-5v-turbo",
-          provider: "gateway",
-          text: "ok",
-          usage: {
-            inputTokenDetails: {
-              cacheReadTokens: 200,
-              cacheWriteTokens: 100,
-            },
-            inputTokens: 1_000,
-            outputTokens: 50,
-            totalTokens: 1_050,
-          },
-        }),
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "zai/glm-5v-turbo",
+      provider: "gateway",
+      text: "ok",
+      usage: {
+        inputTokenDetails: {
+          cacheReadTokens: 200,
+          cacheWriteTokens: 100,
+        },
+        inputTokens: 1_000,
+        outputTokens: 50,
+        totalTokens: 1_050,
       },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    }), finish)
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "log breakfast" })).resolves.toMatchObject({
       text: "ok",
@@ -383,32 +381,16 @@ describe("usage Capability", () => {
     vi.stubGlobal("fetch", fetch)
 
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage: tokenUsage(),
+    }), finish)
 
     await runAgentWithContext(agent, runtime(), { prompt: "hello" })
 
     expect(finish.mock.calls[0]![0].invocation.usage).toMatchObject({
-      usage: {
-        inputTokens: 10,
-        outputTokens: 2,
-        totalTokens: 12,
-      },
+      usage: tokenUsage(),
     })
     expect(finish.mock.calls[0]![0].invocation.usage?.cost).toBeUndefined()
   })
@@ -429,16 +411,11 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage,
+    }))
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       usageRecord?: { cost?: unknown }
@@ -454,23 +431,11 @@ describe("usage Capability", () => {
       source: "custom" as const,
     }))
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing })],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing }), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage: tokenUsage(),
+    }), finish)
 
     await runAgentWithContext(agent, runtime(), { prompt: "hello" })
 
@@ -518,18 +483,13 @@ describe("usage Capability", () => {
 
   it("leaves malformed provider cost metadata best-effort", async () => {
     const legacyCost = { amount: "0.01", currency: "USD" }
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usageRecord: {
-            cost: legacyCost,
-            usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
-          },
-        }),
+    const agent = usageAgent(usageCapability(), () => ({
+      text: "ok",
+      usageRecord: {
+        cost: legacyCost,
+        usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
       },
-    })
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       text: "ok",
@@ -547,21 +507,12 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId,
-          provider,
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId,
+      provider,
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       usageRecord: {
@@ -583,21 +534,12 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "gpt-5",
-          provider: "openai-compatible",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "gpt-5",
+      provider: "openai-compatible",
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" })
 
@@ -632,19 +574,10 @@ describe("usage Capability", () => {
 
   it("enriches canonical usage without requiring a finish hook", async () => {
     const pricing = vi.fn(customCost)
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing }), () => ({
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       text: "ok",
@@ -684,11 +617,7 @@ describe("usage Capability", () => {
           estimated: true,
           source: "custom",
         },
-        usage: {
-          inputTokens: 10,
-          outputTokens: 2,
-          totalTokens: 12,
-        },
+        usage: tokenUsage(),
       },
     }])
     expect(pricing).toHaveBeenCalledOnce()
@@ -724,32 +653,21 @@ describe("usage Capability", () => {
 
   it("prices toUIMessageStream usage before tracing it", async () => {
     const traceLog = createTraceEventLog()
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({
-                  type: "usage",
-                  usageRecord: {
-                    usage: {
-                      inputTokens: 10,
-                      outputTokens: 2,
-                      totalTokens: 12,
-                    },
-                  },
-                })
-                controller.close()
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({
+              type: "usage",
+              usageRecord: {
+                usage: tokenUsage(),
               },
             })
+            controller.close()
           },
-        }),
+        })
       },
-    })
+    }))
 
     const stream = await streamAgentInline(agent, {
       ...runtime(),
@@ -768,35 +686,24 @@ describe("usage Capability", () => {
 
   it("prices distinct preserved UI stream usage before tracing it", async () => {
     const traceLog = createTraceEventLog()
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          fullStream: (async function* () {
-            yield { type: "finish" }
-          })(),
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({
-                  type: "usage",
-                  usageRecord: {
-                    usage: {
-                      inputTokens: 10,
-                      outputTokens: 2,
-                      totalTokens: 12,
-                    },
-                  },
-                })
-                controller.close()
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      fullStream: (async function* () {
+        yield { type: "finish" }
+      })(),
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({
+              type: "usage",
+              usageRecord: {
+                usage: tokenUsage(),
               },
             })
+            controller.close()
           },
-        }),
+        })
       },
-    })
+    }))
 
     const result = await runAgentWithContext(agent, {
       ...runtime(),
@@ -828,11 +735,7 @@ describe("usage Capability", () => {
         run: () => new Response(`data: ${JSON.stringify({
           type: "usage",
           usageRecord: {
-            usage: {
-              inputTokens: 10,
-              outputTokens: 2,
-              totalTokens: 12,
-            },
+            usage: tokenUsage(),
           },
         })}\n\n`, {
           headers: { "x-vercel-ai-ui-message-stream": "v1" },
@@ -891,11 +794,7 @@ describe("usage Capability", () => {
           {
             type: "usage",
             usageRecord: {
-              usage: {
-                inputTokens: 10,
-                outputTokens: 2,
-                totalTokens: 12,
-              },
+              usage: tokenUsage(),
             },
           },
           { id: "text-1", type: "text-end" },
@@ -928,17 +827,12 @@ describe("usage Capability", () => {
 
   it("returns stream results before their usage promise settles", async () => {
     const { resolveUsage, usage } = deferredUsage()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { type: "text-delta", text: "ok" }
-          })(),
-          usage,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      stream: (async function* () {
+        yield { type: "text-delta", text: "ok" }
+      })(),
+      usage,
+    }))
 
     const pending = streamAgentInline(agent, runtime(), { prompt: "hello" })
     const outcome = await settledOrBlocked(pending, "returned")
@@ -951,17 +845,12 @@ describe("usage Capability", () => {
 
   it("returns runAgent stream results before their usage promise settles", async () => {
     const { resolveUsage, usage } = deferredUsage()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { type: "text-delta", text: "ok" }
-          })(),
-          usage,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      stream: (async function* () {
+        yield { type: "text-delta", text: "ok" }
+      })(),
+      usage,
+    }))
 
     const pending = runAgentWithContext(agent, runtime(), { prompt: "hello" })
     const outcome = await settledOrBlocked(pending, "returned")
@@ -975,21 +864,13 @@ describe("usage Capability", () => {
   it("does not await unresolved result usage when a runAgent stream is closed early", async () => {
     const usage = new Promise(() => {})
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { type: "text-delta", text: "ok" }
-            await new Promise(() => {})
-          })(),
-          usage,
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      stream: (async function* () {
+        yield { type: "text-delta", text: "ok" }
+        await new Promise(() => {})
+      })(),
+      usage,
+    }), finish)
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as { stream: AsyncIterable<unknown> }
     const consume = (async () => {
@@ -1006,20 +887,13 @@ describe("usage Capability", () => {
     const usage = new Promise<{ inputTokens: number, outputTokens: number, totalTokens: number }>((resolve) => {
       resolveUsage = resolve
     })
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { type: "text-delta", text: "ok" }
-            resolveUsage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
-          })(),
-          usage,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      stream: (async function* () {
+        yield { type: "text-delta", text: "ok" }
+        resolveUsage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+      })(),
+      usage,
+    }))
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       stream: AsyncIterable<unknown>
@@ -1035,25 +909,18 @@ describe("usage Capability", () => {
     const usage = new Promise<{ inputTokens: number, outputTokens: number, totalTokens: number }>((resolve) => {
       resolveUsage = resolve
     })
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({ type: "text-delta", delta: "ok" })
-                resolveUsage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
-                controller.close()
-              },
-            })
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "text-delta", delta: "ok" })
+            resolveUsage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+            controller.close()
           },
-          usage,
-        }),
+        })
       },
-    })
+      usage,
+    }))
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       toUIMessageStream: () => ReadableStream<unknown>
@@ -1066,24 +933,16 @@ describe("usage Capability", () => {
 
   it("does not await unresolved UI usage when a streamAgent result is closed early", async () => {
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({ type: "text-delta", delta: "ok" })
-              },
-            })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "text-delta", delta: "ok" })
           },
-          usage: new Promise(() => {}),
-        }),
+        })
       },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+      usage: new Promise(() => {}),
+    }), finish)
 
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" }, { output: "ui-message-stream" }) as AsyncIterable<unknown>
     const consume = (async () => {
@@ -1097,21 +956,13 @@ describe("usage Capability", () => {
 
   it("does not await unresolved event usage when a streamAgent result is closed early", async () => {
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { type: "text-delta", text: "ok" }
-            await new Promise(() => {})
-          })(),
-          usage: new Promise(() => {}),
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      stream: (async function* () {
+        yield { type: "text-delta", text: "ok" }
+        await new Promise(() => {})
+      })(),
+      usage: new Promise(() => {}),
+    }), finish)
 
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" }) as AsyncIterable<unknown>
     const consume = (async () => {
@@ -1125,21 +976,13 @@ describe("usage Capability", () => {
 
   it("normalizes observed usage when a streamAgent result is closed early", async () => {
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield usageEvent()
-            yield { type: "text-delta" as const, text: "unconsumed" }
-          })(),
-          usage: new Promise(() => {}),
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      stream: (async function* () {
+        yield usageEvent()
+        yield { type: "text-delta" as const, text: "unconsumed" }
+      })(),
+      usage: new Promise(() => {}),
+    }), finish)
 
     const stream = await streamAgentInline(agent, {
       ...runtime(),
@@ -1158,22 +1001,17 @@ describe("usage Capability", () => {
 
   it("returns runAgent UI message results before their usage promise settles", async () => {
     const { resolveUsage, usage } = deferredUsage()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({ type: "finish" })
-                controller.close()
-              },
-            })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "finish" })
+            controller.close()
           },
-          usage,
-        }),
+        })
       },
-    })
+      usage,
+    }))
 
     const pending = runAgentWithContext(agent, runtime(), { prompt: "hello" })
     const outcome = await settledOrBlocked(pending, "returned")
@@ -1186,22 +1024,17 @@ describe("usage Capability", () => {
 
   it("returns streamAgent UI message results before their usage promise settles", async () => {
     const { resolveUsage, usage } = deferredUsage()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing: () => undefined })],
-      driver: {
-        run: () => ({
-          toUIMessageStream() {
-            return new ReadableStream({
-              start(controller) {
-                controller.enqueue({ type: "finish" })
-                controller.close()
-              },
-            })
+    const agent = usageAgent(usageCapability({ pricing: () => undefined }), () => ({
+      toUIMessageStream() {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "finish" })
+            controller.close()
           },
-          usage,
-        }),
+        })
       },
-    })
+      usage,
+    }))
 
     const pending = streamAgentInline(agent, runtime(), { prompt: "hello" }, { output: "ui-message-stream" })
     const outcome = await settledOrBlocked(pending, "returned")
@@ -1220,11 +1053,7 @@ describe("usage Capability", () => {
           stream: (async function* () {
             yield { type: "text-delta", text: "ok" }
           })(),
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
+          usage: tokenUsage(),
         }),
       },
       hooks: {
@@ -1346,17 +1175,10 @@ describe("usage Capability", () => {
       },
       totalTokens: 12,
     }
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usage,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      text: "ok",
+      usage,
+    }))
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" })
     expect((result as { usage?: unknown }).usage).toBe(usage)
@@ -1370,24 +1192,13 @@ describe("usage Capability", () => {
   })
 
   it("returns the enriched resolved record when usage metadata is added", async () => {
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usageRecord: {
-            usage: {
-              inputTokens: 10,
-              outputTokens: 2,
-              totalTokens: 12,
-            },
-          },
-        }),
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usageRecord: {
+        usage: tokenUsage(),
       },
-    })
+    }))
 
     await expect(runAgentWithContext(agent, {
       ...runtime(),
@@ -1410,11 +1221,7 @@ describe("usage Capability", () => {
   it("enriches immutable driver results without mutating them", async () => {
     const result = Object.freeze({
       text: "ok",
-      usage: {
-        inputTokens: 10,
-        outputTokens: 2,
-        totalTokens: 12,
-      },
+      usage: tokenUsage(),
     })
     const agent = defineAgent({
       capabilities: [usageCapability({
@@ -1437,23 +1244,12 @@ describe("usage Capability", () => {
 
   it("enriches immutable usage records through a mutable canonical copy", async () => {
     const usageRecord = Object.freeze({
-      usage: {
-        inputTokens: 10,
-        outputTokens: 2,
-        totalTokens: 12,
-      },
+      usage: tokenUsage(),
     })
-    const agent = defineAgent({
-      capabilities: [usageCapability({
-        pricing: customCost,
-      })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usageRecord,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing: customCost }), () => ({
+      text: "ok",
+      usageRecord,
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       usageRecord: {
@@ -1509,11 +1305,7 @@ describe("usage Capability", () => {
         yield {
           type: "usage",
           usageRecord: {
-            usage: {
-              inputTokens: 10,
-              outputTokens: 2,
-              totalTokens: 12,
-            },
+            usage: tokenUsage(),
           },
         }
       })()
@@ -1558,15 +1350,10 @@ describe("usage Capability", () => {
 
   it("preserves Agent success when eager usage extraction fails", async () => {
     const pricing = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usage: Promise.reject(new Error("usage unavailable")),
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing }), () => ({
+      text: "ok",
+      usage: Promise.reject(new Error("usage unavailable")),
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       text: "ok",
@@ -1590,11 +1377,7 @@ describe("usage Capability", () => {
       driver: {
         run: () => ({
           text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
+          usage: tokenUsage(),
         }),
       },
     })
@@ -1618,16 +1401,11 @@ describe("usage Capability", () => {
         totalTokens: 12,
       },
     }
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usageRecord,
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usageRecord,
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       usageRecord: {
@@ -1643,19 +1421,10 @@ describe("usage Capability", () => {
     const fetch = vi.fn()
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       text: "ok",
@@ -1678,23 +1447,11 @@ describe("usage Capability", () => {
     vi.stubGlobal("fetch", fetch)
 
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage: tokenUsage(),
+    }), finish)
 
     await runAgentWithContext(agent, runtime(), { prompt: "first" })
     await runAgentWithContext(agent, runtime(), { prompt: "second" })
@@ -1723,20 +1480,11 @@ describe("usage Capability", () => {
       })))
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     const first = await runAgentWithContext(agent, runtime(), { prompt: "first" })
     vi.advanceTimersByTime(60 * 60_000)
@@ -1762,20 +1510,11 @@ describe("usage Capability", () => {
       .mockReturnValueOnce(refresh)
     vi.stubGlobal("fetch", fetch)
 
-    const agent = defineAgent({
-      capabilities: [usageCapability()],
-      driver: {
-        run: () => ({
-          modelId: "custom/model",
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-    })
+    const agent = usageAgent(usageCapability(), () => ({
+      modelId: "custom/model",
+      text: "ok",
+      usage: tokenUsage(),
+    }))
 
     await runAgentWithContext(agent, runtime(), { prompt: "prime" })
     vi.advanceTimersByTime(60 * 60_000)
@@ -1804,22 +1543,10 @@ describe("usage Capability", () => {
     },
   ])("preserves usage and Agent success when pricing $name", async ({ pricing }) => {
     const finish = vi.fn()
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            totalTokens: 12,
-          },
-        }),
-      },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    const agent = usageAgent(usageCapability({ pricing }), () => ({
+      text: "ok",
+      usage: tokenUsage(),
+    }), finish)
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "hello" })).resolves.toMatchObject({
       text: "ok",
@@ -1828,11 +1555,7 @@ describe("usage Capability", () => {
     const event = finish.mock.calls[0]![0]
     expect(event.extensions.get("usage")).toBe(event.invocation.usage)
     expect(event.invocation.usage).toEqual(expect.objectContaining({
-      usage: {
-        inputTokens: 10,
-        outputTokens: 2,
-        totalTokens: 12,
-      },
+      usage: tokenUsage(),
     }))
     expect(event.invocation.usage?.cost).toBeUndefined()
   })
@@ -1845,25 +1568,13 @@ describe("usage Capability", () => {
       estimated: false,
       source: "provider" as const,
     }
-    const agent = defineAgent({
-      capabilities: [usageCapability({ pricing })],
-      driver: {
-        run: () => ({
-          text: "ok",
-          usageRecord: {
-            cost: reportedCost,
-            usage: {
-              inputTokens: 10,
-              outputTokens: 2,
-              totalTokens: 12,
-            },
-          },
-        }),
+    const agent = usageAgent(usageCapability({ pricing }), () => ({
+      text: "ok",
+      usageRecord: {
+        cost: reportedCost,
+        usage: tokenUsage(),
       },
-      hooks: {
-        "agent:finish": finish,
-      },
-    })
+    }), finish)
 
     await runAgentWithContext(agent, runtime(), { prompt: "hello" })
 
