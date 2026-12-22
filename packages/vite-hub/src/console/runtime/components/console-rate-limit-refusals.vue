@@ -49,7 +49,7 @@ const ticks = computed(() => {
   <ConsoleSection :level="3" title="Reached the limit" :count="total">
     <ConsoleState v-if="error" compact :error="error" title="Could not load the refused clients" :retry="load" />
     <div v-else-if="!rows" data-slot="skeleton" aria-hidden="true" class="h-28" />
-    <p v-else-if="!total" class="text-[13px] text-muted">No client reached this limit in the last 30 days.</p>
+    <p v-else-if="!total" class="text-sm text-muted">No client reached this limit in the last 30 days.</p>
     <LineChart
       v-else
       class="h-28"
