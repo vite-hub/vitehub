@@ -54,7 +54,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ problem }: { problem: "missing" | "nul" | "schema" | "unserializable" }) => {
         if (problem === "schema") return "Read `error.cause` for the schema issues. A value that an older deployment wrote can have an older shape: write the key again, or read it without `schema`."
         if (problem === "nul") return "Pass a string without a NUL character. To keep a NUL character, put the string inside an object or an array, because JSON writes it as `\\u0000`."
-        return "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key."
+        return "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()`. Use `kv.delete()` to remove a key."
       },
     },
     KV_INVALID_WAIT: {

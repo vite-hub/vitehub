@@ -2,11 +2,10 @@ import { destr } from "destr"
 import { normalizeKey } from "unstorage"
 
 import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions } from "../types.ts"
-import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { assertKVKeyLength, assertKVTextValue } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
-import { createKVStorage } from "./create-storage.ts"
+import { createKVStorage, serializeKVValue } from "./create-storage.ts"
 import { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
 
 export { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
@@ -36,33 +35,6 @@ export interface RuntimeStorage {
 function deserializeValue(value: unknown) {
   if (typeof value !== "string") return value
   return destr(value)
-}
-
-function isPrimitive(value: unknown) {
-  return value === null || (typeof value !== "object" && typeof value !== "function")
-}
-
-function serializeValue(value: unknown, operation: "deleteIfEquals" | "setIfAbsent" = "setIfAbsent"): string {
-  if (value === undefined) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "missing" })
-  if (isPrimitive(value)) return String(value)
-  if (Array.isArray(value)) return serializeJSONValue(value, operation)
-  if (value && typeof value === "object") {
-    const prototype: unknown = Object.getPrototypeOf(value)
-    if (prototype === null || prototype === Object.prototype) return serializeJSONValue(value, operation)
-    const toJSON: unknown = "toJSON" in value ? value.toJSON : undefined
-    if (typeof toJSON === "function") return serializeValue(toJSON.call(value), operation)
-  }
-  throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
-}
-
-function serializeJSONValue(value: unknown, operation: "deleteIfEquals" | "setIfAbsent"): string {
-  try {
-    const serialized = JSON.stringify(value)
-    if (serialized !== undefined) return serialized
-  } catch {
-    throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
-  }
-  throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
 }
 
 /** Creates storage with the build-selected driver; connection credentials are resolved at runtime. */
@@ -99,14 +71,14 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
       const normalized = normalizeKey(key)
       assertKVKeyLength(normalized)
-      const text = serializeValue(value)
+      const text = serializeKVValue(value, "setIfAbsent")
       assertKVTextValue(text, "setIfAbsent")
       return setIfAbsentItem(normalized, text, ttl)
     }),
     deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => {
       const normalized = normalizeKey(key)
       assertKVKeyLength(normalized)
-      return deleteIfEqualsItem(normalized, serializeValue(expected, "deleteIfEquals"))
+      return deleteIfEqualsItem(normalized, serializeKVValue(expected, "deleteIfEquals"))
     }),
   }
 }
