@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { usePrimitiveRailExpansion, usePrimitiveRailLayout } from "@vite-hub/ui/primitive-rail";
-import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, consoleSidebarPeek, setConsoleSidebarBeside, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
@@ -19,6 +19,7 @@ const emit = defineEmits<{ home: [event: MouseEvent], search: [] }>();
 
 const ready = ref(false);
 
+const root = useTemplateRef<HTMLElement>("root");
 const surface = useTemplateRef<HTMLElement>("surface");
 
 const layout = usePrimitiveRailLayout();
@@ -29,16 +30,30 @@ watch(peek.expanded, (expanded) => { consoleSidebarPeek.value = expanded; }, { i
 
 useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar" });
 
+const modal = computed(() => consoleSidebarDrawer.value && consoleSidebarOpen.value);
+
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !consoleSidebarDrawer.value || !consoleSidebarOpen.value) return;
-  closeConsoleSidebarDrawer();
-  surface.value?.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
+  if (event.key === "Escape" && modal.value) closeConsoleSidebarDrawer();
 }
 
-watch(consoleSidebarOpen, (open) => {
-  if (!open || !consoleSidebarDrawer.value) return;
-  void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());
-});
+let covered: Element[] = [];
+
+function uncover(): void {
+  for (const element of covered) element.removeAttribute("inert");
+  covered = [];
+}
+
+watch(modal, (open) => {
+  uncover();
+  if (open) {
+    covered = [...root.value?.parentElement?.children ?? []].filter(element => element !== root.value && !element.hasAttribute("inert"));
+    for (const element of covered) element.setAttribute("inert", "");
+    void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());
+    return;
+  }
+  const active = document.activeElement;
+  if (active === document.body || surface.value?.contains(active)) surface.value?.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
+}, { flush: "post" });
 
 onMounted(() => {
   requestAnimationFrame(() => { ready.value = true; });
@@ -46,6 +61,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKeydown);
+  uncover();
   consoleSidebarPeek.value = false;
   setConsoleSidebarBeside(false);
 });
@@ -53,6 +69,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="root"
     class="vitehub-sidebar"
     data-motion-panel
     :data-open="consoleSidebarOpen ? '' : undefined"
@@ -61,7 +78,7 @@ onBeforeUnmount(() => {
     :data-ready="ready ? '' : undefined"
   >
     <!-- A drawer covers the page. A click outside it closes it. -->
-    <div v-if="consoleSidebarDrawer && consoleSidebarOpen" class="vitehub-sidebar__scrim" aria-hidden="true" @click="closeConsoleSidebarDrawer" />
+    <div v-if="modal" class="vitehub-sidebar__scrim" aria-hidden="true" @click="closeConsoleSidebarDrawer" />
     <nav
       ref="surface"
       class="vitehub-sidebar__surface"
