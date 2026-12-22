@@ -1,0 +1,18 @@
+import type { drawer as drawerPrimitive } from "@ui-sdk/core/drawer";
+import type { PopupContainer } from "../popup.svelte";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type DrawerHandle = PrimitiveHandle<typeof drawerPrimitive>;
+type DrawerContext = {
+    /** The instance the parts bind to. */
+    handle: DrawerHandle;
+    /** Where the drawer renders, from the root's `container`. */
+    container: () => PopupContainer;
+};
+declare const DrawerKey: unique symbol;
+declare const TriggerKey: unique symbol;
+type TriggerContext = {
+    shortcut: () => string | undefined;
+    drawer: () => DrawerContext | undefined;
+};
+declare function useDrawer(): DrawerContext;
+export { type DrawerContext, type DrawerHandle, DrawerKey, type TriggerContext, TriggerKey, useDrawer, };

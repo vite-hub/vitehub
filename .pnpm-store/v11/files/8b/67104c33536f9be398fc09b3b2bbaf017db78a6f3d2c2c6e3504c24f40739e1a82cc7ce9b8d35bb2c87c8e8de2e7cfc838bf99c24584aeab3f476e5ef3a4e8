@@ -1,0 +1,9 @@
+import { type CommandInputState } from "@ui-sdk/core/command";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The search field. It keeps focus while arrow keys move the highlight. Name it with `aria-label`.
+ * @stable
+ */
+declare const CommandInput: import("svelte").Component<PartProps<"input", CommandInputState>, {}, "">;
+type CommandInput = ReturnType<typeof CommandInput>;
+export default CommandInput;

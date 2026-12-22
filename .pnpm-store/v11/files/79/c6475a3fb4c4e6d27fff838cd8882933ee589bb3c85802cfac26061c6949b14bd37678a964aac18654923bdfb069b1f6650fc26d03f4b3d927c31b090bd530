@@ -1,0 +1,41 @@
+import type { ChangeDetails } from "@ui-sdk/core";
+import type { AlertDialogController, AlertDialogOpenChangeReason, AlertDialogPayloadChangeReason, DialogDismissAttemptDetails, DialogOpenChangeDetails } from "@ui-sdk/core/dialog";
+import { type Snippet } from "svelte";
+import { type PopupContainer } from "../popup.svelte";
+type OpenDetails = DialogOpenChangeDetails<AlertDialogOpenChangeReason>;
+type $$ComponentProps = {
+    /** Whether the alert dialog is open. Bind it with `bind:open` to control the alert dialog. */
+    open?: boolean;
+    /** Whether the alert dialog starts open, when uncontrolled. Focus moves into it once it's on the page. */
+    defaultOpen?: boolean;
+    /** Opens, closes and inspects the alert dialog from anywhere. Create one with `createAlertDialogController()` or `createConfirm()`. */
+    controller?: AlertDialogController<any, any>;
+    /** Whether Escape, Android's back gesture and the screen reader's escape gesture can close the alert dialog. Close parts, triggers and the controller always can. */
+    dismissible?: boolean;
+    /** Elements that stay usable while the alert dialog makes the page inert. Elements, CSS selectors, or a function that returns elements, read when it opens. */
+    persistentElements?: (Element | string)[] | (() => Element[]);
+    /** What screen readers hear once a Close part's action has been running for a second. Set it in the page's language. An empty string says nothing. */
+    pendingAnnouncement?: string;
+    /** Logs every state change with its reason. */
+    debug?: boolean;
+    /** Renders the popup into this element instead of in place. */
+    container?: PopupContainer;
+    /** Runs when the alert dialog wants to open or close. `details.reason` says why, `details.cancel()` stops it, and `details.returnValue` is the `value` of the Close part that closed it. */
+    onOpenChange?: (open: boolean, details: OpenDetails) => void;
+    /** Runs once the alert dialog has finished opening or closing, after any animation. */
+    onOpenChangeComplete?: (open: boolean) => void;
+    /** Runs when a trigger or a controller with another payload opens the alert dialog, before `onOpenChange`. `details.cancel()` keeps the previous payload. */
+    onPayloadChange?: (payload: unknown, details: ChangeDetails<AlertDialogPayloadChangeReason>) => void;
+    /** Runs when a dismissal was refused, because `dismissible` is false or a Close part's action is running. */
+    onDismissAttempt?: (details: DialogDismissAttemptDetails) => void;
+    children?: Snippet;
+};
+/**
+ * A modal dialog that interrupts the user with something important and waits for an answer.
+ * It takes none of the props only Dialog has, like `modal`: an alert dialog
+ * is always modal and never a sheet.
+ * @stable
+ */
+declare const AlertDialog: import("svelte").Component<$$ComponentProps, {}, "open">;
+type AlertDialog = ReturnType<typeof AlertDialog>;
+export default AlertDialog;

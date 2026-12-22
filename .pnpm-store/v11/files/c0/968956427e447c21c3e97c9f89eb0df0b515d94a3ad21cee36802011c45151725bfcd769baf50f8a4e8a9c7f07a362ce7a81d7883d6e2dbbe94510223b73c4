@@ -1,0 +1,134 @@
+"use client";
+// src/color-picker.tsx
+import {
+  colorPicker
+} from "@ui-sdk/core/color-picker";
+import * as React from "react";
+import { controlRender, useFieldControl } from "./field-context.js";
+import { renderElement } from "./render-element.js";
+import {
+  createParts,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createColorPickerController } from "@ui-sdk/core/color-picker";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var parts = createParts(colorPicker, {
+  area: "div",
+  "area-thumb": "div",
+  "area-canvas": "canvas",
+  slider: "div",
+  "slider-thumb": "div",
+  swatch: "div",
+  "eye-dropper": "button",
+  swatches: "div",
+  "swatch-item": "button"
+});
+function startsAt(render) {
+  return (merged, state) => {
+    const { value, ...rest } = merged;
+    return renderElement(
+      "input",
+      { ...rest, defaultValue: value },
+      render,
+      state
+    );
+  };
+}
+function ColorPicker({
+  value,
+  defaultValue,
+  onValueChange,
+  onValueCommit,
+  space,
+  format,
+  gamut,
+  disabled,
+  readOnly,
+  required,
+  name,
+  form,
+  controller,
+  debug,
+  render,
+  children,
+  ...props
+}) {
+  const field = useFieldControl();
+  const picker = usePrimitive(colorPicker, {
+    value,
+    defaultValue,
+    onValueChange,
+    onValueCommit,
+    space,
+    format,
+    gamut,
+    disabled: disabled || field?.disabled,
+    readOnly,
+    required,
+    name: name ?? field?.name,
+    form,
+    controller,
+    debug
+  });
+  const root = {
+    ...props,
+    children: (state) => /* @__PURE__ */ jsxs(Fragment, { children: [
+      typeof children === "function" ? children(state) : children,
+      /* @__PURE__ */ jsx(HiddenInput, {})
+    ] }),
+    render: controlRender(field, "div", render)
+  };
+  return usePart(picker, "root", {}, root);
+}
+function HiddenInput() {
+  return usePart(colorPicker, "hidden-input", {}, {}, "input");
+}
+var ColorPickerArea = parts.Area;
+var ColorPickerAreaThumb = parts.AreaThumb;
+var ColorPickerAreaCanvas = parts.AreaCanvas;
+var ColorPickerSlider = parts.Slider;
+var ColorPickerSliderThumb = parts.SliderThumb;
+function ColorPickerInput({ render, ...props }) {
+  const id = React.useId();
+  return usePart(
+    colorPicker,
+    "input",
+    { id },
+    { ...props, render: startsAt(render) },
+    "input"
+  );
+}
+function ColorPickerChannelInput({
+  channel,
+  render,
+  ...props
+}) {
+  const id = React.useId();
+  return usePart(
+    colorPicker,
+    "channel-input",
+    { id, channel },
+    { ...props, render: startsAt(render) },
+    "input"
+  );
+}
+var ColorPickerSwatch = parts.Swatch;
+var ColorPickerEyeDropper = parts.EyeDropper;
+var ColorPickerSwatches = parts.Swatches;
+var ColorPickerSwatchItem = parts.SwatchItem;
+export {
+  ColorPicker,
+  ColorPickerArea,
+  ColorPickerAreaCanvas,
+  ColorPickerAreaThumb,
+  ColorPickerChannelInput,
+  ColorPickerEyeDropper,
+  ColorPickerInput,
+  ColorPickerSlider,
+  ColorPickerSliderThumb,
+  ColorPickerSwatch,
+  ColorPickerSwatchItem,
+  ColorPickerSwatches,
+  createColorPickerController
+};

@@ -1,0 +1,10 @@
+import { type WaterfallRowPartProps, type WaterfallRowState } from "@ui-sdk/core/waterfall";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", WaterfallRowState> & WaterfallRowPartProps;
+/**
+ * The arrow that expands and collapses a span with children.
+ * @experimental
+ */
+declare const WaterfallIndicator: import("svelte").Component<$$ComponentProps, {}, "">;
+type WaterfallIndicator = ReturnType<typeof WaterfallIndicator>;
+export default WaterfallIndicator;

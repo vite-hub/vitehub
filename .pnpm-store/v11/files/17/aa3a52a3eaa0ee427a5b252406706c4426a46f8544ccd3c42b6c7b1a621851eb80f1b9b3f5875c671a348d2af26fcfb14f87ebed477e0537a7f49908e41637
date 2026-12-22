@@ -1,0 +1,8 @@
+import type { Toast as ToastData } from "@ui-sdk/core/toast";
+import type { ToastContent } from "./context";
+type $$ComponentProps = {
+    toast: ToastData<ToastContent>;
+};
+declare const DataToast: import("svelte").Component<$$ComponentProps, {}, "">;
+type DataToast = ReturnType<typeof DataToast>;
+export default DataToast;

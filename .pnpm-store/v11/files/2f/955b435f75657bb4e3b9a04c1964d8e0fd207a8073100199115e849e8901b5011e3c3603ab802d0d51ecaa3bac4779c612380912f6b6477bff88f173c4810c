@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A line between items or groups, hidden from screen readers.
+ * @stable
+ */
+declare const TriggerMenuSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
+type TriggerMenuSeparator = ReturnType<typeof TriggerMenuSeparator>;
+export default TriggerMenuSeparator;

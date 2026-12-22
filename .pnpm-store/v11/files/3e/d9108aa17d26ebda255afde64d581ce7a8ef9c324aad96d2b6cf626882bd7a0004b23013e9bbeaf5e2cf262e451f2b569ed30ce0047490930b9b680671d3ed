@@ -1,0 +1,12 @@
+import { type TreeItemProps, type TreeItemState } from "@ui-sdk/core/tree";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", TreeItemState> & Omit<TreeItemProps, "parent">;
+/**
+ * An item. Put its text in a `TreeItemLabel` and its children in a
+ * `TreeGroup`, which makes it a branch. Set `branch` for one whose children
+ * load later.
+ * @stable
+ */
+declare const TreeItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type TreeItem = ReturnType<typeof TreeItem>;
+export default TreeItem;

@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The toast's title. Renders the toast's `title` when it has no children, and nothing when it has neither.
+ * @stable
+ */
+declare const ToastTitle: import("svelte").Component<PartProps<"div">, {}, "">;
+type ToastTitle = ReturnType<typeof ToastTitle>;
+export default ToastTitle;

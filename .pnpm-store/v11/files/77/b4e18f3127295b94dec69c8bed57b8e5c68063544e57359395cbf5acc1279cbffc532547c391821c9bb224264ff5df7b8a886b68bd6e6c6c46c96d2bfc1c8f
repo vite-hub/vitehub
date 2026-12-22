@@ -1,0 +1,23 @@
+/**
+ * @file
+ * @license @lucide/svelte v1.80.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */
+import type { LucideIconData, LucideIconNode } from '../types.js';
+export declare const __iconData: LucideIconData;
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export declare const __iconNode: LucideIconNode[];
+import type { LucideProps } from '../types.js';
+/**
+ * Lucide SVG icon component, renders SVG Element with children.
+ *
+ * @preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTEgMTB2LS4xNzJhMiAyIDAgMCAxIC41ODYtMS40MTRsLjgyOC0uODI4QTIgMiAwIDAgMCAxMyA2LjE3MlYzYTEgMSAwIDAgMC0xLTFINmExIDEgMCAwIDAtMSAxdjMuMTcyYTIgMiAwIDAgMCAuNTg2IDEuNDE0bC44MjguODI4QTIgMiAwIDAgMSA3IDkuODI4VjEwIiAvPgogIDxwYXRoIGQ9Im0xMiAxNC0uODEgMy4yNDJhMSAxIDAgMCAxLS45Ny43NThINyIgLz4KICA8cGF0aCBkPSJNMTMgMTJoMSIgLz4KICA8cGF0aCBkPSJNMTguMDEgMTBoLjAxIiAvPgogIDxwYXRoIGQ9Ik0xOC4wMSAxNGguMDEiIC8+CiAgPHBhdGggZD0iTTIyLjAxIDEyaC4wMSIgLz4KICA8cGF0aCBkPSJNMjIuMDEgMTZoLjAxIiAvPgogIDxwYXRoIGQ9Ik0yMi4wMSA4aC4wMSIgLz4KICA8cGF0aCBkPSJtNCAxNC0xLjg0NSA3LjM3OUEuNS41IDAgMCAwIDIuNjQgMjJoMi41OGExIDEgMCAwIDAgLjk3LS43NThMOCAxNCIgLz4KICA8cmVjdCB4PSIyIiB5PSIxMCIgd2lkdGg9IjExIiBoZWlnaHQ9IjQiIHJ4PSIxIiAvPgo8L3N2Zz4K) - https://lucide.dev/icons/paint-gun
+ * @see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+ */
+declare const PaintGun: import("svelte").Component<LucideProps, {}, "">;
+type PaintGun = ReturnType<typeof PaintGun>;
+export default PaintGun;

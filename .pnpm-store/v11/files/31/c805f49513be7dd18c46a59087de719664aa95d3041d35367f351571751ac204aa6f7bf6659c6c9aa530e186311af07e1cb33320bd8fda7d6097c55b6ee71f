@@ -1,0 +1,201 @@
+"use client";
+// src/autocomplete.tsx
+import {
+  autocomplete as autocompletePrimitive
+} from "@ui-sdk/core/autocomplete";
+import * as React from "react";
+import {
+  hasChild,
+  NotPlaced,
+  Placed,
+  usePlaceContent,
+  usePlacedContent
+} from "./children.js";
+import { controlRender, useFieldControl } from "./field-context.js";
+import { markSegments, textToMark } from "./list-text.js";
+import {
+  renderPopup,
+  SheetHeaderContext,
+  inSheetHeader,
+  useSheetHeader,
+  useSheetViewport,
+  useControllerEntry,
+  useOwnContainer,
+  usePopupContainer
+} from "./popup.js";
+import { ListItems } from "./list-items.js";
+import {
+  createParts,
+  HandleScope,
+  useAround,
+  useHandle,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createAutocompleteController } from "@ui-sdk/core/autocomplete";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var parts = createParts(autocompletePrimitive, {
+  label: "label",
+  trigger: "button",
+  clear: "button",
+  item: "div",
+  "item-icon": "span",
+  group: "div",
+  "group-label": "div",
+  separator: "div",
+  status: "div",
+  arrow: "div"
+});
+var ContainerContext = React.createContext(void 0);
+function useAutocomplete() {
+  return useHandle(autocompletePrimitive);
+}
+function Autocomplete({ children, container, ...options }) {
+  const field = useFieldControl();
+  const autocomplete = usePrimitive(autocompletePrimitive, {
+    ...options,
+    name: options.name ?? field?.name,
+    disabled: options.disabled || field?.disabled
+  });
+  useControllerEntry(options.controller, autocomplete);
+  const header = React.useState(null);
+  const found = hasChild(children, AutocompleteContent);
+  const [place, own] = usePlacedContent(!!options.items && !found);
+  return /* @__PURE__ */ jsx(HandleScope, { handle: autocomplete, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children: /* @__PURE__ */ jsxs(SheetHeaderContext.Provider, { value: header, children: [
+    /* @__PURE__ */ jsx(Placed, { value: place, children }),
+    options.items && !found && /* @__PURE__ */ jsx(NotPlaced, { own, children: /* @__PURE__ */ jsx(AutocompleteContent, {}) })
+  ] }) }) });
+}
+var AutocompleteLabel = parts.Label;
+function AutocompleteInput({
+  render,
+  ...props
+}) {
+  const [header] = React.useContext(SheetHeaderContext);
+  const element = {
+    ...props,
+    render: controlRender(useFieldControl(props), "input", render)
+  };
+  const input = usePart(autocompletePrimitive, "input", {}, element, "input");
+  return input && inSheetHeader(input, header);
+}
+var AutocompleteTrigger = parts.Trigger;
+var AutocompleteClear = parts.Clear;
+function AutocompleteContent({
+  side,
+  align,
+  sideOffset,
+  alignOffset,
+  collisionPadding,
+  arrowPadding,
+  anchor,
+  keepMounted,
+  container,
+  render,
+  children,
+  ...props
+}) {
+  usePlaceContent();
+  const autocomplete = useAutocomplete();
+  const target = usePopupContainer(useOwnContainer(container, ContainerContext));
+  const content = {
+    side,
+    align,
+    sideOffset,
+    alignOffset,
+    collisionPadding,
+    arrowPadding,
+    anchor,
+    keepMounted
+  };
+  const header = useSheetHeader(autocomplete);
+  const viewport = useSheetViewport(autocomplete, render);
+  const body = (state) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    header(),
+    typeof children === "function" ? children(state) : children ?? (state.items && autocomplete.state.items && /* @__PURE__ */ jsx(AutocompleteList, {}))
+  ] });
+  const element = usePart(autocomplete, "content", content, {
+    ...props,
+    children: body,
+    render: viewport
+  });
+  return element && renderPopup(element, target);
+}
+function AutocompleteList({
+  children = listItems,
+  ...props
+}) {
+  return usePart(autocompletePrimitive, "list", {}, { ...props, children });
+}
+var listItems = (state) => /* @__PURE__ */ jsx(AutocompleteItems, { items: state.items });
+var AutocompleteItem = parts.Item;
+function AutocompleteItemText({
+  children,
+  ...props
+}) {
+  const item = useAround(autocompletePrimitive, "item");
+  if (!item) {
+    throw new Error(
+      "<AutocompleteItemText> must be used inside <AutocompleteItem>."
+    );
+  }
+  const part = {
+    id: item.value,
+    text: textToMark(children, item.label ?? item.value)
+  };
+  const content = typeof children === "function" ? children : (state) => markSegments(state.segments);
+  return usePart(
+    autocompletePrimitive,
+    "item-text",
+    part,
+    { ...props, children: content },
+    "span"
+  );
+}
+var AutocompleteItemIcon = parts.ItemIcon;
+var AutocompleteGroup = parts.Group;
+var AutocompleteGroupLabel = parts.GroupLabel;
+var AutocompleteSeparator = parts.Separator;
+function AutocompleteEmpty({
+  children,
+  ...props
+}) {
+  const content = (state) => typeof children === "function" ? children(state) : state.empty ? children : null;
+  return usePart(
+    autocompletePrimitive,
+    "empty",
+    {},
+    { ...props, children: content }
+  );
+}
+var AutocompleteStatus = parts.Status;
+var AutocompleteArrow = parts.Arrow;
+function AutocompleteItems({ items }) {
+  return /* @__PURE__ */ jsx(ListItems, { items, parts: listParts, keyOf: String });
+}
+var listParts = {
+  Item: AutocompleteItem,
+  Group: AutocompleteGroup,
+  GroupLabel: AutocompleteGroupLabel,
+  Separator: AutocompleteSeparator
+};
+export {
+  Autocomplete,
+  AutocompleteArrow,
+  AutocompleteClear,
+  AutocompleteContent,
+  AutocompleteEmpty,
+  AutocompleteGroup,
+  AutocompleteGroupLabel,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteItemIcon,
+  AutocompleteItemText,
+  AutocompleteItems,
+  AutocompleteLabel,
+  AutocompleteList,
+  AutocompleteSeparator,
+  AutocompleteStatus,
+  AutocompleteTrigger,
+  createAutocompleteController
+};

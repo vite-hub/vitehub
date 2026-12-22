@@ -1,0 +1,173 @@
+"use client";
+// src/field.tsx
+import {
+  fieldGroup,
+  field as fieldPrimitive,
+  fieldSet
+} from "@ui-sdk/core/field";
+import {
+  checkFieldOutside,
+  fieldOutsideAttrs,
+  fieldOutsideErrorShown,
+  fieldOutsideState
+} from "@ui-sdk/core/renderer";
+import * as React from "react";
+import { FieldContext, ownDescription } from "./field-context.js";
+import {
+  extendHandle,
+  mergeProps,
+  renderElement,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { useFieldControl } from "./field-context.js";
+import { jsx } from "react/jsx-runtime";
+var DescribedContext = React.createContext(null);
+var outsideRefs = {
+  label: (el) => checkFieldOutside(
+    el,
+    "label",
+    "Put the control inside it, or point its `htmlFor` at the control."
+  ),
+  control: (el) => checkFieldOutside(el, "control")
+};
+function outside(slot, tag, { render, ...props }) {
+  const ref = outsideRefs[slot];
+  return renderElement(
+    tag,
+    mergeProps(fieldOutsideAttrs(slot), props, { ref }),
+    render,
+    fieldOutsideState
+  );
+}
+function InField({
+  field,
+  slot,
+  part,
+  props,
+  tag
+}) {
+  return usePart(field, slot, part, props, tag);
+}
+function Field({
+  name,
+  disabled,
+  invalid,
+  debug,
+  ...props
+}) {
+  const field = usePrimitive(fieldPrimitive, { name, disabled, invalid, debug });
+  const context = React.useMemo(
+    () => extendHandle(field, { name, disabled }),
+    [field, name, disabled]
+  );
+  return /* @__PURE__ */ jsx(FieldContext.Provider, { value: context, children: /* @__PURE__ */ jsx(DescribedContext.Provider, { value: field, children: usePart(field, "root", {}, props, "div") }) });
+}
+function FieldLabel(props) {
+  const field = React.useContext(FieldContext);
+  if (!field) {
+    return outside("label", "label", props);
+  }
+  return /* @__PURE__ */ jsx(
+    InField,
+    {
+      field,
+      slot: "label",
+      part: { id: props.id },
+      props,
+      tag: "label"
+    }
+  );
+}
+function FieldDescription(props) {
+  const described = React.useContext(DescribedContext);
+  const made = React.useId();
+  if (!described) {
+    return outside("description", "p", props);
+  }
+  const owner = described;
+  return /* @__PURE__ */ jsx(
+    InField,
+    {
+      field: owner,
+      slot: "description",
+      part: { id: props.id, value: made },
+      props,
+      tag: "p"
+    }
+  );
+}
+function FieldError({
+  match,
+  children = message,
+  ...props
+}) {
+  const field = React.useContext(FieldContext);
+  const made = React.useId();
+  if (!field) {
+    return fieldOutsideErrorShown({ match }) ? outside("error", "div", { ...props, children }) : null;
+  }
+  return /* @__PURE__ */ jsx(
+    InField,
+    {
+      field,
+      slot: "error",
+      part: { id: props.id, value: made, match },
+      props: { ...props, children },
+      tag: "div"
+    }
+  );
+}
+var message = (state) => state.message;
+function FieldControl({
+  name,
+  render,
+  ...rest
+}) {
+  const field = React.useContext(FieldContext);
+  if (!field) {
+    return outside("control", "input", { ...rest, name, render });
+  }
+  const [props, element] = ownDescription(rest, render);
+  const control = {
+    id: props.id,
+    describedBy: props["aria-describedby"],
+    label: props["aria-label"]
+  };
+  const user = { ...props, render: element, name: name ?? field.name };
+  return /* @__PURE__ */ jsx(
+    InField,
+    {
+      field,
+      slot: "control",
+      part: control,
+      props: user,
+      tag: "input"
+    }
+  );
+}
+function FieldSet({
+  disabled,
+  debug,
+  ...props
+}) {
+  const set = usePrimitive(fieldSet, { disabled, debug });
+  return /* @__PURE__ */ jsx(DescribedContext.Provider, { value: set, children: usePart(set, "set", {}, props, "fieldset") });
+}
+function FieldLegend(props) {
+  return usePart(fieldSet, "legend", { id: props.id }, props, "legend");
+}
+function FieldGroup(props) {
+  return usePart(usePrimitive(fieldGroup, {}), "group", {}, props, "div");
+}
+export {
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  useFieldControl
+};

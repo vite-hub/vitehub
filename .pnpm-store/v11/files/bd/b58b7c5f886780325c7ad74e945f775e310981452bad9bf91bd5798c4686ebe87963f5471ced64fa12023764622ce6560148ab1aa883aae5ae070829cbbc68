@@ -1,0 +1,21 @@
+import { type TextareaState, type TextareaSubmitDetails } from "@ui-sdk/core/input";
+import { type TextControlProps, type TextPartProps } from "../text-control";
+type $$ComponentProps = TextPartProps<"textarea", TextareaState> & TextControlProps & {
+    /**
+     * Grows and shrinks with the text. Bound it with CSS `min-height` and
+     * `max-height`; past the maximum, it scrolls.
+     */
+    autoResize?: boolean;
+    /** Which keys submit: `"enter"`, with Shift+Enter for a new line, or `"mod+enter"`, with Enter for a new line. */
+    submitShortcut?: "enter" | "mod+enter";
+    /** Runs on the submit shortcut. Without it, the shortcut submits the form the textarea is in. */
+    onSubmit?: (value: string, details: TextareaSubmitDetails) => void;
+};
+/**
+ * A native <textarea>, wired to the Field it's in, that can grow with its
+ * text. Its text is its content, so it takes no children.
+ * @stable
+ */
+declare const Textarea: import("svelte").Component<$$ComponentProps, {}, "value">;
+type Textarea = ReturnType<typeof Textarea>;
+export default Textarea;

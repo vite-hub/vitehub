@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The group's heading, which names the group.
+ * @stable
+ */
+declare const SelectGroupLabel: import("svelte").Component<PartProps<"div">, {}, "">;
+type SelectGroupLabel = ReturnType<typeof SelectGroupLabel>;
+export default SelectGroupLabel;

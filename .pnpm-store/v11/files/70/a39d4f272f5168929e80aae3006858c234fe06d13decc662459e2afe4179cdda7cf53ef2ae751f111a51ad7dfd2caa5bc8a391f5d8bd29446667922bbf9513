@@ -1,0 +1,9 @@
+import type { PopoverShortcutProps, PopoverShortcutState } from "@ui-sdk/core/popover";
+import { type PartProps } from "../use-primitive.svelte";
+import type { PopoverContext } from "./context";
+type $$ComponentProps = PartProps<"span", PopoverShortcutState> & PopoverShortcutProps & {
+    owner: PopoverContext;
+};
+declare const PopoverShortcutBinding: import("svelte").Component<$$ComponentProps, {}, "">;
+type PopoverShortcutBinding = ReturnType<typeof PopoverShortcutBinding>;
+export default PopoverShortcutBinding;

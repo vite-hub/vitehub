@@ -1,0 +1,9 @@
+import { type PopoverArrowState } from "@ui-sdk/core/popover";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * An arrow on the panel's edge that points at its trigger.
+ * @stable
+ */
+declare const PopoverArrow: import("svelte").Component<PartProps<"div", PopoverArrowState>, {}, "">;
+type PopoverArrow = ReturnType<typeof PopoverArrow>;
+export default PopoverArrow;

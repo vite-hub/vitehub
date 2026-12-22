@@ -1,0 +1,186 @@
+"use client";
+// src/number-input.tsx
+import {
+  numberInput as numberInputPrimitive
+} from "@ui-sdk/core/number-input";
+import * as React from "react";
+import { createPortal } from "react-dom";
+import { useControllerEntry, useControllerTarget } from "./controller-target.js";
+import {
+  ownDescription,
+  useFieldControl,
+  useFieldControlId
+} from "./field-context.js";
+import {
+  createParts,
+  extendHandle,
+  renderElement,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createNumberInputController } from "@ui-sdk/core/number-input";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var parts = createParts(numberInputPrimitive, {
+  group: "div",
+  increment: "button",
+  decrement: "button"
+});
+var NumberInputContext = React.createContext(
+  null
+);
+function useNumberInput(part) {
+  const context = React.useContext(NumberInputContext);
+  if (!context) {
+    throw new Error(`${part} must be used inside <NumberInput>.`);
+  }
+  return context;
+}
+function NumberInput({
+  value,
+  defaultValue,
+  onValueChange,
+  onValueCommit,
+  min,
+  max,
+  step,
+  largeStep,
+  smallStep,
+  format,
+  locale,
+  wheel,
+  disabled,
+  readOnly,
+  required,
+  name,
+  form,
+  controller,
+  debug,
+  children,
+  ...props
+}) {
+  const field = useFieldControl();
+  const controlId = useFieldControlId();
+  const numberInput = usePrimitive(numberInputPrimitive, {
+    value,
+    defaultValue,
+    onValueChange,
+    onValueCommit,
+    min,
+    max,
+    step,
+    largeStep,
+    smallStep,
+    format,
+    locale,
+    wheel,
+    disabled: disabled || field?.disabled,
+    readOnly,
+    required,
+    name: name ?? field?.name,
+    form,
+    controller,
+    debug,
+    controlId
+  });
+  const context = React.useMemo(
+    () => extendHandle(numberInput, { field }),
+    [numberInput, field]
+  );
+  useControllerEntry(controller, context);
+  const content = (current) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    typeof children === "function" ? children(current) : children,
+    /* @__PURE__ */ jsx(HiddenInput, {})
+  ] });
+  return /* @__PURE__ */ jsx(NumberInputContext.Provider, { value: context, children: usePart(numberInput, "root", {}, { ...props, children: content }) });
+}
+function HiddenInput() {
+  return usePart(numberInputPrimitive, "hidden-input", {}, {}, "input");
+}
+var NumberInputGroup = parts.Group;
+function NumberInputControl({
+  render,
+  ...props
+}) {
+  const numberInput = useNumberInput("NumberInputControl");
+  const [text] = React.useState(() => numberInput.state.text);
+  const control = (input, state) => {
+    const { field } = numberInput;
+    const [own, element] = field ? ownDescription(input, render) : [input, render];
+    const { value, ...rest } = field ? field.props(own) : own;
+    return renderElement(
+      "input",
+      { ...rest, defaultValue: text },
+      element,
+      state
+    );
+  };
+  return usePart(
+    numberInput,
+    "control",
+    {},
+    { ...props, render: control },
+    "input"
+  );
+}
+var NumberInputIncrement = parts.Increment;
+var NumberInputDecrement = parts.Decrement;
+var unconnected = {
+  value: null,
+  disabled: false,
+  readOnly: false,
+  required: false,
+  scrubbing: false
+};
+function NumberInputScrubArea({
+  orientation,
+  pixelsPerStep,
+  controller,
+  render,
+  ...props
+}) {
+  const numberInput = useControllerTarget(
+    controller,
+    React.useContext(NumberInputContext)
+  );
+  if (!numberInput) {
+    return renderElement("span", props, render, unconnected);
+  }
+  return /* @__PURE__ */ jsx(NumberInputContext.Provider, { value: numberInput, children: /* @__PURE__ */ jsx(
+    ScrubAreaPart,
+    {
+      numberInput,
+      scrub: { orientation, pixelsPerStep },
+      props,
+      render
+    }
+  ) });
+}
+function ScrubAreaPart({
+  numberInput,
+  scrub,
+  props,
+  render
+}) {
+  return usePart(numberInput, "scrub-area", scrub, { ...props, render }, "span");
+}
+function NumberInputScrubAreaCursor(props) {
+  const numberInput = React.useContext(NumberInputContext);
+  return numberInput ? /* @__PURE__ */ jsx(CursorPart, { numberInput, ...props }) : null;
+}
+function CursorPart({
+  numberInput,
+  ...props
+}) {
+  const cursor = usePart(numberInput, "scrub-area-cursor", {}, props, "span");
+  return cursor && createPortal(cursor, document.body);
+}
+export {
+  NumberInput,
+  NumberInputControl,
+  NumberInputDecrement,
+  NumberInputGroup,
+  NumberInputIncrement,
+  NumberInputScrubArea,
+  NumberInputScrubAreaCursor,
+  createNumberInputController
+};

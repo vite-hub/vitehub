@@ -1,0 +1,9 @@
+import { type ProgressState } from "@ui-sdk/core/progress";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The rail the indicator fills.
+ * @stable
+ */
+declare const ProgressTrack: import("svelte").Component<PartProps<"div", ProgressState>, {}, "">;
+type ProgressTrack = ReturnType<typeof ProgressTrack>;
+export default ProgressTrack;

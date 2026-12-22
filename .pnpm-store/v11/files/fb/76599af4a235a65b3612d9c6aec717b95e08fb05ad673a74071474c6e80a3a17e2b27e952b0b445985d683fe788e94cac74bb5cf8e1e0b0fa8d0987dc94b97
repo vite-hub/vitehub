@@ -1,0 +1,9 @@
+import { type ColorPickerState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A list of preset colors. Arrow keys move between them.
+ * @experimental
+ */
+declare const ColorPickerSwatches: import("svelte").Component<PartProps<"div", ColorPickerState>, {}, "">;
+type ColorPickerSwatches = ReturnType<typeof ColorPickerSwatches>;
+export default ColorPickerSwatches;

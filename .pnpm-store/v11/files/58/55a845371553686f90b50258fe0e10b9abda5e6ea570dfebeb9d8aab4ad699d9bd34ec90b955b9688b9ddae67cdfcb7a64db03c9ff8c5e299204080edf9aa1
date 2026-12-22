@@ -1,0 +1,10 @@
+import { type NavigationMenuItemProps, type NavigationMenuItemState } from "@ui-sdk/core/navigation-menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"li", NavigationMenuItemState> & NavigationMenuItemProps;
+/**
+ * One item: a link, or a trigger and the content it opens.
+ * @stable
+ */
+declare const NavigationMenuItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type NavigationMenuItem = ReturnType<typeof NavigationMenuItem>;
+export default NavigationMenuItem;

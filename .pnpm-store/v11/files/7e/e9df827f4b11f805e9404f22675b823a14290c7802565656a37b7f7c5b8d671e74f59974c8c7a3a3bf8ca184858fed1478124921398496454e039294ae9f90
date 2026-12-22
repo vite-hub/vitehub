@@ -1,0 +1,221 @@
+// src/foundation/lists/listbox-control.ts
+import { afterBind } from "../kernel/after-bind.js";
+import { createChange } from "../kernel/input-source.js";
+import { dispatchChange, formInternals } from "../forms/form.js";
+import {
+  createFilteredListbox,
+  itemKey
+} from "./listbox.js";
+import { isSelectAll, optionId } from "./listbox-keys.js";
+import { noListing } from "./listbox-listing.js";
+import { isDisabled } from "./listbox-parts.js";
+import { createLoadMore, matchMode } from "./listbox-search.js";
+import { createValueSelection } from "./listbox-value.js";
+function initialListControlState(options, query = options.query ?? options.defaultQuery ?? "") {
+  const empty = () => options.multiple ? [] : null;
+  const value = options.value !== void 0 ? options.value : options.defaultValue ?? empty();
+  return {
+    open: options.defaultOpen ?? false,
+    mounted: options.open ?? options.defaultOpen ?? false,
+    payload: void 0,
+    titled: false,
+    described: false,
+    modal: false,
+    value,
+    initial: options.defaultValue ?? empty(),
+    highlighted: null,
+    trigger: null,
+    prepared: false,
+    listed: false,
+    multiple: !!options.multiple,
+    disabled: !!options.disabled,
+    readOnly: !!options.readOnly,
+    required: !!options.required,
+    name: options.name,
+    form: options.form,
+    formDisabled: false,
+    items: options.items,
+    labels: 0,
+    icons: 0,
+    pageLocale: null,
+    query,
+    composingFrom: null,
+    focusInList: false,
+    status: options.status ?? "idle",
+    mounts: 0,
+    settled: false,
+    presentation: "popover",
+    groupLabels: [],
+    listing: noListing
+  };
+}
+function syncListControlState(options) {
+  return {
+    multiple: !!options.multiple,
+    disabled: !!options.disabled,
+    readOnly: !!options.readOnly,
+    required: !!options.required,
+    name: options.name,
+    form: options.form,
+    items: options.items,
+    status: options.status ?? "idle",
+    // Like a native control's default, changing it changes what a reset returns to.
+    ...options.defaultValue === void 0 ? {} : { initial: options.defaultValue },
+    ...options.open === void 0 ? {} : { open: options.open },
+    ...options.value === void 0 ? {} : { value: options.value },
+    ...options.query === void 0 ? {} : { query: options.query }
+  };
+}
+function createListControl(context, config) {
+  const { id, store, options, element } = context;
+  const change = createChange(context);
+  const toKey = (value) => itemKey(value, options().itemToValue);
+  const loadMore = createLoadMore({
+    count: () => listbox.count(),
+    query: config.query,
+    status: () => store.get().status,
+    onLoadMore: () => options().onLoadMore
+  });
+  let mountsQueued = false;
+  const listbox = createFilteredListbox({
+    store,
+    onDestroy: context.onDestroy,
+    focus: config.focus,
+    items: () => store.get().items,
+    emptyItems: () => options().emptyItems,
+    showEmpty: config.showEmpty,
+    toKey,
+    filter: config.filter,
+    rank: () => typeof options().filter === "function",
+    query: config.query,
+    loop: () => options().loop ?? true,
+    skipDisabled: true,
+    active: () => store.get().open,
+    blocked: config.blocked ? (entry) => config.blocked(entry, selection) : void 0,
+    onHighlight: (key, index, event) => options().onHighlight?.(
+      key === null || isSelectAll(key) || config.skip?.(key) ? null : listbox.valueOf(key) ?? null,
+      { index, event }
+    ),
+    onLastReached: loadMore.reached,
+    container: config.container ?? (() => element("list") ?? config.contentElement()),
+    scrollRoot: config.contentElement,
+    // Parts that depend on the list, like the empty message and groups, update once per batch of items mounting.
+    onRegister() {
+      if (mountsQueued) {
+        return;
+      }
+      mountsQueued = true;
+      afterBind(() => {
+        mountsQueued = false;
+        store.set({ mounts: store.get().mounts + 1 });
+      });
+    }
+  });
+  const selection = createValueSelection({
+    store,
+    options,
+    listbox,
+    toKey,
+    onDestroy: context.onDestroy
+  });
+  const formElement = () => {
+    const root = element("root");
+    if (formInternals(root)) {
+      return root;
+    }
+    return element("form-input");
+  };
+  function setValue(value, {
+    reason = "imperative",
+    event
+  } = {}) {
+    const state = store.get();
+    if (reason !== "reset" && (isDisabled(state) || state.readOnly)) {
+      return false;
+    }
+    selection.stopRestoring();
+    const done = change("value", value, {
+      reason,
+      event
+    });
+    if (done && reason !== "reset" && reason !== "restore") {
+      dispatchChange(formElement());
+    }
+    return done;
+  }
+  const hasValueIcon = () => context.props("value-icon") !== void 0;
+  const needsList = () => store.get().items || options().itemToLabel ? hasValueIcon() && selection.keys().length > 0 : selection.needsItems(hasValueIcon());
+  const internal = {
+    options,
+    listbox,
+    selection,
+    store,
+    changeValue: setValue,
+    hasValueIcon,
+    needsList,
+    loadMore,
+    matchMode: () => matchMode(options().filter ?? "contains"),
+    // Whether no item matches. Composed items register once the content binds.
+    isEmpty: (state) => (!!state.items || state.settled) && listbox.count() === 0,
+    itemCount: () => listbox.count(),
+    // The id aria-activedescendant points at, once that element is in the page.
+    activeDescendant(state) {
+      const { highlighted } = state;
+      if (!state.open || state.focusInList || highlighted === null) {
+        return void 0;
+      }
+      if (!listbox.element(highlighted)?.isConnected) {
+        return void 0;
+      }
+      return optionId(id, highlighted);
+    },
+    formElement,
+    keyOf: toKey,
+    isSelected: selection.isSelected,
+    labels: selection.labels,
+    queueLabels: selection.queueLabels,
+    serialized: selection.keys,
+    arrowElement: () => element("arrow"),
+    // Web components read `default-value` as keys when items come later. Once
+    // they arrive, a value that still names them takes their values, with no
+    // change: it's still the default.
+    adoptValue: (value) => store.set({ value }),
+    setFormDisabled(formDisabled) {
+      store.set({ formDisabled });
+    },
+    // The browser restores a disabled or read-only control too, as a native one.
+    restore(saved) {
+      selection.restore(
+        saved,
+        (value) => change("value", value, {
+          reason: "restore"
+        })
+      );
+    }
+  };
+  return {
+    change,
+    toKey,
+    loadMore,
+    listbox,
+    selection,
+    formElement,
+    setValue,
+    hasValueIcon,
+    needsList,
+    internal
+  };
+}
+function activateOption(listbox, key, choose, event) {
+  const el = listbox.element(key);
+  if (el?.matches("a[href]")) {
+    return el.click();
+  }
+  choose(key, event);
+}
+export {
+  activateOption,
+  createListControl,
+  initialListControlState,
+  syncListControlState
+};

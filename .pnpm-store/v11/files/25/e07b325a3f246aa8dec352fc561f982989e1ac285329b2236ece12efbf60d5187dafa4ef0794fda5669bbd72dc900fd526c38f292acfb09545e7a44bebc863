@@ -1,0 +1,9 @@
+import type { FieldState } from "@ui-sdk/core/field";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A native control: an <input> by default, or anything through `render`.
+ * @stable
+ */
+declare const FieldControl: import("svelte").Component<PartProps<"input", FieldState>, {}, "">;
+type FieldControl = ReturnType<typeof FieldControl>;
+export default FieldControl;

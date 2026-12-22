@@ -1,0 +1,9 @@
+import { type ColorPickerState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The color itself, as `--color-picker-color`, named for screen readers.
+ * @experimental
+ */
+declare const ColorPickerSwatch: import("svelte").Component<PartProps<"div", ColorPickerState>, {}, "">;
+type ColorPickerSwatch = ReturnType<typeof ColorPickerSwatch>;
+export default ColorPickerSwatch;

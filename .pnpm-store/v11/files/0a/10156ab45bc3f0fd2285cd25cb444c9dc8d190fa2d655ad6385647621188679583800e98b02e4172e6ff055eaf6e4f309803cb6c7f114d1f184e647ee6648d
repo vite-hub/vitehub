@@ -1,0 +1,8 @@
+import type { ToastRegionProps } from "./context";
+/**
+ * Shows a toaster's toasts. Place it once, or let `<OverlayHost />` render it.
+ * @stable
+ */
+declare const ToastRegion: import("svelte").Component<ToastRegionProps, {}, "">;
+type ToastRegion = ReturnType<typeof ToastRegion>;
+export default ToastRegion;

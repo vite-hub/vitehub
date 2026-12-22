@@ -1,0 +1,10 @@
+import { type CommandShortcutProps, type CommandShortcutState } from "@ui-sdk/core/command";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", CommandShortcutState> & CommandShortcutProps;
+/**
+ * The keys of a command's shortcut, formatted for the platform. Inside a command, its `shortcut`.
+ * @stable
+ */
+declare const CommandShortcut: import("svelte").Component<$$ComponentProps, {}, "">;
+type CommandShortcut = ReturnType<typeof CommandShortcut>;
+export default CommandShortcut;

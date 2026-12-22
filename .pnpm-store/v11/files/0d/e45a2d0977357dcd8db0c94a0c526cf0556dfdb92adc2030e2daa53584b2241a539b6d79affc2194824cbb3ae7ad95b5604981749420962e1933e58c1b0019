@@ -1,0 +1,9 @@
+import { type ImageCropperState } from "@ui-sdk/core/image-cropper";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Lines across the selection in thirds, for CSS to draw, with `data-dragging` during a drag.
+ * @experimental
+ */
+declare const ImageCropperGrid: import("svelte").Component<PartProps<"div", ImageCropperState>, {}, "">;
+type ImageCropperGrid = ReturnType<typeof ImageCropperGrid>;
+export default ImageCropperGrid;

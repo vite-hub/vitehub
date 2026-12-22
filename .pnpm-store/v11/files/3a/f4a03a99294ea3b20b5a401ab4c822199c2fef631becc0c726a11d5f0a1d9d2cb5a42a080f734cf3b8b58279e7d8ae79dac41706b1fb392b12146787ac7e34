@@ -1,0 +1,16 @@
+import { type TriggerMenuContentProps, type TriggerMenuContentState } from "@ui-sdk/core/trigger-menu";
+import { type PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", TriggerMenuContentState> & TriggerMenuContentProps & {
+    /** Renders the list into this element instead of in place. */
+    container?: PopupContainer;
+    /** @internal The content the menu renders itself, which doesn't count as the app's. */
+    fromRoot?: boolean;
+};
+/**
+ * The popup that holds the suggestions, anchored at the caret.
+ * @stable
+ */
+declare const TriggerMenuContent: import("svelte").Component<$$ComponentProps, {}, "">;
+type TriggerMenuContent = ReturnType<typeof TriggerMenuContent>;
+export default TriggerMenuContent;

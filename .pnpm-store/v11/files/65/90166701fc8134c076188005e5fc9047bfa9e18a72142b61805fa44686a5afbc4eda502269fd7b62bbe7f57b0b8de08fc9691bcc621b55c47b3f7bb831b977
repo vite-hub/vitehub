@@ -1,0 +1,9 @@
+import { type ProgressState } from "@ui-sdk/core/progress";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Names the progress bar.
+ * @stable
+ */
+declare const ProgressLabel: import("svelte").Component<PartProps<"span", ProgressState>, {}, "">;
+type ProgressLabel = ReturnType<typeof ProgressLabel>;
+export default ProgressLabel;

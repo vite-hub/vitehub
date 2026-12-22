@@ -1,0 +1,10 @@
+import type { PaginationLinkProps, PaginationLinkState } from "@ui-sdk/core/pagination";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"a", PaginationLinkState> & PaginationLinkProps;
+/**
+ * A page. The current one has `aria-current="page"`. Shows its number unless it has content.
+ * @stable
+ */
+declare const PaginationLink: import("svelte").Component<$$ComponentProps, {}, "">;
+type PaginationLink = ReturnType<typeof PaginationLink>;
+export default PaginationLink;

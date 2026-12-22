@@ -1,0 +1,16 @@
+import { type TimeInputOptions, type TimeInputState } from "@ui-sdk/core/time-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", TimeInputState> & Omit<TimeInputOptions, "value"> & {
+    /** The time, like `14:30`, or null while empty. Bind it with `bind:value` to control the input. */
+    value?: string | null;
+};
+/**
+ * The root: a group of segments, hours and minutes, with seconds and AM/PM
+ * when shown, and the hidden input the time submits with. Without children
+ * it renders every segment; its children snippet receives its state and can
+ * render `state.segments`.
+ * @stable
+ */
+declare const TimeInput: import("svelte").Component<$$ComponentProps, {}, "value">;
+type TimeInput = ReturnType<typeof TimeInput>;
+export default TimeInput;

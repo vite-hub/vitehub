@@ -1,0 +1,10 @@
+import { type MenuSubTriggerProps, type MenuTriggerState } from "@ui-sdk/core/menu";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", MenuTriggerState> & MenuSubTriggerProps;
+/**
+ * The item that opens its submenu.
+ * @stable
+ */
+declare const MenuSubTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuSubTrigger = ReturnType<typeof MenuSubTrigger>;
+export default MenuSubTrigger;

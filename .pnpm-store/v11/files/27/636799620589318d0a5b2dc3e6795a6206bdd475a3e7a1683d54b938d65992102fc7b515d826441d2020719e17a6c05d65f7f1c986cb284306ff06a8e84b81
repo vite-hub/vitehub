@@ -1,0 +1,11 @@
+import type { PopupContainer } from "../popup.svelte";
+declare const ContainerKey: unique symbol;
+declare const GroupKey: unique symbol;
+declare const ItemKey: unique symbol;
+declare const OwnContentKey: unique symbol;
+type ContainerContext = () => PopupContainer;
+type ItemContext = () => {
+    key: string;
+    label: string;
+};
+export { type ContainerContext, ContainerKey, GroupKey, type ItemContext, ItemKey, OwnContentKey, };

@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * One entry in the list, around a link, a step or an ellipsis.
+ * @stable
+ */
+declare const PaginationItem: import("svelte").Component<PartProps<"li", {}>, {}, "">;
+type PaginationItem = ReturnType<typeof PaginationItem>;
+export default PaginationItem;

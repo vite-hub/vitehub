@@ -1,0 +1,26 @@
+import { getContext, setContext } from "svelte";
+import { findPartAttributes } from "./use-primitive.svelte.js";
+const keys = new WeakMap();
+function keyOf(primitive) {
+    let key = keys.get(primitive);
+    if (!key) {
+        keys.set(primitive, (key = Symbol(`${primitive.name}-attributes`)));
+    }
+    return key;
+}
+findPartAttributes((primitive) => getContext(keyOf(primitive)));
+/**
+ * Gives every part of a primitive below the calling component its attributes,
+ * like the classes of a theme, without a component around each part. The
+ * nearest call wins, and other primitives' parts are left alone.
+ * @example
+ * providePartAttributes(tabs, (slot, attributes) => ({
+ *   ...attributes,
+ *   class: [theme[slot], attributes.class],
+ * }))
+ * @experimental
+ */
+function providePartAttributes(primitive, attributes) {
+    setContext(keyOf(primitive), attributes);
+}
+export { providePartAttributes };

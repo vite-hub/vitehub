@@ -1,0 +1,158 @@
+"use client";
+// src/drawer.tsx
+import {
+  drawer
+} from "@ui-sdk/core/drawer";
+import * as React from "react";
+import {
+  Connected,
+  renderPopup,
+  useSheetViewport,
+  useControllerEntry,
+  useOwnContainer,
+  usePopupContainer
+} from "./popup.js";
+import {
+  createParts,
+  HandleScope,
+  renderElement,
+  useHandle,
+  useNearest,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createDrawerController, sheetPhysics } from "@ui-sdk/core/drawer";
+import { jsx } from "react/jsx-runtime";
+var parts = createParts(drawer, {
+  trigger: "button",
+  handle: "button",
+  title: "h2",
+  description: "p",
+  close: "button",
+  outlet: "div"
+});
+var ContainerContext = React.createContext(void 0);
+var TriggerContext = React.createContext(null);
+function Drawer({ children, container, ...options }) {
+  const handle = usePrimitive(drawer, options);
+  useControllerEntry(options.controller, handle);
+  return /* @__PURE__ */ jsx(HandleScope, { handle, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children }) });
+}
+function DrawerTrigger({ controller, ...props }) {
+  const {
+    disabled,
+    focusableWhenDisabled,
+    payload: _,
+    shortcut,
+    render,
+    ...rest
+  } = props;
+  const unconnected = () => renderElement(
+    "button",
+    {
+      type: "button",
+      disabled: disabled && !focusableWhenDisabled,
+      "aria-disabled": disabled && focusableWhenDisabled || void 0,
+      ...rest
+    },
+    render,
+    {
+      open: false,
+      disabled: !!disabled
+    }
+  );
+  return /* @__PURE__ */ jsx(TriggerContext.Provider, { value: { shortcut }, children: /* @__PURE__ */ jsx(
+    Connected,
+    {
+      primitive: drawer,
+      controller,
+      fallback: unconnected,
+      children: /* @__PURE__ */ jsx(parts.Trigger, { ...props })
+    }
+  ) });
+}
+function DrawerBackdrop(props) {
+  const target = usePopupContainer(React.useContext(ContainerContext));
+  const element = usePart(drawer, "backdrop", {}, props);
+  return element && renderPopup(element, target);
+}
+function DrawerContent({
+  initialFocus,
+  finalFocus,
+  keepMounted,
+  container,
+  render,
+  ...props
+}) {
+  const handle = useHandle(drawer);
+  const target = usePopupContainer(useOwnContainer(container, ContainerContext));
+  const partProps = {
+    ...props,
+    render: useSheetViewport(handle, render)
+  };
+  const element = usePart(
+    handle,
+    "content",
+    { initialFocus, finalFocus, keepMounted },
+    partProps
+  );
+  return element && renderPopup(element, target);
+}
+var DrawerHandle = parts.Handle;
+var DrawerTitle = parts.Title;
+var DrawerDescription = parts.Description;
+var DrawerClose = parts.Close;
+function DrawerShortcut(props) {
+  const trigger = React.useContext(TriggerContext);
+  if (useNearest(drawer)) {
+    return /* @__PURE__ */ jsx(ShortcutPart, { inherited: trigger?.shortcut, ...props });
+  }
+  if (trigger) {
+    return null;
+  }
+  throw new Error("Drawer parts must be used inside <Drawer>.");
+}
+var text = (state) => state.text;
+function ShortcutPart({
+  inherited,
+  shortcut,
+  children = text,
+  ...props
+}) {
+  return usePart(
+    drawer,
+    "shortcut",
+    { shortcut: shortcut ?? inherited },
+    { ...props, children },
+    "span"
+  );
+}
+function DrawerOutlet({
+  controller,
+  ...props
+}) {
+  const { keyframes: _, render, ...rest } = props;
+  return /* @__PURE__ */ jsx(
+    Connected,
+    {
+      primitive: drawer,
+      controller,
+      fallback: () => renderElement("div", rest, render, { open: false }),
+      children: /* @__PURE__ */ jsx(parts.Outlet, { ...props })
+    }
+  );
+}
+export {
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHandle,
+  DrawerOutlet,
+  DrawerShortcut,
+  DrawerTitle,
+  DrawerTrigger,
+  createDrawerController,
+  sheetPhysics
+};

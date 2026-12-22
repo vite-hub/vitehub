@@ -1,0 +1,9 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The command's text, with the part the search matched in `<mark>`.
+ * Without text content, it shows the command's label.
+ * @stable
+ */
+declare const CommandItemText: import("svelte").Component<PartProps<"span", import("@ui-sdk/core/renderer").ListItemTextState>, {}, "">;
+type CommandItemText = ReturnType<typeof CommandItemText>;
+export default CommandItemText;

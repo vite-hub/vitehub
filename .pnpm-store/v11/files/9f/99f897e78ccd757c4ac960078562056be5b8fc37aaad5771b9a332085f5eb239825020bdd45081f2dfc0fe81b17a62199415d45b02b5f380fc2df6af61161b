@@ -1,0 +1,11 @@
+import type { NumberInputScrubAreaProps, NumberInputState } from "@ui-sdk/core/number-input";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", NumberInputState> & NumberInputScrubAreaProps;
+/**
+ * Drag across it to change the value. It works anywhere inside the number
+ * input, and outside it through `controller`, like an icon in a toolbar.
+ * @stable
+ */
+declare const NumberInputScrubArea: import("svelte").Component<$$ComponentProps, {}, "">;
+type NumberInputScrubArea = ReturnType<typeof NumberInputScrubArea>;
+export default NumberInputScrubArea;

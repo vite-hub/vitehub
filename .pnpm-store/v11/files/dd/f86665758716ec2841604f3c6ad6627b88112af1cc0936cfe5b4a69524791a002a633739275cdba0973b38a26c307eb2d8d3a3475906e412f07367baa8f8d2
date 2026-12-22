@@ -1,0 +1,10 @@
+import { getContext } from "svelte";
+const SliderKey = Symbol("slider");
+function useSlider(part) {
+    const context = getContext(SliderKey);
+    if (!context) {
+        throw new Error(`${part} must be used inside <Slider>.`);
+    }
+    return context;
+}
+export { SliderKey, useSlider };

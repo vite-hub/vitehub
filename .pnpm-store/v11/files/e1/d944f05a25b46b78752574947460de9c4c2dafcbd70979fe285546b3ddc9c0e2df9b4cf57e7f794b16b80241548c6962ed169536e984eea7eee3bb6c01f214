@@ -1,0 +1,10 @@
+import type { NumberInputButtonProps, NumberInputButtonState } from "@ui-sdk/core/number-input";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", NumberInputButtonState> & NumberInputButtonProps;
+/**
+ * Steps down once, then repeats while held. Shift steps by `largeStep`.
+ * @stable
+ */
+declare const NumberInputDecrement: import("svelte").Component<$$ComponentProps, {}, "">;
+type NumberInputDecrement = ReturnType<typeof NumberInputDecrement>;
+export default NumberInputDecrement;

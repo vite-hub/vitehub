@@ -1,0 +1,191 @@
+// src/components/collapsible/collapsible.ts
+import {
+  bindPanel,
+  createPendingReason,
+  focusPressedTrigger,
+  hiddenAttrs,
+  openAttrs
+} from "../../foundation/disclosure/disclosure.js";
+import { isDisabled, watchFormDisabled } from "../../foundation/forms/form.js";
+import { stateAndRenders } from "../../foundation/motion/panel.js";
+import { settleFlag } from "../../foundation/kernel/bound-keys.js";
+import { createController } from "../../foundation/kernel/controller.js";
+import { deriveFromOptions } from "../../foundation/kernel/derive.js";
+import { definePrimitive } from "../../foundation/kernel/primitive.js";
+import { direct } from "../../foundation/kernel/live.js";
+import { trackInput } from "../../foundation/kernel/modality.js";
+import { awake } from "../../foundation/kernel/part.js";
+import { createChange } from "../../foundation/kernel/input-source.js";
+import { bindButtonElement } from "../../foundation/platform/button.js";
+function createCollapsibleController() {
+  return createController();
+}
+var collapsiblePrimitive = /* @__PURE__ */ definePrimitive({
+  name: "collapsible",
+  options: {
+    open: "boolean",
+    defaultOpen: "boolean",
+    onOpenChange: "callback",
+    onOpenChangeComplete: "callback",
+    disabled: "boolean",
+    controller: "value"
+  },
+  state: (options) => ({
+    open: options.defaultOpen ?? false,
+    disabled: false,
+    formDisabled: false,
+    // Shown while it animates out.
+    exiting: false,
+    // Whether the panel is in the page, so the trigger can point at it. Null
+    // until the trigger binds, like on a server, where an open one is.
+    panel: null
+  }),
+  // Closed and uncontrolled, it waits for a press or a mounted panel.
+  asleep: (options) => options.open === void 0 && !options.defaultOpen && !options.controller,
+  sync: (options) => ({
+    disabled: options.disabled ?? false,
+    ...options.open === void 0 ? {} : { open: options.open }
+  }),
+  api(context) {
+    const { id, store, options, element } = context;
+    const change = createChange(context);
+    let openedBy;
+    const reason = createPendingReason("imperative");
+    deriveFromOptions(
+      context,
+      ["exiting"],
+      (synced, state) => "open" in synced && synced.open !== state.open ? { exiting: !synced.open && state.panel === true } : void 0
+    );
+    let previous = store.get().open;
+    store.subscribe(() => {
+      const { open } = store.get();
+      if (open === previous) {
+        return;
+      }
+      previous = open;
+      const why = reason.take();
+      openedBy = open ? why : void 0;
+      store.set({ exiting: !open && store.get().panel === true });
+    });
+    function setOpen(open, { reason: why = "imperative", event } = {}) {
+      if (store.get().open === open) {
+        return false;
+      }
+      reason.set(why);
+      const changed = change("open", open, { reason: why, event });
+      if (!changed) {
+        reason.take();
+      }
+      return changed;
+    }
+    return {
+      id,
+      options,
+      isOpen: () => store.get().open,
+      setOpen,
+      open: (cause) => setOpen(true, cause),
+      close: (cause) => setOpen(false, cause),
+      toggle: (cause) => setOpen(!store.get().open, cause),
+      focus: () => element("trigger")?.focus(),
+      internal: {
+        triggerElement: () => element("trigger"),
+        // Find in page shows its match at once, without an animation.
+        opening: () => openedBy === void 0 ? "mount" : openedBy === "find-in-page" ? "instant" : "animate",
+        registerPanel() {
+          store.set({ panel: true });
+          return () => store.set({ panel: false, exiting: false });
+        },
+        exited: () => store.set({ exiting: false }),
+        settled(open) {
+          openedBy = void 0;
+          options().onOpenChangeComplete?.(open);
+        }
+      }
+    };
+  },
+  slots: (slot) => ({
+    root: slot({
+      state: (state) => ({ open: state.open, disabled: isDisabled(state) }),
+      attrs: (state) => ({
+        ...openAttrs(state.open),
+        "data-disabled": isDisabled(state) ? "" : void 0
+      }),
+      asleep(el, { store }) {
+        trackInput();
+        return watchFormDisabled(el, store);
+      }
+    }),
+    trigger: slot({
+      state: (state) => ({ open: state.open, disabled: isDisabled(state) }),
+      attrs: (state, { id }) => ({
+        id: `${id}-trigger`,
+        type: "button",
+        "aria-expanded": String(state.open),
+        "aria-controls": state.panel ?? state.open ? `${id}-panel` : void 0,
+        "aria-disabled": isDisabled(state) ? "true" : void 0,
+        ...openAttrs(state.open),
+        "data-disabled": isDisabled(state) ? "" : void 0
+      }),
+      // The panel coming and going moves the reference without rendering the trigger again.
+      direct: direct(["aria-controls"]),
+      press({ api, el, store }, event) {
+        if (isDisabled(store.get())) {
+          event?.preventDefault();
+          return;
+        }
+        focusPressedTrigger(el);
+        api.toggle({ reason: "trigger-press", event });
+      },
+      asleep(el) {
+        trackInput();
+        return bindButtonElement(el, { links: true });
+      },
+      bind(_el, { store }) {
+        settleFlag(store, "panel");
+      }
+    }),
+    panel: slot({
+      props: { keepMounted: "boolean", hiddenUntilFound: "boolean" },
+      present: (state, { props }) => state.open || state.exiting || !!props.keepMounted || !!props.hiddenUntilFound,
+      state: (state) => ({ open: state.open, disabled: isDisabled(state) }),
+      attrs: (state, { id, props }) => ({
+        id: `${id}-panel`,
+        ...hiddenAttrs(state.open || state.exiting, !!props.hiddenUntilFound),
+        ...openAttrs(state.open),
+        "data-disabled": isDisabled(state) ? "" : void 0
+      }),
+      asleep(_el, part) {
+        awake(part);
+      },
+      bind(el, part) {
+        const { api, store } = part;
+        const unregister = api.internal.registerPanel();
+        const unbind = bindPanel(el, {
+          size(el2, height, width) {
+            el2.style.setProperty("--collapsible-panel-height", height);
+            el2.style.setProperty("--collapsible-panel-width", width);
+          },
+          isOpen: () => store.get().open,
+          isExiting: () => store.get().exiting,
+          isFindable: () => !!part.props.hiddenUntilFound,
+          opening: api.internal.opening,
+          reveal: (event) => api.open({ reason: "find-in-page", event }),
+          trigger: api.internal.triggerElement,
+          subscribe: stateAndRenders(store, part),
+          settled: api.internal.settled,
+          exited: api.internal.exited
+        });
+        return () => {
+          unbind();
+          unregister();
+        };
+      }
+    })
+  }),
+  agent: { actions: ["setOpen"], reveals: true }
+});
+var collapsible = collapsiblePrimitive;
+export {
+  collapsible,
+  createCollapsibleController
+};

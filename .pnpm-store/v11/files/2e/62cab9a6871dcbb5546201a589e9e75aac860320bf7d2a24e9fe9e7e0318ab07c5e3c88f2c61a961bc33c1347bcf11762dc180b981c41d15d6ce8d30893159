@@ -1,0 +1,46 @@
+import { initialApple, isApple } from "@ui-sdk/core/renderer";
+import { ariaKeyshortcuts, formatShortcut, shortcuts, } from "@ui-sdk/core/shortcuts";
+const read = (value) => typeof value === "function" ? value() : value;
+/**
+ * Registers a keyboard shortcut for the life of the component, in the shared
+ * `shortcuts`. Keys can be a getter, and nothing registers for `null`.
+ * Options can be a getter too, like `() => ({ scope })`, and it registers
+ * again when they change. Nothing registers on the server.
+ * @stable
+ */
+function useShortcut(keys, handler, options = {}) {
+    $effect(() => {
+        const current = read(keys);
+        if (!current) {
+            return;
+        }
+        const { layer, ...rest } = read(options);
+        return shortcuts.register(current, handler, {
+            ...rest,
+            layer: layer === undefined ? undefined : () => read(layer),
+        });
+    });
+}
+/**
+ * Keys formatted for this platform, like `⌘S` on Apple platforms and `Ctrl+S`
+ * elsewhere, with the matching `aria-keyshortcuts`, as reactive getters. The
+ * server and the first client render use the same platform, so hydration
+ * matches, and they update after mount. Keys can be a getter. The text is
+ * wrapped in a left-to-right isolate, like `formatShortcut`'s.
+ * @stable
+ */
+function useShortcutHint(keys) {
+    let apple = $state(initialApple());
+    $effect(() => {
+        apple = isApple();
+    });
+    return {
+        get text() {
+            return formatShortcut(read(keys), apple);
+        },
+        get ariaKeyshortcuts() {
+            return ariaKeyshortcuts(read(keys), apple);
+        },
+    };
+}
+export { useShortcut, useShortcutHint, };

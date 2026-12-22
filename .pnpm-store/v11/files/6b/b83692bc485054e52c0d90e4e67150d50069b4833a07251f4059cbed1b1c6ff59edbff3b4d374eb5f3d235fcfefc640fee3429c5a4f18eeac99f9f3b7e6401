@@ -1,0 +1,15 @@
+import type { DatePickerContentProps, DatePickerContentState } from "@ui-sdk/core/date-picker";
+import { type PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", DatePickerContentState> & Omit<DatePickerContentProps, "container"> & {
+    /** Renders the popup into this element instead of in place. */
+    container?: PopupContainer;
+};
+/**
+ * The popup. Without content it renders Previous, the heading, Next and a
+ * grid for each month; every Calendar part works inside it.
+ * @stable
+ */
+declare const DatePickerContent: import("svelte").Component<$$ComponentProps, {}, "">;
+type DatePickerContent = ReturnType<typeof DatePickerContent>;
+export default DatePickerContent;

@@ -1,0 +1,154 @@
+"use client";
+// src/toast-parts.tsx
+import {
+  createToaster as createCoreToaster,
+  toast as coreToast,
+  toastRegion
+} from "@ui-sdk/core/toast";
+import {
+  toastProgress
+} from "@ui-sdk/core/renderer";
+import * as React from "react";
+import { renderPopup } from "./popup.js";
+import {
+  useGivenSlotIn,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+var ToastContext = React.createContext(null);
+function useToast(part) {
+  const context = React.useContext(ToastContext);
+  if (!context) {
+    throw new Error(`${part} must be used inside <Toast>, in a <ToastRegion>.`);
+  }
+  return context;
+}
+function ToastRegion(props) {
+  return /* @__PURE__ */ jsx(Region, { ...props, placed: true });
+}
+function Region({
+  toaster,
+  side,
+  align,
+  maxVisible,
+  expanded,
+  shortcut,
+  pendingAnnouncement,
+  debug,
+  placed,
+  container,
+  children,
+  "aria-label": label,
+  ...props
+}) {
+  const region = usePrimitive(toastRegion, {
+    toaster,
+    side,
+    align,
+    maxVisible,
+    expanded,
+    shortcut,
+    pendingAnnouncement,
+    debug,
+    placed,
+    label
+  });
+  const slot = useGivenSlotIn(region);
+  const list = (state) => /* @__PURE__ */ jsx("ol", { ...slot("list"), children: state.toasts.map((item) => {
+    const toast2 = item.toast;
+    return /* @__PURE__ */ jsx(ToastContext.Provider, { value: { region, toast: toast2 }, children: children ? children(toast2, item) : /* @__PURE__ */ jsx(DataToast, { toast: toast2 }) }, toast2.id);
+  }) });
+  const element = usePart(
+    region,
+    "region",
+    {},
+    { ...props, children: list },
+    "section"
+  );
+  return element && renderPopup(element, container);
+}
+function DataToast({ toast: toast2 }) {
+  return /* @__PURE__ */ jsxs(Toast, { children: [
+    /* @__PURE__ */ jsxs("div", { children: [
+      toast2.title != null && /* @__PURE__ */ jsx(ToastTitle, {}),
+      toast2.description != null && /* @__PURE__ */ jsx(ToastDescription, {})
+    ] }),
+    toast2.action && /* @__PURE__ */ jsx(ToastAction, {}),
+    toast2.cancel && /* @__PURE__ */ jsx(ToastClose, { action: toast2.cancel.onCancel, children: toast2.cancel.label })
+  ] });
+}
+function Toast(props) {
+  const { region, toast: toast2 } = useToast("Toast");
+  return usePart(region, "root", { id: toast2.id }, props, "li");
+}
+function ToastTitle({ children, ...props }) {
+  const { toast: toast2 } = useToast("ToastTitle");
+  const content = children ?? toast2.title;
+  return content == null ? null : /* @__PURE__ */ jsx(TextPart, { text: "title", ...props, children: content });
+}
+function ToastDescription({ children, ...props }) {
+  const { toast: toast2 } = useToast("ToastDescription");
+  const content = children ?? toast2.description;
+  return content == null ? null : /* @__PURE__ */ jsx(TextPart, { text: "description", ...props, children: content });
+}
+function TextPart({
+  text,
+  ...props
+}) {
+  const { region, toast: toast2 } = useToast("ToastTitle");
+  return usePart(region, text, { id: toast2.id }, props);
+}
+function ToastProgress(props) {
+  const { region, toast: toast2 } = useToast("ToastProgress");
+  region.instance.use(toastProgress);
+  return usePart(region, "progress", { id: toast2.id }, props);
+}
+function ToastAction(props) {
+  const { toast: toast2 } = useToast("ToastAction");
+  return toast2.action || props.onAction ? /* @__PURE__ */ jsx(ActionPart, { ...props }) : null;
+}
+function ActionPart({
+  onAction,
+  dismiss,
+  children,
+  ...props
+}) {
+  const { region, toast: toast2 } = useToast("ToastAction");
+  const href = toast2.action?.href;
+  const part = { id: React.useId(), toast: toast2.id, onAction, dismiss };
+  const element = {
+    ...href ? { href } : { type: "button" },
+    ...props,
+    children: children ?? toast2.action?.label
+  };
+  return usePart(
+    region,
+    "action",
+    part,
+    element,
+    href ? "a" : "button"
+  );
+}
+function ToastClose({
+  action,
+  ...props
+}) {
+  const { region, toast: toast2 } = useToast("ToastClose");
+  const part = { id: React.useId(), toast: toast2.id, action };
+  return usePart(region, "close", part, { type: "button", ...props }, "button");
+}
+var toast = coreToast;
+var createToaster = createCoreToaster;
+export {
+  Region,
+  Toast,
+  ToastAction,
+  ToastClose,
+  ToastDescription,
+  ToastProgress,
+  ToastRegion,
+  ToastTitle,
+  createToaster,
+  toast
+};

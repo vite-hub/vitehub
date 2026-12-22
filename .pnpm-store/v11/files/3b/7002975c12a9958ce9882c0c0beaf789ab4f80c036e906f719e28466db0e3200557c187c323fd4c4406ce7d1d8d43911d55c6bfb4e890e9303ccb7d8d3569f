@@ -1,0 +1,15 @@
+import { type PartConfig } from "./schema.svelte";
+type $$ComponentProps = {
+    config: PartConfig;
+    props: Record<string, any>;
+};
+/**
+ * A part from `createParts`, bound by `config` to its primitive, slot and tag:
+ * the slot's props, read through its schema, and the rest on the element. The
+ * root also makes the instance from the primitive's options and shares it with
+ * the parts inside, and renders only its children when it has no tag. `props`
+ * are the user's, as the parent passed them.
+ */
+declare const SchemaPart: import("svelte").Component<$$ComponentProps, {}, "">;
+type SchemaPart = ReturnType<typeof SchemaPart>;
+export default SchemaPart;

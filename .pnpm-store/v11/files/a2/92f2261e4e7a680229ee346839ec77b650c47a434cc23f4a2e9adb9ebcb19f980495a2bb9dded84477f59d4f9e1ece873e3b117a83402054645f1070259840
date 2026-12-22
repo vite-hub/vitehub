@@ -1,0 +1,10 @@
+export { accessibleName, hasAccessibleName, namedByContent, roleOf, } from "./accessible-name.js";
+export { apart } from "./apart.js";
+export { textDiff, textFieldAdapter } from "./caret.js";
+export { fuzzyFilter } from "./fuzzy.js";
+export { createInputHistory, type InputHistoryOptions } from "./input-history.js";
+export { labelElements } from "./labels.js";
+export { bindPageLocale, localeOf, pageLocale } from "./locale.js";
+export { foldText, leadingSpaces, matchRanges, type MatchSegment, matchSegments, } from "./match.js";
+export { type EditorChange, type EditorReplaceOptions, type TextEditorAdapter, type TextRange, type TextRect, type Token, type TokenInsert, } from "./text-editor.js";
+export { createTypeahead, isTypeaheadKey, labelOf, normalize, textOf, } from "./typeahead.js";

@@ -1,0 +1,10 @@
+import { type ImageCropperHandleProps, type ImageCropperHandleState } from "@ui-sdk/core/image-cropper";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ImageCropperHandleState> & ImageCropperHandleProps;
+/**
+ * An edge or corner of the selection, by its `position`, that resizes it in a box.
+ * @experimental
+ */
+declare const ImageCropperHandle: import("svelte").Component<$$ComponentProps, {}, "">;
+type ImageCropperHandle = ReturnType<typeof ImageCropperHandle>;
+export default ImageCropperHandle;

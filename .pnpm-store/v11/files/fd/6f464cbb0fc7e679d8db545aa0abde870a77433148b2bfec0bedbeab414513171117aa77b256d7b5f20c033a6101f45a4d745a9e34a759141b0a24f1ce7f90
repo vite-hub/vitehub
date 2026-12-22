@@ -1,0 +1,35 @@
+<!--
+@component
+The selected value, for rendering chips or a summary. `children` gets its
+state. Without children, it shows the label. Renders no element.
+@stable
+-->
+<script lang="ts">
+  import {
+    combobox,
+    type ComboboxValueProps,
+    type ComboboxValueState,
+  } from "@ui-sdk/core/combobox"
+  import { comboboxValue } from "@ui-sdk/core/renderer"
+  import type { Snippet } from "svelte"
+  import { useHandle } from "../instance.js"
+  import { useHandlePart } from "../use-primitive.svelte.js"
+
+  let {
+    maxLabels,
+    getMoreLabel,
+    children,
+  }: ComboboxValueProps & {
+    /** Content. Receives the value's state: `value`, `labels` and `label`. */
+    children?: Snippet<[ComboboxValueState]>
+  } = $props()
+
+  const owner = useHandle(combobox)
+  owner.instance.use(comboboxValue)
+  const value = useHandlePart(owner, "value", () => ({
+    maxLabels,
+    getMoreLabel,
+  }))
+</script>
+
+{#if children}{@render children(value.state)}{:else}{value.state.label}{/if}

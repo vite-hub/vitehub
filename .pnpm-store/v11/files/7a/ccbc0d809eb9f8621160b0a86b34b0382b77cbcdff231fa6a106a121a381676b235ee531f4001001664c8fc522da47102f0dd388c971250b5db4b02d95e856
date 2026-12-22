@@ -1,0 +1,9 @@
+import { type Snippet } from "svelte";
+type $$ComponentProps = {
+    index: number;
+    step: () => number;
+    children?: Snippet;
+};
+declare const RatingItemScope: import("svelte").Component<$$ComponentProps, {}, "">;
+type RatingItemScope = ReturnType<typeof RatingItemScope>;
+export default RatingItemScope;

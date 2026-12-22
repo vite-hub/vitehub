@@ -1,0 +1,47 @@
+import type { DialogContentState } from "@ui-sdk/core/dialog";
+import { type PopupContainer } from "../popup.svelte";
+declare function $$render<Payload = unknown>(): {
+    props: Omit<import("svelte/elements").HTMLAttributes<HTMLDivElement>, "children"> & {
+        [attribute: string]: unknown;
+    } & {
+        render?: import("svelte").Snippet<[{
+            props: import("../use-primitive.svelte").SlotAttributes;
+            state: DialogContentState<Payload>;
+            children?: import("svelte").Snippet<[DialogContentState<Payload>]> | undefined;
+        }]> | undefined;
+        children?: import("svelte").Snippet<[DialogContentState<Payload>]> | undefined;
+    } & import("@ui-sdk/core").PortalProps & {
+        initialFocus?: import("@ui-sdk/core/dialog").DialogInitialFocus;
+        finalFocus?: import("@ui-sdk/core/dialog").DialogFinalFocus;
+        keepMounted?: boolean;
+        inline?: boolean;
+    } & {
+        /** Renders the popup into this element instead of in place. */
+        container?: PopupContainer;
+    };
+    exports: {};
+    bindings: "";
+    slots: {};
+    events: {};
+};
+declare class __sveltets_Render<Payload = unknown> {
+    props(): ReturnType<typeof $$render<Payload>>['props'];
+    events(): ReturnType<typeof $$render<Payload>>['events'];
+    slots(): ReturnType<typeof $$render<Payload>>['slots'];
+    bindings(): "";
+    exports(): {};
+}
+interface $$IsomorphicComponent {
+    new <Payload = unknown>(options: import('svelte').ComponentConstructorOptions<ReturnType<__sveltets_Render<Payload>['props']>>): import('svelte').SvelteComponent<ReturnType<__sveltets_Render<Payload>['props']>, ReturnType<__sveltets_Render<Payload>['events']>, ReturnType<__sveltets_Render<Payload>['slots']>> & {
+        $$bindings?: ReturnType<__sveltets_Render<Payload>['bindings']>;
+    } & ReturnType<__sveltets_Render<Payload>['exports']>;
+    <Payload = unknown>(internal: unknown, props: ReturnType<__sveltets_Render<Payload>['props']> & {}): ReturnType<__sveltets_Render<Payload>['exports']>;
+    z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
+}
+/**
+ * The dialog itself, named by its title and described by its description.
+ * @stable
+ */
+declare const DialogContent: $$IsomorphicComponent;
+type DialogContent<Payload = unknown> = InstanceType<typeof DialogContent<Payload>>;
+export default DialogContent;

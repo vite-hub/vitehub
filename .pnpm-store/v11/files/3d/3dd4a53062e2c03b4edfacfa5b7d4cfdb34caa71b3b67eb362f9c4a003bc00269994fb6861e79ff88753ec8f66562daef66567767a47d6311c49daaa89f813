@@ -1,0 +1,58 @@
+import type { ChangeDetails } from "@ui-sdk/core";
+import { type TabsController, type TabsState, type TabsValueChangeReason } from "@ui-sdk/core/tabs";
+declare function $$render<T extends string = string>(): {
+    props: Omit<import("svelte/elements").HTMLAttributes<HTMLDivElement>, "children"> & {
+        [attribute: string]: unknown;
+    } & {
+        render?: import("svelte").Snippet<[{
+            props: import("../use-primitive.svelte").SlotAttributes;
+            state: TabsState;
+            children?: import("svelte").Snippet<[TabsState]> | undefined;
+        }]> | undefined;
+        children?: import("svelte").Snippet<[TabsState]> | undefined;
+    } & {
+        /** The selected tab's value. Bind it with `bind:value` to control the tabs. `null` selects nothing. */
+        value?: T | null;
+        /** The tab selected at first, when uncontrolled. Defaults to the first enabled tab. */
+        defaultValue?: T | null;
+        /** Which arrow keys move between tabs: left and right, or up and down. */
+        orientation?: "horizontal" | "vertical";
+        /** `"automatic"` selects a tab as soon as arrow keys focus it. `"manual"` waits for Enter or Space. */
+        activation?: "automatic" | "manual";
+        /** Whether arrow keys wrap from the last tab to the first. */
+        loop?: boolean;
+        /** Keeps hidden panels in the page as `hidden="until-found"`, so find in page can select their tab. */
+        hiddenUntilFound?: boolean;
+        /** Selects tabs from anywhere. Create one with `createTabsController()`. */
+        controller?: TabsController<T>;
+        /** Logs every state change with its reason. */
+        debug?: boolean;
+        /** Runs when the selection wants to change. `details.reason` says why, and `details.cancel()` stops it. */
+        onValueChange?: (value: T | null, details: ChangeDetails<TabsValueChangeReason>) => void;
+    };
+    exports: {};
+    bindings: "value";
+    slots: {};
+    events: {};
+};
+declare class __sveltets_Render<T extends string = string> {
+    props(): ReturnType<typeof $$render<T>>['props'];
+    events(): ReturnType<typeof $$render<T>>['events'];
+    slots(): ReturnType<typeof $$render<T>>['slots'];
+    bindings(): "value";
+    exports(): {};
+}
+interface $$IsomorphicComponent {
+    new <T extends string = string>(options: import('svelte').ComponentConstructorOptions<ReturnType<__sveltets_Render<T>['props']>>): import('svelte').SvelteComponent<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> & {
+        $$bindings?: ReturnType<__sveltets_Render<T>['bindings']>;
+    } & ReturnType<__sveltets_Render<T>['exports']>;
+    <T extends string = string>(internal: unknown, props: ReturnType<__sveltets_Render<T>['props']> & {}): ReturnType<__sveltets_Render<T>['exports']>;
+    z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
+}
+/**
+ * Layered sections of content, one shown at a time.
+ * @stable
+ */
+declare const Tabs: $$IsomorphicComponent;
+type Tabs<T extends string = string> = InstanceType<typeof Tabs<T>>;
+export default Tabs;

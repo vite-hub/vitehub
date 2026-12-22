@@ -1,0 +1,10 @@
+import type { CalendarGridCell } from "@ui-sdk/core/calendar";
+import type { Snippet } from "svelte";
+type $$ComponentProps = {
+    week: CalendarGridCell[];
+    index: number;
+    day?: Snippet<[CalendarGridCell]>;
+};
+declare const CalendarWeek: import("svelte").Component<$$ComponentProps, {}, "">;
+type CalendarWeek = ReturnType<typeof CalendarWeek>;
+export default CalendarWeek;

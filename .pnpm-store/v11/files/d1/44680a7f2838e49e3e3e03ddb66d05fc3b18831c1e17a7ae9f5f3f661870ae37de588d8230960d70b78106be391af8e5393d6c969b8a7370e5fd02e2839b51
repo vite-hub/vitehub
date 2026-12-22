@@ -1,0 +1,11 @@
+import { type ColorPickerAreaProps, type ColorPickerState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ColorPickerState> & ColorPickerAreaProps;
+/**
+ * A surface for two channels, `x` and `y`. Its background comes from
+ * `--color-area-background` where gradients draw it, or a `ColorPickerAreaCanvas`.
+ * @experimental
+ */
+declare const ColorPickerArea: import("svelte").Component<$$ComponentProps, {}, "">;
+type ColorPickerArea = ReturnType<typeof ColorPickerArea>;
+export default ColorPickerArea;

@@ -1,0 +1,10 @@
+import { type AvatarFallbackProps, type AvatarState } from "@ui-sdk/core/avatar";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", AvatarState> & AvatarFallbackProps;
+/**
+ * Shown while there's no loaded image, after its `delay`.
+ * @stable
+ */
+declare const AvatarFallback: import("svelte").Component<$$ComponentProps, {}, "">;
+type AvatarFallback = ReturnType<typeof AvatarFallback>;
+export default AvatarFallback;

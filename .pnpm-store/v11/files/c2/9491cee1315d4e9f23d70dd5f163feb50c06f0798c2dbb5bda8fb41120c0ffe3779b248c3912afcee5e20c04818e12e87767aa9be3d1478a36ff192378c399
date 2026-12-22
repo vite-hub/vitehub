@@ -1,0 +1,11 @@
+import type { DialogCloseProps, DialogCloseState } from "@ui-sdk/core/dialog";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", DialogCloseState> & DialogCloseProps;
+/**
+ * A button that closes the dialog. An `action` runs first, and a Promise it returns keeps the dialog open
+ * until it settles.
+ * @stable
+ */
+declare const DialogClose: import("svelte").Component<$$ComponentProps, {}, "">;
+type DialogClose = ReturnType<typeof DialogClose>;
+export default DialogClose;

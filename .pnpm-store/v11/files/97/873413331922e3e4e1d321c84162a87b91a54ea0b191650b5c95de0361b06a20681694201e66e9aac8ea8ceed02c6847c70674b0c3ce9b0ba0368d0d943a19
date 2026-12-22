@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The dialog's title, which names it. A level 2 heading by default.
+ * @stable
+ */
+declare const DialogTitle: import("svelte").Component<PartProps<"h2">, {}, "">;
+type DialogTitle = ReturnType<typeof DialogTitle>;
+export default DialogTitle;

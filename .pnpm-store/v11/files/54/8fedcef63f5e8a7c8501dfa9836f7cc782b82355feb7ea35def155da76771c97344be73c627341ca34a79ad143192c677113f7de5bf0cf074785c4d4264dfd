@@ -1,0 +1,9 @@
+import { type AutocompleteArrowState } from "@ui-sdk/core/autocomplete";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * An arrow on the popup's edge that points at the field.
+ * @stable
+ */
+declare const AutocompleteArrow: import("svelte").Component<PartProps<"div", AutocompleteArrowState>, {}, "">;
+type AutocompleteArrow = ReturnType<typeof AutocompleteArrow>;
+export default AutocompleteArrow;

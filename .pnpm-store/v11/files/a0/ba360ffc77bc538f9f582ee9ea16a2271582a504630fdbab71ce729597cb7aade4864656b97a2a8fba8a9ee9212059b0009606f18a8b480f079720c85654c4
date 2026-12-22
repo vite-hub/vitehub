@@ -1,0 +1,10 @@
+import { type MenuItemProps, type MenuItemState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", MenuItemState> & MenuItemProps;
+/**
+ * An action. Pressing it runs its `onSelect` and closes the menu, unless `closeOnSelect` is false.
+ * @stable
+ */
+declare const MenuItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuItem = ReturnType<typeof MenuItem>;
+export default MenuItem;

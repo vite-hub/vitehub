@@ -1,0 +1,1349 @@
+// src/foundation/popups/popup.ts
+import { openAttrs } from "../kernel/attrs.js";
+import { createController } from "../kernel/controller.js";
+import { deriveFromOptions } from "../kernel/derive.js";
+import { on } from "../kernel/events.js";
+import {
+  activeLayers,
+  escapeLayer,
+  findLayer,
+  lastClosed,
+  lastEscape,
+  layerContains,
+  layerCount,
+  markClosed,
+  openedSince,
+  pushLayer
+} from "../platform/layers.js";
+import { inertOutside, lockScroll } from "./modal.js";
+import {
+  focusedBefore,
+  moveFocus,
+  restoreFocus,
+  sourceOf,
+  trackInput
+} from "../kernel/modality.js";
+import { isAfter } from "../kernel/order.js";
+import { isHandingOver } from "../kernel/primitive.js";
+import { isBrowser } from "../platform/env.js";
+import {
+  afterPaint,
+  ahead,
+  enforceHidden,
+  entering,
+  writeStyle
+} from "../platform/style.js";
+import {
+  activeElement,
+  composedClosest,
+  composedContains,
+  rendersInside,
+  supportsTopLayer,
+  watchPortals
+} from "../platform/platform.js";
+import {
+  resolveBehavior
+} from "./popup-behavior.js";
+import { registerPopupElement } from "./popup-elements.js";
+import { guardFrames } from "./frame-guards.js";
+import {
+  animateIn,
+  animateOutTogether,
+  exitAttrs,
+  writeOpen
+} from "../motion/presence.js";
+import {
+  composedTabbables,
+  nextTabbable,
+  positiveTabStops,
+  radioGroup,
+  tabbables
+} from "../focus/tabbable.js";
+import { focusLost } from "../focus/keep-focus.js";
+function modalTriple(modal) {
+  return {
+    consumeOutsidePress: modal === true || modal === "pointer",
+    trapFocus: modal === true || modal === "trap-focus",
+    inertAndLock: modal === true
+  };
+}
+var openerBySource = {
+  mouse: "pointer",
+  pen: "pointer",
+  touch: "touch",
+  keyboard: "keyboard",
+  virtual: "keyboard",
+  programmatic: "imperative",
+  agent: "imperative"
+};
+var openerOf = (event) => event ? openerBySource[sourceOf(event)] : "imperative";
+var looking = /* @__PURE__ */ new Set();
+async function withoutFocus(elements, run) {
+  const added = elements.filter((el) => !looking.has(el));
+  added.forEach((el) => looking.add(el));
+  try {
+    return await run();
+  } finally {
+    added.forEach((el) => looking.delete(el));
+  }
+}
+function initialFocusPlan(opener) {
+  if (opener === "initial" || opener === "hover") {
+    return "none";
+  }
+  if (opener === "touch") {
+    return "popup";
+  }
+  return "auto";
+}
+function outsidePressFocus(press) {
+  if (press.focusable && !press.consumed) {
+    return false;
+  }
+  return press.type === "pointerdown" ? "later" : true;
+}
+var selectableTypes = /* @__PURE__ */ new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "email",
+  "password"
+]);
+function selectFilled(el) {
+  if (el.localName === "input" && selectableTypes.has(el.type) && el.value && el.getAttribute("aria-expanded") !== "true") {
+    ;
+    el.select();
+  }
+}
+function firstUsable(candidates, usable2) {
+  for (const candidate of candidates) {
+    const value = candidate();
+    if (value && usable2(value)) {
+      return value;
+    }
+  }
+}
+function createPopupController() {
+  return createController();
+}
+function deriveOpen(context, keys, derive) {
+  deriveFromOptions(
+    context,
+    keys,
+    (synced, state) => "open" in synced && synced.open !== state.open ? derive(!!synced.open, state) : void 0
+  );
+}
+function popupTriggerAttrs(state, id, haspopup, key = "", first) {
+  const active = state.trigger == null || state.trigger === key;
+  const open = state.open && active;
+  const named = (state.trigger ?? first ?? key) === key;
+  return {
+    id: named ? `${id}-trigger` : void 0,
+    "aria-haspopup": haspopup,
+    "aria-expanded": String(open),
+    "aria-controls": active && state.mounted ? `${id}-content` : void 0,
+    ...openAttrs(open)
+  };
+}
+function disabledTriggerAttrs(props) {
+  const focusable = props.disabled && props.focusableWhenDisabled;
+  return {
+    disabled: props.disabled && !focusable ? "" : void 0,
+    "aria-disabled": focusable ? "true" : void 0,
+    "data-disabled": props.disabled ? "" : void 0
+  };
+}
+function popupShownAttrs(state) {
+  return {
+    hidden: state.mounted ? void 0 : "",
+    ...openAttrs(state.open),
+    ...exitAttrs(!state.open && state.mounted)
+  };
+}
+function popupContentAttrs(state, id) {
+  return {
+    id: `${id}-content`,
+    tabindex: "-1",
+    ...popupShownAttrs(state)
+  };
+}
+var focusableSelector = "a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]";
+function resolveTarget(target, root) {
+  if (typeof target === "function") {
+    return target() ?? void 0;
+  }
+  if (typeof target === "string") {
+    return root.querySelector(target) ?? void 0;
+  }
+  return target;
+}
+function usable(el) {
+  return el.isConnected && !composedClosest(el, "[inert]");
+}
+function readCaret(selection) {
+  const range = selection.getRangeAt(0).cloneRange();
+  const backward = !range.collapsed && selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  return { range, backward };
+}
+function focusIsLost() {
+  const active = activeElement();
+  return !active || focusLost(active);
+}
+function outsideBox(point, rect) {
+  return point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom;
+}
+function focusedFrom(el) {
+  return el.getRootNode().activeElement;
+}
+var resets = () => globalThis[/* @__PURE__ */ Symbol.for("ui-sdk.popover-reset@2")] ??= /* @__PURE__ */ new WeakMap();
+function resetPopoverStyles(doc, selectors) {
+  let reset = resets().get(doc);
+  if (!reset) {
+    resets().set(doc, reset = { selectors: /* @__PURE__ */ new Set(), css: "" });
+  }
+  const known = reset.selectors;
+  if (!selectors.every((selector) => known.has(selector))) {
+    selectors.forEach((selector) => known.add(selector));
+    const list = (all) => all.map((selector) => `${selector}[popover]`).join(", ");
+    const covering = [...known].filter(
+      (selector) => /-(backdrop|viewport)"\]$/.test(selector)
+    );
+    const cover = covering.length ? ` :where(${list(covering)}) { inset: 0 }` : "";
+    reset.css = `@layer ui-sdk { :where(${list([...known])}) { inset: auto; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; background: none }${cover} }`;
+  }
+  if (reset.css) {
+    writeStyle(doc, "ui-sdk-popover-reset", reset.css);
+  }
+}
+var prepared = /* @__PURE__ */ new WeakSet();
+function prepareReset(selectors) {
+  if (!isBrowser || prepared.has(selectors)) {
+    return;
+  }
+  prepared.add(selectors);
+  ahead(() => {
+    resetPopoverStyles(document, selectors);
+    enforceHidden(document);
+  });
+}
+var answering;
+function watchClose(close) {
+  const Watcher = globalThis.CloseWatcher;
+  if (!Watcher || !/Android/.test(navigator.userAgent)) {
+    return;
+  }
+  let watcher;
+  let stopped = false;
+  const watch = () => {
+    if (stopped) {
+      return;
+    }
+    try {
+      watcher = new Watcher();
+    } catch {
+      return;
+    }
+    let answered = false;
+    watcher.addEventListener("cancel", (event) => {
+      const first = !answering;
+      if (first) {
+        const rewatch = answering = [];
+        setTimeout(() => {
+          answering = void 0;
+          for (const watch2 of rewatch.reverse()) {
+            watch2();
+          }
+        });
+      }
+      if (first && performance.now() - lastEscape() >= 100) {
+        answered = true;
+        if (close(event)) {
+          event.preventDefault();
+        }
+      } else {
+        event.preventDefault();
+      }
+    });
+    watcher.addEventListener("close", () => {
+      if (!answered) {
+        answering?.push(watch);
+      }
+    });
+  };
+  watch();
+  return () => {
+    stopped = true;
+    watcher?.destroy();
+  };
+}
+var claimedFocus = /* @__PURE__ */ new WeakSet();
+var layerParts = /* @__PURE__ */ new WeakMap();
+var layerHosts = /* @__PURE__ */ new WeakMap();
+var freezing = /* @__PURE__ */ new WeakSet();
+var showsAgain = /* @__PURE__ */ new WeakMap();
+function above(layer, modal) {
+  for (let up = layer; up; up = up.parent) {
+    if (up === modal || freezing.has(up) && (up.order ?? 0) > (modal.order ?? 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+function createPopupLayer(options) {
+  const behavior = resolveBehavior(options.preset, options);
+  const tabMode = () => typeof behavior.tab === "function" ? behavior.tab(options.modal()) : behavior.tab;
+  const { store } = options;
+  let bound;
+  let shown;
+  let layer;
+  let closedByPress = false;
+  let stopExit;
+  let releaseInert;
+  let releaseWatcher;
+  let opener = store.get().open ? "initial" : "imperative";
+  let focusPending = behavior.focusOnMount && store.get().open;
+  let enterPending = false;
+  let openedOnPress = false;
+  let openedByKey = false;
+  let returnMode = true;
+  let quiet = false;
+  let before;
+  let scrolled;
+  let watching;
+  let tabbing = false;
+  let caret;
+  let openedWithoutTrigger = store.get().open;
+  let upstream = () => void 0;
+  let path = [];
+  const returnTrigger = options.returnTrigger ?? options.trigger;
+  let place;
+  let checkPlacement;
+  let remodal;
+  let observer;
+  const complete = (open, closed) => options.onOpenChangeComplete?.(open, closed);
+  const mountedAs = (open) => open || !!shown?.el && isBrowser;
+  deriveOpen(
+    { store },
+    ["mounted"],
+    (open) => mountedAs(open) === open ? { mounted: open } : void 0
+  );
+  function focusOutside(el) {
+    const active = activeElement();
+    if (!active || active === active.ownerDocument.body) {
+      return;
+    }
+    return el ? focusedBefore(active, (node) => composedContains(el, node)) : active;
+  }
+  function openedFrom(focused) {
+    before = focused;
+    const selection = focused?.isContentEditable ? focused.ownerDocument.getSelection() : null;
+    caret = selection?.rangeCount && focused.contains(selection.anchorNode) ? readCaret(selection) : void 0;
+    const openerLayer = before && findLayer(before);
+    const openerTarget = openerLayer ? void 0 : lastClosed();
+    upstream = openerLayer?.returnTarget ?? (() => openerTarget);
+  }
+  function recordScroll() {
+    stopWatching();
+    scrolled = void 0;
+    if (!isBrowser || bound || !behavior.movesFocus) {
+      return;
+    }
+    const positions = /* @__PURE__ */ new Map();
+    const record = (from) => {
+      let at = from;
+      while (at && !positions.has(at)) {
+        positions.set(at, [at.scrollTop, at.scrollLeft]);
+        at = at.parentElement ?? at.getRootNode().host;
+      }
+    };
+    record(options.trigger() ?? document.scrollingElement);
+    const watch = (container) => record(
+      container instanceof Element ? container : container.host
+    );
+    watching = { watch, stop: watchPortals(watch) };
+    scrolled = positions;
+  }
+  function stopWatching() {
+    watching?.stop();
+    watching = void 0;
+  }
+  let wasOpen = store.get().open;
+  store.subscribe(() => {
+    const { open } = store.get();
+    if (open === wasOpen) {
+      return;
+    }
+    wasOpen = open;
+    if (open) {
+      observer?.(true);
+      options.onOpenChange?.(true);
+      stopExit?.();
+      stopExit = void 0;
+      if (shown) {
+        for (const part of [shown.el, shown.backdrop]) {
+          if (part) {
+            writeOpen(part, true);
+          }
+        }
+      }
+      const from2 = options.trigger();
+      quiet = opener === "imperative" && !!from2 && looking.has(from2);
+      focusPending = !quiet;
+      enterPending = true;
+      returnMode = true;
+      openedFrom(isBrowser ? focusOutside(bound?.el) : void 0);
+      recordScroll();
+      const trigger2 = returnTrigger();
+      openedWithoutTrigger = opener === "imperative" || openedByKey && !!before && !findLayer(before) && !lastClosed() && !(trigger2 && composedContains(trigger2, before));
+      const exiting2 = !!shown;
+      store.set({ mounted: true });
+      if (bound) {
+        if (exiting2) {
+          hide();
+        }
+        show();
+      } else if (!isBrowser) {
+        enterPending = false;
+        complete(true);
+      }
+      return;
+    }
+    stopWatching();
+    const mode = behavior.movesFocus && !quiet && returnMode;
+    returnMode = true;
+    focusPending = false;
+    enterPending = false;
+    opener = "imperative";
+    openedByKey = false;
+    const closed = observer?.(false);
+    closedByPress = closed?.reason === "outside-press";
+    const el = shown?.el;
+    if (layer) {
+      markClosed(returnTarget());
+    }
+    const from = upstream;
+    const range = caret;
+    caret = void 0;
+    if (!el || !isBrowser) {
+      options.onOpenChange?.(false, closed);
+      store.set({ mounted: false });
+      complete(false, closed);
+      return;
+    }
+    const active = activeElement();
+    const trigger = options.trigger();
+    const hadFocus = !active || active === el.ownerDocument.body || composedContains(el, active) || !!layer && layerContains(layer, active) && !(trigger && composedContains(trigger, active));
+    options.onOpenChange?.(false, closed);
+    bound?.config.onClose?.();
+    const order = layerCount();
+    const setting = options.finalFocus?.() ?? "trigger";
+    const exiting = [el, ...shown?.backdrop ? [shown.backdrop] : []];
+    exiting.forEach((target) => writeOpen(target, false));
+    let ended = false;
+    const stop = animateOutTogether(exiting, () => {
+      ended = true;
+      stopExit = void 0;
+      store.set({ mounted: false });
+      hide();
+      complete(false, closed);
+    });
+    if (!ended) {
+      stopExit = stop;
+    }
+    releaseInert?.();
+    releaseInert = void 0;
+    releaseWatcher?.();
+    releaseWatcher = void 0;
+    if (!mode || !hadFocus) {
+      return;
+    }
+    if (mode === true) {
+      const back = (setting2) => {
+        returnFocus(el, from, false, range, setting2);
+        const target = activeElement();
+        setTimeout(() => {
+          if (target && !target.isConnected && focusIsLost() && !openedSince(order)) {
+            returnFocus(el, from, false, void 0, setting2);
+          }
+        });
+      };
+      if (isHandingOver()) {
+        queueMicrotask(() => {
+          if (!openedSince(order)) {
+            back(options.finalFocus?.() ?? setting);
+          }
+        });
+      } else {
+        back(setting);
+      }
+      return;
+    }
+    if (mode === "unless-moved") {
+      queueMicrotask(() => {
+        const now = activeElement();
+        const moved = !!now && now !== el.ownerDocument.body && !composedContains(el, now);
+        if (!moved && !openedSince(order)) {
+          returnFocus(el, from, false, range, setting);
+        }
+      });
+      return;
+    }
+    const settle = () => {
+      off();
+      clearTimeout(fallback);
+      setTimeout(() => {
+        const active2 = activeElement();
+        if (!active2 || active2 === el.ownerDocument.body) {
+          returnFocus(el, from, false, range, setting);
+        }
+      });
+    };
+    const off = on(window, "pointerup", settle, { capture: true });
+    const fallback = setTimeout(settle, 1e3);
+  });
+  function returnChain(el, take, from = upstream, strict = false) {
+    const inherited = () => from(take, strict);
+    const nearby = () => neighbour(el, strict);
+    return openedWithoutTrigger ? [() => before, inherited, returnTrigger, nearby, options.trigger] : [returnTrigger, () => before, inherited, nearby, options.trigger];
+  }
+  let resolving = false;
+  function returnTarget(take = usable, strict = false) {
+    if (resolving) {
+      return;
+    }
+    resolving = true;
+    try {
+      return firstUsable(returnChain(shown?.el, take, upstream, strict), take);
+    } finally {
+      resolving = false;
+    }
+  }
+  function neighbour(el, strict = false) {
+    const trigger = path[0]?.node;
+    if (trigger?.isConnected && !el?.contains(trigger)) {
+      for (const node of [
+        ...path.slice(1).map((step2) => step2.node),
+        trigger.ownerDocument.body
+      ]) {
+        const list = tabbables(node).filter(
+          (candidate) => !el?.contains(candidate)
+        );
+        const found = list.find(
+          (candidate) => isAfter(trigger, candidate) && !trigger.contains(candidate)
+        ) ?? list.filter((candidate) => isAfter(candidate, trigger)).pop();
+        if (found) {
+          return found;
+        }
+      }
+      return;
+    }
+    const index = path.findIndex(
+      (step2, i) => !step2.node.isConnected && path[i + 1]?.node.isConnected
+    );
+    if (index === -1) {
+      return;
+    }
+    const step = path[index];
+    const next = step.next?.deref();
+    const previous = step.previous?.deref();
+    const parent = path[index + 1].node;
+    const inPlace = (sibling) => !!sibling?.isConnected && sibling.parentNode === parent;
+    const closed = inPlace(next) ? next.previousElementSibling === (step.previous ? previous : null) : !step.next && (step.previous ? inPlace(previous) && !previous.nextElementSibling : !parent.firstElementChild);
+    if (strict && !closed) {
+      return;
+    }
+    const from = (node, candidate) => node.contains(candidate) || isAfter(node, candidate);
+    const after = inPlace(next) ? (candidate) => from(next, candidate) : inPlace(previous) ? (candidate) => isAfter(previous, candidate) && !previous.contains(candidate) : (candidate) => from(parent, candidate);
+    for (const { node } of path.slice(index + 1)) {
+      const list = tabbables(node).filter(
+        (candidate) => !el?.contains(candidate)
+      );
+      const prior = inPlace(previous) ? list.filter(
+        (candidate) => !from(previous, candidate) || previous.contains(candidate)
+      ).pop() : void 0;
+      const found = list.find(after) ?? prior ?? list[0];
+      if (found) {
+        return found;
+      }
+    }
+  }
+  function returnFocus(el, from, strict = false, range, setting = options.finalFocus?.() ?? "trigger") {
+    if (setting === "none") {
+      return;
+    }
+    const take = (target) => {
+      if (!usable(target) || el.contains(target)) {
+        return false;
+      }
+      const selection = target.ownerDocument.getSelection();
+      const kept = range && target === before ? selection?.rangeCount && target.contains(selection.anchorNode) ? readCaret(selection) : range : void 0;
+      restoreFocus(target);
+      if (activeElement() !== target) {
+        return false;
+      }
+      if (kept && target.contains(kept.range.startContainer)) {
+        const { startContainer, startOffset, endContainer, endOffset } = kept.range;
+        if (kept.backward) {
+          selection?.setBaseAndExtent(
+            endContainer,
+            endOffset,
+            startContainer,
+            startOffset
+          );
+        } else {
+          selection?.setBaseAndExtent(
+            startContainer,
+            startOffset,
+            endContainer,
+            endOffset
+          );
+        }
+      }
+      return true;
+    };
+    const chain = returnChain(el, take, from, strict);
+    if (setting !== "trigger") {
+      chain.unshift(() => resolveTarget(setting, el.ownerDocument));
+    }
+    firstUsable(chain, take);
+  }
+  function initialFocus(resolve, chosen) {
+    if (!focusPending || !shown || !store.get().open || !behavior.movesFocus) {
+      return;
+    }
+    focusPending = false;
+    const planned = initialFocusPlan(opener);
+    const plan = opener === "initial" && behavior.focusOnMount || planned === "popup" && chosen?.() ? "auto" : planned;
+    if (plan === "none") {
+      return;
+    }
+    const run = () => {
+      if (!shown || !store.get().open) {
+        return;
+      }
+      const target = plan === "popup" ? shown.el : resolve?.();
+      if (!target) {
+        return;
+      }
+      moveFocus(target);
+      if (!shown || !store.get().open) {
+        return;
+      }
+      const active = activeElement();
+      if (!active || !composedContains(target, active) && !composedContains(shown.el, active)) {
+        moveFocus(shown.el);
+        return;
+      }
+      selectFilled(target);
+    };
+    if (openedOnPress) {
+      requestAnimationFrame(() => {
+        const active = activeElement();
+        if (!shown || !active || !composedContains(shown.el, active)) {
+          run();
+        }
+      });
+    } else {
+      run();
+    }
+  }
+  function attach(el, config, binding) {
+    const cleanups = [];
+    const trigger = options.trigger();
+    const host = config.host?.() ?? el;
+    stopWatching();
+    if (opener === "initial" && !before) {
+      openedFrom(focusOutside(el));
+    }
+    const wasHidden = el.hasAttribute("hidden");
+    el.removeAttribute("hidden");
+    host.removeAttribute("hidden");
+    const backdrop = shown?.backdrop;
+    if (backdrop) {
+      const stop = showBackdrop(backdrop, config.inline);
+      cleanups.push(() => {
+        stop();
+        hideBackdrop(backdrop);
+      });
+    }
+    if (!config.inline) {
+      host.setAttribute("popover", "manual");
+      try {
+        host.showPopover();
+      } catch {
+      }
+      const active = scrolled && activeElement();
+      if (active && composedContains(el, active)) {
+        for (const [box, [top, left]] of scrolled) {
+          box.scrollTo({ top, left, behavior: "instant" });
+        }
+      }
+    }
+    scrolled = void 0;
+    if (binding || wasHidden) {
+      entering.add(el);
+    }
+    if (config.position && options.position) {
+      const placement = options.position(
+        () => config.anchor?.() ?? options.trigger(),
+        el,
+        config.position,
+        // Nothing shows the popup's place, but it would still take the next
+        // Escape or outside press, and come back open with its anchor.
+        () => options.close("anchor-hidden", { focus: false })
+      );
+      place = placement.place;
+      checkPlacement = placement.follow;
+      cleanups.push(placement, () => place = checkPlacement = void 0);
+      if (config.rendered) {
+        cleanups.push(config.rendered(placement.follow));
+      }
+    }
+    if (!config.inline && !supportsTopLayer() && !host.style.zIndex) {
+      host.style.zIndex = "2147483000";
+    }
+    cleanups.push(
+      animateIn(
+        el,
+        enterPending ? () => {
+          enterPending = false;
+          complete(true);
+        } : void 0
+      )
+    );
+    trackInput();
+    let modal = quiet ? modalTriple(false) : options.modal();
+    const blur = behavior.blur;
+    const persistent = options.persistent?.() ?? [];
+    const pressedBackdrop = (target, event) => target === el && !!event && "clientX" in event && outsideBox(
+      { x: event.clientX, y: event.clientY },
+      el.getBoundingClientRect()
+    );
+    const returnsTo = returnTrigger() ?? (!trigger && before?.isConnected ? before : void 0);
+    if (returnsTo || !trigger) {
+      path = [];
+    }
+    for (let node = returnsTo ?? null; node && node !== el.ownerDocument.body; node = node.parentElement) {
+      const { nextElementSibling: next, previousElementSibling: previous } = node;
+      path.push({
+        node,
+        next: next && new WeakRef(next),
+        previous: previous && new WeakRef(previous)
+      });
+    }
+    const own = {
+      // Without a trigger, it nests under the open popup it renders inside in
+      // the app, though a container takes it elsewhere in the page.
+      parent: options.parent?.() ?? (trigger ? findLayer(trigger) : activeLayers().reverse().find((layer2) => {
+        const around = layerHosts.get(layer2) ?? layer2.el;
+        return !!around && rendersInside(around, el);
+      })),
+      active: () => store.get().open,
+      exiting: () => !store.get().open && store.get().mounted,
+      modal: modal.consumeOutsidePress,
+      blocking: typeof behavior.blocking === "function" ? behavior.blocking(modal) : behavior.blocking,
+      outsidePress: behavior.outsidePress,
+      shield: behavior.shield,
+      component: options.owner?.component,
+      id: options.owner?.id,
+      el,
+      covers: (target) => host.contains(target),
+      contains: (target, event) => el.contains(target) && !pressedBackdrop(target, event) || persistent.some((node) => node.contains(target)) || (options.contains ? options.contains(target, event) : !!options.trigger()?.contains(target)),
+      overBackdrop: (x, y) => closedByPress && !!shown?.backdrop && !outsideBox({ x, y }, shown.backdrop.getBoundingClientRect()) && outsideBox({ x, y }, el.getBoundingClientRect()),
+      returnTarget,
+      onOutsidePress: (event) => {
+        const target = event.composedPath()[0];
+        options.close("outside-press", {
+          event,
+          focus: outsidePressFocus({
+            type: event.type,
+            focusable: !!target?.closest?.(focusableSelector),
+            consumed: modal.consumeOutsidePress
+          })
+        });
+      },
+      takesEscape: options.takesEscape,
+      onEscape: (event) => {
+        event.preventDefault();
+        if (options.onEscape) {
+          options.onEscape(event);
+        } else {
+          options.close("escape-key", { event, focus: true });
+        }
+      },
+      onBlur: blur === "never" ? void 0 : blur === "always" ? (event) => options.close("window-blur", { event, focus: false }) : (
+        // A click into an iframe never reaches the page.
+        (event) => setTimeout(() => {
+          const active = focusedFrom(el) ?? el.ownerDocument.activeElement;
+          if (active?.tagName === "IFRAME" && !el.contains(active)) {
+            options.close("focus-out", { event, focus: false });
+          }
+        })
+      )
+    };
+    layer = own;
+    layerParts.set(own, [el, ...backdrop ? [backdrop] : []]);
+    layerHosts.set(own, host);
+    cleanups.push(pushLayer(own));
+    showsAgain.set(own, {
+      inside: (outer) => rendersInside(outer, el) || !!trigger && outer.contains(trigger),
+      again: () => {
+        const focused = activeElement();
+        hide();
+        for (const part of [host, backdrop]) {
+          try {
+            part?.hidePopover();
+          } catch {
+          }
+        }
+        show();
+        if (focused && focused !== activeElement()) {
+          ;
+          focused.focus({ preventScroll: true });
+        }
+      }
+    });
+    if (modal.inertAndLock) {
+      freezing.add(own);
+    }
+    for (const onShow of [options.onShow, config.onShow]) {
+      const cleanup = onShow?.(own);
+      if (cleanup) {
+        cleanups.push(cleanup);
+      }
+    }
+    let releaseLock;
+    let releaseOwnInert;
+    let pendingFreeze;
+    const freezePage = () => {
+      const keep = [
+        el,
+        ...shown?.backdrop ? [shown.backdrop] : [],
+        ...persistent
+      ];
+      if (trigger && behavior.keepTrigger) {
+        keep.push(trigger);
+      }
+      for (const layer2 of activeLayers()) {
+        if (layer2 !== own && above(layer2, own)) {
+          keep.push(...layerParts.get(layer2) ?? []);
+        }
+      }
+      releaseLock = lockScroll(el.ownerDocument, el);
+      const inert = inertOutside(keep);
+      own.keep = inert.keep;
+      releaseInert = releaseOwnInert = inert;
+    };
+    const thawPage = () => {
+      pendingFreeze?.();
+      releaseOwnInert?.();
+      releaseLock?.();
+      if (releaseInert === releaseOwnInert) {
+        releaseInert = void 0;
+      }
+      releaseOwnInert = releaseLock = own.keep = void 0;
+    };
+    if (modal.inertAndLock) {
+      pendingFreeze = afterPaint(() => {
+        pendingFreeze = void 0;
+        if (!store.get().open) {
+          return;
+        }
+        const focused = activeElement();
+        freezePage();
+        if (tabMode() === "trap" && focused && !usable(focused)) {
+          focusPending = true;
+          initialFocus(config.initialFocus, config.chosenFocus);
+        }
+      });
+    }
+    remodal = () => {
+      const next = quiet ? modalTriple(false) : options.modal();
+      own.modal = next.consumeOutsidePress;
+      own.blocking = typeof behavior.blocking === "function" ? behavior.blocking(next) : behavior.blocking;
+      if (next.inertAndLock) {
+        freezing.add(own);
+      } else {
+        freezing.delete(own);
+      }
+      if (next.inertAndLock && !modal.inertAndLock && store.get().open) {
+        freezePage();
+      } else if (!next.inertAndLock && modal.inertAndLock) {
+        thawPage();
+      }
+      modal = next;
+    };
+    cleanups.push(thawPage, () => remodal = void 0);
+    const beneath = new Set(activeLayers());
+    for (let up = own.parent; up; up = up.parent) {
+      beneath.add(up);
+    }
+    beneath.delete(own);
+    for (const layer2 of beneath) {
+      if (layer2.keep && above(own, layer2)) {
+        for (const part of [el, ...backdrop ? [backdrop] : []]) {
+          cleanups.push(layer2.keep(part));
+        }
+      }
+    }
+    if (tabMode() === "flow" && behavior.dismissOnFocusLoss) {
+      let press;
+      cleanups.push(
+        on(
+          el.ownerDocument,
+          "mousedown",
+          (event) => {
+            press = event;
+            tabbing = false;
+            setTimeout(() => {
+              if (press === event) {
+                press = void 0;
+              }
+            });
+          },
+          { capture: true }
+        ),
+        on(el.ownerDocument, "focusin", (event) => {
+          tabbing = false;
+          const target = focusedFrom(el) ?? event.target;
+          if (!store.get().open || layerContains(own, target)) {
+            return;
+          }
+          if (press && own.contains(target, press)) {
+            return;
+          }
+          options.close("focus-out", { event, focus: false });
+        }),
+        // Tab out of the page lands on the body, which fires no focusin. Other
+        // blurs to nothing, like a focused control going away, leave it open.
+        on(el, "focusout", (event) => {
+          if (!tabbing || event.relatedTarget) {
+            return;
+          }
+          setTimeout(() => {
+            const now = activeElement(el.ownerDocument);
+            if (store.get().open && !(now && layerContains(own, now))) {
+              options.close("focus-out", { event, focus: false });
+            }
+          });
+        })
+      );
+    }
+    if (behavior.movesFocus) {
+      let focused;
+      let recovering;
+      const recover = (from) => {
+        clearTimeout(recovering);
+        recovering = setTimeout(() => {
+          const active = activeElement(el.ownerDocument);
+          if (store.get().open && focusLost(from) && (!active || focusLost(active))) {
+            moveFocus(el);
+          }
+        });
+      };
+      const lost = new MutationObserver((records) => {
+        if (!focused) {
+          return;
+        }
+        const target = focused;
+        const around = records.some(
+          (record) => record.type === "attributes" && record.target !== el && composedContains(record.target, target)
+        );
+        if (!focused.isConnected || around && focusLost(focused)) {
+          recover(focused);
+          focused = void 0;
+        }
+      });
+      const watched = { childList: true, subtree: true, attributes: true };
+      const track = (target) => {
+        focused = target;
+        for (let root2 = target.getRootNode(); root2 instanceof ShadowRoot && root2 !== el.getRootNode(); root2 = root2.host.getRootNode()) {
+          lost.observe(root2, watched);
+        }
+      };
+      lost.observe(el, watched);
+      const current = activeElement(el.ownerDocument);
+      if (current && composedContains(el, current)) {
+        track(current);
+      }
+      const claim = (event) => {
+        if (claimedFocus.has(event)) {
+          return false;
+        }
+        claimedFocus.add(event);
+        return true;
+      };
+      cleanups.push(
+        on(el, "focusin", (event) => {
+          if (claim(event)) {
+            track(event.composedPath()[0]);
+          }
+        }),
+        on(el, "focusout", (event) => {
+          if (!claim(event)) {
+            return;
+          }
+          focused = void 0;
+          if (!event.relatedTarget) {
+            recover(event.composedPath()[0]);
+          }
+        }),
+        () => {
+          lost.disconnect();
+          clearTimeout(recovering);
+        }
+      );
+    }
+    cleanups.push(guardFrames(el, () => tabMode() === "trap"));
+    if (behavior.closeWatcher) {
+      const stop = watchClose((event) => {
+        options.close("back", { event, focus: true });
+        return store.get().open;
+      });
+      if (stop) {
+        releaseWatcher = stop;
+        cleanups.push(() => {
+          stop();
+          if (releaseWatcher === stop) {
+            releaseWatcher = void 0;
+          }
+        });
+      }
+    }
+    let seen;
+    const onSubmit = (event, form = event.target) => {
+      seen = event;
+      const submitter = event.submitter;
+      const method = submitter?.getAttribute("formmethod") ?? form.getAttribute("method");
+      if (event.defaultPrevented || method?.toLowerCase() !== "dialog" || findLayer(form) !== own) {
+        return;
+      }
+      event.preventDefault();
+      options.close("close-press", {
+        event,
+        focus: true,
+        returnValue: submitter?.value || void 0
+      });
+    };
+    let late;
+    const onOwnSubmit = (event) => {
+      const form = event.target;
+      late = setTimeout(() => seen !== event && onSubmit(event, form));
+    };
+    const root = el.getRootNode();
+    root.addEventListener("submit", onSubmit);
+    el.addEventListener("submit", onOwnSubmit, true);
+    cleanups.push(() => {
+      root.removeEventListener("submit", onSubmit);
+      el.removeEventListener("submit", onOwnSubmit, true);
+      clearTimeout(late);
+    });
+    if (store.get().open && !focusPending && tabMode() === "trap" && focusIsLost()) {
+      focusPending = true;
+    }
+    const inside = activeLayers().filter(
+      (other) => other !== own && showsAgain.get(other)?.inside(host)
+    );
+    for (const other of inside) {
+      const shows = showsAgain.get(other);
+      const nested = inside.some(
+        (mid) => mid !== other && mid.el instanceof HTMLElement && shows.inside(mid.el)
+      );
+      if (!nested) {
+        shows.again();
+      }
+    }
+    queueMicrotask(() => initialFocus(config.initialFocus, config.chosenFocus));
+    return () => {
+      cleanups.forEach((cleanup) => cleanup());
+      if (layer === own) {
+        layer = void 0;
+      }
+      if (store.get().mounted) {
+        return;
+      }
+      el.toggleAttribute("hidden", true);
+      if (!config.inline) {
+        try {
+          host.hidePopover();
+        } catch {
+        }
+      }
+    };
+  }
+  function show(binding = false) {
+    if (!bound || shown) {
+      return;
+    }
+    const { el, config } = bound;
+    shown = { el, cleanup: () => {
+    }, backdrop: config.backdrop?.() };
+    shown.cleanup = attach(el, config, binding);
+  }
+  function showBackdrop(backdrop, inline = false) {
+    backdrop.removeAttribute("hidden");
+    if (inline) {
+      return animateIn(backdrop);
+    }
+    backdrop.setAttribute("popover", "manual");
+    try {
+      backdrop.showPopover();
+    } catch {
+    }
+    if (!supportsTopLayer() && !backdrop.style.zIndex) {
+      backdrop.style.zIndex = "2147483000";
+    }
+    return animateIn(backdrop);
+  }
+  function hideBackdrop(backdrop) {
+    if (!store.get().mounted) {
+      backdrop.toggleAttribute("hidden", true);
+      try {
+        backdrop.hidePopover();
+      } catch {
+      }
+    }
+  }
+  function hide() {
+    if (!shown) {
+      return;
+    }
+    const { cleanup } = shown;
+    shown = void 0;
+    cleanup();
+  }
+  function keydown(event) {
+    tabbing = event.key === "Tab";
+    if (event.key === "Escape" && layer) {
+      return escapeLayer(layer, event);
+    }
+    const popup = shown?.el;
+    if (event.key !== "Tab" || !popup) {
+      return;
+    }
+    const mode = tabMode();
+    if (mode === "native") {
+      return;
+    }
+    if (mode === "close") {
+      return options.close("focus-out", { event, focus: false });
+    }
+    const list = tabbables(popup);
+    const stops = composedTabbables(popup);
+    const first = stops[0];
+    const last = stops.at(-1);
+    const active = activeElement();
+    const atStart = !first || active === first || active === popup;
+    const atEnd = !last || active === last;
+    const ahead2 = mode === "trap" ? positiveTabStops(list, popup) : [];
+    if (ahead2.length) {
+      const order = [...ahead2, ...list.filter((el) => !ahead2.includes(el))];
+      const index = order.indexOf(active);
+      const next = active === popup ? order.at(event.shiftKey ? -1 : 0) : order.at((index + (event.shiftKey ? -1 : 1)) % order.length);
+      const crossing = ahead2.includes(active) || !!next && ahead2.includes(next);
+      const shadow = active?.shadowRoot;
+      const entersShadow = !event.shiftKey && !!shadow && tabbables(shadow).length > 0;
+      if (active !== popup && (index < 0 || !crossing || entersShadow)) {
+        return;
+      }
+      event.preventDefault();
+      next?.focus({ preventScroll: true });
+      return;
+    }
+    if (mode === "trap") {
+      if (event.shiftKey ? atStart : atEnd) {
+        event.preventDefault();
+        ((event.shiftKey ? last : first) ?? popup).focus({
+          preventScroll: true
+        });
+        return;
+      }
+      const index = list.indexOf(active);
+      const next = index < 0 ? void 0 : list[index + (event.shiftKey ? -1 : 1)];
+      const group = next && !next.checked ? radioGroup(next) : [];
+      if (group.some((radio) => radio.checked) && !group.includes(active)) {
+        event.preventDefault();
+        next?.focus({ preventScroll: true });
+        return;
+      }
+      setTimeout(() => {
+        const now = activeElement(popup.ownerDocument);
+        if (shown?.el === popup && !(now && (composedContains(popup, now) || !!layer && layerContains(layer, now)))) {
+          ;
+          ((event.shiftKey ? last : first) ?? popup).focus({
+            preventScroll: true
+          });
+        }
+      });
+      return;
+    }
+    const trigger = options.trigger() ?? (before?.isConnected ? before : void 0);
+    if (!trigger) {
+      return;
+    }
+    if (event.shiftKey && atStart) {
+      event.preventDefault();
+      trigger.focus({ preventScroll: true });
+    } else if (!event.shiftKey && atEnd) {
+      const next = nextTabbable(trigger, popup);
+      if (!next) {
+        return;
+      }
+      event.preventDefault();
+      next.focus();
+    }
+  }
+  return {
+    // Call from the content slot's `bind`. Content kept mounted binds while
+    // closed and shows when the popup opens. Vue sets refs on a client-only
+    // mount before the app is in the document, and a disconnected popup can't
+    // be shown, so it waits for that.
+    bind(el, config = {}) {
+      let cancelled = false;
+      const unregister = registerPopupElement(el);
+      const start = () => {
+        bound = { el, config };
+        if (store.get().mounted) {
+          if (shown && shown.el !== el) {
+            hide();
+          }
+          show(true);
+        }
+      };
+      if (el.isConnected) {
+        start();
+      } else {
+        queueMicrotask(() => {
+          if (!cancelled && el.isConnected) {
+            start();
+          }
+        });
+      }
+      return () => {
+        cancelled = true;
+        const setting = options.finalFocus?.() ?? "trigger";
+        unregister();
+        if (bound?.el !== el) {
+          return;
+        }
+        bound = void 0;
+        if (shown?.el === el) {
+          const active = activeElement();
+          const held = store.get().open && behavior.movesFocus && !quiet && (!active || active === el.ownerDocument.body || composedContains(el, active));
+          const from = upstream;
+          hide();
+          if (held) {
+            const range = caret;
+            caret = void 0;
+            queueMicrotask(() => {
+              if (!bound && !el.isConnected && focusIsLost()) {
+                returnFocus(el, from, true, range, setting);
+              }
+            });
+          }
+        }
+      };
+    },
+    // Call from the content's keydown, for keys from this popup only.
+    keydown,
+    // Call from the trigger's keydown. Tab from the trigger enters an open
+    // flowing popup, even when it renders somewhere else in the document.
+    triggerKeydown(event) {
+      const popup = shown?.el;
+      if (event.key !== "Tab" || event.shiftKey || !popup || !store.get().open) {
+        return;
+      }
+      if (tabMode() !== "flow") {
+        return;
+      }
+      event.preventDefault();
+      (composedTabbables(popup)[0] ?? popup).focus({ preventScroll: true });
+    },
+    // Call before opening, with how and from what event.
+    opening(by, event) {
+      opener = by;
+      openedOnPress = event?.type === "pointerdown";
+      openedByKey = event?.type === "keydown";
+    },
+    opener: () => opener,
+    // For the popup's control only: hears every open and close first, from any
+    // source, and returns why a close happened. A second call replaces the first.
+    observe(listener) {
+      observer = listener;
+    },
+    // Asks the component to close, returning focus, like a sheet swiped away.
+    requestClose: (reason, event) => options.close(reason, { event, focus: true }),
+    // Where focus goes on the next close. Reset after every close, and on open.
+    returnFocus(mode) {
+      returnMode = mode;
+    },
+    // Runs the component's initial focus now, like when a controller asks an open popup.
+    initialFocus,
+    // Places the shown popup again now, without animating, like once its size is known.
+    place: () => place?.(),
+    // Checks the shown popup's placement without starting it over, like when
+    // its arrow binds late, so an animation it runs goes on.
+    checkPlacement: () => checkPlacement?.(),
+    // Applies `modal` again while shown, after it changed, like a sheet
+    // crossing the snap point above which it's modal. Focus doesn't move.
+    updateModal: () => remodal?.(),
+    layer: () => layer,
+    element: () => shown?.el,
+    // For a component whose state the layer reads through a lens, which
+    // derives `mounted` with a controlled `open` itself.
+    mountedAs,
+    // Call from a backdrop's `bind`. A backdrop that binds after its popup
+    // has shown goes into the top layer, and the popup goes back above it.
+    // Returns a cleanup.
+    backdrop(backdrop) {
+      if (!shown || shown.backdrop === backdrop) {
+        return () => {
+        };
+      }
+      const { el } = shown;
+      const host = bound?.config.host?.() ?? el;
+      const inline = !!bound?.config.inline;
+      shown.backdrop = backdrop;
+      const stop = showBackdrop(backdrop, inline);
+      const active = activeElement();
+      if (!inline) {
+        try {
+          host.hidePopover();
+          host.showPopover();
+        } catch {
+        }
+      }
+      if (active && active !== activeElement()) {
+        active.focus({ preventScroll: true });
+      }
+      const release = layer?.keep?.(backdrop);
+      return () => {
+        release?.();
+        stop();
+        if (shown?.backdrop === backdrop) {
+          shown.backdrop = void 0;
+        }
+        hideBackdrop(backdrop);
+      };
+    }
+  };
+}
+export {
+  createPopupController,
+  createPopupLayer,
+  deriveOpen,
+  disabledTriggerAttrs,
+  firstUsable,
+  initialFocusPlan,
+  modalTriple,
+  openerOf,
+  outsideBox,
+  outsidePressFocus,
+  popupContentAttrs,
+  popupShownAttrs,
+  popupTriggerAttrs,
+  prepareReset,
+  resetPopoverStyles,
+  withoutFocus
+};

@@ -1,0 +1,25 @@
+import type { AlertDialogController, dialog as dialogPrimitive, DialogBackdropState, DialogCloseProps, DialogCloseState, DialogContentProps, DialogContentState, DialogController, DialogOptions, DialogShortcutProps, DialogShortcutState, DialogTriggerProps, DialogTriggerState, DialogViewportProps, DialogViewportState } from "@ui-sdk/core/dialog";
+import type { Primitive } from "@ui-sdk/core";
+import * as React from "react";
+import { type PartProps, type PrimitiveHandle, type RenderProp } from "./use-primitive.js";
+type TriggerPartProps = Omit<PartProps<"button", DialogTriggerState>, "value" | "defaultValue" | "onChange"> & Omit<DialogTriggerProps, "controller">;
+type ContentPartProps<Payload = unknown> = PartProps<"div", DialogContentState<Payload>> & DialogContentProps;
+type ClosePartProps = Omit<PartProps<"button", DialogCloseState>, "value" | "action"> & DialogCloseProps;
+type ShortcutPartProps = PartProps<"span", DialogShortcutState> & DialogShortcutProps;
+type UseViewport = <State>(popup: PrimitiveHandle<Primitive>, render?: RenderProp<State>) => RenderProp<State> | undefined;
+declare function dialogParts(primitive: typeof dialogPrimitive, name: string, useViewport?: UseViewport): {
+    Root: ({ children, container, ...options }: DialogOptions & {
+        children?: React.ReactNode;
+    }) => React.JSX.Element;
+    Trigger: ({ controller, ...props }: TriggerPartProps & {
+        controller?: DialogController<any, any> | AlertDialogController<any, any>;
+    }) => React.JSX.Element;
+    Backdrop: (props: PartProps<"div", DialogBackdropState>) => React.JSX.Element | null;
+    Viewport: ({ keepMounted, ...props }: PartProps<"div", DialogViewportState> & DialogViewportProps) => React.JSX.Element | null;
+    Content: <Payload = unknown>({ initialFocus, finalFocus, keepMounted, inline, container, render, ...props }: ContentPartProps<Payload>) => React.JSX.Element | null;
+    Title: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/dialog").DialogPrimitive, "title", "h2">;
+    Description: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/dialog").DialogPrimitive, "description", "p">;
+    Close: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/dialog").DialogPrimitive, "close", "button">;
+};
+declare function dialogShortcut(primitive: typeof dialogPrimitive, name: string): (props: ShortcutPartProps) => React.JSX.Element | null;
+export { type ClosePartProps, type ContentPartProps, dialogParts, dialogShortcut, type ShortcutPartProps, type TriggerPartProps, };

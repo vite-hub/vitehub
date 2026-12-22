@@ -1,0 +1,4 @@
+// The menubar's context key, apart from the menubar, so a menu can join one
+// without bundling it. Menus set null below them.
+const MenubarKey = Symbol("menubar");
+export { MenubarKey };

@@ -1,0 +1,9 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The item's text, with the part the search matched in `<mark>`. Without
+ * text content, it shows the item's label.
+ * @stable
+ */
+declare const SelectItemText: import("svelte").Component<PartProps<"span", import("@ui-sdk/core/renderer").ListItemTextState>, {}, "">;
+type SelectItemText = ReturnType<typeof SelectItemText>;
+export default SelectItemText;

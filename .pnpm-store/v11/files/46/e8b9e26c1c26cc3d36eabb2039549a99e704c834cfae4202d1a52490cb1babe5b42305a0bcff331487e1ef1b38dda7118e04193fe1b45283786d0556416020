@@ -1,0 +1,11 @@
+import type { TreeItemData } from "@ui-sdk/core/tree";
+type $$ComponentProps = {
+    items: TreeItemData[];
+};
+/**
+ * Renders data items. Used by data trees, and available for custom layouts.
+ * @stable
+ */
+declare const TreeItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type TreeItems = ReturnType<typeof TreeItems>;
+export default TreeItems;

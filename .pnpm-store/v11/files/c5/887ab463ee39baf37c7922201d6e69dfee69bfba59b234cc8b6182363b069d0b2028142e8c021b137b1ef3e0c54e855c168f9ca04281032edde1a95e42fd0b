@@ -1,0 +1,29 @@
+<!--
+@lucide/svelte v1.80.0 - ISC
+
+This source code is licensed under the ISC license.
+See the LICENSE file in the root directory of this source tree.
+-->
+
+
+<script module lang="ts">export const __iconData = { "name": "circle-fading-check", "size": 24, "node": [["path", { "d": "M12 2a10 10 0 017.38 16.75" }], ["path", { "d": "m16 9-5.5 5.5L8 12" }], ["path", { "d": "M2.5 8.875a10 10 0 00-.5 3" }], ["path", { "d": "M2.83 16a10 10 0 002.43 3.4" }], ["path", { "d": "M4.636 5.235a10 10 0 01.891-.857" }], ["path", { "d": "M8.644 21.42a10 10 0 007.631-.38" }]] };
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export const __iconNode = __iconData.node;
+</script>
+
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+
+<!--
+@component
+
+Lucide SVG icon component, renders SVG Element with children.
+
+@preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTIgMmExMCAxMCAwIDAxNy4zOCAxNi43NSIgLz4KICA8cGF0aCBkPSJtMTYgOS01LjUgNS41TDggMTIiIC8+CiAgPHBhdGggZD0iTTIuNSA4Ljg3NWExMCAxMCAwIDAwLS41IDMiIC8+CiAgPHBhdGggZD0iTTIuODMgMTZhMTAgMTAgMCAwMDIuNDMgMy40IiAvPgogIDxwYXRoIGQ9Ik00LjYzNiA1LjIzNWExMCAxMCAwIDAxLjg5MS0uODU3IiAvPgogIDxwYXRoIGQ9Ik04LjY0NCAyMS40MmExMCAxMCAwIDAwNy42MzEtLjM4IiAvPgo8L3N2Zz4K) - https://lucide.dev/icons/circle-fading-check
+@see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+-->
+
+<Icon {...props} icon={__iconData} />

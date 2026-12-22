@@ -1,0 +1,8 @@
+import { type Snippet } from "svelte";
+type $$ComponentProps = {
+    file: File;
+    children?: Snippet;
+};
+declare const FileInputFileScope: import("svelte").Component<$$ComponentProps, {}, "">;
+type FileInputFileScope = ReturnType<typeof FileInputFileScope>;
+export default FileInputFileScope;

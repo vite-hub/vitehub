@@ -1,0 +1,9 @@
+import { type ImageCropperState } from "@ui-sdk/core/image-cropper";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The image, from the root's `src`, turned and flipped. Give it an `alt`.
+ * @experimental
+ */
+declare const ImageCropperImage: import("svelte").Component<PartProps<"img", ImageCropperState>, {}, "">;
+type ImageCropperImage = ReturnType<typeof ImageCropperImage>;
+export default ImageCropperImage;

@@ -1,0 +1,9 @@
+import type { DatePickerHintState } from "@ui-sdk/core/date-picker";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The format to type, like "MM/DD/YYYY". The inputs are described by it.
+ * @stable
+ */
+declare const DatePickerHint: import("svelte").Component<PartProps<"span", DatePickerHintState>, {}, "">;
+type DatePickerHint = ReturnType<typeof DatePickerHint>;
+export default DatePickerHint;

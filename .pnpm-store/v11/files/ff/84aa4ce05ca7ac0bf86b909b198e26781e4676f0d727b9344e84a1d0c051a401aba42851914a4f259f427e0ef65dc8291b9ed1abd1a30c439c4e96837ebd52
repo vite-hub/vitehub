@@ -1,0 +1,83 @@
+import { type TriggerMenuContentProps, type TriggerMenuContentState, type TriggerMenuData, type TriggerMenuEmptyState, type TriggerMenuHintState, type TriggerMenuItemProps, type TriggerMenuItemState, type TriggerMenuOptions, type TriggerMenuStatusState } from "@ui-sdk/core/trigger-menu";
+import * as React from "react";
+import { type PartProps } from "./use-primitive.js";
+type Clashing = "value" | "defaultValue" | "onChange" | "onSelect";
+/**
+ * The props of `TriggerMenu`.
+ * @stable
+ */
+type TriggerMenuProps<T = string> = TriggerMenuOptions<T> & {
+    children?: React.ReactNode;
+};
+/**
+ * Suggestions opened by a trigger like `@` or `/` in text. Inside a TokenInput
+ * it uses that editor; otherwise render a TriggerMenuInput, or pass `editor`.
+ * @stable
+ */
+declare function TriggerMenu<T = string>({ children, container, editor, ...options }: TriggerMenuProps<T>): React.JSX.Element;
+/**
+ * The text field the menu suggests into: a `<textarea>`, or an `<input>` through `render`.
+ * @stable
+ */
+declare const TriggerMenuInput: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/trigger-menu").TriggerMenuPrimitive, "input", "textarea">;
+/**
+ * The popup that holds the suggestions, anchored at the caret.
+ * @stable
+ */
+declare function TriggerMenuContent({ side, align, sideOffset, alignOffset, collisionPadding, arrowPadding, anchor, keepMounted, container, children, ...props }: PartProps<"div", TriggerMenuContentState> & TriggerMenuContentProps): React.JSX.Element | null;
+/**
+ * The listbox. Without children, it renders the current trigger's items, filtered.
+ * @stable
+ */
+declare function TriggerMenuList({ children, ...props }: PartProps<"div", TriggerMenuContentState>): React.JSX.Element | null;
+/**
+ * A suggestion. Choosing it inserts it into the text.
+ * @stable
+ */
+declare const TriggerMenuItem: <T = string>(props: Omit<PartProps<"div", TriggerMenuItemState>, Clashing> & TriggerMenuItemProps<T>) => React.ReactNode;
+/**
+ * An icon inside a suggestion. Screen readers, typeahead and filtering skip it, and `mirror` flips
+ * it in right-to-left text.
+ * @stable
+ */
+declare const TriggerMenuItemIcon: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/trigger-menu").TriggerMenuPrimitive, "item-icon", "span">;
+/**
+ * A group of items, named by its `TriggerMenuGroupLabel`.
+ * @stable
+ */
+declare const TriggerMenuGroup: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/trigger-menu").TriggerMenuPrimitive, "group", "div">;
+/**
+ * The group's heading, which names the group.
+ * @stable
+ */
+declare const TriggerMenuGroupLabel: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/trigger-menu").TriggerMenuPrimitive, "group-label", "div">;
+/**
+ * A line between items or groups, hidden from screen readers.
+ * @stable
+ */
+declare const TriggerMenuSeparator: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/trigger-menu").TriggerMenuPrimitive, "separator", "div">;
+/**
+ * Shown while no item matches. Rendering it keeps the menu open with no matches; without it, the menu closes until something matches.
+ * @stable
+ */
+declare function TriggerMenuEmpty({ children, ...props }: PartProps<"div", TriggerMenuEmptyState>): React.JSX.Element | null;
+/**
+ * A polite status, outside the popup. Without children, it says the count and the keys once typing pauses.
+ * @stable
+ */
+declare function TriggerMenuStatus(props: PartProps<"div", TriggerMenuStatusState>): React.JSX.Element | null;
+/**
+ * Ghost text at the caret for the arguments still to type, like `<name>`. Without children, the hints.
+ * @stable
+ */
+declare function TriggerMenuHint(props: PartProps<"span", TriggerMenuHintState>): React.JSX.Element | null;
+/**
+ * Renders data items. Used by data menus, and available for custom layouts.
+ * @stable
+ */
+declare function TriggerMenuItems({ items }: {
+    items: TriggerMenuData<any>;
+}): React.JSX.Element;
+export { createTriggerMenuController, textFieldAdapter, } from "@ui-sdk/core/trigger-menu";
+export type { EditorChange, EditorReplaceOptions, ListFilter, ListHighlightDetails, ListItem, ListSeparator, TextEditorAdapter, TextRange, TextRect, Token, TokenInsert, TriggerAfter, TriggerArgument, TriggerBoundary, TriggerDefinition, TriggerItemsLoader, TriggerMatch, TriggerMenuApi, TriggerMenuChangeOptions, TriggerMenuContentProps, TriggerMenuContentState, TriggerMenuController, TriggerMenuData, TriggerMenuDataGroup, TriggerMenuDataItem, TriggerMenuDismissReason, TriggerMenuEmptyState, TriggerMenuHintState, TriggerMenuInputState, TriggerMenuItemIconProps, TriggerMenuItemIconState, TriggerMenuItemProps, TriggerMenuItemState, TriggerMenuOpenChangeReason, TriggerMenuOptions, TriggerMenuPrimitive, TriggerMenuQueryChangeReason, TriggerMenuSelectDetails, TriggerMenuStatusState, TriggerRule, } from "@ui-sdk/core/trigger-menu";
+export { TriggerMenu, TriggerMenuContent, TriggerMenuEmpty, TriggerMenuGroup, TriggerMenuGroupLabel, TriggerMenuHint, TriggerMenuInput, TriggerMenuItem, TriggerMenuItemIcon, TriggerMenuItems, TriggerMenuList, type TriggerMenuProps, TriggerMenuSeparator, TriggerMenuStatus, };

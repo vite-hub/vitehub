@@ -1,0 +1,2 @@
+const SwitchKey = Symbol("switch");
+export { SwitchKey };

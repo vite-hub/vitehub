@@ -1,0 +1,35 @@
+<!--
+@component
+A full-screen element around the content, which goes into the top layer in its stead. It's optional: give it
+`overflow-y: auto` to scroll a dialog taller than the screen with its backdrop. A press on it is an outside press.
+@experimental
+-->
+<script lang="ts">
+  import type {
+    DialogViewportProps,
+    DialogViewportState,
+  } from "@ui-sdk/core/dialog"
+  import { setContext } from "svelte"
+  import Part from "../part.svelte"
+  import { portalTo, usePopupContainer } from "../popup.svelte.js"
+  import { useHandlePart, type PartProps } from "../use-primitive.svelte.js"
+  import { useDialog, ViewportKey } from "./context.js"
+
+  let {
+    keepMounted,
+    ...rest
+  }: PartProps<"div", DialogViewportState> & DialogViewportProps = $props()
+
+  const dialog = useDialog()
+  setContext(ViewportKey, dialog.handle)
+  const viewport = useHandlePart(
+    dialog.handle,
+    "viewport",
+    () => ({ placed: true, keepMounted }),
+    portalTo(usePopupContainer(dialog.container))
+  )
+</script>
+
+{#if viewport.present}
+  <Part tag="div" part={viewport} props={rest} />
+{/if}

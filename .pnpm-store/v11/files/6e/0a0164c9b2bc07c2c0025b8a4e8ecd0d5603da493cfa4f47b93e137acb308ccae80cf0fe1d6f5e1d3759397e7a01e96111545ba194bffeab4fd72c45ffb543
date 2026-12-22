@@ -1,0 +1,39 @@
+import { type TooltipArrowState, type TooltipContentProps, type TooltipContentState, type TooltipOptions, type TooltipShortcutProps, type TooltipShortcutState, type TooltipTriggerProps, type TooltipTriggerState } from "@ui-sdk/core/tooltip";
+import * as React from "react";
+import { type PartProps } from "./use-primitive.js";
+/**
+ * The props of `Tooltip`.
+ * @stable
+ */
+type TooltipProps = TooltipOptions & {
+    children?: React.ReactNode;
+};
+/**
+ * A short label or hint that appears when the pointer rests on its trigger or keyboard focus reaches it.
+ * @stable
+ */
+declare function Tooltip({ children, container, ...options }: TooltipProps): React.JSX.Element;
+type TriggerPartProps = Omit<PartProps<"button", TooltipTriggerState>, "value" | "defaultValue" | "onChange"> & TooltipTriggerProps;
+/**
+ * The element the tooltip names or describes, usually a button.
+ * @stable
+ */
+declare function TooltipTrigger({ controller, ...props }: TriggerPartProps): React.JSX.Element;
+/**
+ * The tooltip itself, positioned against its trigger.
+ * @stable
+ */
+declare function TooltipContent<Payload = unknown>({ side, align, sideOffset, alignOffset, collisionPadding, arrowPadding, anchor, container, ...props }: PartProps<"div", TooltipContentState<Payload>> & TooltipContentProps): React.JSX.Element | null;
+/**
+ * An arrow on the tooltip's edge that points at its trigger.
+ * @stable
+ */
+declare function TooltipArrow(props: PartProps<"div", TooltipArrowState>): React.JSX.Element | null;
+/**
+ * Shows the tooltip's shortcut, like `⌘S`, formatted for the platform.
+ * @stable
+ */
+declare function TooltipShortcut(props: PartProps<"span", TooltipShortcutState> & TooltipShortcutProps): React.JSX.Element | null;
+export { createTooltipController } from "@ui-sdk/core/tooltip";
+export type { TooltipApi, TooltipArrowState, TooltipContentProps, TooltipContentState, TooltipController, TooltipOpenChangeReason, TooltipOptions, TooltipPayloadChangeReason, TooltipPrimitive, TooltipShortcutProps, TooltipShortcutState, TooltipTriggerProps, TooltipTriggerState, } from "@ui-sdk/core/tooltip";
+export { Tooltip, TooltipArrow, TooltipContent, type TooltipProps, TooltipShortcut, TooltipTrigger, };

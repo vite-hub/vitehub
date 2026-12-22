@@ -1,0 +1,11 @@
+import { type TokenInputEditorProps, type TokenInputEditorState } from "@ui-sdk/core/token-input";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", TokenInputEditorState> & TokenInputEditorProps;
+/**
+ * The editable text. The core owns its content, so it takes no children;
+ * style it, and show the placeholder with `data-empty`.
+ * @stable
+ */
+declare const TokenInputEditor: import("svelte").Component<$$ComponentProps, {}, "">;
+type TokenInputEditor = ReturnType<typeof TokenInputEditor>;
+export default TokenInputEditor;

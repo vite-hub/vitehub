@@ -1,0 +1,4 @@
+import type { TextEditorAdapter } from "@ui-sdk/core/trigger-menu";
+declare const EditorKey: unique symbol;
+type EditorContext = () => TextEditorAdapter | undefined;
+export { type EditorContext, EditorKey };

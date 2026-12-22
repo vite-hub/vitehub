@@ -1,0 +1,13 @@
+import { type CommandListState } from "@ui-sdk/core/command";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", CommandListState> & {
+    /** @internal The list a data command renders itself, which doesn't count as the app's. */
+    fromRoot?: boolean;
+};
+/**
+ * The listbox. Without content, it renders the command's `items`, ranked as the user types.
+ * @stable
+ */
+declare const CommandList: import("svelte").Component<$$ComponentProps, {}, "">;
+type CommandList = ReturnType<typeof CommandList>;
+export default CommandList;

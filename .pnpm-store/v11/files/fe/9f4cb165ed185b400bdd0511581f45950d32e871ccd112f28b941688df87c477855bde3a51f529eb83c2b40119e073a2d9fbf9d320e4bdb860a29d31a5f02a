@@ -1,0 +1,11 @@
+import type { CommandData } from "@ui-sdk/core/command";
+type $$ComponentProps = {
+    items: CommandData;
+};
+/**
+ * Renders data commands. Used by data command lists, and available for custom layouts.
+ * @stable
+ */
+declare const CommandItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type CommandItems = ReturnType<typeof CommandItems>;
+export default CommandItems;

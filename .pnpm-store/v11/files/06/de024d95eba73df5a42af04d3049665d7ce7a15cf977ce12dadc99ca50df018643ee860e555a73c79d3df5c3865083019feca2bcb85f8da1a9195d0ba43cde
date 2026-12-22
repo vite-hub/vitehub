@@ -1,0 +1,10 @@
+import { type ComboboxItemProps, type ComboboxItemState } from "@ui-sdk/core/combobox";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ComboboxItemState> & ComboboxItemProps<any>;
+/**
+ * An option. Pressing it selects it, or toggles it with `multiple`.
+ * @stable
+ */
+declare const ComboboxItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxItem = ReturnType<typeof ComboboxItem>;
+export default ComboboxItem;

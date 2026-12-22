@@ -1,0 +1,6 @@
+import type { inputGroup } from "@ui-sdk/core/input";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type InputGroupContext = PrimitiveHandle<typeof inputGroup>;
+declare const InputGroupKey: unique symbol;
+declare function useInputGroup(part: string): InputGroupContext;
+export { type InputGroupContext, InputGroupKey, useInputGroup };

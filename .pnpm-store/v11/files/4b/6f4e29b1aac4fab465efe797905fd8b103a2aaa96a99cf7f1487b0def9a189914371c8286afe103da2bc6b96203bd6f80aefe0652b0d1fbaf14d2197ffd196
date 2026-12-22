@@ -1,0 +1,14 @@
+import { type FileInputItemRemoveState } from "@ui-sdk/core/file-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", FileInputItemRemoveState> & {
+    /** The file to remove, outside an item. */
+    file?: File;
+};
+/**
+ * Removes its item's file, or the `file` it's given. It's named "Remove
+ * <file name>" unless you name it.
+ * @stable
+ */
+declare const FileInputItemRemove: import("svelte").Component<$$ComponentProps, {}, "">;
+type FileInputItemRemove = ReturnType<typeof FileInputItemRemove>;
+export default FileInputItemRemove;

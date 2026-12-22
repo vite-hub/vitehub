@@ -1,0 +1,9 @@
+import type { HoverCardTriggerProps, HoverCardTriggerState } from "@ui-sdk/core/hover-card";
+import { type PartProps } from "../use-primitive.svelte";
+import type { HoverCardContext } from "./context";
+type $$ComponentProps = PartProps<"a", HoverCardTriggerState> & HoverCardTriggerProps & {
+    owner: HoverCardContext;
+};
+declare const HoverCardTriggerBinding: import("svelte").Component<$$ComponentProps, {}, "">;
+type HoverCardTriggerBinding = ReturnType<typeof HoverCardTriggerBinding>;
+export default HoverCardTriggerBinding;

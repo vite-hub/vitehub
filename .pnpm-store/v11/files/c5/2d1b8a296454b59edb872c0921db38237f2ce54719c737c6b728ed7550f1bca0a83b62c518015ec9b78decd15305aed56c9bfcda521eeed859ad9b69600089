@@ -1,0 +1,21 @@
+import { createToaster as createCoreToaster, toast as coreToast, } from "@ui-sdk/core/toast";
+/**
+ * Shows a toast from anywhere: `toast("Saved")`, `toast.success(...)`,
+ * `toast.promise(save(), { loading, success, error })`. Content is text or a snippet.
+ * @stable
+ */
+const toast = coreToast;
+/**
+ * Creates a queue of toasts and the function that adds to it, for a second
+ * region with its own toasts. Pass it to that region as `toaster`.
+ * @stable
+ */
+const createToaster = createCoreToaster;
+export { createToaster, toast };
+export { default as ToastRegion } from "./toast/toast-region.svelte";
+export { default as Toast } from "./toast/toast.svelte";
+export { default as ToastTitle } from "./toast/toast-title.svelte";
+export { default as ToastDescription } from "./toast/toast-description.svelte";
+export { default as ToastProgress } from "./toast/toast-progress.svelte";
+export { default as ToastAction } from "./toast/toast-action.svelte";
+export { default as ToastClose } from "./toast/toast-close.svelte";

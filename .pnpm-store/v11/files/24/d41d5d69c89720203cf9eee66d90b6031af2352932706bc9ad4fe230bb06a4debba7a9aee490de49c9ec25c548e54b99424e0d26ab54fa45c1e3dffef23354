@@ -1,0 +1,863 @@
+// src/foundation/kernel/part.ts
+import { afterBind } from "./after-bind.js";
+import { buttonKeydown, buttonKeyup } from "./button-keys.js";
+import { isButtonType, takesButtonType } from "./button-type.js";
+import { checkFocus, checkRole, dev, warn } from "#dev";
+import { enforceHidden } from "../platform/style.js";
+import { isComposing, on } from "./events.js";
+import { eachMoved } from "./selects.js";
+import {
+  renders,
+  sameValue,
+  subscribeSkipping,
+  touch
+} from "./store.js";
+var emptyState = Object.freeze({});
+var emptyAttrs = Object.freeze({});
+var emptyHandlers = Object.freeze({});
+var viewed = /* @__PURE__ */ Symbol();
+var ownerOf = (part) => part.owner;
+var definitionOf = (part) => ownerOf(part).slots[part.slot];
+var AsleepPart = class {
+  slot;
+  key;
+  mapKey;
+  id;
+  store;
+  props;
+  el = void 0;
+  owner;
+  leases = 0;
+  constructor(slot, key, mapKey, id, store, props, owner) {
+    this.slot = slot;
+    this.key = key;
+    this.mapKey = mapKey;
+    this.id = id;
+    this.store = store;
+    this.props = props;
+    this.owner = owner;
+  }
+  get api() {
+    return this.owner.api;
+  }
+};
+var AsleepView = class {
+  id;
+  key;
+  props;
+  [viewed];
+  constructor(part, props) {
+    this.id = part.id;
+    this.key = part.key;
+    this.props = props;
+    this[viewed] = part;
+  }
+  get api() {
+    return awake(this[viewed]);
+  }
+};
+var AsleepContext = class {
+  el;
+  id;
+  key;
+  props;
+  store;
+  #part;
+  constructor(part, props) {
+    this.el = part.el;
+    this.id = part.id;
+    this.key = part.key;
+    this.props = props;
+    this.store = part.store;
+    this.#part = part;
+  }
+  get api() {
+    return awake(this.#part);
+  }
+};
+var isAsleep = (value) => value instanceof AsleepContext;
+function view(part, props) {
+  const kept = part;
+  if (kept.owner.sleeping) {
+    return new AsleepView(kept, props);
+  }
+  const cached = kept.view;
+  if (cached && cached.props === props && cached.api === part.api) {
+    return cached;
+  }
+  const next = { id: part.id, key: part.key, props, api: part.api };
+  if (props === part.props) {
+    kept.view = next;
+  }
+  return next;
+}
+var context = (part, props = part.props) => ownerOf(part).sleeping ? new AsleepContext(part, props) : {
+  el: part.el,
+  id: part.id,
+  key: part.key,
+  props,
+  store: part.store,
+  api: part.api
+};
+function lease(part) {
+  if (part.dropped && !part.owner.parts.has(part.mapKey)) {
+    enlist(part);
+    part.dropped = false;
+  }
+  part.leases++;
+  let held2 = true;
+  return () => {
+    if (!held2) {
+      return;
+    }
+    held2 = false;
+    if (--part.leases) {
+      return;
+    }
+    const { owner } = part;
+    if (!owner.released) {
+      owner.released = [part];
+      queueMicrotask(() => sweep(owner));
+    } else {
+      owner.released.push(part);
+    }
+  };
+}
+function provisional(part) {
+  const { owner } = part;
+  if (!owner.released) {
+    owner.released = [part];
+    queueMicrotask(() => sweep(owner));
+  } else {
+    owner.released.push(part);
+  }
+}
+function sweep(owner) {
+  const released = owner.released;
+  if (!released) {
+    return;
+  }
+  owner.released = void 0;
+  for (let index = 0; index < released.length; index++) {
+    const part = released[index];
+    if (!part.leases && owner.parts.get(part.mapKey) === part) {
+      owner.parts.delete(part.mapKey);
+      const slot = owner.keyed.get(part.slot);
+      if (slot === part) {
+        owner.keyed.delete(part.slot);
+      } else if (slot instanceof Map && slot.get(part.key) === part) {
+        slot.delete(part.key);
+      }
+      part.dropped = true;
+    }
+  }
+}
+function ordered(owner) {
+  const { parts } = owner;
+  if (owner.unordered) {
+    owner.unordered = false;
+    let last = 0;
+    let sorted = true;
+    for (const part of parts.values()) {
+      if (part.rank < last) {
+        sorted = false;
+        break;
+      }
+      last = part.rank;
+    }
+    if (!sorted) {
+      const all = [...parts.values()].sort((a, b) => a.rank - b.rank);
+      parts.clear();
+      for (const part of all) {
+        parts.set(part.mapKey, part);
+      }
+    }
+  }
+  return parts;
+}
+function enlist(part) {
+  const { owner } = part;
+  const { parts, keyed } = owner;
+  part.rank = ++owner.rank;
+  parts.set(part.mapKey, part);
+  const slot = keyed.get(part.slot);
+  if (!slot) {
+    keyed.set(part.slot, part);
+  } else if (slot instanceof Map) {
+    slot.set(part.key, part);
+  } else if (slot.key === part.key) {
+    keyed.set(part.slot, part);
+  } else {
+    const map = /* @__PURE__ */ new Map();
+    map.set(slot.key, slot);
+    map.set(part.key, part);
+    keyed.set(part.slot, map);
+  }
+}
+function attrs(part, props = part.props, state = part.store.get()) {
+  const owner = ownerOf(part);
+  const definition = owner.slots[part.slot];
+  const declared = definition.role;
+  const context2 = definition.attrs || typeof declared === "function" || dev && definition.live ? view(part, props) : void 0;
+  const own = definition.attrs?.(state, context2);
+  const role = typeof declared === "function" ? declared(state, context2) : declared;
+  if (dev) {
+    checkRole(
+      definition,
+      part.slot,
+      own,
+      role,
+      { component: owner.label, id: part.id },
+      definition.live?.read(state, context2)
+    );
+  }
+  if (own) {
+    const known = slotFlags.get(definition);
+    if (known === void 0) {
+      slotFlags.set(definition, flagsIn(own));
+    } else {
+      const flags = known | flagsIn(own);
+      if (flags !== known) {
+        slotFlags.set(definition, flags);
+      }
+    }
+  }
+  const authored = props.id;
+  part.made = authored === void 0 || own?.id !== authored ? own?.id ?? null : void 0;
+  const dataSlot = owner.slotNames[part.slot] ?? (owner.slotNames[part.slot] = part.slot === "root" ? owner.name : `${owner.name}-${part.slot}`);
+  const result = declared === void 0 ? { "data-slot": dataSlot, ...own } : { "data-slot": dataSlot, role, ...own };
+  if (declared !== void 0) {
+    result.role = role;
+  }
+  if (part.el?.localName && isButtonType(result.type) && !takesButtonType(part.el.localName)) {
+    result.type = void 0;
+  }
+  return aliased(part, result);
+}
+var authorOwned = /* @__PURE__ */ new Set([
+  "aria-label",
+  "aria-labelledby",
+  "aria-description",
+  "aria-roledescription",
+  "aria-valuetext",
+  "title",
+  "autocomplete",
+  "autocapitalize",
+  "autocorrect",
+  "spellcheck",
+  "inputmode",
+  "enterkeyhint"
+]);
+function yieldToAuthor(attrs2, given, valueOf) {
+  let result;
+  for (const name in attrs2) {
+    if (attrs2[name] !== void 0 && authorOwned.has(name) && given(name)) {
+      ;
+      (result ??= { ...attrs2 })[name] = void 0;
+    }
+  }
+  if (madeLabel(attrs2["aria-labelledby"]) && given("aria-label") && (!valueOf || names(valueOf("aria-label")))) {
+    ;
+    (result ??= { ...attrs2 })["aria-labelledby"] = void 0;
+  }
+  return result ?? attrs2;
+}
+var names = (label) => typeof label !== "string" || label.trim() !== "";
+var madeLabel = (value) => typeof value === "string" && value.split(/\s+/).every((id) => id.startsWith("ui-sdk-"));
+function partState(part, props = part.props, state = part.store.get()) {
+  const read = definitionOf(part).state;
+  return read ? read(state, view(part, props)) : emptyState;
+}
+function present(part, props = part.props, state = part.store.get()) {
+  const read = definitionOf(part).present;
+  return read ? read(state, view(part, props)) : true;
+}
+function conditional(part) {
+  return definitionOf(part).present !== void 0;
+}
+var held = (part) => part.leases > 0;
+function liveAttrs(part, props = part.props) {
+  const read = definitionOf(part).live;
+  return read ? aliased(
+    part,
+    read.read(part.store.get(), view(part, props))
+  ) : emptyAttrs;
+}
+var directNames = (part) => definitionOf(part).direct?.names;
+var selectedKeys = (part, props = part.props) => definitionOf(part).selects?.selection(part, props) ?? "";
+var onlyKeys = ["#keys"];
+function followed(part, synced, props = part.props) {
+  if (!synced) {
+    return onlyKeys;
+  }
+  let names2;
+  const narrowed = definitionOf(part).selects;
+  for (const key in synced) {
+    const values = narrowed?.reading(part, props, key);
+    if (!values) {
+      ;
+      (names2 ??= ["#keys"]).push(key);
+    } else if (values.length) {
+      names2 ??= ["#keys"];
+      for (const value of values) {
+        names2.push(`${key}:${value}`);
+      }
+    }
+  }
+  return names2 ?? onlyKeys;
+}
+function touched(previous = {}, next = {}, notify) {
+  let keys = false;
+  for (const key in previous) {
+    if (!(key in next)) {
+      keys = true;
+    }
+  }
+  for (const key in next) {
+    if (!(key in previous)) {
+      keys = true;
+    } else if (sameValue(previous[key], next[key])) {
+      continue;
+    }
+    notify(key);
+    eachMoved(previous[key], next[key], (value) => notify(`${key}:${value}`));
+  }
+  if (keys) {
+    notify("#keys");
+  }
+}
+var skipNone = {};
+function subscribe(part, listener, props = part.props) {
+  const narrowed = definitionOf(part).selects;
+  const unlease = lease(part);
+  const unsubscribe = narrowed ? narrowed.subscribe(part, listener, props) : subscribeSkipping(part.store, skipNone, listener);
+  return () => {
+    unlease();
+    unsubscribe();
+  };
+}
+function handlers(part) {
+  const kept = part;
+  const definition = definitionOf(part);
+  if (kept.handlersFor === definition && kept.handlers) {
+    return kept.handlers;
+  }
+  const { on: events, press: activate } = definition;
+  const button = canBeButton(definition);
+  if (!events && typeof activate !== "function" && !button) {
+    kept.handlersFor = definition;
+    return kept.handlers = emptyHandlers;
+  }
+  const result = {};
+  for (const type in events) {
+    const handler = events[type];
+    result[type] = (event) => {
+      if (event.defaultPrevented || ignoredKey(event)) {
+        return;
+      }
+      handler(event, context(part));
+    };
+  }
+  if (typeof activate === "function") {
+    result.click ??= (event) => {
+      if (!event.defaultPrevented) {
+        kept.owner.sleeping?.wake();
+        activate(context(part), event);
+      }
+    };
+  }
+  if (button) {
+    pressByKey(kept, result);
+  }
+  kept.handlersFor = definition;
+  return kept.handlers = result;
+}
+var canBeButton = (definition) => definition.role === "button" || !!definition.roles?.includes("button") || definition.role === void 0 && typeof definition.press === "function";
+function pressByKey(part, result) {
+  const { keydown, keyup } = result;
+  const role = () => {
+    const declared = definitionOf(part).role;
+    return typeof declared === "function" ? declared(part.store.get(), view(part, part.props)) : declared ?? part.el?.getAttribute("role");
+  };
+  const button = (event) => event.target === part.el && !ignoredKey(event) && role() === "button";
+  let spaceDown = false;
+  result.keydown = (event) => {
+    keydown?.(event);
+    const handled = event.defaultPrevented || !button(event);
+    if (event.key === " ") {
+      spaceDown = !handled;
+    }
+    if (!handled) {
+      buttonKeydown(event, part.el);
+    }
+  };
+  result.keyup = (event) => {
+    keyup?.(event);
+    if (event.key !== " " || !spaceDown) {
+      return;
+    }
+    spaceDown = false;
+    if (!event.defaultPrevented && button(event)) {
+      buttonKeyup(event, part.el);
+    }
+  };
+}
+function commit(part, props) {
+  if (part.props === props) {
+    return;
+  }
+  part.props = props;
+  propsRendered(part);
+}
+function firstAsleep(view2, slot) {
+  const part = view2[viewed];
+  if (!part) {
+    return void 0;
+  }
+  let first;
+  for (const other of ordered(part.owner).values()) {
+    if (other.slot === slot) {
+      if (other.el?.isConnected) {
+        return other.key;
+      }
+      first ??= other.key;
+    }
+  }
+  return first;
+}
+var partsOf = (part) => ordered(ownerOf(part)).values();
+function nextAsleep(part, slot, except) {
+  for (const other of ordered(ownerOf(part)).values()) {
+    if (other.slot === slot && other.key !== except && other.el?.isConnected) {
+      return other.key;
+    }
+  }
+}
+function propsAsleep(view2, slot) {
+  const part = view2[viewed];
+  if (!part) {
+    return void 0;
+  }
+  let first;
+  for (const other of ordered(part.owner).values()) {
+    if (other.slot === slot) {
+      if (other.el?.isConnected) {
+        return other.props;
+      }
+      first ??= other.props;
+    }
+  }
+  return first ?? {};
+}
+function propsRendered(part) {
+  part.propsListeners?.forEach((listener) => listener());
+}
+function awake(part) {
+  ownerOf(part).sleeping?.wake();
+  return part.api;
+}
+function press(part, props = part.props) {
+  const handler = definitionOf(part).press;
+  return typeof handler === "function" ? () => {
+    ownerOf(part).sleeping?.wake();
+    handler(context(part, props));
+  } : void 0;
+}
+function onProps(part, listener) {
+  const listeners = part.propsListeners ??= /* @__PURE__ */ new Set();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+var canHide = 1;
+var canMakeId = 2;
+var writesButtonType = 4;
+var flagsIn = (own) => ("hidden" in own ? canHide : 0) | ("id" in own ? canMakeId : 0) | (isButtonType(own.type) ? writesButtonType : 0);
+function settleButtonType(part, el, host) {
+  if (!takesButtonType(el.localName)) {
+    const own = el.type;
+    if (own === void 0 || isButtonType(own)) {
+      el.removeAttribute("type");
+    }
+  } else if (host.by === "framework" && !el.hasAttribute("type")) {
+    const type = attrs(part).type;
+    if (type) {
+      el.setAttribute("type", String(type));
+    }
+  }
+}
+var slotFlags = /* @__PURE__ */ new WeakMap();
+var attachedSets = /* @__PURE__ */ new WeakMap();
+function attachedSet(list) {
+  let set = attachedSets.get(list);
+  if (!set) {
+    set = new Set(list);
+    attachedSets.set(list, set);
+  }
+  return set;
+}
+function flagsOf(part) {
+  const definition = definitionOf(part);
+  let flags = slotFlags.get(definition);
+  if (flags === void 0) {
+    const own = definition.attrs?.(part.store.get(), view(part, part.props));
+    flags = own ? flagsIn(own) : 0;
+    slotFlags.set(definition, flags);
+  }
+  return flags;
+}
+function bind(part, el, host = { by: "core" }) {
+  const kept = part;
+  const { owner } = kept;
+  const listed = part.el ? kept : owner.parts.get(kept.mapKey);
+  if (!listed) {
+    enlist(kept);
+  } else if (!part.el && listed === kept && kept.rank !== owner.rank) {
+    kept.rank = ++owner.rank;
+    owner.unordered = true;
+  }
+  const definition = definitionOf(part);
+  if (dev) {
+    checkShared(part, part.el, el);
+    const { focus } = definition;
+    checkFocus(
+      typeof focus === "function" ? focus(part.store.get(), view(part, part.props)) : focus,
+      part.slot,
+      el,
+      {
+        component: owner.label,
+        id: part.id
+      }
+    );
+  }
+  const binding = {};
+  part.el = el;
+  kept.binding = binding;
+  const cleanups = [lease(kept)];
+  const flags = flagsOf(part);
+  if (flags & writesButtonType && el.localName) {
+    settleButtonType(part, el, host);
+  }
+  if (flags & canHide) {
+    enforceHidden(el.ownerDocument);
+  }
+  if ((host.by === "core" || host.attaches !== "all") && (definition.on || typeof definition.press === "function" || canBeButton(definition))) {
+    const attached = host.by === "framework" && host.attaches !== "all" ? attachedSet(host.attaches) : void 0;
+    let needsAttach = host.by === "core";
+    if (attached) {
+      for (const type in definition.on) {
+        if (!attached.has(type)) {
+          needsAttach = true;
+          break;
+        }
+      }
+      if (!needsAttach && (typeof definition.press === "function" && !attached.has("click") || canBeButton(definition) && !(attached.has("keydown") && attached.has("keyup")))) {
+        needsAttach = true;
+      }
+    }
+    if (needsAttach) {
+      const boundHandlers = handlers(part);
+      for (const type in boundHandlers) {
+        if (!attached || !attached.has(type)) {
+          cleanups.push(
+            on(
+              el,
+              type,
+              boundHandlers[type]
+            )
+          );
+        }
+      }
+    }
+  }
+  if (definition.live) {
+    cleanups.push(definition.live.attach(part, el));
+  }
+  if (host.by === "framework" && definition.direct) {
+    cleanups.push(definition.direct.attach(part, el));
+  }
+  const early = definition.asleep?.(el, part);
+  if (early) {
+    cleanups.push(early);
+  }
+  const { sleeping } = owner;
+  if (sleeping && definition.bind) {
+    const late = () => {
+      const cleanup = definition.bind?.(el, part);
+      if (cleanup) {
+        cleanups.push(cleanup);
+      }
+    };
+    sleeping.binds.add(late);
+    cleanups.push(() => sleeping.binds.delete(late));
+  } else if (definition.bind) {
+    const cleanup = definition.bind(el, part);
+    if (cleanup) {
+      cleanups.push(cleanup);
+    }
+  }
+  if (flags & canMakeId && typeof MutationObserver !== "undefined") {
+    cleanups.push(followId(kept, el));
+  }
+  return () => {
+    for (let index = 0; index < cleanups.length; index++) {
+      cleanups[index]();
+    }
+    if (kept.binding !== binding) {
+      return;
+    }
+    part.el = kept.binding = void 0;
+    if (kept.own !== void 0) {
+      readIdLater(kept);
+    }
+  };
+}
+function checkShared(part, bound, el) {
+  if (!part.key || !bound || bound === el) {
+    return;
+  }
+  queueMicrotask(() => {
+    if (part.el !== el || !bound.isConnected || !el.isConnected) {
+      return;
+    }
+    const { parts, label } = ownerOf(part);
+    for (const other of parts.values()) {
+      if (other.el === bound) {
+        return;
+      }
+    }
+    warn(
+      `two "${part.slot}" parts share the key "${part.key}". Give each an id or a unique value.`,
+      {
+        component: label,
+        id: part.id
+      }
+    );
+  });
+}
+function ref(part, host) {
+  const kept = part;
+  if (kept.ref) {
+    return kept.ref;
+  }
+  let current = null;
+  let unbind = () => {
+  };
+  return kept.ref = (el) => {
+    if (el === current) {
+      return;
+    }
+    if (dev && el) {
+      checkShared(part, current, el);
+    }
+    unbind();
+    current = el;
+    unbind = el ? bind(part, el, host) : () => {
+    };
+  };
+}
+var connect = (part, el) => definitionOf(part).connect?.(el) ?? (() => {
+});
+var references = [
+  "aria-activedescendant",
+  "aria-controls",
+  "aria-describedby",
+  "aria-details",
+  "aria-errormessage",
+  "aria-flowto",
+  "aria-labelledby",
+  "aria-owns",
+  "for",
+  "headers"
+];
+var madeId = (part) => definitionOf(part).attrs?.(
+  part.store.get(),
+  view(part, { ...part.props, id: void 0 })
+).id;
+function aliased(part, attrs2) {
+  const { owner } = part;
+  if (!owner.named?.size || !references.some((name) => attrs2[name])) {
+    return attrs2;
+  }
+  const aliases = aliasesOf(owner, part.store);
+  if (!aliases.size) {
+    return attrs2;
+  }
+  const result = { ...attrs2 };
+  for (const name of references) {
+    const ids = result[name];
+    if (ids) {
+      result[name] = ids.split(" ").map((id) => aliases.get(id) ?? id).join(" ");
+    }
+  }
+  return result;
+}
+function aliasReferences(context2, attrs2) {
+  for (const part of context2.parts()) {
+    return aliased(part, attrs2);
+  }
+  return attrs2;
+}
+function aliasesOf(owner, store) {
+  const version = renders(store);
+  if (owner.aliases?.version === version) {
+    return owner.aliases.map;
+  }
+  const map = /* @__PURE__ */ new Map();
+  for (const part of owner.named) {
+    const made = madeId(part);
+    if (made !== void 0 && made !== part.own) {
+      map.set(made, part.own);
+    }
+  }
+  owner.aliases = { version, map };
+  return map;
+}
+function followId(part, el) {
+  const id = idOf(el);
+  if (part.own !== void 0 || id && id !== part.made) {
+    readIdLater(part);
+  }
+  const existing = idParts.get(el);
+  if (!existing) {
+    idParts.set(el, part);
+    watchIds().observe(el, idWatchOptions);
+  } else if (existing instanceof Set) {
+    existing.add(part);
+  } else if (existing !== part) {
+    idParts.set(el, /* @__PURE__ */ new Set([existing, part]));
+  }
+  idBound++;
+  let active = true;
+  return () => {
+    if (!active) {
+      return;
+    }
+    active = false;
+    const current = idParts.get(el);
+    if (current === part) {
+      idParts.delete(el);
+    } else if (current instanceof Set) {
+      current.delete(part);
+      if (!current.size) {
+        idParts.delete(el);
+      }
+    }
+    if (!--idBound && idWatcher) {
+      idWatcher.disconnect();
+      idWatcher = void 0;
+    }
+  };
+}
+var idWatchOptions = { attributeFilter: ["id"] };
+var idParts = /* @__PURE__ */ new WeakMap();
+var idWatcher;
+var idBound = 0;
+function watchIds() {
+  if (!idWatcher) {
+    idWatcher = new MutationObserver((records) => {
+      for (const { target } of records) {
+        const entry = idParts.get(target);
+        if (entry instanceof Set) {
+          for (const part of entry) {
+            readIdLater(part);
+          }
+        } else if (entry) {
+          readIdLater(entry);
+        }
+      }
+    });
+  }
+  return idWatcher;
+}
+function readIdLater(part) {
+  const { owner } = part;
+  if (!owner.unread) {
+    owner.unread = /* @__PURE__ */ new Set();
+    afterBind(() => readIds(owner, part.store));
+  }
+  owner.unread.add(part);
+}
+function readIds(owner, store) {
+  const parts = owner.unread;
+  owner.unread = void 0;
+  let renamed = owner.renamed === true;
+  owner.renamed = void 0;
+  for (const part of parts) {
+    renamed = rename(part, part.el && idOf(part.el)) || renamed;
+  }
+  if (renamed) {
+    touch(store);
+  }
+}
+function idOf(el) {
+  const id = el.id;
+  return id && typeof id === "object" ? el.getAttribute("id") : id;
+}
+function takeOwnId(part, id) {
+  if (part.el || typeof id !== "string" || !definitionOf(part).attrs) {
+    return;
+  }
+  if (rename(part, id)) {
+    ownerOf(part).renamed = true;
+  }
+}
+function rename(part, id) {
+  const made = madeId(part);
+  const own = id && id !== made ? id : void 0;
+  if (own === part.own) {
+    return false;
+  }
+  const { owner } = part;
+  part.own = own;
+  owner.named ??= /* @__PURE__ */ new Set();
+  if (own === void 0) {
+    owner.named.delete(part);
+  } else {
+    owner.named.add(part);
+  }
+  owner.aliases = void 0;
+  return made !== void 0;
+}
+function ignoredKey(event) {
+  return (event.type === "keydown" || event.type === "keyup") && (typeof event.key !== "string" || isComposing(event));
+}
+export {
+  AsleepPart,
+  aliasReferences,
+  attrs,
+  authorOwned,
+  awake,
+  bind,
+  commit,
+  conditional,
+  connect,
+  directNames,
+  enlist,
+  firstAsleep,
+  followed,
+  handlers,
+  held,
+  isAsleep,
+  liveAttrs,
+  madeLabel,
+  nextAsleep,
+  onProps,
+  ordered,
+  partState,
+  partsOf,
+  present,
+  press,
+  propsAsleep,
+  propsRendered,
+  provisional,
+  ref,
+  references,
+  selectedKeys,
+  subscribe,
+  takeOwnId,
+  touched,
+  view,
+  yieldToAuthor
+};

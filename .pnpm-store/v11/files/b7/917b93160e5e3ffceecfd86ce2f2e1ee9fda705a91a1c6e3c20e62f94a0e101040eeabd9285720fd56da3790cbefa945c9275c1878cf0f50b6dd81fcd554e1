@@ -1,0 +1,9 @@
+import type { CalendarStepState } from "@ui-sdk/core/calendar";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Shows the month after. Named "Next month"; pass `aria-label` in another language.
+ * @stable
+ */
+declare const CalendarNext: import("svelte").Component<PartProps<"button", CalendarStepState>, {}, "">;
+type CalendarNext = ReturnType<typeof CalendarNext>;
+export default CalendarNext;

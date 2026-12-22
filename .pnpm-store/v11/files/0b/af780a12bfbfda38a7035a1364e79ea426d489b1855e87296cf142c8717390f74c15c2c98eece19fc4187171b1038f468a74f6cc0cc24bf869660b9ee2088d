@@ -1,0 +1,9 @@
+import type { PaginationStepState } from "@ui-sdk/core/pagination";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Goes to the first page. `aria-disabled` there.
+ * @stable
+ */
+declare const PaginationFirst: import("svelte").Component<PartProps<"a", PaginationStepState>, {}, "">;
+type PaginationFirst = ReturnType<typeof PaginationFirst>;
+export default PaginationFirst;

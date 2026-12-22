@@ -1,0 +1,10 @@
+import type { DrawerOutletProps, DrawerOutletState } from "@ui-sdk/core/drawer";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", DrawerOutletState> & DrawerOutletProps;
+/**
+ * An element that follows the drawer, like the page behind it. Outside the drawer, pass its `controller`.
+ * @stable
+ */
+declare const DrawerOutlet: import("svelte").Component<$$ComponentProps, {}, "">;
+type DrawerOutlet = ReturnType<typeof DrawerOutlet>;
+export default DrawerOutlet;

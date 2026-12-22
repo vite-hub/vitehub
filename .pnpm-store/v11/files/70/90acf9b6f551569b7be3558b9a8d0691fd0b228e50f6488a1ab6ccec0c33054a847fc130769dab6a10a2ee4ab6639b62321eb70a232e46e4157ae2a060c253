@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The group's heading, which names the group.
+ * @stable
+ */
+declare const AutocompleteGroupLabel: import("svelte").Component<PartProps<"div">, {}, "">;
+type AutocompleteGroupLabel = ReturnType<typeof AutocompleteGroupLabel>;
+export default AutocompleteGroupLabel;

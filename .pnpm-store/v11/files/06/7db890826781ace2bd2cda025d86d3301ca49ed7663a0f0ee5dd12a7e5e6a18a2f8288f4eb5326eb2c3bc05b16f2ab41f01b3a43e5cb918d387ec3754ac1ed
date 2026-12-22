@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A button that opens and closes the suggestions, out of the tab order.
+ * @stable
+ */
+declare const AutocompleteTrigger: import("svelte").Component<PartProps<"button", import("@ui-sdk/core/autocomplete").AutocompleteInputState>, {}, "">;
+type AutocompleteTrigger = ReturnType<typeof AutocompleteTrigger>;
+export default AutocompleteTrigger;

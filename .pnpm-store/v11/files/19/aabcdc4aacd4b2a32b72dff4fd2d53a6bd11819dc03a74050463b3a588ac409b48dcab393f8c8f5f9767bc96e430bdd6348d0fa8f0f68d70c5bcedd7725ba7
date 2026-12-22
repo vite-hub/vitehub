@@ -1,0 +1,9 @@
+import type { ToolbarSeparatorState } from "@ui-sdk/core/toolbar";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A line between groups of items.
+ * @stable
+ */
+declare const ToolbarSeparator: import("svelte").Component<PartProps<"div", ToolbarSeparatorState>, {}, "">;
+type ToolbarSeparator = ReturnType<typeof ToolbarSeparator>;
+export default ToolbarSeparator;

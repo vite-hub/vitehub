@@ -1,0 +1,10 @@
+import { type WaterfallTimeProps, type WaterfallTimeState } from "@ui-sdk/core/waterfall";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", WaterfallTimeState> & WaterfallTimeProps;
+/**
+ * One time on the axis, placed by `--waterfall-tick`. Without children, it shows the time.
+ * @experimental
+ */
+declare const WaterfallTick: import("svelte").Component<$$ComponentProps, {}, "">;
+type WaterfallTick = ReturnType<typeof WaterfallTick>;
+export default WaterfallTick;

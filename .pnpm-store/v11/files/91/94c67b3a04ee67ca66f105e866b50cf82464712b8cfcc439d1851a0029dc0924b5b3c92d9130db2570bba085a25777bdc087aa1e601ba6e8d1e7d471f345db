@@ -1,0 +1,23 @@
+/**
+ * @file
+ * @license @lucide/svelte v1.80.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */
+import type { LucideIconData, LucideIconNode } from '../types.js';
+export declare const __iconData: LucideIconData;
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export declare const __iconNode: LucideIconNode[];
+import type { LucideProps } from '../types.js';
+/**
+ * Lucide SVG icon component, renders SVG Element with children.
+ *
+ * @preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTAgMTVoNCIgLz4KICA8cGF0aCBkPSJNMTkuNDI0IDExLjA5NWEyLjUgMi41IDAgMDAuNDcxLTIuMzA5IDIgMiAwIDAwLjQyNC0zLjI4NiAyIDIgMCAwMC0yLjE0My0zLjMyMiAyIDIgMCAwMC0uNjc2LjUwMiAyIDIgMCAwMC0zLjI4Ny40MjQgMi41IDIuNSAwIDAwLTMuMTg5IDIuMDZBMyAzIDAgMDAxMiAxMWw0LTQiIC8+CiAgPHBhdGggZD0iTTQgMTIuMDA2QTEgMSAwIDAxNC45OTQgMTFIMTlhMSAxIDAgMDExIDF2N2EyIDIgMCAwMS0yIDJINmEyIDIgMCAwMS0yLTJ6IiAvPgogIDxwYXRoIGQ9Ik03IDExYTQgNCAwIDAxLTQtNFY1YTEgMSAwIDAxMS0xaDJhNCA0IDAgMDEzLjU4NCAyLjIyMiIgLz4KPC9zdmc+Cg==) - https://lucide.dev/icons/groceries
+ * @see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+ */
+declare const Groceries: import("svelte").Component<LucideProps, {}, "">;
+type Groceries = ReturnType<typeof Groceries>;
+export default Groceries;

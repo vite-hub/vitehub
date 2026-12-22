@@ -1,0 +1,11 @@
+import { type FileInputDropzoneProps, type FileInputDropzoneState } from "@ui-sdk/core/file-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", FileInputDropzoneState> & FileInputDropzoneProps;
+/**
+ * Takes dropped and pasted files. Put the trigger inside it, which is how
+ * keyboard and screen reader users choose files.
+ * @stable
+ */
+declare const FileInputDropzone: import("svelte").Component<$$ComponentProps, {}, "">;
+type FileInputDropzone = ReturnType<typeof FileInputDropzone>;
+export default FileInputDropzone;

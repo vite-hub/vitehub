@@ -1,0 +1,119 @@
+"use client";
+// src/children.tsx
+import * as React from "react";
+import { jsx } from "react/jsx-runtime";
+function hasChild(children, type) {
+  for (const child of React.Children.toArray(children)) {
+    if (React.isValidElement(child) && (child.type === type || hasChild(child.props.children, type))) {
+      return true;
+    }
+  }
+  return false;
+}
+function createPlacing(rerender) {
+  let rendered = /* @__PURE__ */ new Set();
+  const mounted = /* @__PURE__ */ new Set();
+  const unmounted = /* @__PURE__ */ new Set();
+  let wanted = false;
+  let own = false;
+  const changed = () => {
+    if (wanted) {
+      rerender();
+    }
+  };
+  return {
+    // A render that never commits, like one that suspends in a transition or
+    // one inside a hidden Activity, leaves nothing behind once the root renders.
+    begin: () => void (rendered = /* @__PURE__ */ new Set()),
+    // Safe to repeat, as a render may be.
+    render: (id) => void rendered.add(id),
+    mount(id) {
+      mounted.add(id);
+      unmounted.delete(id);
+      changed();
+      return () => {
+        mounted.delete(id);
+        changed();
+      };
+    },
+    placed: () => mounted.size > 0 || [...rendered].some((id) => !unmounted.has(id)),
+    showed(value) {
+      own = value;
+    },
+    // After a commit, an own part out of step renders again.
+    settle(wants) {
+      wanted = wants;
+      for (const id of rendered) {
+        if (!mounted.has(id)) {
+          unmounted.add(id);
+        }
+      }
+      if (wants && own !== !mounted.size) {
+        rerender();
+      }
+    }
+  };
+}
+var PlacedContext = React.createContext(null);
+function usePlacedContent(wanted) {
+  const [version, rerender] = React.useReducer((count) => count + 1, 0);
+  const [placing] = React.useState(() => createPlacing(rerender));
+  placing.begin();
+  React.useLayoutEffect(() => placing.settle(wanted));
+  return [placing, { placing, version }];
+}
+var Placed = PlacedContext.Provider;
+function usePlaceContent() {
+  const placing = React.useContext(PlacedContext);
+  const id = React.useId();
+  placing?.render(id);
+  React.useLayoutEffect(() => placing?.mount(id), [placing, id]);
+}
+function NotPlaced({
+  own,
+  children
+}) {
+  const { placing } = own;
+  const placed = placing.placed();
+  React.useLayoutEffect(() => placing.showed(!placed));
+  return placed ? null : /* @__PURE__ */ jsx(Placed, { value: null, children });
+}
+var notLabelKey = /* @__PURE__ */ Symbol.for("ui-sdk.not-label");
+function notLabel(part) {
+  ;
+  part[notLabelKey] = true;
+  return part;
+}
+function learnLabels(internal, children, skip) {
+  internal.learnLabels((keys) => {
+    const found = [];
+    const text = (node) => typeof node === "string" || typeof node === "number" ? String(node) : Array.isArray(node) ? node.map(text).join("") : React.isValidElement(node) && !skip?.has(node.type) && !node.type[notLabelKey] && !node.props["aria-hidden"] ? text(node.props.children) : "";
+    const visit = (node) => {
+      if (Array.isArray(node)) {
+        return node.forEach(visit);
+      }
+      if (!React.isValidElement(node)) {
+        return;
+      }
+      const { value, label, children: children2 } = node.props;
+      if (value === void 0 || typeof node.type === "string" || !keys.has(internal.keyOf(value))) {
+        return visit(children2);
+      }
+      const shown = typeof label === "string" ? label : text(children2).replace(/\s+/g, " ").trim();
+      if (shown) {
+        found.push({ value, label: shown });
+      }
+    };
+    visit(children);
+    return found;
+  });
+}
+export {
+  NotPlaced,
+  Placed,
+  hasChild,
+  learnLabels,
+  notLabel,
+  usePlaceContent,
+  usePlacedContent
+};

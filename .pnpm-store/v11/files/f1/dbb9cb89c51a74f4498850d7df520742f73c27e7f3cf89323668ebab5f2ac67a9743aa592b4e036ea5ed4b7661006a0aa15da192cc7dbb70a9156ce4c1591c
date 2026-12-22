@@ -1,0 +1,9 @@
+import { type toggle, type toggleGroup } from "@ui-sdk/core/toggle";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type ToggleContext = PrimitiveHandle<typeof toggle>;
+type ToggleGroupContext = PrimitiveHandle<typeof toggleGroup>;
+declare const ToggleGroupKey: unique symbol;
+/** The group a toggle belongs to, if any. */
+declare function useToggleGroup(): ToggleGroupContext | null;
+declare function useToggle(): ToggleContext;
+export { type ToggleContext, type ToggleGroupContext, ToggleGroupKey, useToggle, useToggleGroup, };

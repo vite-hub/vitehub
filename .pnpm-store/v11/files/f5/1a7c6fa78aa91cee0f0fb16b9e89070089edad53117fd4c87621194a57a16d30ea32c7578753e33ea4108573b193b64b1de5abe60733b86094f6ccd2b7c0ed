@@ -1,0 +1,10 @@
+import { type CarouselControlProps, type CarouselIndicatorGroupState } from "@ui-sdk/core/carousel";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", CarouselIndicatorGroupState> & CarouselControlProps;
+/**
+ * The indicators, as a tablist with one tab stop. Its children get `pageCount` in their state.
+ * @stable
+ */
+declare const CarouselIndicatorGroup: import("svelte").Component<$$ComponentProps, {}, "">;
+type CarouselIndicatorGroup = ReturnType<typeof CarouselIndicatorGroup>;
+export default CarouselIndicatorGroup;

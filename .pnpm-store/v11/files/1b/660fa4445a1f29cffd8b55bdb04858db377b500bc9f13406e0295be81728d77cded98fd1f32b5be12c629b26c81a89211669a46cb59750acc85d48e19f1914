@@ -1,0 +1,12 @@
+import { popover } from "@ui-sdk/core/popover";
+import type { PopupContainer } from "../popup.svelte";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type PopoverContext = PrimitiveHandle<typeof popover>;
+declare const ContainerKey: unique symbol;
+declare const TriggerKey: unique symbol;
+type ContainerContext = () => PopupContainer;
+type TriggerContext = {
+    shortcut: () => string | undefined;
+    popover: () => PopoverContext | undefined;
+};
+export { type ContainerContext, ContainerKey, type PopoverContext, type TriggerContext, TriggerKey, };

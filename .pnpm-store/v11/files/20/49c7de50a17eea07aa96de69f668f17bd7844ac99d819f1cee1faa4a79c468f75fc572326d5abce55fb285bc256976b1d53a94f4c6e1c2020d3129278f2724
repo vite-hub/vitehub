@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The button that opens and closes the panel. It says whether the panel is open with `aria-expanded`.
+ * @stable
+ */
+declare const CollapsibleTrigger: import("svelte").Component<PartProps<"button", import("@ui-sdk/core/collapsible").CollapsibleState>, {}, "">;
+type CollapsibleTrigger = ReturnType<typeof CollapsibleTrigger>;
+export default CollapsibleTrigger;

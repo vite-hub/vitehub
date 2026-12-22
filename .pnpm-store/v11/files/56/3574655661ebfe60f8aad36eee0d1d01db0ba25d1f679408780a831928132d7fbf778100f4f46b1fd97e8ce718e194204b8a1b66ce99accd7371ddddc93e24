@@ -1,0 +1,14 @@
+import type { Snippet } from "svelte";
+import type { HTMLAttributes } from "svelte/elements";
+type $$ComponentProps = Omit<HTMLAttributes<HTMLTableSectionElement>, "children"> & {
+    /** Renders a column's header from its index, from 0, with a CalendarWeekday. */
+    children?: Snippet<[number]>;
+};
+/**
+ * The header row of weekday names, a weekday in each column. Its content can
+ * be a snippet of the column's index that renders it, with a CalendarWeekday.
+ * @stable
+ */
+declare const CalendarWeekdays: import("svelte").Component<$$ComponentProps, {}, "">;
+type CalendarWeekdays = ReturnType<typeof CalendarWeekdays>;
+export default CalendarWeekdays;

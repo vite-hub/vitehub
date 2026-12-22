@@ -1,0 +1,701 @@
+import type { CarouselAlign, CarouselSlidesPerPage } from "./carousel-layout.js";
+import { type CarouselApi, type State } from "./carousel-api.js";
+import type { ChangeDetails, ChangeOptions } from "../../foundation/kernel/details.js";
+import type { Named, PrimitiveOptions } from "../../foundation/kernel/primitive-types.js";
+/**
+ * Why the page changed: the Previous or Next part, an indicator or a slide
+ * peeking in, arrow keys, a finger or a mouse drag, another kind of scroll (a
+ * wheel, a trackpad, focus or find in page bringing a slide into view),
+ * rotation, a layout change that removed the page, or a controller.
+ * @stable
+ */
+type CarouselPageChangeReason = "previous-press" | "next-press" | "item-press" | "list-navigation" | "swipe" | "scroll" | "timeout" | "content-resize" | "imperative";
+/**
+ * Why rotation started or stopped: the play toggle, keyboard focus moving
+ * into the carousel, the user moving it some other way, or a controller.
+ * @stable
+ */
+type CarouselPlayingChangeReason = "toggle-press" | "focus-in" | "previous-press" | "next-press" | "item-press" | "list-navigation" | "swipe" | "scroll" | "imperative";
+/**
+ * Options for a controller's page methods.
+ * @stable
+ */
+type CarouselPageOptions = ChangeOptions<CarouselPageChangeReason>;
+/**
+ * Options for a controller's rotation methods.
+ * @stable
+ */
+type CarouselPlayingOptions = ChangeOptions<CarouselPlayingChangeReason>;
+/**
+ * Pages and rotates a carousel from anywhere: buttons outside it, thumbnails,
+ * the URL or a test. Pass it as the `controller` option.
+ * @stable
+ */
+declare function createCarouselController(): {
+    /** The current page, from 1. */
+    getPage: () => number;
+    /** How many pages there are, or null before the carousel has measured its slides. */
+    getPageCount: () => number | null;
+    /** Goes to a page, from 1, clamped to the pages there are. Returns false when canceled, already there, or not a whole number. */
+    setPage: (page: number, options?: CarouselPageOptions) => boolean;
+    /** Goes to the next page, or the first one after the last with `loop`. Returns false at the end. */
+    next: (options?: CarouselPageOptions) => boolean;
+    /** Goes to the previous page, or the last one before the first with `loop`. Returns false at the start. */
+    previous: (options?: CarouselPageOptions) => boolean;
+    /** Whether there's a next page, always with `loop`. */
+    canNext: () => boolean;
+    /** Whether there's a previous page, always with `loop`. */
+    canPrevious: () => boolean;
+    /**
+     * Calls `listener` whenever the carousel's state changes, and when a carousel attaches or
+     * leaves, so a framework can read the methods above as state. Returns a function that stops it.
+     */
+    subscribe: (listener: () => void) => () => void;
+    /** How far the slides have scrolled, from 0 at the first page to 1 at the last, or round the loop. Also `--carousel-progress` on the root. */
+    getProgress: () => number;
+    /** Whether it rotates on its own. */
+    isPlaying: () => boolean;
+    /** Starts or stops rotation. Returns false when canceled or unchanged. */
+    setPlaying: (playing: boolean, options?: CarouselPlayingOptions) => boolean;
+    /** Starts rotation. */
+    play: (options?: CarouselPlayingOptions) => boolean;
+    /** Stops rotation. */
+    pause: (options?: CarouselPlayingOptions) => boolean;
+};
+/**
+ * A controller from `createCarouselController()`. Pass it as the `controller`
+ * option.
+ * @stable
+ */
+type CarouselController = ReturnType<typeof createCarouselController>;
+/**
+ * Which way the slides run, which picks the arrow keys and the scroll axis.
+ * @stable
+ */
+type CarouselOrientation = "horizontal" | "vertical";
+/**
+ * The options `carousel` takes. A component takes them as props on its root.
+ * @stable
+ */
+type CarouselOptions = {
+    /** The current page, from 1. Pass it to control the carousel. */
+    page?: number;
+    /**
+     * The page it starts on, from 1, when uncontrolled.
+     * @defaultValue 1
+     */
+    defaultPage?: number;
+    /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+    onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+    /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+    onPageChangeComplete?: (page: number) => void;
+    /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+    playing?: boolean;
+    /**
+     * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+     * @defaultValue false
+     */
+    defaultPlaying?: boolean;
+    /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+    onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+    /**
+     * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+     * @defaultValue 5000
+     */
+    interval?: number;
+    /**
+     * Which way the slides scroll, and which arrow keys page.
+     * @defaultValue "horizontal"
+     */
+    orientation?: CarouselOrientation;
+    /**
+     * Where a page lines up in the viewport.
+     * @defaultValue "start"
+     */
+    align?: CarouselAlign;
+    /**
+     * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+     * @defaultValue 1
+     */
+    slidesPerPage?: CarouselSlidesPerPage;
+    /**
+     * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+     * @defaultValue false
+     */
+    loop?: boolean;
+    /**
+     * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+     * @defaultValue false
+     */
+    skipSnaps?: boolean;
+    /**
+     * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+     * @defaultValue false
+     */
+    dragFree?: boolean;
+    /**
+     * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+     * @defaultValue true
+     */
+    drag?: boolean;
+    /**
+     * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+     * @defaultValue false
+     */
+    disabled?: boolean;
+    /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+    controller?: CarouselController;
+} & PrimitiveOptions;
+/**
+ * Public prop types. Every framework's parts take these, named for the framework.
+ * @stable
+ */
+type CarouselIndicatorProps = {
+    /** The page it shows and selects, from 1. Inferred from the indicators' order when left out. */
+    page?: number;
+};
+/**
+ * Props of the parts that also work outside their carousel: Previous, Next, the indicator group and the play toggle.
+ * @stable
+ */
+type CarouselControlProps = {
+    /** The carousel this part drives when it isn't inside one, like buttons in a page header. */
+    controller?: CarouselController;
+};
+/**
+ * The state the `root` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselState = {
+    /** The current page, from 1. */
+    page: number;
+    /** How many pages there are, or null before the slides are measured, like on the server. */
+    pageCount: number | null;
+    /** Whether it rotates on its own. */
+    playing: boolean;
+    /** Which way the slides scroll. */
+    orientation: CarouselOrientation;
+    /** Whether there's a previous page, always with `loop`. */
+    canPrevious: boolean;
+    /** Whether there's a next page, always with `loop`. */
+    canNext: boolean;
+};
+/**
+ * The state the `viewport` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselViewportState = {
+    /** Which way the slides scroll. */
+    orientation: CarouselOrientation;
+    /** Whether a mouse or pen is dragging the slides. */
+    dragging: boolean;
+};
+/**
+ * The state the `content` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselContentState = {
+    /** Which way the slides scroll. */
+    orientation: CarouselOrientation;
+};
+/**
+ * The state the `item` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselItemState = {
+    /** The slide's position among the slides, from 0. -1 until it's measured. */
+    index: number;
+    /** Whether the slide belongs to the current page. */
+    active: boolean;
+    /** Whether at least half of the slide shows. Slides out of view are inert. */
+    inView: boolean;
+};
+/**
+ * The state the `previous` and `next` slots of `carousel` hand `render`
+ * functions and state-based class names.
+ * @stable
+ */
+type CarouselStepState = {
+    /** Whether there's no page that way, so pressing does nothing. It stays focusable. */
+    disabled: boolean;
+};
+/**
+ * The state the `previous` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselPreviousState = CarouselStepState;
+/**
+ * The state the `next` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselNextState = CarouselStepState;
+/**
+ * The state the `indicator-group` slot of `carousel` hands `render` functions
+ * and state-based class names.
+ * @stable
+ */
+type CarouselIndicatorGroupState = {
+    /** The current page, from 1. */
+    page: number;
+    /** How many pages there are, or null before the slides are measured. */
+    pageCount: number | null;
+};
+/**
+ * The state the `indicator` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselIndicatorState = {
+    /** The page it stands for, from 1, or 0 before it's known. */
+    page: number;
+    /** Whether its page is the current one. */
+    selected: boolean;
+};
+/**
+ * The state the `play-toggle` slot of `carousel` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type CarouselPlayToggleState = {
+    /** Whether it rotates on its own. */
+    playing: boolean;
+    /** Whether rotation is paused for now: hovered, the tab hidden, scrolled out of view or held. */
+    paused: boolean;
+};
+declare const carouselPrimitive: ((initialOptions: {
+    /** The current page, from 1. Pass it to control the carousel. */
+    page?: number;
+    /**
+     * The page it starts on, from 1, when uncontrolled.
+     * @defaultValue 1
+     */
+    defaultPage?: number;
+    /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+    onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+    /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+    onPageChangeComplete?: (page: number) => void;
+    /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+    playing?: boolean;
+    /**
+     * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+     * @defaultValue false
+     */
+    defaultPlaying?: boolean;
+    /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+    onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+    /**
+     * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+     * @defaultValue 5000
+     */
+    interval?: number;
+    /**
+     * Which way the slides scroll, and which arrow keys page.
+     * @defaultValue "horizontal"
+     */
+    orientation?: CarouselOrientation;
+    /**
+     * Where a page lines up in the viewport.
+     * @defaultValue "start"
+     */
+    align?: CarouselAlign;
+    /**
+     * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+     * @defaultValue 1
+     */
+    slidesPerPage?: CarouselSlidesPerPage;
+    /**
+     * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+     * @defaultValue false
+     */
+    loop?: boolean;
+    /**
+     * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+     * @defaultValue false
+     */
+    skipSnaps?: boolean;
+    /**
+     * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+     * @defaultValue false
+     */
+    dragFree?: boolean;
+    /**
+     * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+     * @defaultValue true
+     */
+    drag?: boolean;
+    /**
+     * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+     * @defaultValue false
+     */
+    disabled?: boolean;
+    /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+    controller?: CarouselController;
+} & PrimitiveOptions & {
+    id: string;
+}) => {
+    types: {
+        options: CarouselOptions;
+        state: State;
+        api: CarouselApi;
+        slots: {
+            root: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselState>>;
+            viewport: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselViewportState>>;
+            content: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselContentState>>;
+            item: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselItemState>>;
+            previous: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+            next: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+            "indicator-group": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorGroupState>>;
+            indicator: import("../../index.js").SlotDefinition<State, CarouselApi, NoInfer<CarouselIndicatorProps> & import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorState>>;
+            "play-toggle": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselPlayToggleState>>;
+        };
+    };
+    name: string;
+    id: string;
+    get: () => State;
+    subscribe: (listener: import("../../index.js").Listener) => () => void;
+    readonly api: CarouselApi;
+    part: <S extends "root" | "content" | "item" | "next" | "previous" | "viewport" | "indicator" | "indicator-group" | "play-toggle">(slot: S, props?: import("../../index.js").SlotProps<{
+        root: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselState>>;
+        viewport: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselViewportState>>;
+        content: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselContentState>>;
+        item: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselItemState>>;
+        previous: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        next: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        "indicator-group": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorGroupState>>;
+        indicator: import("../../index.js").SlotDefinition<State, CarouselApi, NoInfer<CarouselIndicatorProps> & import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorState>>;
+        "play-toggle": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselPlayToggleState>>;
+    }[S]>, rendering?: boolean) => import("../../index.js").Part<State, CarouselApi, import("../../index.js").SlotProps<{
+        root: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselState>>;
+        viewport: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselViewportState>>;
+        content: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselContentState>>;
+        item: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselItemState>>;
+        previous: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        next: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        "indicator-group": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorGroupState>>;
+        indicator: import("../../index.js").SlotDefinition<State, CarouselApi, NoInfer<CarouselIndicatorProps> & import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorState>>;
+        "play-toggle": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselPlayToggleState>>;
+    }[S]>>;
+    use: (feature: import("../../index.js").Feature<CarouselApi>) => void;
+    preview(next: {
+        /** The current page, from 1. Pass it to control the carousel. */
+        page?: number;
+        /**
+         * The page it starts on, from 1, when uncontrolled.
+         * @defaultValue 1
+         */
+        defaultPage?: number;
+        /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+        onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+        /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+        onPageChangeComplete?: (page: number) => void;
+        /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+        playing?: boolean;
+        /**
+         * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+         * @defaultValue false
+         */
+        defaultPlaying?: boolean;
+        /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+        onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+        /**
+         * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+         * @defaultValue 5000
+         */
+        interval?: number;
+        /**
+         * Which way the slides scroll, and which arrow keys page.
+         * @defaultValue "horizontal"
+         */
+        orientation?: CarouselOrientation;
+        /**
+         * Where a page lines up in the viewport.
+         * @defaultValue "start"
+         */
+        align?: CarouselAlign;
+        /**
+         * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+         * @defaultValue 1
+         */
+        slidesPerPage?: CarouselSlidesPerPage;
+        /**
+         * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+         * @defaultValue false
+         */
+        loop?: boolean;
+        /**
+         * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+         * @defaultValue false
+         */
+        skipSnaps?: boolean;
+        /**
+         * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+         * @defaultValue false
+         */
+        dragFree?: boolean;
+        /**
+         * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+         * @defaultValue true
+         */
+        drag?: boolean;
+        /**
+         * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+         * @defaultValue false
+         */
+        disabled?: boolean;
+        /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+        controller?: CarouselController;
+    } & PrimitiveOptions & {
+        id: string;
+    }, rendering?: boolean): State | undefined;
+    readonly derives: boolean;
+    view<T>(state: State, read: () => T, around?: Record<string, object>): T;
+    setOptions(next: {
+        /** The current page, from 1. Pass it to control the carousel. */
+        page?: number;
+        /**
+         * The page it starts on, from 1, when uncontrolled.
+         * @defaultValue 1
+         */
+        defaultPage?: number;
+        /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+        onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+        /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+        onPageChangeComplete?: (page: number) => void;
+        /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+        playing?: boolean;
+        /**
+         * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+         * @defaultValue false
+         */
+        defaultPlaying?: boolean;
+        /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+        onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+        /**
+         * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+         * @defaultValue 5000
+         */
+        interval?: number;
+        /**
+         * Which way the slides scroll, and which arrow keys page.
+         * @defaultValue "horizontal"
+         */
+        orientation?: CarouselOrientation;
+        /**
+         * Where a page lines up in the viewport.
+         * @defaultValue "start"
+         */
+        align?: CarouselAlign;
+        /**
+         * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+         * @defaultValue 1
+         */
+        slidesPerPage?: CarouselSlidesPerPage;
+        /**
+         * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+         * @defaultValue false
+         */
+        loop?: boolean;
+        /**
+         * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+         * @defaultValue false
+         */
+        skipSnaps?: boolean;
+        /**
+         * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+         * @defaultValue false
+         */
+        dragFree?: boolean;
+        /**
+         * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+         * @defaultValue true
+         */
+        drag?: boolean;
+        /**
+         * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+         * @defaultValue false
+         */
+        disabled?: boolean;
+        /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+        controller?: CarouselController;
+    } & PrimitiveOptions & {
+        id: string;
+    }): void;
+    startState: (next: {
+        /** The current page, from 1. Pass it to control the carousel. */
+        page?: number;
+        /**
+         * The page it starts on, from 1, when uncontrolled.
+         * @defaultValue 1
+         */
+        defaultPage?: number;
+        /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+        onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+        /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+        onPageChangeComplete?: (page: number) => void;
+        /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+        playing?: boolean;
+        /**
+         * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+         * @defaultValue false
+         */
+        defaultPlaying?: boolean;
+        /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+        onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+        /**
+         * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+         * @defaultValue 5000
+         */
+        interval?: number;
+        /**
+         * Which way the slides scroll, and which arrow keys page.
+         * @defaultValue "horizontal"
+         */
+        orientation?: CarouselOrientation;
+        /**
+         * Where a page lines up in the viewport.
+         * @defaultValue "start"
+         */
+        align?: CarouselAlign;
+        /**
+         * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+         * @defaultValue 1
+         */
+        slidesPerPage?: CarouselSlidesPerPage;
+        /**
+         * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+         * @defaultValue false
+         */
+        loop?: boolean;
+        /**
+         * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+         * @defaultValue false
+         */
+        skipSnaps?: boolean;
+        /**
+         * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+         * @defaultValue false
+         */
+        dragFree?: boolean;
+        /**
+         * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+         * @defaultValue true
+         */
+        drag?: boolean;
+        /**
+         * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+         * @defaultValue false
+         */
+        disabled?: boolean;
+        /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+        controller?: CarouselController;
+    } & PrimitiveOptions & {
+        id: string;
+    }) => State;
+    follow(current: () => {
+        /** The current page, from 1. Pass it to control the carousel. */
+        page?: number;
+        /**
+         * The page it starts on, from 1, when uncontrolled.
+         * @defaultValue 1
+         */
+        defaultPage?: number;
+        /** Runs when the page wants to change. `details.reason` says why, and `details.cancel()` stays on the page. */
+        onPageChange?: (page: number, details: ChangeDetails<CarouselPageChangeReason>) => void;
+        /** Runs once the slides come to rest on a page, after a spring, a drag or a scroll, with that page. Start work there that would stutter the motion. */
+        onPageChangeComplete?: (page: number) => void;
+        /** Whether it rotates through the pages on its own. Pass it to control rotation. */
+        playing?: boolean;
+        /**
+         * Whether it starts rotating, when uncontrolled. It doesn't when the user prefers reduced motion; the play toggle still starts it.
+         * @defaultValue false
+         */
+        defaultPlaying?: boolean;
+        /** Runs when rotation wants to start or stop. Keyboard focus moving in and the user paging stop it, as the carousel pattern asks. */
+        onPlayingChange?: (playing: boolean, details: ChangeDetails<CarouselPlayingChangeReason>) => void;
+        /**
+         * How long each page shows while rotating, in ms. Hovering, a hidden tab and scrolling the carousel out of view pause it.
+         * @defaultValue 5000
+         */
+        interval?: number;
+        /**
+         * Which way the slides scroll, and which arrow keys page.
+         * @defaultValue "horizontal"
+         */
+        orientation?: CarouselOrientation;
+        /**
+         * Where a page lines up in the viewport.
+         * @defaultValue "start"
+         */
+        align?: CarouselAlign;
+        /**
+         * How many slides one page holds: Next moves this many, and each indicator stands for this many. `"auto"` fits as many as the viewport shows.
+         * @defaultValue 1
+         */
+        slidesPerPage?: CarouselSlidesPerPage;
+        /**
+         * Whether the slides go round: Next on the last page goes to the first, which comes in after the last, and a swipe back from the first page reaches the last. With fewer than a page of slides to either side, Next on the last page scrolls back to the first instead.
+         * @defaultValue false
+         */
+        loop?: boolean;
+        /**
+         * Whether a fast swipe can pass over pages. Without it, one swipe moves one page.
+         * @defaultValue false
+         */
+        skipSnaps?: boolean;
+        /**
+         * Whether swipes and drags coast to wherever they stop instead of a page. The nearest page becomes the current one.
+         * @defaultValue false
+         */
+        dragFree?: boolean;
+        /**
+         * Whether swiping, dragging and scrolling move the slides. Without it, only the parts, keys and controllers do.
+         * @defaultValue true
+         */
+        drag?: boolean;
+        /**
+         * Whether it stops being a carousel for now, like at a breakpoint where the slides lay out as a grid. The parts drop their roles, inline styles and listeners, and the controls hide.
+         * @defaultValue false
+         */
+        disabled?: boolean;
+        /** Pages the carousel from anywhere. Create one with `createCarouselController()`. */
+        controller?: CarouselController;
+    } & PrimitiveOptions & {
+        id: string;
+    }): (state?: State, before?: CarouselOptions | undefined) => Partial<State> | undefined;
+    destroy(): void;
+}) & {
+    options: Record<string, import("../../index.js").PropSpec> | undefined;
+    slots: {
+        root: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselState>>;
+        viewport: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselViewportState>>;
+        content: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselContentState>>;
+        item: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselItemState>>;
+        previous: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        next: import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselStepState>>;
+        "indicator-group": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorGroupState>>;
+        indicator: import("../../index.js").SlotDefinition<State, CarouselApi, NoInfer<CarouselIndicatorProps> & import("../../index.js").BaseSlotProps, NoInfer<CarouselIndicatorState>>;
+        "play-toggle": import("../../index.js").SlotDefinition<State, CarouselApi, import("../../index.js").BaseSlotProps, NoInfer<CarouselPlayToggleState>>;
+    };
+};
+/**
+ * The type of `carousel`.
+ * @stable
+ */
+interface CarouselPrimitive extends Named<typeof carouselPrimitive> {
+}
+/**
+ * The carousel primitive, with the slots `root`, `viewport`, `content`,
+ * `item`, `previous`, `next`, `indicator-group`, `indicator`, `play-toggle`.
+ * Render it with an adapter's `usePrimitive`, or compose it inside your own
+ * primitive.
+ * @stable
+ */
+declare const carousel: CarouselPrimitive;
+export { carousel, type CarouselApi, type CarouselContentState, type CarouselController, type CarouselControlProps, type CarouselIndicatorGroupState, type CarouselIndicatorProps, type CarouselIndicatorState, type CarouselItemState, type CarouselNextState, type CarouselOptions, type CarouselOrientation, type CarouselPageChangeReason, type CarouselPageOptions, type CarouselPlayingChangeReason, type CarouselPlayingOptions, type CarouselPlayToggleState, type CarouselPreviousState, type CarouselPrimitive, type CarouselState, type CarouselStepState, type CarouselViewportState, createCarouselController, };
+export type { CarouselAlign, CarouselSlidesPerPage } from "./carousel-layout.js";

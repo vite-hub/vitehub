@@ -1,0 +1,10 @@
+import { type ImageCropperState } from "@ui-sdk/core/image-cropper";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The crop. A pointer drags it in a box; arrows move it, plus and minus
+ * zoom, and R turns the image.
+ * @experimental
+ */
+declare const ImageCropperSelection: import("svelte").Component<PartProps<"div", ImageCropperState>, {}, "">;
+type ImageCropperSelection = ReturnType<typeof ImageCropperSelection>;
+export default ImageCropperSelection;

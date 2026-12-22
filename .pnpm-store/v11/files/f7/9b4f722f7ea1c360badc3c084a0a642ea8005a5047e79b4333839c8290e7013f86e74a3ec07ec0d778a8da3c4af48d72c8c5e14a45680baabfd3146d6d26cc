@@ -1,0 +1,9 @@
+import type { slider } from "@ui-sdk/core/slider";
+import type { useJoinField } from "../field/context";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type SliderContext = PrimitiveHandle<typeof slider> & {
+    field: () => ReturnType<typeof useJoinField>;
+};
+declare const SliderKey: unique symbol;
+declare function useSlider(part: string): SliderContext;
+export { type SliderContext, SliderKey, useSlider };

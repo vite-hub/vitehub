@@ -1,0 +1,9 @@
+import type { ToolbarLinkState } from "@ui-sdk/core/toolbar";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A link in the toolbar. Arrow keys move between it and the toolbar's other items.
+ * @stable
+ */
+declare const ToolbarLink: import("svelte").Component<PartProps<"a", ToolbarLinkState>, {}, "">;
+type ToolbarLink = ReturnType<typeof ToolbarLink>;
+export default ToolbarLink;

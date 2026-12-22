@@ -1,0 +1,41 @@
+import type { Primitive } from "@ui-sdk/core";
+import * as React from "react";
+import { type PrimitiveHandle, type RenderProp } from "./use-primitive.js";
+type PopupContainer = Element | DocumentFragment | null | undefined;
+declare function usePopupContainer(own: PopupContainer): PopupContainer;
+declare function useOwnContainer(own: PopupContainer, root: React.Context<PopupContainer>): PopupContainer;
+declare function renderPopup(element: React.ReactElement, container: PopupContainer): React.JSX.Element;
+/**
+ * A popup content's `render`: the content, inside the full-screen viewport a
+ * sheet sits in while its `viewport` slot is present: always for a drawer,
+ * and for a popup while it presents as a sheet. The viewport is what goes
+ * into the top layer. Its attributes are a subset of the content's, so the
+ * content's render keeps it current.
+ */
+declare function useSheetViewport<State>(popup: PrimitiveHandle<Primitive>, render?: RenderProp<State>): (props: Record<string, any>, state: State) => React.JSX.Element;
+/**
+ * Where an input renders while its popup presents as a sheet: in a header the
+ * content renders at its top. The root keeps the header element, the content
+ * renders it with `useSheetHeader`, and the input renders into it with
+ * `inSheetHeader`, so there's one input at a time.
+ */
+declare const SheetHeaderContext: React.Context<[HTMLElement | null, (header: HTMLElement | null) => void]>;
+/** The header at the top of a sheet's content, while the popup's `header` slot is present. */
+declare function useSheetHeader(popup: PrimitiveHandle<Primitive>): () => React.JSX.Element | null;
+/** Renders an input into the sheet's header while there is one. */
+declare function inSheetHeader(element: React.ReactElement, header: HTMLElement | null): React.ReactElement<unknown, string | React.JSXElementConstructor<any>>;
+/**
+ * A part that can sit outside its component, like a trigger in a table row:
+ * its children render with the instance `controller` connects them to, once
+ * that one mounts, or else with the nearest instance of `primitive`, and
+ * `fallback` renders until there is one. `fallback` is a function, so a
+ * connected part never builds it.
+ */
+declare function Connected({ primitive, controller, fallback, children, }: {
+    primitive: Primitive;
+    controller: object | undefined;
+    fallback: () => React.ReactNode;
+    children: React.ReactNode;
+}): string | number | bigint | boolean | Iterable<React.ReactNode> | Promise<string | number | bigint | boolean | React.ReactPortal | React.ReactElement<unknown, string | React.JSXElementConstructor<any>> | Iterable<React.ReactNode> | null | undefined> | React.JSX.Element | null | undefined;
+export { useControllerEntry, useControllerTarget } from "./controller-target.js";
+export { Connected, inSheetHeader, type PopupContainer, renderPopup, useSheetHeader, SheetHeaderContext, useSheetViewport, useOwnContainer, usePopupContainer, };

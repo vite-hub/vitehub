@@ -1,0 +1,15 @@
+import { type PasswordInputOptions, type PasswordInputState } from "@ui-sdk/core/password-input";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", PasswordInputState> & Omit<PasswordInputOptions, "value" | "visible"> & {
+    /** The password. Bind it with `bind:value` to control the field. */
+    value?: string;
+    /** Whether the password is shown. Bind it with `bind:visible` to control it. */
+    visible?: boolean;
+};
+/**
+ * Holds the field and its toggle. Presses on its own text and icons focus the field.
+ * @stable
+ */
+declare const PasswordInput: import("svelte").Component<$$ComponentProps, {}, "value" | "visible">;
+type PasswordInput = ReturnType<typeof PasswordInput>;
+export default PasswordInput;

@@ -1,0 +1,11 @@
+import { type ResizablePanelProps, type ResizablePanelState } from "@ui-sdk/core/resizable";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ResizablePanelState> & ResizablePanelProps;
+/**
+ * A panel. Its size is written to `--resizable-panel-size` on every frame of a
+ * drag, so it never renders for a resize unless its snippet reads `size`.
+ * @stable
+ */
+declare const ResizablePanel: import("svelte").Component<$$ComponentProps, {}, "">;
+type ResizablePanel = ReturnType<typeof ResizablePanel>;
+export default ResizablePanel;

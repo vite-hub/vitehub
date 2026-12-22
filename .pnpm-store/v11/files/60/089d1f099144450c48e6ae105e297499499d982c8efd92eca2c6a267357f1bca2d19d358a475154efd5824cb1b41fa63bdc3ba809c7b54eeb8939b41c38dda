@@ -1,0 +1,10 @@
+import { type SelectTriggerProps, type SelectTriggerState } from "@ui-sdk/core/select";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", SelectTriggerState> & SelectTriggerProps;
+/**
+ * The button that opens the list: a combobox named by the label. Typing on it selects the item that matches.
+ * @stable
+ */
+declare const SelectTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type SelectTrigger = ReturnType<typeof SelectTrigger>;
+export default SelectTrigger;

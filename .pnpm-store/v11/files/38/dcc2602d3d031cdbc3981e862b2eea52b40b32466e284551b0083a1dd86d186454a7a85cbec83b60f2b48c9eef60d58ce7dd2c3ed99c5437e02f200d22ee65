@@ -1,0 +1,17 @@
+<!--
+@component
+Scrolls the list up while the pointer rests on it. Hidden while the list is at its top.
+@stable
+-->
+<script lang="ts">
+  import { select } from "@ui-sdk/core/select"
+  import Part from "../part.svelte"
+  import { usePart } from "../instance.js"
+  import type { PartProps } from "../use-primitive.svelte.js"
+
+  let props: PartProps<"div"> = $props()
+
+  const arrow = usePart(select, "scroll-up-arrow")
+</script>
+
+<Part tag="div" part={arrow} {props} />

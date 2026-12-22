@@ -1,0 +1,121 @@
+// src/render-element.ts
+import { isButtonType, takesButtonType } from "@ui-sdk/core/renderer";
+import * as React from "react";
+function prevented(event) {
+  const handled = event;
+  return !!(handled?.isDefaultPrevented?.() ?? handled?.defaultPrevented);
+}
+function mergeProps(...sources) {
+  const result = {};
+  for (const source of sources) {
+    for (const key in source) {
+      const value = source[key];
+      if (value === void 0) {
+        continue;
+      }
+      const earlier = result[key];
+      if (earlier === void 0) {
+        result[key] = value;
+      } else if (key === "className" && earlier) {
+        result.className = `${earlier} ${value}`;
+      } else if (key === "style" && earlier) {
+        result.style = mergeStyles(earlier, value);
+      } else if (key === "ref" && earlier) {
+        result.ref = mergeRefs(earlier, value);
+      } else if (/^on[A-Z]/.test(key) && typeof earlier === "function" && typeof value === "function") {
+        result[key] = (...args) => {
+          const returned = value(...args);
+          if (!prevented(args[0])) {
+            earlier(...args);
+          }
+          return returned;
+        };
+      } else {
+        result[key] = value;
+      }
+    }
+  }
+  return result;
+}
+function mergeStyles(earlier, later) {
+  if (typeof earlier !== "function" && typeof later !== "function") {
+    return { ...earlier, ...later };
+  }
+  const resolve = (style, state) => typeof style === "function" ? style(state) : style;
+  return (state) => ({
+    ...resolve(earlier, state),
+    ...resolve(later, state)
+  });
+}
+var mergedRefs = /* @__PURE__ */ new WeakMap();
+function setRef(ref, el) {
+  if (typeof ref === "function") {
+    return ref(el);
+  }
+  if (ref) {
+    ;
+    ref.current = el;
+  }
+}
+function mergeRefs(a, b) {
+  if (!a || !b) {
+    return a ?? b;
+  }
+  let inner = mergedRefs.get(a);
+  if (!inner) {
+    mergedRefs.set(a, inner = /* @__PURE__ */ new WeakMap());
+  }
+  let merged = inner.get(b);
+  if (!merged) {
+    merged = (el) => {
+      const cleanups = [setRef(a, el), setRef(b, el)];
+      return () => cleanups.forEach(
+        (cleanup, index) => typeof cleanup === "function" ? cleanup() : setRef(index ? b : a, null)
+      );
+    };
+    inner.set(b, merged);
+  }
+  return merged;
+}
+function resolveLazy(render) {
+  let value = render;
+  let lazy = value;
+  while (lazy?.$$typeof === /* @__PURE__ */ Symbol.for("react.lazy")) {
+    value = lazy._init(lazy._payload);
+    lazy = value;
+  }
+  return value;
+}
+function renderElement(tag, props, render, state = {}) {
+  if (typeof props.className === "function") {
+    props = { ...props, className: props.className(state) };
+  }
+  if (typeof props.style === "function") {
+    props = { ...props, style: props.style(state) };
+  }
+  if (typeof props.children === "function") {
+    props = { ...props, children: props.children(state) };
+  }
+  if (typeof render === "function") {
+    return render(props, state);
+  }
+  const element = resolveLazy(render);
+  if (element) {
+    if (isButtonType(props.type) && typeof element.type === "string" && !takesButtonType(element.type)) {
+      props = { ...props, type: void 0 };
+    }
+    return React.cloneElement(
+      element,
+      mergeProps(props, element.props)
+    );
+  }
+  return React.createElement(tag, props);
+}
+export {
+  mergeProps,
+  mergeRefs,
+  mergeStyles,
+  prevented,
+  renderElement,
+  resolveLazy
+};

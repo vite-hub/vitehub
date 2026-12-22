@@ -1,0 +1,8 @@
+import type { radioGroup } from "@ui-sdk/core/radio";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type RadioGroupContext = PrimitiveHandle<typeof radioGroup>;
+declare const RadioGroupKey: unique symbol;
+declare const RadioKey: unique symbol;
+declare const GroupFieldKey: unique symbol;
+declare function useRadioGroup(): RadioGroupContext;
+export { GroupFieldKey, type RadioGroupContext, RadioGroupKey, RadioKey, useRadioGroup, };

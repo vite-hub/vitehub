@@ -1,0 +1,14 @@
+import type { PartAttributes, Primitive } from "@ui-sdk/core";
+/**
+ * Gives every part of a primitive below the calling component its attributes,
+ * like the classes of a theme, without a component around each part. The
+ * nearest call wins, and other primitives' parts are left alone.
+ * @example
+ * providePartAttributes(tabs, (slot, attributes) => ({
+ *   ...attributes,
+ *   class: [theme[slot], attributes.class],
+ * }))
+ * @experimental
+ */
+declare function providePartAttributes<P extends Primitive>(primitive: P, attributes: PartAttributes<P>): void;
+export { providePartAttributes };

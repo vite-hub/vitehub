@@ -1,0 +1,20 @@
+import { type RatingItemState, type RatingOptions, type RatingState } from "@ui-sdk/core/rating";
+import * as React from "react";
+import { type PartProps } from "./use-primitive.js";
+/**
+ * A score picked from a row of stars, a radio per star or half star, with a
+ * preview while a pointer moves over them. Its children render once per star.
+ * @experimental
+ */
+declare function Rating({ value, defaultValue, onValueChange, max, step, deselectable, disabled, readOnly, required, name, form, loop, previewOnHover, getValueLabel, controller, debug, render, children, ...props }: RatingOptions & Omit<PartProps<"div", RatingState>, "defaultValue" | "onChange" | "onSelect" | "children"> & {
+    children?: React.ReactNode;
+}): React.JSX.Element | null;
+/**
+ * One star. Put its icon inside: the state says how full it is, and the
+ * radios that pick its score sit over it.
+ * @experimental
+ */
+declare function RatingItem({ children, ...props }: PartProps<"span", RatingItemState>): React.JSX.Element | null;
+export { createRatingController } from "@ui-sdk/core/rating";
+export type { RatingApi, RatingChangeOptions, RatingController, RatingItemProps, RatingItemState, RatingOptions, RatingPrimitive, RatingState, RatingValueChangeReason, } from "@ui-sdk/core/rating";
+export { Rating, RatingItem };

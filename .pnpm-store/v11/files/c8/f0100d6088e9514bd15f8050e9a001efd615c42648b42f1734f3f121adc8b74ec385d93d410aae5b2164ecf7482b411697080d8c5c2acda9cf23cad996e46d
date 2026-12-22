@@ -1,0 +1,14 @@
+declare const DataKey: unique symbol;
+declare const ItemKey: unique symbol;
+type DataContext = {
+    checkable: () => boolean;
+};
+type ItemContext = {
+    value: () => string;
+    partProps: () => {
+        value: string;
+    };
+    joinGroup: () => () => void;
+};
+declare function useItem(): ItemContext;
+export { type DataContext, DataKey, type ItemContext, ItemKey, useItem };

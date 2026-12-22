@@ -1,0 +1,9 @@
+import { type MenuArrowState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * An arrow on the content's edge that points at the trigger.
+ * @experimental
+ */
+declare const MenuArrow: import("svelte").Component<PartProps<"div", MenuArrowState>, {}, "">;
+type MenuArrow = ReturnType<typeof MenuArrow>;
+export default MenuArrow;

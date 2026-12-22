@@ -1,0 +1,10 @@
+import { type SelectClearProps, type SelectClearState } from "@ui-sdk/core/select";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", SelectClearState> & SelectClearProps;
+/**
+ * A button that selects nothing. Shown while something is selected, or always with `keepMounted`.
+ * @stable
+ */
+declare const SelectClear: import("svelte").Component<$$ComponentProps, {}, "">;
+type SelectClear = ReturnType<typeof SelectClear>;
+export default SelectClear;

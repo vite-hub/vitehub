@@ -1,0 +1,10 @@
+import { type NavigationMenuLinkProps, type NavigationMenuLinkState } from "@ui-sdk/core/navigation-menu";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"a", NavigationMenuLinkState> & NavigationMenuLinkProps;
+/**
+ * A link. Pressing it closes the menu, and `current` marks the current page with `aria-current="page"`.
+ * @stable
+ */
+declare const NavigationMenuLink: import("svelte").Component<$$ComponentProps, {}, "">;
+type NavigationMenuLink = ReturnType<typeof NavigationMenuLink>;
+export default NavigationMenuLink;

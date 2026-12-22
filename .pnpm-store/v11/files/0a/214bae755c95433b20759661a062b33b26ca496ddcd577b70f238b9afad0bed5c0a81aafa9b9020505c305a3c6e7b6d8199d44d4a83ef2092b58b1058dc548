@@ -1,0 +1,9 @@
+import { type ScrollAreaThumbState } from "@ui-sdk/core/scroll-area";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The part of the scrollbar that shows where the view is, and drags.
+ * @stable
+ */
+declare const ScrollAreaThumb: import("svelte").Component<PartProps<"div", ScrollAreaThumbState>, {}, "">;
+type ScrollAreaThumb = ReturnType<typeof ScrollAreaThumb>;
+export default ScrollAreaThumb;

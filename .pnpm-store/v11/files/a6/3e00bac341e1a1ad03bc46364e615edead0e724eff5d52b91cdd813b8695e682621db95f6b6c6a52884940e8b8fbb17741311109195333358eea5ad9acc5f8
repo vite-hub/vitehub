@@ -1,0 +1,16 @@
+import { type CalendarOptions, type CalendarState, type CalendarValue, type ISOMonth } from "@ui-sdk/core/calendar";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", CalendarState> & Omit<CalendarOptions, "value" | "month"> & {
+    /** The selected value: an ISO date, a list of them, or `[start, end]`. Bind it with `bind:value` to control the calendar. */
+    value?: CalendarValue;
+    /** The first month shown, like `"2026-10"`. Bind it with `bind:month` to control the calendar. */
+    month?: ISOMonth;
+};
+/**
+ * Months of days with one tab stop. Without content it renders a heading,
+ * Previous and Next, and a grid for each month.
+ * @stable
+ */
+declare const Calendar: import("svelte").Component<$$ComponentProps, {}, "value" | "month">;
+type Calendar = ReturnType<typeof Calendar>;
+export default Calendar;

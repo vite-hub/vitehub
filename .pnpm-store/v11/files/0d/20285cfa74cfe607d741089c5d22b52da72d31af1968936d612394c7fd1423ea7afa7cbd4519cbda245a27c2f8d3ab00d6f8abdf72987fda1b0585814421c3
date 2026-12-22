@@ -1,0 +1,9 @@
+import { getContext, setContext } from "svelte";
+const none = () => ({});
+const AreaKey = Symbol("color-picker-area");
+const SliderKey = Symbol("color-picker-slider");
+const provideArea = (channels) => setContext(AreaKey, channels);
+const provideSlider = (channels) => setContext(SliderKey, channels);
+const useArea = () => getContext(AreaKey) ?? none;
+const useSlider = () => getContext(SliderKey) ?? none;
+export { provideArea, provideSlider, useArea, useSlider };

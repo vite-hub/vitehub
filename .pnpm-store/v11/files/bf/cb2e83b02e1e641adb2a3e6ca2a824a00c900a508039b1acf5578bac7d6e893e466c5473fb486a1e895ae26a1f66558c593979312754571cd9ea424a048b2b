@@ -1,0 +1,13 @@
+import type { DatePickerPresetState, DatePickerValue } from "@ui-sdk/core/date-picker";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", DatePickerPresetState, "value"> & {
+    /** The value it selects: an ISO date, or `[start, end]` in range mode. */
+    value: DatePickerValue;
+};
+/**
+ * Selects the value it holds, like the last 7 days.
+ * @stable
+ */
+declare const DatePickerPreset: import("svelte").Component<$$ComponentProps, {}, "">;
+type DatePickerPreset = ReturnType<typeof DatePickerPreset>;
+export default DatePickerPreset;

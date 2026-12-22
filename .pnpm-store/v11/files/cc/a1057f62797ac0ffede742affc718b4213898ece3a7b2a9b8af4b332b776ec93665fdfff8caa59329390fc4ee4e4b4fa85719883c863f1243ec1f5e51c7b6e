@@ -1,0 +1,10 @@
+import { type WaterfallRowProps, type WaterfallRowState } from "@ui-sdk/core/waterfall";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", WaterfallRowState> & WaterfallRowProps;
+/**
+ * One span's row. Its `--waterfall-start` and `--waterfall-size` place the span's bar.
+ * @experimental
+ */
+declare const WaterfallRow: import("svelte").Component<$$ComponentProps, {}, "">;
+type WaterfallRow = ReturnType<typeof WaterfallRow>;
+export default WaterfallRow;

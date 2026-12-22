@@ -1,0 +1,3 @@
+import { type ToolbarContext } from "../toolbar-context";
+declare function useToolbar(): ToolbarContext;
+export { useToolbar };

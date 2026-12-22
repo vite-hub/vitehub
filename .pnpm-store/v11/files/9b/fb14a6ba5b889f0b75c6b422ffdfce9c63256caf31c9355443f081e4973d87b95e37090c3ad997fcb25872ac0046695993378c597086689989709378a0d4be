@@ -1,0 +1,11 @@
+import { type NavigationMenuIndicatorProps, type NavigationMenuIndicatorState } from "@ui-sdk/core/navigation-menu";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", NavigationMenuIndicatorState> & NavigationMenuIndicatorProps;
+/**
+ * Sits under the open trigger, or under the link with `current` while every panel is closed. Screen readers
+ * skip it.
+ * @stable
+ */
+declare const NavigationMenuIndicator: import("svelte").Component<$$ComponentProps, {}, "">;
+type NavigationMenuIndicator = ReturnType<typeof NavigationMenuIndicator>;
+export default NavigationMenuIndicator;

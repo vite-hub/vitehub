@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The row of column headers, above the rows.
+ * @experimental
+ */
+declare const WaterfallHeaderRow: import("svelte").Component<PartProps<"div">, {}, "">;
+type WaterfallHeaderRow = ReturnType<typeof WaterfallHeaderRow>;
+export default WaterfallHeaderRow;

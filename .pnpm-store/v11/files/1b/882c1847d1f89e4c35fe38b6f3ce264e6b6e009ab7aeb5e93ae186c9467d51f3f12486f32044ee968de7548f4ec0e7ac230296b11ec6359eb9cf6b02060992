@@ -1,0 +1,29 @@
+<!--
+@lucide/svelte v1.80.0 - ISC
+
+This source code is licensed under the ISC license.
+See the LICENSE file in the root directory of this source tree.
+-->
+
+
+<script module lang="ts">export const __iconData = { "name": "jacket", "size": 24, "node": [["path", { "d": "M11 2a3 3 0 00-3 3c0 2.6 4 4.4 4 7 0-2.6 4-4.4 4-7a3 3 0 00-3-3" }], ["path", { "d": "M12 12v10" }], ["path", { "d": "M18 10v10a2 2 0 01-2 2H8a2 2 0 01-2-2V10" }], ["path", { "d": "M18 17h-2" }], ["path", { "d": "M18 20h3a1 1 0 001-1V9a7 7 0 00-7-7H9a7 7 0 00-7 7v10a1 1 0 001 1h3" }], ["path", { "d": "M6 17h2" }]] };
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export const __iconNode = __iconData.node;
+</script>
+
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+
+<!--
+@component
+
+Lucide SVG icon component, renders SVG Element with children.
+
+@preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTEgMmEzIDMgMCAwMC0zIDNjMCAyLjYgNCA0LjQgNCA3IDAtMi42IDQtNC40IDQtN2EzIDMgMCAwMC0zLTMiIC8+CiAgPHBhdGggZD0iTTEyIDEydjEwIiAvPgogIDxwYXRoIGQ9Ik0xOCAxMHYxMGEyIDIgMCAwMS0yIDJIOGEyIDIgMCAwMS0yLTJWMTAiIC8+CiAgPHBhdGggZD0iTTE4IDE3aC0yIiAvPgogIDxwYXRoIGQ9Ik0xOCAyMGgzYTEgMSAwIDAwMS0xVjlhNyA3IDAgMDAtNy03SDlhNyA3IDAgMDAtNyA3djEwYTEgMSAwIDAwMSAxaDMiIC8+CiAgPHBhdGggZD0iTTYgMTdoMiIgLz4KPC9zdmc+Cg==) - https://lucide.dev/icons/jacket
+@see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+-->
+
+<Icon {...props} icon={__iconData} />

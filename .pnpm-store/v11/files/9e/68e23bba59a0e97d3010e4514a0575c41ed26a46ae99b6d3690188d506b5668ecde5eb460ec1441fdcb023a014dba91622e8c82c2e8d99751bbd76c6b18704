@@ -1,0 +1,11 @@
+import { type ColorPickerAreaProps } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"canvas", {}> & ColorPickerAreaProps;
+/**
+ * Paints the area pixel by pixel, for channels no gradient draws, like OKLCH's
+ * chroma by lightness. Colors outside the gamut stay transparent.
+ * @experimental
+ */
+declare const ColorPickerAreaCanvas: import("svelte").Component<$$ComponentProps, {}, "">;
+type ColorPickerAreaCanvas = ReturnType<typeof ColorPickerAreaCanvas>;
+export default ColorPickerAreaCanvas;

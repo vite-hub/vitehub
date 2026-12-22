@@ -1,0 +1,51 @@
+import { type PopoverContentState } from "@ui-sdk/core/popover";
+import { type PopupContainer } from "../popup.svelte";
+declare function $$render<Payload = unknown>(): {
+    props: Omit<import("svelte/elements").HTMLAttributes<HTMLDivElement>, "children"> & {
+        [attribute: string]: unknown;
+    } & {
+        render?: import("svelte").Snippet<[{
+            props: import("../use-primitive.svelte").SlotAttributes;
+            state: PopoverContentState<Payload>;
+            children?: import("svelte").Snippet<[PopoverContentState<Payload>]> | undefined;
+        }]> | undefined;
+        children?: import("svelte").Snippet<[PopoverContentState<Payload>]> | undefined;
+    } & import("@ui-sdk/core").PositionProps & import("@ui-sdk/core").PortalProps & {
+        side?: import("@ui-sdk/core").PositionProps["side"];
+        align?: import("@ui-sdk/core").PositionProps["align"];
+        sideOffset?: number;
+        alignOffset?: number;
+        initialFocus?: import("@ui-sdk/core/popover").PopoverInitialFocus;
+        finalFocus?: import("@ui-sdk/core/popover").PopoverFinalFocus;
+        keepMounted?: boolean;
+        inline?: boolean;
+    } & {
+        /** Renders the popup into this element instead of in place. */
+        container?: PopupContainer;
+    };
+    exports: {};
+    bindings: "";
+    slots: {};
+    events: {};
+};
+declare class __sveltets_Render<Payload = unknown> {
+    props(): ReturnType<typeof $$render<Payload>>['props'];
+    events(): ReturnType<typeof $$render<Payload>>['events'];
+    slots(): ReturnType<typeof $$render<Payload>>['slots'];
+    bindings(): "";
+    exports(): {};
+}
+interface $$IsomorphicComponent {
+    new <Payload = unknown>(options: import('svelte').ComponentConstructorOptions<ReturnType<__sveltets_Render<Payload>['props']>>): import('svelte').SvelteComponent<ReturnType<__sveltets_Render<Payload>['props']>, ReturnType<__sveltets_Render<Payload>['events']>, ReturnType<__sveltets_Render<Payload>['slots']>> & {
+        $$bindings?: ReturnType<__sveltets_Render<Payload>['bindings']>;
+    } & ReturnType<__sveltets_Render<Payload>['exports']>;
+    <Payload = unknown>(internal: unknown, props: ReturnType<__sveltets_Render<Payload>['props']> & {}): ReturnType<__sveltets_Render<Payload>['exports']>;
+    z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
+}
+/**
+ * The panel itself, positioned against its trigger, named by its title and described by its description.
+ * @stable
+ */
+declare const PopoverContent: $$IsomorphicComponent;
+type PopoverContent<Payload = unknown> = InstanceType<typeof PopoverContent<Payload>>;
+export default PopoverContent;

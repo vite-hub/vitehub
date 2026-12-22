@@ -1,0 +1,9 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A gap in the range. Hidden from screen readers, since the links around it
+ * say which pages there are. Shows "…" unless it has content.
+ * @stable
+ */
+declare const PaginationEllipsis: import("svelte").Component<PartProps<"span", {}>, {}, "">;
+type PaginationEllipsis = ReturnType<typeof PaginationEllipsis>;
+export default PaginationEllipsis;

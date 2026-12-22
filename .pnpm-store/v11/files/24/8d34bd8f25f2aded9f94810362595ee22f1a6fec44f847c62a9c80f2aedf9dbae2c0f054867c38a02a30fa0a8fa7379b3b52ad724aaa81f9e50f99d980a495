@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Scrolls the list down while the pointer rests on it. Hidden while the list is at its bottom.
+ * @stable
+ */
+declare const SelectScrollDownArrow: import("svelte").Component<PartProps<"div">, {}, "">;
+type SelectScrollDownArrow = ReturnType<typeof SelectScrollDownArrow>;
+export default SelectScrollDownArrow;

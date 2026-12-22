@@ -1,0 +1,46 @@
+import type { ChangeDetails } from "@ui-sdk/core";
+import { type RatingController, type RatingState, type RatingValueChangeReason } from "@ui-sdk/core/rating";
+import { type PartProps } from "../use-primitive.svelte";
+type Details = ChangeDetails<RatingValueChangeReason>;
+type $$ComponentProps = PartProps<"div", RatingState> & {
+    /** The score. Bind it with `bind:value` to control the rating. `null` means no score yet. */
+    value?: number | null;
+    /** The score at first, when uncontrolled. A form reset returns to it. */
+    defaultValue?: number | null;
+    /** How many stars there are. */
+    max?: number;
+    /** The smallest change, as a fraction of a star: `0.5` makes half stars. */
+    step?: number;
+    /** Lets a press on the checked star clear the score. */
+    deselectable?: boolean;
+    /** Disables every star: they can't be focused or changed, and the score isn't submitted. */
+    disabled?: boolean;
+    /** Shows the score as an image, named by `getValueLabel`, that can't be changed. */
+    readOnly?: boolean;
+    /** Blocks form submission until there's a score. */
+    required?: boolean;
+    /** The name the score submits under. */
+    name?: string;
+    /** The id of a form to belong to, when it isn't inside that form. */
+    form?: string;
+    /** Whether arrow keys wrap from the last star to the first. */
+    loop?: boolean;
+    /** Whether a pointer over the stars previews the score it would pick. Defaults to `true`. */
+    previewOnHover?: boolean;
+    /** Names a score, for each star's radio and for a read-only rating. */
+    getValueLabel?: (value: number, max: number) => string;
+    /** Sets the score from anywhere. Create one with `createRatingController()`. */
+    controller?: RatingController;
+    /** Logs every state change with its reason. */
+    debug?: boolean;
+    /** Runs when a star or a form reset wants to change the score. `details.cancel()` stops it. */
+    onValueChange?: (value: number | null, details: Details) => void;
+};
+/**
+ * A score picked from a row of stars, a radio per star or half star, with a
+ * preview while a pointer moves over them. Its content renders once per star.
+ * @experimental
+ */
+declare const Rating: import("svelte").Component<$$ComponentProps, {}, "value">;
+type Rating = ReturnType<typeof Rating>;
+export default Rating;

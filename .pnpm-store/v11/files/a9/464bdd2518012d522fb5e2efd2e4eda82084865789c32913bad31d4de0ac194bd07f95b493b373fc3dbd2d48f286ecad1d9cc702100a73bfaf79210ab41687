@@ -1,0 +1,16 @@
+import { type DateInputOptions, type DateInputState } from "@ui-sdk/core/date-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", DateInputState> & Omit<DateInputOptions, "value"> & {
+    /** The ISO date, or date and time, or null while empty. Bind it with `bind:value` to control the input. */
+    value?: string | null;
+};
+/**
+ * The root: a group of segments the locale orders, like month, day and year,
+ * and the hidden input the ISO value submits with. Without children it
+ * renders every segment; its children snippet receives its state and can
+ * render `state.segments`.
+ * @stable
+ */
+declare const DateInput: import("svelte").Component<$$ComponentProps, {}, "value">;
+type DateInput = ReturnType<typeof DateInput>;
+export default DateInput;

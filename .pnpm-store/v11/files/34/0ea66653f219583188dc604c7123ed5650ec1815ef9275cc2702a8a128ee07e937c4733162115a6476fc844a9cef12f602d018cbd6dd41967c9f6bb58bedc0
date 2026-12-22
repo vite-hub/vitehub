@@ -1,0 +1,16 @@
+import { type SelectContentProps, type SelectContentState } from "@ui-sdk/core/select";
+import { type PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", SelectContentState> & SelectContentProps & {
+    /** Renders the list into this element instead of in place. */
+    container?: PopupContainer;
+    /** @internal The content a data select renders itself, which doesn't count as the app's. */
+    fromRoot?: boolean;
+};
+/**
+ * The popup that holds the items, positioned against the trigger.
+ * @stable
+ */
+declare const SelectContent: import("svelte").Component<$$ComponentProps, {}, "">;
+type SelectContent = ReturnType<typeof SelectContent>;
+export default SelectContent;

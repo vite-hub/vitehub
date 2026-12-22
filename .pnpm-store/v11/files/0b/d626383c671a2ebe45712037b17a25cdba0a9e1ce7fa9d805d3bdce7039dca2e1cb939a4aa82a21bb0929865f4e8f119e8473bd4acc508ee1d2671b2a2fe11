@@ -1,0 +1,9 @@
+import { type OTPInputState } from "@ui-sdk/core/otp-input";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Drawn between groups, like a dash.
+ * @stable
+ */
+declare const OtpInputSeparator: import("svelte").Component<PartProps<"div", OTPInputState>, {}, "">;
+type OtpInputSeparator = ReturnType<typeof OtpInputSeparator>;
+export default OtpInputSeparator;

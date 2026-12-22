@@ -1,0 +1,10 @@
+import { type SelectItemProps, type SelectItemState } from "@ui-sdk/core/select";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", SelectItemState> & SelectItemProps<any>;
+/**
+ * An option. Pressing it selects it, or toggles it with `multiple`.
+ * @stable
+ */
+declare const SelectItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type SelectItem = ReturnType<typeof SelectItem>;
+export default SelectItem;

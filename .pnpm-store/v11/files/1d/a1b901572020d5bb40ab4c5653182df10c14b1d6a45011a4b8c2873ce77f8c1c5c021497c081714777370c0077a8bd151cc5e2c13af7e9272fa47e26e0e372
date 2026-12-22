@@ -1,0 +1,11 @@
+import type { MenuData } from "@ui-sdk/core/menu";
+type $$ComponentProps = {
+    items: MenuData;
+};
+/**
+ * Renders a data menu's items as bare parts. Used by `<Menu items>` when you place no `MenuContent` of your own, and available for custom layouts.
+ * @stable
+ */
+declare const MenuItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuItems = ReturnType<typeof MenuItems>;
+export default MenuItems;

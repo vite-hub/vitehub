@@ -1,0 +1,23 @@
+import type { dialog as dialogPrimitive } from "@ui-sdk/core/dialog";
+import type { PopupContainer } from "../popup.svelte";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type DialogHandle = PrimitiveHandle<typeof dialogPrimitive>;
+type DialogContext = {
+    /** The instance the parts bind to. */
+    handle: DialogHandle;
+    /** `"Dialog"` or `"AlertDialog"`, for messages. */
+    name: string;
+    /** Whether the content renders a viewport around itself when it presents as a sheet. An alert dialog never does. */
+    sheet: boolean;
+    /** Where the popup renders, from the root's `container`. */
+    container: () => PopupContainer;
+};
+declare const DialogKey: unique symbol;
+declare const TriggerKey: unique symbol;
+declare const ViewportKey: unique symbol;
+type TriggerContext = {
+    shortcut: () => string | undefined;
+    dialog: () => DialogContext | undefined;
+};
+declare function useDialog(): DialogContext;
+export { type DialogContext, type DialogHandle, DialogKey, type TriggerContext, TriggerKey, useDialog, ViewportKey, };

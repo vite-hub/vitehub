@@ -1,0 +1,11 @@
+import { type CommandItemIconProps, type CommandItemIconState } from "@ui-sdk/core/command";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", CommandItemIconState> & CommandItemIconProps;
+/**
+ * An icon inside a command. Screen readers, typeahead and filtering skip
+ * it, and `mirror` flips it in right-to-left text.
+ * @stable
+ */
+declare const CommandItemIcon: import("svelte").Component<$$ComponentProps, {}, "">;
+type CommandItemIcon = ReturnType<typeof CommandItemIcon>;
+export default CommandItemIcon;

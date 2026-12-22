@@ -1,0 +1,24 @@
+import { type SegmentedControlItemProps, type SegmentedControlItemState, type SegmentedControlOptions, type SegmentedControlState } from "@ui-sdk/core/segmented-control";
+import * as React from "react";
+import { type PartProps } from "./use-primitive.js";
+/**
+ * A row of options where exactly one is on, like a radio group drawn as
+ * buttons, with an indicator that slides to the checked item.
+ * `T` is inferred from `value`, `defaultValue` or `onValueChange`.
+ * @experimental
+ */
+declare function SegmentedControl<T extends string = string>({ value, defaultValue, onValueChange, disabled, readOnly, required, name, form, loop, orientation, controller, debug, render, ...props }: SegmentedControlOptions<T> & Omit<PartProps<"div", SegmentedControlState>, "defaultValue" | "onChange" | "onSelect">): React.JSX.Element | null;
+/**
+ * One option, and the hidden native radio that takes part in the form.
+ * @experimental
+ */
+declare function SegmentedControlItem({ value, disabled, render, ...props }: Omit<PartProps<"button", SegmentedControlItemState>, "value" | "onSelect"> & SegmentedControlItemProps): React.JSX.Element | null;
+/**
+ * Sits behind the checked item. Its box comes from the
+ * `--segmented-control-indicator-*` variables, measured from the root.
+ * @experimental
+ */
+declare const SegmentedControlIndicator: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/segmented-control").SegmentedControlPrimitive, "indicator", "span">;
+export { createSegmentedControlController } from "@ui-sdk/core/segmented-control";
+export type { SegmentedControlApi, SegmentedControlChangeOptions, SegmentedControlController, SegmentedControlDirection, SegmentedControlIndicatorProps, SegmentedControlIndicatorState, SegmentedControlItemProps, SegmentedControlItemState, SegmentedControlOptions, SegmentedControlOrientation, SegmentedControlPrimitive, SegmentedControlState, SegmentedControlValueChangeReason, } from "@ui-sdk/core/segmented-control";
+export { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem };

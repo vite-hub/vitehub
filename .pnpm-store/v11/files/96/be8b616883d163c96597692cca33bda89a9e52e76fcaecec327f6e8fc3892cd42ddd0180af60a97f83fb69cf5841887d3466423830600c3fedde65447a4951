@@ -1,0 +1,52 @@
+import type { CommitDetails } from "@ui-sdk/core";
+import { type FileInputChange, type FileInputController, type FileInputOptions, type FileInputState, type FileInputValueChangeDetails, type FileInputValueChangeReason, type FileRejection } from "@ui-sdk/core/file-input";
+import { type PartProps } from "../use-primitive.svelte";
+type RejectDetails = CommitDetails<FileInputValueChangeReason>;
+type $$ComponentProps = PartProps<"div", FileInputState> & {
+    /** The files. Bind them with `bind:value`, or pass them to control the file input. */
+    value?: File[];
+    /** The files at first, when uncontrolled. A form reset returns to them. */
+    defaultValue?: File[];
+    /** Which files it takes, like the native attribute: MIME types, extensions, or both, as a string or a list. */
+    accept?: FileInputOptions["accept"];
+    /** Holds more than one file. New files join the ones it has, up to `maxFiles` in all. Without it, a new file replaces the one it has. */
+    multiple?: boolean;
+    /** Picks a whole folder, with every file inside it. Turns on `multiple`. */
+    directory?: boolean;
+    /** Opens the camera on phones instead of the files: `"user"` for the front camera, `"environment"` for the back one, or `true` for the default one. */
+    capture?: FileInputOptions["capture"];
+    /** How many files it holds at most. */
+    maxFiles?: number;
+    /** The largest file it takes, in bytes. */
+    maxSize?: number;
+    /** The smallest file it takes, in bytes. */
+    minSize?: number;
+    /** Your own check of each file. Return a reason, or a list of them, to reject it. */
+    validate?: FileInputOptions["validate"];
+    /** The name the files submit under. Without one, nothing is submitted. */
+    name?: string;
+    /** The id of a form to belong to, when it isn't inside that form. */
+    form?: string;
+    /** Blocks form submission until it holds a file, with the browser's own message. */
+    required?: boolean;
+    /** Disables it like a native control: the trigger can't be focused or used, drops and pastes are ignored, and nothing is submitted. */
+    disabled?: boolean;
+    /** What screen readers hear after a change. Return null for nothing. */
+    announcement?: (change: FileInputChange) => string | null | undefined;
+    /** Adds and removes files from anywhere, and connects triggers outside the file input. Create one with `createFileInputController()`. */
+    controller?: FileInputController;
+    /** Logs every change with its reason. */
+    debug?: boolean;
+    /** Runs when files are added or removed, with what changed in the details. `details.cancel()` stops it. */
+    onValueChange?: (value: File[], details: FileInputValueChangeDetails) => void;
+    /** Runs when files fail the checks, after `onValueChange`, with every reason each failed, even when none were accepted. */
+    onReject?: (rejected: FileRejection[], details: RejectDetails) => void;
+};
+/**
+ * The root: it holds the files, and renders the hidden file input that opens
+ * the picker and that a form submits.
+ * @stable
+ */
+declare const FileInput: import("svelte").Component<$$ComponentProps, {}, "value">;
+type FileInput = ReturnType<typeof FileInput>;
+export default FileInput;

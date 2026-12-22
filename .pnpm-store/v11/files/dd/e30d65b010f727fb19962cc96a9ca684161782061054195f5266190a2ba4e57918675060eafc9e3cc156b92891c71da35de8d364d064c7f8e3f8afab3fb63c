@@ -1,0 +1,9 @@
+import { type ScrollAreaScrollToEndState } from "@ui-sdk/core/scroll-area";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A button that scrolls to the end, like "Jump to latest". Name it with its content.
+ * @stable
+ */
+declare const ScrollAreaScrollToEnd: import("svelte").Component<PartProps<"button", ScrollAreaScrollToEndState>, {}, "">;
+type ScrollAreaScrollToEnd = ReturnType<typeof ScrollAreaScrollToEnd>;
+export default ScrollAreaScrollToEnd;

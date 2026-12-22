@@ -1,0 +1,9 @@
+import type { TooltipShortcutProps, TooltipShortcutState } from "@ui-sdk/core/tooltip";
+import { type PartProps } from "../use-primitive.svelte";
+import type { TooltipContext } from "./context";
+type $$ComponentProps = PartProps<"span", TooltipShortcutState> & TooltipShortcutProps & {
+    owner: TooltipContext;
+};
+declare const TooltipShortcutBinding: import("svelte").Component<$$ComponentProps, {}, "">;
+type TooltipShortcutBinding = ReturnType<typeof TooltipShortcutBinding>;
+export default TooltipShortcutBinding;

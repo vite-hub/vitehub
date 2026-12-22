@@ -1,0 +1,29 @@
+<!--
+@lucide/svelte v1.80.0 - ISC
+
+This source code is licensed under the ISC license.
+See the LICENSE file in the root directory of this source tree.
+-->
+
+
+<script module lang="ts">export const __iconData = { "name": "arrows-to-axis-dashed-vertical", "size": 24, "node": [["path", { "d": "M12 10V8" }], ["path", { "d": "M12 16v-2" }], ["path", { "d": "M12 22v-2" }], ["path", { "d": "M12 4V2" }], ["path", { "d": "M16 12h6" }], ["path", { "d": "m19 15-3-3 3-3" }], ["path", { "d": "M2 12h6" }], ["path", { "d": "m5 15 3-3-3-3" }]], "aliases": ["fold-horizontal"] };
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export const __iconNode = __iconData.node;
+</script>
+
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+
+<!--
+@component
+
+Lucide SVG icon component, renders SVG Element with children.
+
+@preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTIgMTBWOCIgLz4KICA8cGF0aCBkPSJNMTIgMTZ2LTIiIC8+CiAgPHBhdGggZD0iTTEyIDIydi0yIiAvPgogIDxwYXRoIGQ9Ik0xMiA0VjIiIC8+CiAgPHBhdGggZD0iTTE2IDEyaDYiIC8+CiAgPHBhdGggZD0ibTE5IDE1LTMtMyAzLTMiIC8+CiAgPHBhdGggZD0iTTIgMTJoNiIgLz4KICA8cGF0aCBkPSJtNSAxNSAzLTMtMy0zIiAvPgo8L3N2Zz4K) - https://lucide.dev/icons/arrows-to-axis-dashed-vertical
+@see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+-->
+
+<Icon {...props} icon={__iconData} />

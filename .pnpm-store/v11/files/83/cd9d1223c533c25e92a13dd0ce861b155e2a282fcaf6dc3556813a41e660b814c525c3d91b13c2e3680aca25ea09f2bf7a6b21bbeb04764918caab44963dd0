@@ -1,0 +1,10 @@
+import { type ComboboxChipProps, type ComboboxChipState } from "@ui-sdk/core/combobox";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ComboboxChipState> & ComboboxChipProps<any>;
+/**
+ * One selected value. Without children, it shows the value's label.
+ * @stable
+ */
+declare const ComboboxChip: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxChip = ReturnType<typeof ComboboxChip>;
+export default ComboboxChip;

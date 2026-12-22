@@ -1,0 +1,7 @@
+const ContainerKey = Symbol("select-container");
+const GroupKey = Symbol("select-group");
+const ItemKey = Symbol("select-item");
+// Whether a SelectContent is among the root's children, so a data select
+// knows whether to render its own.
+const OwnContentKey = Symbol("select-own-content");
+export { ContainerKey, GroupKey, ItemKey, OwnContentKey, };

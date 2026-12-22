@@ -1,0 +1,104 @@
+<!--
+@component
+The control and the hidden native input that takes part in the form.
+@stable
+-->
+<script lang="ts">
+  import type { ChangeDetails } from "@ui-sdk/core"
+  import {
+    checkbox as checkboxPrimitive,
+    type CheckboxCheckedChangeReason,
+    type CheckboxController,
+    type CheckboxState,
+    type CheckedState,
+  } from "@ui-sdk/core/checkbox"
+  import { getContext, setContext } from "svelte"
+  import { sameShape } from "../bindable.svelte.js"
+  import { useField, useJoinField } from "../field/context.js"
+  import Part from "../part.svelte"
+  import type { ToggleProps } from "../toggle-props.js"
+  import { readOnlyOf } from "../text-control.js"
+  import {
+    useHandlePart,
+    usePrimitive,
+    wrapPart,
+    type PartProps,
+  } from "../use-primitive.svelte.js"
+  import { CheckboxKey, GroupFieldKey, useCheckboxGroup } from "./context.js"
+
+  type Details = ChangeDetails<CheckboxCheckedChangeReason>
+
+  let {
+    checked = $bindable(),
+    defaultChecked,
+    parent,
+    controller,
+    disabled,
+    readOnly,
+    required,
+    name,
+    value,
+    form,
+    debug,
+    onCheckedChange,
+    ...rest
+  }: PartProps<"button", CheckboxState> &
+    ToggleProps & {
+      /** Whether it's checked. Bind it with `bind:checked` to control the checkbox. */
+      checked?: CheckedState
+      /** Whether it's checked at first, when uncontrolled. A form reset returns to it. */
+      defaultChecked?: CheckedState
+      /** Makes it the parent of its group: checked when every value is, indeterminate for some. */
+      parent?: boolean
+      /** Toggles it from anywhere. Create one with `createCheckboxController()`. */
+      controller?: CheckboxController
+      /** Runs when a user or a form reset wants to change it. `details.cancel()` stops it. */
+      onCheckedChange?: (checked: CheckedState, details: Details) => void
+    } = $props()
+
+  const id = $props.id()
+  const group = useCheckboxGroup()
+  // A checkbox in a field of its own is that field's control. In the group's field, the group is.
+  const nearest = useField()
+  const field =
+    nearest && !(group && nearest === getContext(GroupFieldKey))
+      ? useJoinField()
+      : null
+  const checkbox = usePrimitive(checkboxPrimitive, () => ({
+    id,
+    parent,
+    group: group ? () => group.api : undefined,
+    get checked() {
+      return checked
+    },
+    defaultChecked,
+    disabled: disabled || field?.disabled(),
+    readOnly: readOnlyOf(readOnly, rest),
+    required,
+    name: name ?? (group ? undefined : field?.name()),
+    value,
+    form,
+    controller,
+    debug,
+    onCheckedChange: (next: CheckedState, details: Details) => {
+      // The callback runs first, so a cancel there keeps `checked`, and a value the parent sets there wins.
+      const before = checked
+      onCheckedChange?.(next, details)
+      if (!details.canceled && sameShape(checked, before)) {
+        checked = next
+      }
+    },
+  }))
+  setContext(CheckboxKey, checkbox)
+  const root = useHandlePart(checkbox, "root")
+  const input = useHandlePart(checkbox, "input")
+  const control = field?.control(
+    () => rest.id,
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
+  )
+</script>
+
+<Part tag="button" part={wrapPart(root, control)} props={rest} /><input
+  {...input.slot()}
+/>

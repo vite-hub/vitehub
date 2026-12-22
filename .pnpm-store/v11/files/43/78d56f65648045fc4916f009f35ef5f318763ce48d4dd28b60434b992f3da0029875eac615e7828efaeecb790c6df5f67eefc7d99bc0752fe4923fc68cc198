@@ -1,0 +1,20 @@
+import { type ButtonActionDetails, type ButtonOptions, type ButtonState } from "@ui-sdk/core/button";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", ButtonState, "type" | "onclick"> & ButtonOptions & {
+    /**
+     * Runs when the button is pressed. Return a Promise to make the button
+     * pending until it settles: it gets `aria-busy`, `aria-disabled` and
+     * `data-pending`, keeps focus, ignores presses meanwhile, so a form can't
+     * submit twice, and says `pendingAnnouncement` after a second.
+     * The event's element is whatever `render` renders, like a link.
+     * `details.source` says how it was pressed, for changes made after an `await`.
+     */
+    onclick?: (event: MouseEvent, details: ButtonActionDetails) => unknown;
+};
+/**
+ * A button, or a link or any element that acts as one through `render`.
+ * @stable
+ */
+declare const Button: import("svelte").Component<$$ComponentProps, {}, "">;
+type Button = ReturnType<typeof Button>;
+export default Button;

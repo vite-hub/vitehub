@@ -1,0 +1,64 @@
+import type { bindElementInternals } from "./form-internals.js";
+type InternalsBinder = typeof bindElementInternals;
+type FormValue = string | string[] | FormData | null;
+declare function focusWith(el: HTMLElement, focus: () => void): () => void;
+declare function claimInvalidFocus(el: HTMLElement, form: HTMLFormElement | null | undefined): void;
+declare function invalidFocusClaimed(el: HTMLElement, form: HTMLFormElement | null | undefined): boolean;
+declare function attachFormInternals(el: HTMLElement, internals: ElementInternals, bind: InternalsBinder): void;
+declare function formInternals(el: HTMLElement | undefined): ElementInternals | undefined;
+declare function valueMissingMessage(type: "checkbox" | "radio" | "select" | "file" | "text"): string;
+declare function validityChanged(el: HTMLElement): void;
+declare function onValidityChange(listener: (el: HTMLElement) => void): () => void;
+type ValidityFlag = Exclude<keyof ValidityState, "valid">;
+declare function setComponentValidity(el: HTMLInputElement, message: string, flag?: ValidityFlag): void;
+declare function componentFlagOf(el: HTMLElement): ValidityFlag | undefined;
+declare function submitImplicitly(form: HTMLFormElement | null | undefined): void;
+declare function bindSegmentSubmit(input: HTMLInputElement): () => void;
+declare function dispatchChange(el: HTMLElement | undefined, types?: readonly ("input" | "change")[]): void;
+declare function fieldsetDisabled(el: Element): boolean;
+declare const hiddenInputStyle = "position:absolute;inset:0;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;opacity:0;pointer-events:none";
+declare const hiddenInputRule = "@layer ui-sdk{:where(:is(input,textarea)[data-slot][aria-hidden=\"true\"][tabindex=\"-1\"]){position:absolute;inset:0;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;opacity:0;pointer-events:none}}";
+type Association = {
+    reset: () => void;
+    disabled: (disabled: boolean) => void;
+};
+declare function associate(input: HTMLInputElement, options: Association & {
+    focus: () => void;
+    write: () => void;
+    subscribe: (listener: () => void) => () => void;
+}): () => void;
+declare function watchFieldsets(el: Element, onChange: (disabled: boolean) => void): () => void;
+declare const elementMoved: (el: Element) => void | undefined;
+declare const isDisabled: (state: {
+    disabled: boolean;
+    formDisabled: boolean;
+}) => boolean;
+declare const watchFormDisabled: (el: Element, store: {
+    set: (patch: {
+        formDisabled: boolean;
+    }) => void;
+}) => () => void;
+declare const isDisabledElement: (el: Element) => boolean;
+declare function bindHiddenInput(input: HTMLInputElement, options: Association & {
+    checked: () => boolean;
+    indeterminate?: () => boolean;
+    subscribe: (listener: () => void) => () => void;
+    focus: () => void;
+    control?: () => HTMLElement | undefined;
+    activate?: (event: Event) => void;
+}): () => void;
+declare function bindValueInput(input: HTMLInputElement, options: Association & {
+    value: () => string;
+    subscribe: (listener: () => void) => () => void;
+    focus: () => void;
+    autofill?: (value: string) => void;
+}): () => void;
+declare function bindInternals(el: HTMLElement, options: Parameters<InternalsBinder>[2]): () => void;
+declare const fieldControlId: (fieldId: string) => string;
+declare function isLabelable(el: HTMLElement): boolean;
+declare function nameFromLabels(el: HTMLElement, target?: HTMLElement): () => void;
+declare function nameFromLegend(el: HTMLElement): () => void;
+declare function labelsOf(el: HTMLElement): HTMLLabelElement[];
+declare function labelledBy(el: HTMLElement, findLabels: () => HTMLElement[], watch?: HTMLElement): () => void;
+declare function takeTypedText(input: HTMLInputElement, shown: () => string[], take: () => void): void;
+export { associate, type Association, attachFormInternals, bindHiddenInput, bindSegmentSubmit, bindInternals, bindValueInput, claimInvalidFocus, componentFlagOf, dispatchChange, elementMoved, fieldControlId, fieldsetDisabled, focusWith, formInternals, type FormValue, hiddenInputRule, hiddenInputStyle, invalidFocusClaimed, isDisabled, isDisabledElement, isLabelable, labelledBy, labelsOf, nameFromLabels, nameFromLegend, onValidityChange, setComponentValidity, submitImplicitly, takeTypedText, validityChanged, valueMissingMessage, watchFieldsets, watchFormDisabled, };

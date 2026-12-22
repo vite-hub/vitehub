@@ -1,0 +1,11 @@
+import { type ComboboxClearProps, type ComboboxClearState } from "@ui-sdk/core/combobox";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", ComboboxClearState> & ComboboxClearProps;
+/**
+ * A button that empties the input and selects nothing. Shown while there's
+ * something to clear, or always with `keepMounted`.
+ * @stable
+ */
+declare const ComboboxClear: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxClear = ReturnType<typeof ComboboxClear>;
+export default ComboboxClear;

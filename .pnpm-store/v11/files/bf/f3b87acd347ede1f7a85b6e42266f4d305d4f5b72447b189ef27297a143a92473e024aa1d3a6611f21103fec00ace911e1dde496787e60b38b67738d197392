@@ -1,0 +1,9 @@
+import { type SelectArrowState } from "@ui-sdk/core/select";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * An arrow on the popup's edge that points at the trigger.
+ * @stable
+ */
+declare const SelectArrow: import("svelte").Component<PartProps<"div", SelectArrowState>, {}, "">;
+type SelectArrow = ReturnType<typeof SelectArrow>;
+export default SelectArrow;

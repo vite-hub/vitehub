@@ -1,0 +1,9 @@
+import type { DrawerOutletProps, DrawerOutletState } from "@ui-sdk/core/drawer";
+import { type PartProps } from "../use-primitive.svelte";
+import type { DrawerContext } from "./context";
+type $$ComponentProps = PartProps<"div", DrawerOutletState> & DrawerOutletProps & {
+    owner: DrawerContext;
+};
+declare const DrawerOutletBinding: import("svelte").Component<$$ComponentProps, {}, "">;
+type DrawerOutletBinding = ReturnType<typeof DrawerOutletBinding>;
+export default DrawerOutletBinding;

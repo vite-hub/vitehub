@@ -1,0 +1,56 @@
+"use client";
+// src/part-attributes.tsx
+import * as React from "react";
+import { keepOwn, startGiving } from "./use-primitive.js";
+import { jsx } from "react/jsx-runtime";
+var partAttributes = /* @__PURE__ */ new WeakMap();
+function contextOf(primitive) {
+  let context = partAttributes.get(primitive);
+  if (!context) {
+    partAttributes.set(
+      primitive,
+      context = React.createContext(null)
+    );
+  }
+  return context;
+}
+function PartAttributesProvider({
+  primitive,
+  attributes,
+  children
+}) {
+  const Context = contextOf(primitive);
+  return /* @__PURE__ */ jsx(Context.Provider, { value: attributes, children });
+}
+function givenProps(given, slot, props) {
+  const call = (next) => keepOwn(next, given(slot, next));
+  const { className, style } = props;
+  const byState = {
+    className: typeof className === "function",
+    style: typeof style === "function"
+  };
+  if (!byState.className && !byState.style) {
+    return call(props);
+  }
+  const at = (state) => call({
+    ...props,
+    className: byState.className ? className(state) : className,
+    style: byState.style ? style(state) : style
+  });
+  const result = call({
+    ...props,
+    ...byState.className && { className: void 0 },
+    ...byState.style && { style: void 0 }
+  });
+  return {
+    ...result,
+    ...byState.className && {
+      className: (state) => at(state).className
+    },
+    ...byState.style && { style: (state) => at(state).style }
+  };
+}
+startGiving({ context: contextOf, props: givenProps });
+export {
+  PartAttributesProvider
+};

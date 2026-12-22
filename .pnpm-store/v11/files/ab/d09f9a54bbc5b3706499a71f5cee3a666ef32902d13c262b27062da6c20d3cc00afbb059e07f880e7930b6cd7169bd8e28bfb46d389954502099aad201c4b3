@@ -1,0 +1,10 @@
+import { type ResizableHandleProps, type ResizableHandleState } from "@ui-sdk/core/resizable";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ResizableHandleState> & ResizableHandleProps;
+/**
+ * The handle between two panels: a focusable separator to drag or move with keys.
+ * @stable
+ */
+declare const ResizableHandle: import("svelte").Component<$$ComponentProps, {}, "">;
+type ResizableHandle = ReturnType<typeof ResizableHandle>;
+export default ResizableHandle;

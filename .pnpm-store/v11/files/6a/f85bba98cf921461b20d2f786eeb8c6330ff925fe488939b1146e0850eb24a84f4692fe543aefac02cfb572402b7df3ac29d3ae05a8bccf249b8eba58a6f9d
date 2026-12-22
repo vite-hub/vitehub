@@ -1,0 +1,10 @@
+import { type MenuRadioItemProps, type MenuRadioItemState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", MenuRadioItemState> & MenuRadioItemProps;
+/**
+ * An item in a `MenuRadioGroup`. Pressing it checks its value.
+ * @stable
+ */
+declare const MenuRadioItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuRadioItem = ReturnType<typeof MenuRadioItem>;
+export default MenuRadioItem;

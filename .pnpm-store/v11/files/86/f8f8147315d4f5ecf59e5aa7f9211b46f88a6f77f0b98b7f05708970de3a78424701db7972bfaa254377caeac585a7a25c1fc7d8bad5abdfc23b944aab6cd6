@@ -1,0 +1,24 @@
+import { type AsyncOptionsContext, type AsyncOptionsOptions } from "@ui-sdk/core/async-options";
+/**
+ * Options loaded for what the user types, latest first. Pass `items`, `status`
+ * and `setQuery` (as `onQueryChange`) to a combobox with `filter={false}`.
+ * @stable
+ */
+declare function useAsyncOptions<Item>(load: (query: string, context: AsyncOptionsContext) => Promise<Item[] | {
+    items: Item[];
+    hasMore?: boolean;
+}>, options?: AsyncOptionsOptions): {
+    setQuery: (next: string, details?: {
+        composing?: boolean;
+    } | undefined) => void;
+    reload: () => void;
+    loadMore: () => void;
+    status: import("@ui-sdk/core/async-options").AsyncOptionsStatus;
+    query: string;
+    items: Item[];
+    error: unknown;
+    hasMore: boolean;
+};
+export { createAsyncOptions } from "@ui-sdk/core/async-options";
+export type { AsyncOptions, AsyncOptionsContext, AsyncOptionsOptions, AsyncOptionsState, AsyncOptionsStatus, } from "@ui-sdk/core/async-options";
+export { useAsyncOptions };

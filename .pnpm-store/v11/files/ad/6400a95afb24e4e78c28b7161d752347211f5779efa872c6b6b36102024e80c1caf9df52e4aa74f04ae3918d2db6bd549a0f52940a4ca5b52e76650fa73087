@@ -1,0 +1,153 @@
+"use client";
+// src/popover.tsx
+import {
+  popover
+} from "@ui-sdk/core/popover";
+import * as React from "react";
+import {
+  Connected,
+  renderPopup,
+  useSheetViewport,
+  useOwnContainer,
+  usePopupContainer,
+  useControllerEntry
+} from "./popup.js";
+import {
+  createParts,
+  HandleScope,
+  renderElement,
+  useHandle,
+  useNearest,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createPopoverController } from "@ui-sdk/core/popover";
+import { jsx } from "react/jsx-runtime";
+var parts = createParts(popover, {
+  trigger: "button",
+  title: "h2",
+  description: "p",
+  close: "button",
+  arrow: "div"
+});
+var ContainerContext = React.createContext(void 0);
+var TriggerContext = React.createContext(null);
+function Popover({ children, container, ...options }) {
+  const handle = usePrimitive(popover, options);
+  useControllerEntry(options.controller, handle);
+  return /* @__PURE__ */ jsx(HandleScope, { handle, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children }) });
+}
+function PopoverTrigger({
+  controller,
+  ...props
+}) {
+  const {
+    disabled,
+    focusableWhenDisabled,
+    payload: _,
+    shortcut,
+    render,
+    ...rest
+  } = props;
+  const unconnected = () => renderElement(
+    "button",
+    {
+      type: "button",
+      disabled: disabled && !focusableWhenDisabled,
+      "aria-disabled": disabled && focusableWhenDisabled || void 0,
+      ...rest
+    },
+    render,
+    {
+      open: false,
+      disabled: !!disabled
+    }
+  );
+  return /* @__PURE__ */ jsx(TriggerContext.Provider, { value: { shortcut }, children: /* @__PURE__ */ jsx(
+    Connected,
+    {
+      primitive: popover,
+      controller,
+      fallback: unconnected,
+      children: /* @__PURE__ */ jsx(parts.Trigger, { ...props })
+    }
+  ) });
+}
+function PopoverContent({
+  side,
+  align,
+  sideOffset,
+  alignOffset,
+  collisionPadding,
+  arrowPadding,
+  anchor,
+  initialFocus,
+  finalFocus,
+  keepMounted,
+  inline,
+  container,
+  render,
+  ...props
+}) {
+  const target = usePopupContainer(useOwnContainer(container, ContainerContext));
+  const content = {
+    side,
+    align,
+    sideOffset,
+    alignOffset,
+    collisionPadding,
+    arrowPadding,
+    anchor,
+    initialFocus,
+    finalFocus,
+    keepMounted,
+    inline
+  };
+  const handle = useHandle(popover);
+  const partProps = {
+    ...props,
+    render: useSheetViewport(handle, render)
+  };
+  const element = usePart(handle, "content", content, partProps);
+  return element && (inline ? element : renderPopup(element, target));
+}
+var PopoverTitle = parts.Title;
+var PopoverDescription = parts.Description;
+var PopoverClose = parts.Close;
+var PopoverArrow = parts.Arrow;
+function PopoverShortcut(props) {
+  const trigger = React.useContext(TriggerContext);
+  if (useNearest(popover)) {
+    return /* @__PURE__ */ jsx(ShortcutPart, { inherited: trigger?.shortcut, ...props });
+  }
+  if (trigger) {
+    return null;
+  }
+  throw new Error("Popover parts must be used inside <Popover>.");
+}
+var text = (state) => state.text;
+function ShortcutPart({
+  inherited,
+  shortcut,
+  children = text,
+  ...props
+}) {
+  return usePart(
+    popover,
+    "shortcut",
+    { shortcut: shortcut ?? inherited },
+    { ...props, children },
+    "span"
+  );
+}
+export {
+  Popover,
+  PopoverArrow,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverShortcut,
+  PopoverTitle,
+  PopoverTrigger,
+  createPopoverController
+};

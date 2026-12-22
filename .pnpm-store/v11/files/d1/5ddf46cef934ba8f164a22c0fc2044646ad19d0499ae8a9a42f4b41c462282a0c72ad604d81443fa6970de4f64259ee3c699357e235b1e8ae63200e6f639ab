@@ -1,0 +1,10 @@
+import { type ColorPickerAreaProps, type ColorPickerState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ColorPickerState> & ColorPickerAreaProps;
+/**
+ * The area's thumb: a slider screen readers hear as both channels.
+ * @experimental
+ */
+declare const ColorPickerAreaThumb: import("svelte").Component<$$ComponentProps, {}, "">;
+type ColorPickerAreaThumb = ReturnType<typeof ColorPickerAreaThumb>;
+export default ColorPickerAreaThumb;

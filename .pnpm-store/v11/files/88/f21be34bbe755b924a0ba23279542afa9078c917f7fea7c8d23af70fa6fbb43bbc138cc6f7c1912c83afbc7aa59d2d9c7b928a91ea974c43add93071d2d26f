@@ -1,0 +1,11 @@
+import { type CommandItemProps, type CommandItemState } from "@ui-sdk/core/command";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", CommandItemState> & CommandItemProps;
+/**
+ * A command. Pressing it, or Enter while it's highlighted, runs it, with its `value` passed to the command's
+ * `onAction`.
+ * @stable
+ */
+declare const CommandItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type CommandItem = ReturnType<typeof CommandItem>;
+export default CommandItem;

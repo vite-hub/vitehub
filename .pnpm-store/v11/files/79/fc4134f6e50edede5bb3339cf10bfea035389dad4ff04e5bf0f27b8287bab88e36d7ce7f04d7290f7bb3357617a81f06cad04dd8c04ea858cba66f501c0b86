@@ -1,0 +1,8 @@
+import type { ToastRegionProps } from "./context";
+type $$ComponentProps = ToastRegionProps & {
+    /** Whether the app placed the region, rather than the overlay host rendering it. */
+    placed: boolean;
+};
+declare const Region: import("svelte").Component<$$ComponentProps, {}, "">;
+type Region = ReturnType<typeof Region>;
+export default Region;

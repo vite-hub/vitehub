@@ -1,0 +1,10 @@
+import { type HoverCardTriggerProps, type HoverCardTriggerState } from "@ui-sdk/core/hover-card";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"a", HoverCardTriggerState> & HoverCardTriggerProps;
+/**
+ * A link by default: pressing it follows the link, and hover or focus opens the card.
+ * @stable
+ */
+declare const HoverCardTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type HoverCardTrigger = ReturnType<typeof HoverCardTrigger>;
+export default HoverCardTrigger;

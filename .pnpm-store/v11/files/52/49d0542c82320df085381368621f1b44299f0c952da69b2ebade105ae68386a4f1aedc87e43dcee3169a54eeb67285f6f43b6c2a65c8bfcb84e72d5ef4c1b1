@@ -1,0 +1,41 @@
+import type { ChangeDetails } from "@ui-sdk/core";
+import { type ListHighlightDetails, type NumberFormat, type WaterfallBarLabelDetails, type WaterfallController, type WaterfallData, type WaterfallDataItem, type WaterfallExpandedChangeReason, type WaterfallState, type WaterfallValueChangeReason } from "@ui-sdk/core/waterfall";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", WaterfallState> & {
+    /** The spans, each with a `value`, a `label`, a `start`, a `duration` and the spans it started as `children`. */
+    items: WaterfallData;
+    /** The stretch of time the axis shows, as `[start, end]` in milliseconds. Bars outside it shrink to its edges. Change it to zoom or pan. */
+    range?: [number, number];
+    /** The selected span's value. Bind it with `bind:value` to control the selection. `null` selects nothing. */
+    value?: string | null;
+    /** The span selected at first, when uncontrolled. */
+    defaultValue?: string | null;
+    /** The expanded spans' values. Bind it with `bind:expanded` to control which spans show their children. */
+    expanded?: string[];
+    /** The spans expanded at first, when uncontrolled. */
+    defaultExpanded?: string[];
+    /** How times read on the axis and to screen readers: `Intl.NumberFormat` options for a number of milliseconds, or a function of it. */
+    format?: NumberFormat;
+    /** The locale times are formatted in. Defaults to the page's `lang`, or the browser's language without one. */
+    locale?: string;
+    /** What screen readers hear for a span's bar. Set it in the page's language. */
+    getBarLabel?: (item: WaterfallDataItem, details: WaterfallBarLabelDetails) => string;
+    /** Drives the waterfall from anywhere. Create one with `createWaterfallController()`. */
+    controller?: WaterfallController;
+    /** Logs every state change with its reason. */
+    debug?: boolean;
+    /** Runs when the selection wants to change. `details.reason` says why, and `details.cancel()` stops it. */
+    onValueChange?: (value: string | null, details: ChangeDetails<WaterfallValueChangeReason>) => void;
+    /** Runs when spans want to expand or collapse. `details.reason` says why, and `details.cancel()` stops it. */
+    onExpandedChange?: (expanded: string[], details: ChangeDetails<WaterfallExpandedChangeReason>) => void;
+    /** Runs when the keyboard moves focus to a row, with its place among the rows that show, from 0. */
+    onHighlight?: (value: string, details: ListHighlightDetails) => void;
+};
+/**
+ * A trace's spans on a shared time axis, as a tree of rows you expand and
+ * collapse, with one tab stop. Without children, it renders a row for every span.
+ * @experimental
+ */
+declare const Waterfall: import("svelte").Component<$$ComponentProps, {}, "value" | "expanded">;
+type Waterfall = ReturnType<typeof Waterfall>;
+export default Waterfall;

@@ -1,0 +1,7 @@
+import { type PartProps, type PrimitiveHandle } from "./use-primitive.svelte";
+type $$ComponentProps = PartProps<"span"> & {
+    owner: PrimitiveHandle<any>;
+};
+declare const ValueIcon: import("svelte").Component<$$ComponentProps, {}, "">;
+type ValueIcon = ReturnType<typeof ValueIcon>;
+export default ValueIcon;

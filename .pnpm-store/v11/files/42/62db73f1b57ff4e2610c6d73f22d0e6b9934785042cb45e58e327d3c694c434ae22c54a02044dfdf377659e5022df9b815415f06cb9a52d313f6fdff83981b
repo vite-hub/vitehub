@@ -1,0 +1,119 @@
+<!--
+@component
+The root: the slots, and the one real input over them. `id`, `autofocus`
+and the `aria-*` attributes for a field, like `aria-label`, `aria-invalid`
+and `aria-busy`, go to that input.
+@stable
+-->
+<script lang="ts">
+  import type { ChangeDetails } from "@ui-sdk/core"
+  import {
+    otpInput as otpInputPrimitive,
+    type OTPInputOptions,
+    type OTPInputState,
+    type OTPInputValueChangeReason,
+  } from "@ui-sdk/core/otp-input"
+  import { sameShape } from "../bindable.svelte.js"
+  import { useJoinField } from "../field/context.js"
+  import Part from "../part.svelte"
+  import { provideInstance } from "../instance.js"
+  import { readOnlyOf } from "../text-control.js"
+  import {
+    useHandlePart,
+    usePrimitive,
+    type PartProps,
+  } from "../use-primitive.svelte.js"
+  import { inputAttributes } from "./context.js"
+
+  let {
+    value = $bindable(),
+    defaultValue,
+    maxLength,
+    pattern,
+    inputMode,
+    textAlign,
+    autoComplete,
+    disabled,
+    readOnly,
+    required,
+    name,
+    form,
+    controller,
+    debug,
+    onValueChange,
+    onValueCommit,
+    children,
+    ...rest
+  }: PartProps<"div", OTPInputState> &
+    Omit<OTPInputOptions, "value"> & {
+      /** The code. Bind it with `bind:value` to control the input. */
+      value?: string
+    } = $props()
+
+  const id = $props.id()
+  const field = useJoinField()
+  const otp = usePrimitive(otpInputPrimitive, () => ({
+    id,
+    get value() {
+      return value
+    },
+    defaultValue,
+    maxLength,
+    pattern,
+    inputMode,
+    textAlign,
+    autoComplete,
+    disabled: disabled || field?.disabled(),
+    readOnly: readOnlyOf(readOnly, rest),
+    required,
+    name: name ?? field?.name(),
+    form,
+    controller,
+    debug,
+    onValueChange: (
+      next: string,
+      details: ChangeDetails<OTPInputValueChangeReason>
+    ) => {
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
+      onValueChange?.(next, details)
+      if (!details.canceled && sameShape(value, before)) {
+        value = next
+      }
+    },
+    onValueCommit,
+  }))
+  provideInstance(otpInputPrimitive, otp)
+  const root = useHandlePart(otp, "root")
+  const control = useHandlePart(otp, "control")
+  // The user's attributes, split between the root and the input. Everything
+  // but the input's goes to the root, attachments too, which Svelte passes
+  // under symbol keys.
+  const split = $derived.by(() => {
+    const own: Record<string | symbol, unknown> = { ...rest }
+    const named: Record<string, unknown> = {}
+    for (const key of inputAttributes) {
+      if (!(key in own)) {
+        continue
+      }
+      named[key] = own[key]
+      delete own[key]
+    }
+    return { own, named }
+  })
+  const fieldControl = field?.control(
+    () => split.named.id as string | undefined,
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
+  )
+</script>
+
+{#snippet content(state: OTPInputState)}
+  {@render children?.(state)}<input
+    {...fieldControl
+      ? fieldControl(control.slot(split.named))
+      : control.slot(split.named)}
+  />
+{/snippet}
+
+<Part tag="div" part={root} props={{ ...split.own, children: content }} />

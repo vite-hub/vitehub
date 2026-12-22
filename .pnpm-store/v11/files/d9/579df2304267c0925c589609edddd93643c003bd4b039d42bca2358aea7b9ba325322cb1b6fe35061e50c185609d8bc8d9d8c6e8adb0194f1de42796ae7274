@@ -1,0 +1,11 @@
+import { type ListData } from "@ui-sdk/core/listbox";
+type $$ComponentProps = {
+    items: ListData<unknown>;
+};
+/**
+ * Renders data items. Used by data listboxes, and available for custom layouts.
+ * @stable
+ */
+declare const ListboxItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type ListboxItems = ReturnType<typeof ListboxItems>;
+export default ListboxItems;

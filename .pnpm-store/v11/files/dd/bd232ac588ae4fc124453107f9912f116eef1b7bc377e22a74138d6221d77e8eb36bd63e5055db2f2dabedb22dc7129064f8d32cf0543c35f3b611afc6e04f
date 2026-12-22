@@ -1,0 +1,10 @@
+import type { ToolbarButtonProps, ToolbarButtonState } from "@ui-sdk/core/toolbar";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", ToolbarButtonState> & ToolbarButtonProps;
+/**
+ * A button in the toolbar. Arrow keys move between it and the toolbar's other items.
+ * @stable
+ */
+declare const ToolbarButton: import("svelte").Component<$$ComponentProps, {}, "">;
+type ToolbarButton = ReturnType<typeof ToolbarButton>;
+export default ToolbarButton;

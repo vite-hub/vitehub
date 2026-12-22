@@ -1,0 +1,31 @@
+/** Whether a field is read-only: its `readOnly` prop, or else a native `readonly` attribute among its other props. */
+function readOnlyOf(readOnly, attributes) {
+    if (readOnly !== undefined) {
+        return readOnly;
+    }
+    const native = attributes.readonly;
+    return native !== undefined && native !== null && native !== false;
+}
+/** The native states a text field's part attributes follow, from its own props and its field's. */
+function controlProps(props, field, attributes) {
+    return {
+        disabled: props.disabled || field?.disabled(),
+        readOnly: readOnlyOf(props.readOnly, attributes),
+        required: props.required,
+    };
+}
+/**
+ * The element's attributes: the field's name, the user's, and the native
+ * states. Each state is set or absent, never false, so the server omits it too.
+ */
+function elementProps(props, field, attributes) {
+    const states = controlProps(props, field, attributes);
+    return {
+        name: field?.name(),
+        ...attributes,
+        disabled: states.disabled || undefined,
+        readonly: states.readOnly || undefined,
+        required: states.required || undefined,
+    };
+}
+export { controlProps, elementProps, readOnlyOf, };

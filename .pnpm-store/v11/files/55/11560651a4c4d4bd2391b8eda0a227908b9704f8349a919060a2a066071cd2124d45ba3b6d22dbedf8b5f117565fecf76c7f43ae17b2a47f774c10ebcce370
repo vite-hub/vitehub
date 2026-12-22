@@ -1,0 +1,35 @@
+import type { field, fieldSet } from "@ui-sdk/core/field";
+import { type FieldOutsideSlot } from "@ui-sdk/core/renderer";
+import { type PrimitiveHandle, type SlotAttributes } from "../use-primitive.svelte";
+type FieldContext = PrimitiveHandle<typeof field> & {
+    name: () => string | undefined;
+    disabled: () => boolean | undefined;
+};
+type FieldSetContext = PrimitiveHandle<typeof fieldSet>;
+declare const FieldKey: unique symbol;
+declare const FieldSetKey: unique symbol;
+declare const DescribedKey: unique symbol;
+declare const useField: () => FieldContext | undefined;
+declare const outsidePart: (slot: FieldOutsideSlot) => {
+    slot: (user: Record<string, unknown>) => SlotAttributes;
+    state: import("@ui-sdk/core/field").FieldErrorState;
+};
+declare function useJoinField(): {
+    name: () => string | undefined;
+    disabled: () => boolean | undefined;
+    control(id: () => string | null | undefined, describedBy?: () => string | null | undefined, label?: () => string | null | undefined): (props: SlotAttributes) => SlotAttributes;
+} | null;
+/**
+ * Controls inside a field take its name and disabled state, and its ids and
+ * validity through the field's control slot. Null outside a field. Call it
+ * in the control's script, before its own primitive, since the options read
+ * the field's name.
+ * @stable
+ */
+declare function useFieldControl(): {
+    control: (id: () => string | null | undefined, describedBy?: () => string | null | undefined) => (props: SlotAttributes) => SlotAttributes;
+    name: () => string | undefined;
+    disabled: () => boolean | undefined;
+} | null;
+declare function useFieldControlId(): string | undefined;
+export { DescribedKey, type FieldContext, FieldKey, type FieldSetContext, FieldSetKey, outsidePart, useField, useFieldControl, useFieldControlId, useJoinField, };

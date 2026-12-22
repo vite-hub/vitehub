@@ -1,0 +1,9 @@
+import type { SliderValueState } from "@ui-sdk/core/slider";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The formatted value, a range joined with an en dash. Content replaces it.
+ * @stable
+ */
+declare const SliderValue: import("svelte").Component<PartProps<"output", SliderValueState>, {}, "">;
+type SliderValue = ReturnType<typeof SliderValue>;
+export default SliderValue;

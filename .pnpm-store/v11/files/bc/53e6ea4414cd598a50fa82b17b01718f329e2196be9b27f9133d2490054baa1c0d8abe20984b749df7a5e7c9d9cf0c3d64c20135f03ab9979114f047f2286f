@@ -1,0 +1,11 @@
+import { type TriggerMenuData } from "@ui-sdk/core/trigger-menu";
+type $$ComponentProps = {
+    items: TriggerMenuData<unknown>;
+};
+/**
+ * Renders data items. Used by data menus, and available for custom layouts.
+ * @stable
+ */
+declare const TriggerMenuItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type TriggerMenuItems = ReturnType<typeof TriggerMenuItems>;
+export default TriggerMenuItems;

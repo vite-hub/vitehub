@@ -1,0 +1,9 @@
+import type { Token } from "@ui-sdk/core/token-input";
+import type { Snippet } from "svelte";
+type $$ComponentProps = {
+    token: Token;
+    render: Snippet<[Token]>;
+};
+declare const TokenInputHost: import("svelte").Component<$$ComponentProps, {}, "">;
+type TokenInputHost = ReturnType<typeof TokenInputHost>;
+export default TokenInputHost;

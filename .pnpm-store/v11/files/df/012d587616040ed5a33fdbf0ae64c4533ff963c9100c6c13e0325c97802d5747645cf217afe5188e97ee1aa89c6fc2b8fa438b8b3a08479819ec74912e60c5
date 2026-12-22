@@ -1,0 +1,17 @@
+import type { PopupContainer, Portal } from "./use-primitive.svelte";
+/** A getter for a popup's container: its own, else the one the popup around it renders into. */
+declare function usePopupContainer(own: () => PopupContainer): () => PopupContainer;
+/** Hands the container a popup renders into to the popups inside it. Call in the content's script. */
+declare function providePopupContainer(container: () => PopupContainer): void;
+/**
+ * A popup's `portal` for `usePart`: its element moves into the container
+ * `container` names, and stays in place without one or with `false`, like
+ * content inside a viewport that moved. Svelte removes a block's nodes by
+ * walking from its first to its last, so an element elsewhere would stay
+ * behind: a comment holds its place, the element goes back before the part
+ * stops being present, and leaves with the comment if the block goes first.
+ * Only popups pay for it.
+ */
+declare function portalTo(container: () => PopupContainer | false): Portal;
+export { useControllerEntry, useControllerTarget, } from "./controller-target.svelte";
+export { type PopupContainer, portalTo, providePopupContainer, usePopupContainer, };

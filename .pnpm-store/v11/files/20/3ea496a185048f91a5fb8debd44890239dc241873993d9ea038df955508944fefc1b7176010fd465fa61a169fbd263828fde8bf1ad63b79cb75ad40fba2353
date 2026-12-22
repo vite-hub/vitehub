@@ -1,0 +1,9 @@
+import type { DatePickerClearState } from "@ui-sdk/core/date-picker";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Clears the value and focuses the input.
+ * @stable
+ */
+declare const DatePickerClear: import("svelte").Component<PartProps<"button", DatePickerClearState>, {}, "">;
+type DatePickerClear = ReturnType<typeof DatePickerClear>;
+export default DatePickerClear;

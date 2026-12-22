@@ -1,0 +1,9 @@
+import type { NumberInputState } from "@ui-sdk/core/number-input";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Holds the input and its buttons.
+ * @stable
+ */
+declare const NumberInputGroup: import("svelte").Component<PartProps<"div", NumberInputState>, {}, "">;
+type NumberInputGroup = ReturnType<typeof NumberInputGroup>;
+export default NumberInputGroup;

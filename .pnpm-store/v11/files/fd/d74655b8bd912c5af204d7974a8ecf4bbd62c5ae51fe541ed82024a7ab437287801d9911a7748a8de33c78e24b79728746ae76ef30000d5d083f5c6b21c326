@@ -1,0 +1,16 @@
+import { type AutocompleteContentProps, type AutocompleteContentState } from "@ui-sdk/core/autocomplete";
+import { type PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", AutocompleteContentState> & AutocompleteContentProps & {
+    /** Renders the suggestions into this element instead of in place. */
+    container?: PopupContainer;
+    /** @internal The content a data autocomplete renders itself, which doesn't count as the app's. */
+    fromRoot?: boolean;
+};
+/**
+ * The popup that holds the suggestions, positioned against the field.
+ * @stable
+ */
+declare const AutocompleteContent: import("svelte").Component<$$ComponentProps, {}, "">;
+type AutocompleteContent = ReturnType<typeof AutocompleteContent>;
+export default AutocompleteContent;

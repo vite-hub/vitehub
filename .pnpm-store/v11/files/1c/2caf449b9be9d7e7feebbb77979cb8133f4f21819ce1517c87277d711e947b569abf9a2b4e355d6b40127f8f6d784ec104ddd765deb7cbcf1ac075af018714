@@ -1,0 +1,12 @@
+import { type SelectItemIconProps, type SelectItemIconState } from "@ui-sdk/core/select";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", SelectItemIconState> & SelectItemIconProps;
+/**
+ * An icon inside an item. `SelectValueIcon` shows the selected item's in the
+ * trigger. Screen readers, typeahead and filtering skip it, and `mirror`
+ * flips it in right-to-left text.
+ * @stable
+ */
+declare const SelectItemIcon: import("svelte").Component<$$ComponentProps, {}, "">;
+type SelectItemIcon = ReturnType<typeof SelectItemIcon>;
+export default SelectItemIcon;

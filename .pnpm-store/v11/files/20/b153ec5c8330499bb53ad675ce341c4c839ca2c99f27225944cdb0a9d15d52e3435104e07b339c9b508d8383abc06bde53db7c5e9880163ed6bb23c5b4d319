@@ -1,0 +1,9 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * When its event happened, as a `<time>`. Pass `datetime` so machines can
+ * read it. It describes the event.
+ * @experimental
+ */
+declare const TimelineTime: import("svelte").Component<PartProps<"time", import("@ui-sdk/core/timeline").TimelineItemState>, {}, "">;
+type TimelineTime = ReturnType<typeof TimelineTime>;
+export default TimelineTime;

@@ -1,0 +1,130 @@
+// src/foundation/popups/index.ts
+import { createPopup, popupState } from "./create-popup.js";
+import {} from "./dismissal.js";
+import { createHoverIntent } from "./hover.js";
+import { inertByModal, measureScrollerEarly } from "./modal.js";
+import { createSafeArea } from "./safe-area.js";
+import { modalAttribute, pointerModalAttribute } from "./modal-attribute.js";
+import {
+  createPopupController,
+  deriveOpen,
+  disabledTriggerAttrs,
+  modalTriple,
+  openerOf,
+  popupContentAttrs,
+  popupShownAttrs,
+  popupTriggerAttrs,
+  prepareReset,
+  resetPopoverStyles,
+  withoutFocus
+} from "./popup.js";
+import { createOpenSteps, createSteppedPopup, unopened } from "./popup-steps.js";
+import {
+  inPopupElement,
+  ownsEvent,
+  registerPopupElement
+} from "./popup-elements.js";
+import {
+  contentAnchor,
+  initialFocusTarget,
+  placementOptions,
+  styleReset
+} from "./popup-features.js";
+import { hoverCardPreset, tooltipPreset } from "./popup-hover-presets.js";
+import {
+  alertDialogPreset,
+  comboboxPreset,
+  datePickerPreset,
+  dialogPreset,
+  drawerPreset,
+  menuPreset,
+  popoverPreset,
+  selectPreset,
+  triggerMenuPreset
+} from "./popup-presets.js";
+import {
+  bindPopupContent,
+  bindTrigger,
+  popupArrow,
+  popupBackdrop,
+  popupClose,
+  popupContent,
+  popupDescription,
+  popupSlots,
+  popupTitle,
+  popupTrigger,
+  popupViewport
+} from "./popup-slots.js";
+import {
+  bindSheetInput,
+  sheetModal,
+  sheetSnapPoints
+} from "./presentation.js";
+import {
+  attachSheet,
+  isDragSurface,
+  parentSheet,
+  prepareSheet,
+  sheetLayers
+} from "./sheet.js";
+export {
+  alertDialogPreset,
+  attachSheet,
+  bindPopupContent,
+  bindSheetInput,
+  bindTrigger,
+  comboboxPreset,
+  contentAnchor,
+  createHoverIntent,
+  createOpenSteps,
+  createPopup,
+  createPopupController,
+  createSafeArea,
+  createSteppedPopup,
+  datePickerPreset,
+  deriveOpen,
+  dialogPreset,
+  disabledTriggerAttrs,
+  drawerPreset,
+  hoverCardPreset,
+  inPopupElement,
+  inertByModal,
+  initialFocusTarget,
+  isDragSurface,
+  measureScrollerEarly,
+  menuPreset,
+  modalAttribute,
+  modalTriple,
+  openerOf,
+  ownsEvent,
+  parentSheet,
+  placementOptions,
+  pointerModalAttribute,
+  popoverPreset,
+  popupArrow,
+  popupBackdrop,
+  popupClose,
+  popupContent,
+  popupContentAttrs,
+  popupDescription,
+  popupShownAttrs,
+  popupSlots,
+  popupState,
+  popupTitle,
+  popupTrigger,
+  popupTriggerAttrs,
+  popupViewport,
+  prepareReset,
+  prepareSheet,
+  registerPopupElement,
+  resetPopoverStyles,
+  selectPreset,
+  sheetLayers,
+  sheetModal,
+  sheetSnapPoints,
+  styleReset,
+  tooltipPreset,
+  triggerMenuPreset,
+  unopened,
+  withoutFocus
+};

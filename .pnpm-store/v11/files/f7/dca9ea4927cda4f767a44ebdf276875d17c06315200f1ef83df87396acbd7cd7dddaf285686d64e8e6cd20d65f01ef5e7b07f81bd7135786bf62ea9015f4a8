@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A button that opens and closes the list, out of the tab order.
+ * @stable
+ */
+declare const ComboboxTrigger: import("svelte").Component<PartProps<"button", import("@ui-sdk/core/combobox").ComboboxInputState>, {}, "">;
+type ComboboxTrigger = ReturnType<typeof ComboboxTrigger>;
+export default ComboboxTrigger;

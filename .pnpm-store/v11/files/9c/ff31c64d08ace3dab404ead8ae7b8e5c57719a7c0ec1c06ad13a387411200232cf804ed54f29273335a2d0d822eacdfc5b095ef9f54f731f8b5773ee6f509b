@@ -1,0 +1,81 @@
+"use client";
+// src/segmented-control.tsx
+import {
+  segmentedControl
+} from "@ui-sdk/core/segmented-control";
+import * as React from "react";
+import { controlRender, FieldContext, useJoinField } from "./field-context.js";
+import { useToolbarScope } from "./toolbar-context.js";
+import {
+  createParts,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createSegmentedControlController } from "@ui-sdk/core/segmented-control";
+import { jsx } from "react/jsx-runtime";
+var parts = createParts(segmentedControl, { indicator: "span" });
+function SegmentedControl({
+  value,
+  defaultValue,
+  onValueChange,
+  disabled,
+  readOnly,
+  required,
+  name,
+  form,
+  loop,
+  orientation,
+  controller,
+  debug,
+  render,
+  ...props
+}) {
+  const field = useJoinField(React.useContext(FieldContext));
+  const toolbar = useToolbarScope();
+  const control = usePrimitive(segmentedControl, {
+    value,
+    defaultValue,
+    onValueChange,
+    disabled: disabled || field?.disabled,
+    readOnly,
+    required,
+    name: name ?? field?.name,
+    form,
+    loop,
+    orientation,
+    controller,
+    debug,
+    toolbar
+  });
+  return usePart(
+    control,
+    "root",
+    {},
+    { ...props, render: controlRender(field, "div", render) }
+  );
+}
+function SegmentedControlInput(props) {
+  return usePart(segmentedControl, "input", props, {}, "input");
+}
+function SegmentedControlItem({
+  value,
+  disabled,
+  render,
+  ...props
+}) {
+  const input = /* @__PURE__ */ jsx(SegmentedControlInput, { value, disabled });
+  return usePart(
+    segmentedControl,
+    "item",
+    { value, disabled },
+    { ...props, render: controlRender(null, "button", render, input) },
+    "button"
+  );
+}
+var SegmentedControlIndicator = parts.Indicator;
+export {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+  createSegmentedControlController
+};

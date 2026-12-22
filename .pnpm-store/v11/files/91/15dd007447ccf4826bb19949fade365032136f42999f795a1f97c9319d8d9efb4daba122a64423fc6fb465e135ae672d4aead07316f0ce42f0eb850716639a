@@ -1,0 +1,16 @@
+import type { combobox } from "@ui-sdk/core/combobox";
+import type { PopupContainer } from "../popup.svelte";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type ComboboxContext = PrimitiveHandle<typeof combobox>;
+declare const ContainerKey: unique symbol;
+declare const GroupKey: unique symbol;
+declare const ItemKey: unique symbol;
+declare const ChipKey: unique symbol;
+declare const OwnContentKey: unique symbol;
+type ContainerContext = () => PopupContainer;
+type ItemContext = () => {
+    key: string;
+    label?: string;
+};
+type ChipContext = () => unknown;
+export { type ChipContext, ChipKey, type ComboboxContext, type ContainerContext, ContainerKey, GroupKey, type ItemContext, ItemKey, OwnContentKey, };

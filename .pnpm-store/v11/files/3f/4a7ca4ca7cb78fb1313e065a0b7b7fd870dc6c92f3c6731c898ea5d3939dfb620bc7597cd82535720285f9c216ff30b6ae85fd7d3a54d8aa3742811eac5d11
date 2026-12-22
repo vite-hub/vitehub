@@ -1,0 +1,14 @@
+import { type NumberInputOptions, type NumberInputState } from "@ui-sdk/core/number-input";
+import { type PartProps } from "../use-primitive.svelte";
+type Value = number | null;
+type $$ComponentProps = PartProps<"div", NumberInputState> & Omit<NumberInputOptions, "value"> & {
+    /** The value, or null for an empty field. Bind it with `bind:value` to control the field. */
+    value?: Value;
+};
+/**
+ * The root, and the hidden input that submits the number as is.
+ * @stable
+ */
+declare const NumberInput: import("svelte").Component<$$ComponentProps, {}, "value">;
+type NumberInput = ReturnType<typeof NumberInput>;
+export default NumberInput;

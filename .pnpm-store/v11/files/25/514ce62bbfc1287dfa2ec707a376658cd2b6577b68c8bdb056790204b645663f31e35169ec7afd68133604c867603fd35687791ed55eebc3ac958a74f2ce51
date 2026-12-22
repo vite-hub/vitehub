@@ -1,0 +1,70 @@
+import { createToaster as createCoreToaster, type Toast as ToastData, type ToastActionProps, type ToastButtonState, type ToastCloseProps, type ToastItem, type ToastProgressState, type ToastRegionOptions, type ToastRegionState, type ToastState, type Toaster } from "@ui-sdk/core/toast";
+import * as React from "react";
+import { type PopupContainer } from "./popup.js";
+import { type PartProps } from "./use-primitive.js";
+/**
+ * Props for `ToastRegion`.
+ * @stable
+ */
+type ToastRegionProps = Omit<PartProps<"section", ToastRegionState>, "children"> & ToastRegionOptions & {
+    /** Renders each toast, usually with `Toast` and its parts. Without it, each toast renders its title, description, action and cancel button. */
+    children?: (toast: ToastData<React.ReactNode>, item: ToastItem<React.ReactNode>) => React.ReactNode;
+    /** Where the region renders. Without top layer support, the body. */
+    container?: PopupContainer;
+};
+/**
+ * Shows a toaster's toasts. Place it once, or let `<OverlayHost />` render it.
+ * @stable
+ */
+declare function ToastRegion(props: ToastRegionProps): React.JSX.Element;
+declare function Region({ toaster, side, align, maxVisible, expanded, shortcut, pendingAnnouncement, debug, placed, container, children, "aria-label": label, ...props }: ToastRegionProps & {
+    placed?: boolean;
+}): React.JSX.Element | null;
+/**
+ * One toast. Swipe it toward the region's side, or press Escape on it, to dismiss it.
+ * @stable
+ */
+declare function Toast(props: PartProps<"li", ToastState>): React.JSX.Element | null;
+/**
+ * The toast's title. Renders the toast's `title` when it has no children, and nothing when it has neither.
+ * @stable
+ */
+declare function ToastTitle({ children, ...props }: PartProps<"div">): React.JSX.Element | null;
+/**
+ * The toast's description. Renders the toast's `description` when it has no children, and nothing when it has neither.
+ * @stable
+ */
+declare function ToastDescription({ children, ...props }: PartProps<"div">): React.JSX.Element | null;
+/**
+ * A bar that runs out with the toast's timer. Style its animation with
+ * `--toast-duration`: it starts over when the timer does, and it isn't
+ * rendered for a toast that stays until it's dismissed.
+ * @experimental
+ */
+declare function ToastProgress(props: PartProps<"div", ToastProgressState>): React.JSX.Element | null;
+/**
+ * The toast's action, like Undo. Renders the toast's `action` label when it
+ * has no children, as a link when the action has an `href`. A Promise from its
+ * handler keeps the toast open and the button pending.
+ * @stable
+ */
+declare function ToastAction(props: Omit<PartProps<"button", ToastButtonState>, "onAction"> & ToastActionProps): React.JSX.Element | null;
+/**
+ * Closes the toast. With an `action`, runs it first, and a returned Promise keeps the toast open until it settles.
+ * @stable
+ */
+declare function ToastClose({ action, ...props }: Omit<PartProps<"button", ToastButtonState>, "action"> & ToastCloseProps): React.JSX.Element | null;
+/**
+ * Shows a toast from anywhere: `toast("Saved")`, `toast.success(...)`,
+ * `toast.promise(save(), { loading, success, error })`. Content can be any
+ * React node.
+ * @stable
+ */
+declare const toast: Toaster<React.ReactNode>;
+/**
+ * Creates a queue of toasts and the function that adds to it, for a second
+ * region with its own toasts. Pass it to that region as `toaster`.
+ * @stable
+ */
+declare const createToaster: <Content = React.ReactNode>(options?: Parameters<typeof createCoreToaster>[0]) => Toaster<Content>;
+export { createToaster, Region, toast, Toast, ToastAction, ToastClose, ToastDescription, ToastProgress, ToastRegion, type ToastRegionProps, ToastTitle, };

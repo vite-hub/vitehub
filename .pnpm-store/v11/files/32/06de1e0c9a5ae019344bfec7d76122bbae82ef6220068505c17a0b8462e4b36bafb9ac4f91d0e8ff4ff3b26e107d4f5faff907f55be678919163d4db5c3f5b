@@ -1,0 +1,9 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The dot or icon that marks its event on the line. Hidden from assistive
+ * technology.
+ * @experimental
+ */
+declare const TimelineMarker: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/timeline").TimelineItemState>, {}, "">;
+type TimelineMarker = ReturnType<typeof TimelineMarker>;
+export default TimelineMarker;

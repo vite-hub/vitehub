@@ -1,0 +1,11 @@
+import type { ToastActionProps, ToastButtonState } from "@ui-sdk/core/toast";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", ToastButtonState> & ToastActionProps;
+/**
+ * The toast's action, like Undo. Renders the toast's `action` label when it has no children, as a link when
+ * the action has an `href`. A Promise from its handler keeps the toast open and the button pending.
+ * @stable
+ */
+declare const ToastAction: import("svelte").Component<$$ComponentProps, {}, "">;
+type ToastAction = ReturnType<typeof ToastAction>;
+export default ToastAction;

@@ -1,0 +1,9 @@
+import type { SliderState } from "@ui-sdk/core/slider";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Where presses land. A press on the track moves the nearest thumb there.
+ * @stable
+ */
+declare const SliderControl: import("svelte").Component<PartProps<"div", SliderState>, {}, "">;
+type SliderControl = ReturnType<typeof SliderControl>;
+export default SliderControl;

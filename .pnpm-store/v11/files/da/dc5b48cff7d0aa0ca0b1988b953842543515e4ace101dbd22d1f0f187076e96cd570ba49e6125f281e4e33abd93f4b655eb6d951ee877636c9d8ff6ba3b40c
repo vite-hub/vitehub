@@ -1,0 +1,10 @@
+import { type OTPInputSlotProps, type OTPInputSlotState } from "@ui-sdk/core/otp-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", OTPInputSlotState> & OTPInputSlotProps;
+/**
+ * One character of the code. Without content, it shows the character.
+ * @stable
+ */
+declare const OtpInputSlot: import("svelte").Component<$$ComponentProps, {}, "">;
+type OtpInputSlot = ReturnType<typeof OtpInputSlot>;
+export default OtpInputSlot;

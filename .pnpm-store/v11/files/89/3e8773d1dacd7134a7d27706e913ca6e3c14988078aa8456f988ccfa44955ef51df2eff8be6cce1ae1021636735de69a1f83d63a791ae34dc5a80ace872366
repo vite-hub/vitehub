@@ -1,0 +1,4 @@
+declare const ItemKey: unique symbol;
+type ItemContext = () => string;
+declare function useItemValue(): ItemContext;
+export { type ItemContext, ItemKey, useItemValue };

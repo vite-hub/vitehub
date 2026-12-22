@@ -1,0 +1,9 @@
+import type { PaginationStepState } from "@ui-sdk/core/pagination";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Goes to the last page. `aria-disabled` there.
+ * @stable
+ */
+declare const PaginationLast: import("svelte").Component<PartProps<"a", PaginationStepState>, {}, "">;
+type PaginationLast = ReturnType<typeof PaginationLast>;
+export default PaginationLast;

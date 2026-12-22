@@ -1,0 +1,10 @@
+import { type TreeItemPartProps, type TreeItemState } from "@ui-sdk/core/tree";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", TreeItemState> & TreeItemPartProps;
+/**
+ * The arrow that expands and collapses a branch. Alt or Option expands everything in it.
+ * @stable
+ */
+declare const TreeItemIndicator: import("svelte").Component<$$ComponentProps, {}, "">;
+type TreeItemIndicator = ReturnType<typeof TreeItemIndicator>;
+export default TreeItemIndicator;

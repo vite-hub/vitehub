@@ -1,0 +1,58 @@
+import type { field } from "@ui-sdk/core/field";
+import * as React from "react";
+import { type PartProps, type PrimitiveHandle, type RenderProp } from "./use-primitive.js";
+type FieldContextValue = PrimitiveHandle<typeof field> & {
+    name?: string;
+    disabled?: boolean;
+};
+declare const FieldContext: React.Context<FieldContextValue | null>;
+/**
+ * Controls inside a field take its name and disabled state, and its ids and
+ * validity through the field's control slot. Null outside a field. The control
+ * re-renders when the field changes, like when its label or errors appear.
+ * The control takes the field's id, so the label points at it from the
+ * server's HTML on, unless its own props give one. A control whose component
+ * makes the id it renders, like a select's trigger, passes those props as `own`.
+ * @stable
+ */
+declare function useFieldControl(own?: {
+    id?: string;
+}): {
+    name: string | undefined;
+    disabled: boolean | undefined;
+    props: (props: Record<string, any>) => {
+        "aria-labelledby": any;
+        "data-slot": any;
+    };
+} | null;
+declare function useJoinField(field: FieldContextValue | null, own?: {
+    id?: string;
+}): {
+    name: string | undefined;
+    disabled: boolean | undefined;
+    props: (props: Record<string, any>) => {
+        "aria-labelledby": any;
+        "data-slot": any;
+    };
+} | null;
+declare function withLabel(field: NonNullable<ReturnType<typeof useFieldControl>>, own: {
+    "aria-label"?: string;
+}): {
+    props: (props: Record<string, any>) => {
+        "aria-label": any;
+        "aria-labelledby": any;
+        "data-slot": any;
+    };
+    name: string | undefined;
+    disabled: boolean | undefined;
+};
+declare function ownDescription<Props extends Record<string, any>, Render>(props: Props, render: Render): readonly [Props, Render];
+/**
+ * A control's `render`: its element, with the field's attributes for its
+ * control merged in when it's in a field, and then `after`, like the hidden
+ * native input of a checkbox.
+ */
+declare function controlRender<State>(field: ReturnType<typeof useFieldControl>, tag: string, render?: RenderProp<State>, after?: React.ReactNode): RenderProp<State> | ((props: Record<string, any>, state: State) => React.FunctionComponentElement<React.FragmentProps>) | undefined;
+type ButtonControlProps<State> = Omit<PartProps<"button", State>, "value" | "name" | "form" | "defaultChecked" | "defaultValue" | "onChange" | "onSelect">;
+declare function useFieldControlId(): string | undefined;
+export { type ButtonControlProps, controlRender, FieldContext, type FieldContextValue, ownDescription, useFieldControl, useFieldControlId, useJoinField, withLabel, };

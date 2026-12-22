@@ -1,0 +1,11 @@
+import type { DialogViewportProps, DialogViewportState } from "@ui-sdk/core/dialog";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", DialogViewportState> & DialogViewportProps;
+/**
+ * A full-screen element around the content, which goes into the top layer in its stead. It's optional: give it
+ * `overflow-y: auto` to scroll a dialog taller than the screen with its backdrop. A press on it is an outside press.
+ * @experimental
+ */
+declare const DialogViewport: import("svelte").Component<$$ComponentProps, {}, "">;
+type DialogViewport = ReturnType<typeof DialogViewport>;
+export default DialogViewport;

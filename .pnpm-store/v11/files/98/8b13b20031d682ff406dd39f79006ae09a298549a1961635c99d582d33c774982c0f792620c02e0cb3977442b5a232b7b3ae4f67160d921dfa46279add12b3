@@ -1,0 +1,9 @@
+import type { SliderState } from "@ui-sdk/core/slider";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The rail the thumbs move along. Positions are percentages of it.
+ * @stable
+ */
+declare const SliderTrack: import("svelte").Component<PartProps<"div", SliderState>, {}, "">;
+type SliderTrack = ReturnType<typeof SliderTrack>;
+export default SliderTrack;

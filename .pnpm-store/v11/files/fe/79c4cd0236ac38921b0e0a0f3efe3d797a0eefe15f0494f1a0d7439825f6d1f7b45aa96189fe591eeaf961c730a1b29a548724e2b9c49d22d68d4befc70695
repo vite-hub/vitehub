@@ -1,0 +1,9 @@
+import { type Toaster } from "@ui-sdk/core/renderer";
+import type { OverlayHostToastProps } from "./types";
+type $$ComponentProps = {
+    toaster: Toaster;
+    regionProps?: OverlayHostToastProps;
+};
+declare const HostedToaster: import("svelte").Component<$$ComponentProps, {}, "">;
+type HostedToaster = ReturnType<typeof HostedToaster>;
+export default HostedToaster;

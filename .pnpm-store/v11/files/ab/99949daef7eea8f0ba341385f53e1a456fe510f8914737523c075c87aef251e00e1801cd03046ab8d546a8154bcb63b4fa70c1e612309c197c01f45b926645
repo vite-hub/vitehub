@@ -1,0 +1,16 @@
+import { type ComboboxContentProps, type ComboboxContentState } from "@ui-sdk/core/combobox";
+import { type PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ComboboxContentState> & ComboboxContentProps & {
+    /** Renders the list into this element instead of in place. */
+    container?: PopupContainer;
+    /** @internal The content a data combobox renders itself, which doesn't count as the app's. */
+    fromRoot?: boolean;
+};
+/**
+ * The popup that holds the list, positioned against the input.
+ * @stable
+ */
+declare const ComboboxContent: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxContent = ReturnType<typeof ComboboxContent>;
+export default ComboboxContent;

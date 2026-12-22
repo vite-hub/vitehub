@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The thumb that slides along the switch as it turns on or off.
+ * @stable
+ */
+declare const SwitchThumb: import("svelte").Component<PartProps<"span", import("@ui-sdk/core/switch").SwitchState>, {}, "">;
+type SwitchThumb = ReturnType<typeof SwitchThumb>;
+export default SwitchThumb;

@@ -1,0 +1,473 @@
+// src/page/observe/registry.ts
+import { fieldOf } from "../../foundation/forms/field-root.js";
+import { commitFrom } from "../../foundation/kernel/change.js";
+import {
+  byAgent,
+  callerSource
+} from "../../foundation/kernel/details.js";
+import { sameValue } from "../../foundation/kernel/store.js";
+import { watchEarlier, watchers } from "../../foundation/kernel/watchers.js";
+import { labelElements } from "../../foundation/text/labels.js";
+import {
+  checkMarks,
+  isOffLimits,
+  isSecret,
+  nameOf,
+  textOf,
+  unread
+} from "./marks.js";
+var entries = /* @__PURE__ */ new Map();
+var byId = /* @__PURE__ */ new Map();
+var retired = /* @__PURE__ */ new Map();
+var retiredLimit = 500;
+var offPage = /* @__PURE__ */ new Map();
+var placeOf = /* @__PURE__ */ new WeakMap();
+var leftFrom = /* @__PURE__ */ new WeakMap();
+var partsOf = /* @__PURE__ */ new WeakMap();
+var optionsOf = /* @__PURE__ */ new WeakMap();
+var canceled = /* @__PURE__ */ new Map();
+var uncommitted = /* @__PURE__ */ new Map();
+var count = 0;
+var listeners = /* @__PURE__ */ new Map();
+function watch(instance, parts, {
+  controlled,
+  commits,
+  agent,
+  options
+}, live) {
+  const entry = {
+    ref: `c${++count}`,
+    id: instance.id,
+    component: instance.name,
+    agent,
+    options,
+    controlled,
+    commits,
+    started: /* @__PURE__ */ new Map(),
+    instance: new WeakRef(instance),
+    secret: agent?.secret
+  };
+  entries.set(entry.ref, entry);
+  byId.set(entry.id, entry);
+  partsOf.set(instance, parts);
+  optionsOf.set(instance, live);
+  return () => retire(entry);
+}
+function retire(entry) {
+  if (entries.get(entry.ref) !== entry) {
+    return;
+  }
+  entries.delete(entry.ref);
+  if (byId.get(entry.id) === entry) {
+    byId.delete(entry.id);
+  }
+  if (!entry.key || !entry.shown || entry.secret || entry.offLimits) {
+    return;
+  }
+  const queued = retired.get(entry.key);
+  if (queued?.at === count) {
+    queued.refs.push(entry.ref);
+  } else {
+    retired.delete(entry.key);
+    retired.set(entry.key, { at: count, refs: [entry.ref] });
+    if (retired.size > retiredLimit) {
+      retired.delete(retired.keys().next().value);
+    }
+  }
+  keepOffPage(entry);
+}
+function keepOffPage(entry, seen = entry.instance.deref()?.get()) {
+  if (!entry.key || !entry.shown || entry.secret || entry.offLimits || offPage.has(entry.ref)) {
+    return;
+  }
+  const state = seen;
+  const keys = stateKeys(entry, state ?? {}).filter((key) => key !== "open");
+  if (!state || !keys.length) {
+    return;
+  }
+  const last = {
+    ref: entry.ref,
+    component: entry.component,
+    offPage: true,
+    actions: []
+  };
+  if (entry.label) {
+    last.label = entry.label;
+  }
+  if (entry.row) {
+    last.row = entry.row;
+  }
+  for (const key of keys) {
+    if (key === "value" || state[key] !== "") {
+      last[key] = state[key] ?? null;
+    }
+  }
+  if (entry.sections) {
+    placeOf.set(last, entry.sections);
+  }
+  if (entry.listed !== void 0) {
+    leftFrom.set(last, entry.listed);
+  }
+  offPage.delete(entry.ref);
+  offPage.set(entry.ref, last);
+  if (offPage.size > 50) {
+    offPage.delete(offPage.keys().next().value);
+  }
+}
+var secret = /\b(password|current-password|new-password|one-time-code|cc-[a-z-]+)\b/i;
+var secretControl = (el) => secret.test(`${el.getAttribute("type")} ${el.getAttribute("autocomplete")}`);
+function holdsSecret(field, parts) {
+  const root = parts.find((part) => part.slot === "root")?.el;
+  const own = (el) => fieldOf(el) === root;
+  if (!root) {
+    return false;
+  }
+  if (Array.from(root.querySelectorAll("input, textarea, select")).some(
+    (el) => own(el) && (secretControl(el) || isSecret([el]))
+  )) {
+    return true;
+  }
+  for (const other of entries.values()) {
+    const instance = other !== field && other.secret && other.instance.deref();
+    const parts2 = instance ? partsOf.get(instance)?.values() : void 0;
+    for (const { el } of parts2 ?? []) {
+      if (el && root.contains(el) && own(el)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+var stateKeys = (entry, state) => entry.controlled ?? ["open", "value", "checked"].filter((key) => key in state);
+var setterOf = (key) => `set${key[0].toUpperCase()}${key.slice(1)}`;
+function guard(entry, parts) {
+  const elements = parts.map((part) => part.el);
+  entry.secret ||= isSecret(elements) || parts.some(({ el }) => secretControl(el)) || entry.component === "field" && holdsSecret(entry, parts);
+  entry.offLimits = isOffLimits(elements) || elements.every((el) => el.type === "hidden");
+}
+var closedPopup = '[data-slot$="-content"][hidden]';
+function refresh(entry, parts) {
+  const closed = !!entry.shown && parts.length > 0 && parts.every((part) => part.el.closest(closedPopup));
+  if (closed) {
+    guard(entry, parts);
+  } else if (parts.length) {
+    remember(entry, parts);
+  }
+  return closed;
+}
+function keepSeen(entry) {
+  const instance = entry.instance.deref();
+  const parts = instance ? bound(instance) : [];
+  if (!parts.every((part) => part.el.closest(closedPopup))) {
+    entry.seen = instance.get();
+  }
+}
+function remember(entry, parts) {
+  const first = !entry.key;
+  const elements = parts.map((part) => part.el);
+  checkMarks(elements);
+  const hidden = parts.every((part) => part.el.closest("[hidden]"));
+  entry.label = componentLabel(parts, entry) ?? (hidden ? entry.label : void 0);
+  entry.row = rowOf(parts);
+  guard(entry, parts);
+  entry.sections = sectionsOf(parts);
+  if (first && hidden && entry.label === void 0) {
+    return;
+  }
+  entry.key = `${entry.component}|${entry.label}|${entry.row}|${entry.sections.join(">")}`;
+  if (!first) {
+    return;
+  }
+  const queue = retired.get(entry.key)?.refs;
+  const ref = queue?.shift();
+  if (!ref) {
+    return;
+  }
+  if (!queue.length) {
+    retired.delete(entry.key);
+  }
+  offPage.delete(ref);
+  entries.delete(entry.ref);
+  entry.ref = ref;
+  entries.set(ref, entry);
+}
+function bound(instance) {
+  return [...partsOf.get(instance)?.values() ?? []].filter((part) => part.el?.isConnected).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+}
+function ownParts(parts) {
+  return parts.filter(
+    (part) => !part.key || part.props?.value == null && parts.every(
+      (other) => other === part || other.slot !== part.slot && other.key !== part.key
+    )
+  );
+}
+function fieldInput(entry) {
+  const component = entry?.component;
+  const api = component === "field" || component === "trigger-menu" ? entry?.instance.deref()?.api : void 0;
+  const control = component === "field" ? api?.control?.() : api?.internal?.editor?.()?.element;
+  return control?.matches("input, textarea") && !isOffLimits([control]) ? control : void 0;
+}
+function shownParts(parts) {
+  const shown = parts.filter((part) => !part.el.closest("[hidden]"));
+  return shown.length ? shown : parts;
+}
+function componentLabel(all, entry) {
+  const shown = shownParts(all);
+  return labelOf(shown, entry) ?? (shown === all ? void 0 : labelOf(all, entry));
+}
+function labelOf(parts, entry) {
+  const keyless = (slot) => parts.find((part) => part.slot === slot && !part.key)?.el;
+  const first = (slot) => {
+    const found = parts.filter((part) => part.slot === slot);
+    return new Set(found.map((part) => part.key)).size === 1 ? found[0].el : found.find((part) => !part.key)?.el;
+  };
+  const ownLabel = () => {
+    const el = first("label");
+    const key = parts.find((part) => part.el === el)?.key;
+    return parts.some((part) => part.slot === "item" && part.key === key) ? void 0 : el;
+  };
+  const text = (el) => el && textOf(el).slice(0, 80) || void 0;
+  const label = text(ownLabel());
+  if (label) {
+    return label;
+  }
+  const group = keyless("group") ?? keyless("root");
+  const name = group && nameOf(group);
+  if (name) {
+    return name;
+  }
+  const input = parts.find(
+    (part) => part.slot === "input" || part.slot === "control" && part.el.matches("input, textarea")
+  )?.el ?? fieldInput(entry);
+  const popup = parts.find((part) => part.slot === "content")?.el;
+  const header = parts.find((part) => part.slot === "header")?.el;
+  const trigger = parts.some((part) => part.slot === "trigger");
+  const opens = trigger || parts.some((part) => part.slot === "context-trigger");
+  const field = input && (!popup?.contains(input) || !trigger && header?.contains(input)) && nameOf(input);
+  if (field) {
+    return field;
+  }
+  const root = keyless("root");
+  const button = root && (root.tagName === "BUTTON" || root.getAttribute("role") === "button") ? root : void 0;
+  const named = (el) => el && nameOf(el) || text(el);
+  const shown = named(first("title")) ?? named(first("heading")) ?? named(first("trigger")) ?? named(button);
+  if (shown) {
+    return shown;
+  }
+  const keys = new Set(parts.map((part) => part.key).filter(Boolean));
+  const keyed = keys.size === 1 ? parts.filter((part) => part.key) : [];
+  const sole = parts.filter(
+    (part) => part.key && !part.slot.startsWith("group") && !part.el.closest("[hidden]") && parts.every(
+      (other) => other === part || other.slot !== part.slot && (other.key !== part.key || other.el.contains(part.el))
+    )
+  );
+  for (const part of [
+    ...parts.filter((part2) => !part2.key),
+    // A popup's content names it while hidden too, as React's keyless one does.
+    ...parts.filter((part2) => opens && part2.key && part2.el === popup),
+    ...sole,
+    ...keyed
+  ]) {
+    if (popup !== part.el && popup?.contains(part.el)) {
+      continue;
+    }
+    const name2 = nameOf(part.el);
+    if (name2) {
+      return name2;
+    }
+  }
+}
+var headerRow = (row) => !!row.closest("thead") || row.children.length > 0 && [...row.children].every(
+  (cell) => cell.localName === "th" || cell.getAttribute("role") === "columnheader"
+);
+var regions = "[role=tabpanel], [role=region], [role=group], fieldset, section";
+function sectionsOf(parts) {
+  const own = new Set(parts.map((part) => part.el));
+  const names = [];
+  let region = (parts.find((part) => part.slot === "trigger" || part.slot === "root") ?? parts[0])?.el.parentElement?.closest(regions);
+  while (region) {
+    const name = !own.has(region) && nameOf(region).slice(0, 80);
+    if (name) {
+      names.unshift(name);
+    }
+    region = region.parentElement?.closest(regions);
+  }
+  return names;
+}
+function rowElementOf(parts) {
+  const around = (part) => part?.el?.closest("li, tr, [role=row], [role=listitem]");
+  const triggers = parts.filter((part) => part.slot === "trigger");
+  let row = around(
+    parts.find((part) => part.slot === "trigger" || part.slot === "root") ?? parts[0]
+  );
+  if (new Set(triggers.map((part) => part.key)).size > 1) {
+    const open = triggers.filter((part) => part.el.hasAttribute("data-open"));
+    const rows = new Set((open.length ? open : triggers).map(around));
+    row = rows.size === 1 ? [...rows][0] : void 0;
+  }
+  if (!row || headerRow(row) || parts.some((part) => part.el.contains(row))) {
+    return;
+  }
+  return row;
+}
+function rowOf(parts) {
+  const row = rowElementOf(parts);
+  if (!row) {
+    return;
+  }
+  const own = parts.flatMap(({ el }) => [el, ...labelElements(el)]);
+  const words = [];
+  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!own.some((el) => el.contains(node)) && !isOffLimits([node.parentElement]) && !node.parentElement.closest(unread) && node.textContent?.trim()) {
+      words.push(node.textContent.trim());
+    }
+  }
+  return words.join(" ").slice(0, 200) || void 0;
+}
+function report(id, key, value, details, previous) {
+  const entry = byId.get(id);
+  if (!entry) {
+    return;
+  }
+  if (entry.shown) {
+    keepSeen(entry);
+  }
+  const { source } = details;
+  const agent = source === "agent" || byAgent();
+  if (agent && entry.commits?.includes(key)) {
+    const changed = uncommitted.get(entry) ?? /* @__PURE__ */ new Map();
+    const from = changed.has(key) ? changed.get(key).from : previous;
+    uncommitted.set(entry, changed.set(key, { details, from }));
+  }
+  if (!listeners.size) {
+    return;
+  }
+  const held = !!entry.commits?.includes(key) && source !== "programmatic" && !agent;
+  if (entry.started.has(key) !== held) {
+    entry.started.set(key, held ? previous : value);
+  }
+  send(entry, key, value, details, previous, held || void 0);
+}
+function settle(id, key, value, details) {
+  const entry = byId.get(id);
+  if (entry) {
+    uncommitted.get(entry)?.delete(key);
+  }
+  if (!listeners.size || !entry?.started.has(key)) {
+    return;
+  }
+  send(entry, key, value, details, entry.started.get(key), false);
+  entry.started.delete(key);
+}
+function commitStep(step) {
+  const changed = step && uncommitted.get(step.entry);
+  uncommitted.clear();
+  const instance = step?.entry.instance.deref();
+  const options = instance && optionsOf.get(instance);
+  if (!changed || !options) {
+    return;
+  }
+  const { entry, secret: secret2 } = step;
+  const state = instance.get();
+  const commit = commitFrom(
+    { id: entry.id, label: entry.component, options },
+    callerSource
+  );
+  let failed;
+  for (const [key, { details, from }] of changed) {
+    const { cancel, canceled: canceled2, source, ...given } = details;
+    if (sameValue(state[key], from)) {
+      continue;
+    }
+    try {
+      commit(key, state[key], given);
+    } catch (error) {
+      failed ??= {
+        error: secret2 || entry.secret ? new Error(
+          `The commit of ${entry.label ?? entry.component} (${entry.ref}) failed: [redacted]`
+        ) : error
+      };
+    }
+  }
+  if (failed) {
+    throw failed.error;
+  }
+}
+function send(entry, key, value, details, previous, live) {
+  const instance = entry.instance.deref();
+  if (!instance) {
+    return;
+  }
+  const parts = bound(instance);
+  refresh(entry, parts);
+  const change = {
+    ref: entry.ref,
+    component: entry.component,
+    id: entry.id,
+    key,
+    value: entry.secret ? "[redacted]" : value,
+    previous: entry.secret ? "[redacted]" : previous,
+    reason: details.reason,
+    source: details.source
+  };
+  if (entry.label) {
+    change.label = entry.label;
+  }
+  if (entry.row) {
+    change.row = entry.row;
+  }
+  listeners.forEach(
+    (hearsSteps, listener) => (live ?? hearsSteps) === hearsSteps && listener(change, parts)
+  );
+}
+function install() {
+  if (typeof document === "undefined") {
+    return;
+  }
+  if (watchers.add) {
+    return;
+  }
+  watchers.add = watch;
+  watchers.change = report;
+  watchers.commit = settle;
+  watchers.cancel = (id, key, source) => {
+    if (source === "agent" || byAgent()) {
+      canceled.set(id, key);
+    }
+  };
+  watchEarlier();
+}
+function listen(listener, live = false) {
+  install();
+  listeners.set(listener, live);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function elementsOf(ref) {
+  const instance = entries.get(ref)?.instance.deref();
+  return instance ? bound(instance).map((part) => part.el) : [];
+}
+export {
+  bound,
+  canceled,
+  commitStep,
+  componentLabel,
+  elementsOf,
+  entries,
+  install,
+  keepOffPage,
+  leftFrom,
+  listen,
+  offPage,
+  ownParts,
+  placeOf,
+  refresh,
+  retire,
+  rowElementOf,
+  rowOf,
+  setterOf,
+  shownParts,
+  stateKeys
+};

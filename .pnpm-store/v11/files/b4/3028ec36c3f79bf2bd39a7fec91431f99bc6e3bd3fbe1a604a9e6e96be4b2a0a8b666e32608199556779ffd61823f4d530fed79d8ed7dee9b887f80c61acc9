@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A line between items or groups.
+ * @stable
+ */
+declare const MenuSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
+type MenuSeparator = ReturnType<typeof MenuSeparator>;
+export default MenuSeparator;

@@ -1,0 +1,23 @@
+import { type PasswordInputOptions, type PasswordInputState } from "@ui-sdk/core/password-input";
+import * as React from "react";
+import { type PartProps } from "./use-primitive.js";
+/**
+ * Holds the field and its toggle. Presses on its own text and icons focus the field.
+ * @stable
+ */
+declare function PasswordInput({ value, defaultValue, name, disabled, ...props }: PasswordInputOptions & Omit<PartProps<"div", PasswordInputState>, "defaultValue" | "onChange" | "onSelect">): React.JSX.Element;
+/**
+ * The native <input>. Its type follows whether the password is shown, and
+ * form attributes come from <PasswordInput>.
+ * @stable
+ */
+declare function PasswordInputControl({ id, render, ...props }: Omit<PartProps<"input", PasswordInputState>, "value" | "defaultValue" | "children" | "type" | "name" | "form" | "required" | "disabled" | "readOnly" | "autoComplete">): React.JSX.Element | null;
+/**
+ * Shows and hides the password. Name it by what it does, like "Show password":
+ * it's a toggle button, and `aria-pressed` says whether the password is shown.
+ * @stable
+ */
+declare const PasswordInputToggle: import("./use-primitive.js").PartComponent<import("@ui-sdk/core/password-input").PasswordInputPrimitive, "toggle", "button">;
+export { createPasswordInputController } from "@ui-sdk/core/password-input";
+export type { InputValueChangeReason, PasswordInputController, PasswordInputOptions, PasswordInputPrimitive, PasswordInputState, PasswordInputVisibleChangeReason, } from "@ui-sdk/core/password-input";
+export { PasswordInput, PasswordInputControl, PasswordInputToggle };

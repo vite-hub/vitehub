@@ -1,0 +1,10 @@
+import { type AccordionItemProps, type AccordionItemState } from "@ui-sdk/core/accordion";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", AccordionItemState> & AccordionItemProps;
+/**
+ * One item: a header with its trigger, and the panel the trigger opens.
+ * @stable
+ */
+declare const AccordionItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type AccordionItem = ReturnType<typeof AccordionItem>;
+export default AccordionItem;

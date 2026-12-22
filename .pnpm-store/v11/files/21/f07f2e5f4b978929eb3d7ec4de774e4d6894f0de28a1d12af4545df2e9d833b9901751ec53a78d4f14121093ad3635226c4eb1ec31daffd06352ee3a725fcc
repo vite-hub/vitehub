@@ -1,0 +1,1347 @@
+# Tree
+
+Browse a hierarchy of files, pages, or choices with expandable branches.
+
+Use a Tree when items have children, like files in folders or pages in a docs sidebar. Start with nested parts, then add selection, checkboxes, or children loaded from a server as you need them.
+
+```tsx title="demo.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+} from "@ui-sdk/react/tree"
+import {
+  ChevronRightIcon,
+  FileIcon,
+  FolderIcon,
+  FolderOpenIcon,
+} from "lucide-react"
+
+type Node = { value: string; label: string; children?: Node[] }
+
+const files: Node[] = [
+  {
+    value: "app",
+    label: "app",
+    children: [
+      { value: "app/layout.tsx", label: "layout.tsx" },
+      { value: "app/page.tsx", label: "page.tsx" },
+      {
+        value: "app/settings",
+        label: "settings",
+        children: [{ value: "app/settings/page.tsx", label: "page.tsx" }],
+      },
+    ],
+  },
+  {
+    value: "components",
+    label: "components",
+    children: [
+      { value: "components/button.tsx", label: "button.tsx" },
+      { value: "components/card.tsx", label: "card.tsx" },
+    ],
+  },
+  { value: "components.json", label: "components.json" },
+  { value: "package.json", label: "package.json" },
+  { value: "README.md", label: "README.md" },
+]
+
+function Items({ items }: { items: Node[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {item.children ? (
+          <>
+            <TreeItemIndicator>
+              <ChevronRightIcon aria-hidden="true" />
+            </TreeItemIndicator>
+            <FolderIcon aria-hidden="true" />
+            <FolderOpenIcon aria-hidden="true" />
+          </>
+        ) : (
+          <FileIcon aria-hidden="true" />
+        )}
+        <span>{item.label}</span>
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  return (
+    <Tree
+      aria-label="Files"
+      defaultExpanded={["app"]}
+      defaultValue="app/page.tsx"
+    >
+      <Items items={files} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Expand components to see its files. Use the arrow keys to move between rows and open or close branches.
+
+## Installation
+
+```bash
+npm install @ui-sdk/react @ui-sdk/core
+```
+
+## Composition
+
+Use the following composition to build a `Tree`:
+
+```text
+Tree
+├── TreeItem
+│   ├── TreeItemLabel
+│   │   └── TreeItemIndicator
+│   └── TreeGroup
+│       └── TreeItem
+│           └── TreeItemLabel
+└── TreeItem
+    └── TreeItemLabel
+```
+
+Give the tree an accessible name and every item a unique `value`. An item with a `TreeGroup` inside it is a branch. The group holds its children; the label names the item. The indicator and checkbox are optional, and they belong to the item around them, so put them inside its label to make them part of the row.
+
+## Usage
+
+Import the parts and put them together:
+
+```tsx
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+} from "@ui-sdk/react/tree"
+
+function Example() {
+  return (
+    <Tree aria-label="Project files">
+      <TreeItem value="src">
+        <TreeItemLabel>
+          <TreeItemIndicator>›</TreeItemIndicator>
+          src
+        </TreeItemLabel>
+        <TreeGroup>
+          <TreeItem value="src/index.ts">
+            <TreeItemLabel>index.ts</TreeItemLabel>
+          </TreeItem>
+        </TreeGroup>
+      </TreeItem>
+      <TreeItem value="package.json">
+        <TreeItemLabel>package.json</TreeItemLabel>
+      </TreeItem>
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+## Items as Data
+
+Pass `items` to give the tree its full hierarchy, including collapsed branches. Each `TreeItemData` has a `value`, a `label`, and optional `children`. With no children of its own, the tree renders bare parts from the data:
+
+```tsx
+const items: TreeItemData[] = [
+  {
+    value: "fruit",
+    label: "Fruit",
+    children: [
+      { value: "apple", label: "Apple" },
+      { value: "banana", label: "Banana" },
+    ],
+  },
+  { value: "bread", label: "Bread" },
+]
+
+function Example() {
+  return <Tree aria-label="Groceries" items={items} />
+}
+```
+
+To render the rows yourself, keep `items` on the tree and map them with a recursive component, so keyboard navigation, item counts, and controllers still know the whole hierarchy:
+
+```tsx
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>{item.label}</TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  return (
+    <Tree aria-label="Groceries" items={items}>
+      <Items items={items} />
+    </Tree>
+  )
+}
+```
+
+## File Paths
+
+Pass `paths` for a file explorer. Folders become branches and sort before files; a path ending in `/` represents an empty folder. `treeFromPaths()` returns the same data when you want to render the rows yourself.
+
+Selection and activation are separate. This example uses `activation="automatic"` so arrow keys select a file, then `onAction` opens it. Return a promise from the action callback to show a pending state while it opens. Its second argument's `source` says how the item was chosen, like `"keyboard"`.
+
+```tsx title="paths.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  treeFromPaths,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react"
+import { useLog } from "./log"
+
+const paths = [
+  "src/index.ts",
+  "src/lib/format.ts",
+  "src/lib/parse.ts",
+  "src/routes/home.tsx",
+  "src/routes/about.tsx",
+  "tests/",
+  "package.json",
+  "tsconfig.json",
+]
+
+const items = treeFromPaths(paths)
+const files = new Set(paths.filter((path) => !path.endsWith("/")))
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {(state) => (
+          <>
+            {item.children && (
+              <TreeItemIndicator>
+                <ChevronRightIcon aria-hidden="true" />
+              </TreeItemIndicator>
+            )}
+            <span>{item.label}</span>
+            {state.pending && <LoaderCircleIcon aria-hidden="true" />}
+          </>
+        )}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const log = useLog()
+  return (
+    <Tree
+      aria-label="Project"
+      paths={paths}
+      defaultExpanded={["src"]}
+      defaultValue="src/index.ts"
+      activation="automatic"
+      onAction={async (value) => {
+        if (!files.has(value)) {
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        log(`Opened ${value}`)
+      }}
+    >
+      <Items items={items} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Arrow down to package.json, then press Enter. It shows a spinner while it opens, then the console logs Opened package.json.
+
+## Selection
+
+The default `mode="single"` uses one string value or `null`. Use `"multiple"` for an array, or `"none"` when items should only navigate or perform actions.
+
+`activation="automatic"` selects while arrow keys move in single selection mode. Pressing a branch also expands or collapses it; set `expandOnPress` to `false` to leave expansion to the indicator and arrow keys.
+
+## Multiple Selection
+
+`mode="multiple"` makes the value an array. Cmd-click or Ctrl-click toggles one item, Shift extends a range, and Cmd+A or Ctrl+A selects the visible items. This example sets `expandOnPress` to `false`, so clicking Inbox or Projects selects the folder without closing it.
+
+```tsx title="multiple.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import { useLog } from "./log"
+
+const items: TreeItemData[] = [
+  {
+    value: "inbox",
+    label: "Inbox",
+    children: [
+      { value: "updates", label: "Updates" },
+      { value: "forums", label: "Forums" },
+      { value: "promotions", label: "Promotions" },
+    ],
+  },
+  {
+    value: "projects",
+    label: "Projects",
+    children: [
+      { value: "website", label: "Website" },
+      { value: "mobile", label: "Mobile app" },
+    ],
+  },
+  { value: "archive", label: "Archive" },
+  { value: "trash", label: "Trash" },
+]
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const log = useLog()
+  return (
+    <Tree
+      aria-label="Folders"
+      items={items}
+      mode="multiple"
+      defaultValue={["updates", "website"]}
+      onValueChange={(value) =>
+        log(`${value.length} selected: ${value.join(", ")}`)
+      }
+      expandOnPress={false}
+      defaultExpanded={["inbox", "projects"]}
+    >
+      <Items items={items} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Cmd-click or Ctrl-click Archive to add it to the selection. Shift-click or Shift+Arrow extends a range, and the console logs what's selected.
+
+## Checkboxes
+
+Add `checkable` and `TreeItemCheckbox` for a checked state separate from selection. Space checks the focused item. Checking a branch checks its descendants, and a partly checked branch reports a mixed state.
+
+`checkStrategy` chooses what the `checked` array reports:
+
+| Strategy        | Reported Values                          |
+| --------------- | ---------------------------------------- |
+| `"leaf"`        | Checked leaves. This is the default.     |
+| `"trunk"`       | The outermost fully checked items.       |
+| `"branch"`      | Every fully checked item.                |
+| `"independent"` | Each item on its own, without cascading. |
+
+```tsx title="checkboxes.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemCheckbox,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import { useLog } from "./log"
+
+const items: TreeItemData[] = [
+  {
+    value: "frontend",
+    label: "Frontend",
+    children: [
+      { value: "react", label: "React" },
+      { value: "vue", label: "Vue" },
+      { value: "svelte", label: "Svelte" },
+    ],
+  },
+  {
+    value: "backend",
+    label: "Backend",
+    children: [
+      { value: "node", label: "Node" },
+      {
+        value: "databases",
+        label: "Databases",
+        children: [
+          { value: "postgres", label: "Postgres" },
+          { value: "sqlite", label: "SQLite" },
+        ],
+      },
+    ],
+  },
+]
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        <TreeItemCheckbox />
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const log = useLog()
+  return (
+    <Tree
+      aria-label="Stack"
+      items={items}
+      checkable
+      mode="none"
+      checkStrategy="trunk"
+      defaultChecked={["react", "postgres"]}
+      onCheckedChange={(checked) =>
+        log(`Checked ${checked.join(", ") || "nothing"}`)
+      }
+      defaultExpanded={["frontend", "backend", "databases"]}
+    >
+      <Items items={items} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Press Space on Vue, then on Frontend. Frontend is mixed while only some of its items are checked, and the console logs the trunk strategy's values.
+
+## Links
+
+Set `mode="none"` for a navigation tree, then render labels as links. `current` identifies the current page with `aria-current="page"`, expands its ancestors, and gives it the initial Tab stop. Update it when your route changes. A tree written with `TreeItem` parts only knows an item once it renders, and a collapsed branch doesn't render its children. List the current page's ancestors in `defaultExpanded` too, or set `keepMounted`.
+
+```tsx title="links.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import * as React from "react"
+
+const pages: TreeItemData[] = [
+  {
+    value: "getting-started",
+    label: "Getting started",
+    children: [
+      { value: "introduction", label: "Introduction", href: "#introduction" },
+      { value: "installation", label: "Installation", href: "#installation" },
+    ],
+  },
+  {
+    value: "components",
+    label: "Components",
+    children: [
+      { value: "accordion", label: "Accordion", href: "#accordion" },
+      { value: "dialog", label: "Dialog", href: "#dialog" },
+      { value: "tree", label: "Tree", href: "#tree" },
+    ],
+  },
+  { value: "changelog", label: "Changelog", href: "#changelog" },
+]
+
+const links = new Set(
+  pages
+    .flatMap((page) => [page, ...(page.children ?? [])])
+    .filter((page) => page.href)
+    .map((page) => page.value)
+)
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel render={item.href ? <a href={item.href} /> : undefined}>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const [current, setCurrent] = React.useState("tree")
+  return (
+    <Tree
+      aria-label="Docs"
+      items={pages}
+      mode="none"
+      current={current}
+      onAction={(value, { event }) => {
+        if (!links.has(value)) {
+          return
+        }
+        event?.preventDefault()
+        setCurrent(value)
+      }}
+    >
+      <Items items={pages} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Choose Dialog. The current-page marker moves to it, and you stay on this docs page.
+
+## Disabled
+
+Disabled items can't be selected, checked, expanded, or run. They stay focusable so screen readers can find them. Set `focusableWhenDisabled` to `false` to skip them, or `disabled` on the root to disable the whole tree. A disabled `<fieldset>` around the tree disables it too.
+
+```tsx title="disabled.tsx"
+"use client"
+
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch"
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import * as React from "react"
+
+const items: TreeItemData[] = [
+  {
+    value: "plans",
+    label: "Plans",
+    children: [
+      { value: "free", label: "Free" },
+      { value: "pro", label: "Pro" },
+      { value: "enterprise", label: "Enterprise", disabled: true },
+    ],
+  },
+  {
+    value: "legacy",
+    label: "Legacy plans",
+    disabled: true,
+    children: [{ value: "starter", label: "Starter" }],
+  },
+  { value: "custom", label: "Custom" },
+]
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value} disabled={item.disabled}>
+      <TreeItemLabel>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const [focusable, setFocusable] = React.useState(true)
+  return (
+    <div data-slot="stack">
+      <div data-slot="controls">
+        <label data-slot="label">
+          <Switch checked={focusable} onCheckedChange={setFocusable}>
+            <SwitchThumb />
+          </Switch>
+          Focusable when disabled
+        </label>
+      </div>
+      <Tree aria-label="Plans" items={items} defaultExpanded={["plans"]} focusableWhenDisabled={focusable}>
+        <Items items={items} />
+      </Tree>
+    </div>
+  )
+}
+
+export { Example }
+```
+
+Arrow through Enterprise while Focusable when disabled is on. Turn it off and the same arrow keys skip disabled items.
+
+## Loading Children
+
+Mark an item as a `branch` before its children exist. `loadChildren` runs the first time that branch expands while empty. Load and render its children, then let the promise resolve; the tree expands the branch once they are ready.
+
+Use the supplied `signal` to cancel a request. Trying to expand the branch again while it loads aborts it. A rejection sets `data-failed`, and the next attempt retries. `announcement` lets you customize loading and failure messages.
+
+```tsx title="lazy.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon, LoaderCircleIcon, RotateCwIcon } from "lucide-react"
+import * as React from "react"
+
+type Node = { value: string; label: string; branch?: boolean }
+
+const top: Node[] = [
+  { value: "users", label: "users", branch: true },
+  { value: "orders", label: "orders", branch: true },
+  { value: "archive", label: "archive", branch: true },
+]
+
+let archiveAsked = false
+async function fetchChildren(value: string, signal: AbortSignal) {
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, 800)
+    signal.addEventListener(
+      "abort",
+      () => (clearTimeout(timer), reject(signal.reason))
+    )
+  })
+  if (value === "archive" && !archiveAsked) {
+    archiveAsked = true
+    throw new Error("Network error")
+  }
+  return Array.from({ length: 3 }, (_, index) => ({
+    value: `${value}/${index + 1}`,
+    label: `${value.slice(0, -1)}_${index + 1}.json`,
+  }))
+}
+
+function Items({
+  items,
+  loaded,
+}: {
+  items: Node[]
+  loaded: Record<string, Node[]>
+}) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value} branch={item.branch}>
+      <TreeItemLabel>
+        {item.branch && (
+          <TreeItemIndicator>
+            {(state) =>
+              state.loading ? (
+                <LoaderCircleIcon aria-hidden="true" />
+              ) : state.failed ? (
+                <RotateCwIcon aria-hidden="true" />
+              ) : (
+                <ChevronRightIcon aria-hidden="true" />
+              )
+            }
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {loaded[item.value] && (
+        <TreeGroup>
+          <Items items={loaded[item.value]} loaded={loaded} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const [loaded, setLoaded] = React.useState<Record<string, Node[]>>({})
+  return (
+    <Tree
+      aria-label="Database"
+      loadChildren={async (value, { signal }) => {
+        const children = await fetchChildren(value, signal)
+        setLoaded((loaded) => ({ ...loaded, [value]: children }))
+      }}
+      announcement={({ type, label }) =>
+        ({
+          expanded: "Expanded",
+          collapsed: "Collapsed",
+          loading: `Loading ${label}`,
+          "load-failed": `${label} didn't load. Try again.`,
+        })[type]
+      }
+    >
+      <Items items={top} loaded={loaded} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Expand users to load its files. Archive fails on its first attempt and shows a retry icon; expand it again to load it.
+
+## Virtualized
+
+Pass the full `items` hierarchy and use `visibleTreeRows(items, expanded)` to flatten the open branches. Render the nearby rows with their position; the tree supplies the correct ARIA hierarchy even though the DOM is flat.
+
+`onHighlight` reports the focused item's index among visible rows. Use it to scroll before mounting a row that is outside the rendered range. Every item sets `--tree-level`, so the stylesheet indents the flat rows by their level.
+
+```tsx title="virtualized.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  visibleTreeRows,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import * as React from "react"
+
+const items: TreeItemData[] = Array.from({ length: 100 }, (_, folder) => ({
+  value: `folder-${folder + 1}`,
+  label: `Folder ${folder + 1}`,
+  children: Array.from({ length: 100 }, (_, file) => ({
+    value: `folder-${folder + 1}/file-${file + 1}`,
+    label: `File ${file + 1}.txt`,
+  })),
+}))
+
+const row = 32
+const height = 288
+
+function Example() {
+  const scroller = React.useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = React.useState(0)
+  const [expanded, setExpanded] = React.useState(["folder-1"])
+  const rows = React.useMemo(() => visibleTreeRows(items, expanded), [expanded])
+  const start = Math.max(0, Math.floor(scrollTop / row) - 4)
+  const end = Math.min(rows.length, Math.ceil((scrollTop + height) / row) + 4)
+  return (
+    <div
+      data-slot="scroll"
+      ref={scroller}
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+    >
+      <Tree
+        aria-label="Archive"
+        items={items}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+        onHighlight={(_value, { index }) => {
+          const el = scroller.current
+          if (!el) {
+            return
+          }
+          const top = index * row
+          if (top < el.scrollTop) {
+            el.scrollTop = top
+          } else if (top + row > el.scrollTop + el.clientHeight - 10) {
+            el.scrollTop = top + row - el.clientHeight + 10
+          }
+          setScrollTop(el.scrollTop)
+        }}
+        style={{ height: rows.length * row }}
+      >
+        {rows.slice(start, end).map(({ item, index }) => (
+          <TreeItem key={item.value} value={item.value} style={{ top: index * row }}>
+            <TreeItemLabel>
+              {item.children && (
+                <TreeItemIndicator>
+                  <ChevronRightIcon aria-hidden="true" />
+                </TreeItemIndicator>
+              )}
+              {item.label}
+            </TreeItemLabel>
+          </TreeItem>
+        ))}
+      </Tree>
+    </div>
+  )
+}
+
+export { Example }
+```
+
+Expand folders or press End to focus Folder 100. The tree has 10,100 items, but only nearby rows render.
+
+## Find in Page
+
+`hiddenUntilFound` keeps collapsed groups in the DOM with `hidden="until-found"`. In browsers that support it, Find in Page can match a hidden item and open its ancestors. Use `keepMounted` when you only need collapsed content to stay mounted, without browser search.
+
+```tsx title="find-in-page.tsx"
+"use client"
+
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+
+const items: TreeItemData[] = [
+  {
+    value: "planets",
+    label: "Planets",
+    children: [
+      { value: "mercury", label: "Mercury" },
+      { value: "venus", label: "Venus" },
+      {
+        value: "earth",
+        label: "Earth",
+        children: [{ value: "moon", label: "The Moon" }],
+      },
+      {
+        value: "mars",
+        label: "Mars",
+        children: [
+          { value: "phobos", label: "Phobos" },
+          { value: "deimos", label: "Deimos" },
+        ],
+      },
+    ],
+  },
+  {
+    value: "dwarf-planets",
+    label: "Dwarf planets",
+    children: [
+      { value: "ceres", label: "Ceres" },
+      {
+        value: "pluto",
+        label: "Pluto",
+        children: [{ value: "charon", label: "Charon" }],
+      },
+    ],
+  },
+]
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  return (
+    <Tree aria-label="Solar system" items={items} hiddenUntilFound>
+      <Items items={items} />
+    </Tree>
+  )
+}
+
+export { Example }
+```
+
+Use your browser's Find command to look for Phobos, a moon of Mars. The matching branches open to reveal it.
+
+## Animation
+
+A group exposes its measured height as `--tree-group-height`. Transition between that height and zero from `data-starting-style` and `data-ending-style`:
+
+```css
+[data-slot="tree-group"] {
+  height: var(--tree-group-height);
+  overflow: hidden;
+  transition: height 150ms ease-out;
+
+  &:is([data-starting-style], [data-ending-style]) {
+    height: 0;
+  }
+}
+```
+
+The group stays mounted until its closing animation ends. Groups open on the first render, or revealed by Find in Page, don't animate.
+
+## Controlled
+
+Selection, expanded branches, and checkboxes are independent:
+
+| Value      | Shape                                          | Change Notification |
+| ---------- | ---------------------------------------------- | ------------------- |
+| `value`    | A string or `null`; an array in multiple mode. | `onValueChange`     |
+| `expanded` | An array of branch values.                     | `onExpandedChange`  |
+| `checked`  | An array shaped by the check strategy.         | `onCheckedChange`   |
+
+Supply a value and its change callback to control it, or use `defaultValue`, `defaultExpanded`, and `defaultChecked` for starting state. Call `details.cancel()` in a change callback to reject a change. [State and Events](../state-and-events.md) covers the shared binding pattern.
+
+## Controller
+
+A `createTreeController()` instance can expand or collapse branches, change selection and checkboxes, or focus an item. `reveal(value)` opens an item's ancestors, scrolls it into view, and focuses it. Supply the hierarchy through `items`, as this example does, or keep collapsed groups mounted so their descendants are known. See [Controllers](../controllers.md) for setup and lifecycle.
+
+```tsx title="controller.tsx"
+"use client"
+
+import {
+  createTreeController,
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+  type TreeItemData,
+} from "@ui-sdk/react/tree"
+import { ChevronRightIcon } from "lucide-react"
+import * as React from "react"
+
+const sections: TreeItemData[] = [
+  {
+    value: "account",
+    label: "Account",
+    children: [
+      { value: "profile", label: "Profile" },
+      {
+        value: "security",
+        label: "Security",
+        children: [
+          { value: "password", label: "Password" },
+          { value: "two-factor", label: "Two-factor authentication" },
+        ],
+      },
+    ],
+  },
+  {
+    value: "workspace",
+    label: "Workspace",
+    children: [
+      { value: "members", label: "Members" },
+      { value: "billing", label: "Billing" },
+    ],
+  },
+]
+
+function Items({ items }: { items: TreeItemData[] }) {
+  return items.map((item) => (
+    <TreeItem key={item.value} value={item.value}>
+      <TreeItemLabel>
+        {item.children && (
+          <TreeItemIndicator>
+            <ChevronRightIcon aria-hidden="true" />
+          </TreeItemIndicator>
+        )}
+        {item.label}
+      </TreeItemLabel>
+      {item.children && (
+        <TreeGroup>
+          <Items items={item.children} />
+        </TreeGroup>
+      )}
+    </TreeItem>
+  ))
+}
+
+function Example() {
+  const [settings] = React.useState(() => createTreeController())
+  return (
+    <div data-slot="stack">
+      <div data-slot="controls">
+        <button type="button" onClick={() => settings.expandAll()}>
+          Expand All
+        </button>
+        <button type="button" onClick={() => settings.collapseAll()}>
+          Collapse All
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            settings.setValue("two-factor")
+            settings.reveal("two-factor")
+          }}
+        >
+          Find Two-Factor
+        </button>
+      </div>
+      <Tree aria-label="Settings" items={sections} controller={settings}>
+        <Items items={sections} />
+      </Tree>
+    </div>
+  )
+}
+
+export { Example }
+```
+
+Press Find Two-Factor to open Account and Security, then select and focus Two-factor authentication. Collapse All closes every branch.
+
+## Custom Rendering
+
+Every part takes `render`. The Links example renders `TreeItemLabel` as an `a`; a link in a label leaves the tab order to its item. `TreeItemLabel` and `TreeItemIndicator` also take a function of the item's state, which the File Paths and Loading Children examples use for their spinners. See [Parts and Composition](../parts-and-composition.md) for prop merging and state-based rendering.
+
+## Styling
+
+Style each row through `TreeItemLabel`, which carries its item's `data-selected`, `data-expanded`, `data-branch`, `data-current`, `data-disabled`, `data-loading`, `data-failed` and `data-pending`. An item's own background would also cover its children. Focus stays on the item, so style a focused row as a label inside an item with `:focus-visible`. Turn the indicator with its `data-expanded`, and indent rows with `--tree-level` or padding on each group.
+
+Each part has a `data-slot`, such as `tree-label`, and its state attributes are listed under [Data Attributes](#data-attributes).
+
+### TreeItem
+- `--tree-level`: The item's depth, 1 for a top-level item. Indent a flat tree with it.
+
+### TreeGroup
+- `--tree-group-height`: The group's content height in pixels while it animates, auto once expanded and 0px while collapsed.
+
+## Data Attributes
+
+### TreeItem
+`[data-slot="tree-item"]`
+
+- `data-level` (`1`, `2`): The item's depth, from 1 at the top level. Also in the `--tree-level` variable.
+- `data-branch`: Present on a branch: an item with children, or with `branch` set.
+- `data-expanded`: Present while a branch is expanded.
+- `data-indeterminate`: Present while only some of a branch is checked, with `checkable`.
+- `data-selected`: Present while the item is selected.
+- `data-current`: Present on the item for the current page, from `current`.
+- `data-checked`: Present while the item's checkbox is checked, with `checkable`.
+- `data-disabled`: Present when the item, or the whole tree, is disabled.
+- `data-unchecked`: Present while the item's checkbox is unchecked, with `checkable`.
+- `data-loading`: Present while `loadChildren` loads the branch's children.
+- `data-failed`: Present after the branch's children failed to load, until it loads again.
+- `data-pending`: Present while the item's `onAction` Promise hasn't settled.
+
+### TreeItemLabel
+`[data-slot="tree-label"]`
+
+- `data-level` (`1`, `2`): The item's depth, from 1 at the top level. Also in the `--tree-level` variable.
+- `data-branch`: Present on a branch: an item with children, or with `branch` set.
+- `data-expanded`: Present while a branch is expanded.
+- `data-selected`: Present while the item is selected.
+- `data-current`: Present on the item for the current page, from `current`.
+- `data-disabled`: Present when the item, or the whole tree, is disabled.
+- `data-loading`: Present while `loadChildren` loads the branch's children.
+- `data-failed`: Present after the branch's children failed to load, until it loads again.
+- `data-pending`: Present while the item's `onAction` Promise hasn't settled.
+
+### TreeItemIndicator
+`[data-slot="tree-indicator"]`
+
+- `data-level` (`1`): The item's depth, from 1 at the top level. Also in the `--tree-level` variable.
+- `data-branch`: Present on a branch: an item with children, or with `branch` set.
+- `data-expanded`: Present while a branch is expanded.
+- `data-loading`: Present while `loadChildren` loads the branch's children.
+- `data-failed`: Present after the branch's children failed to load, until it loads again.
+- `data-pending`: Present while the item's `onAction` Promise hasn't settled.
+
+### TreeItemCheckbox
+`[data-slot="tree-checkbox"]`
+
+- `data-indeterminate`: Present while only some of a branch is checked, with `checkable`.
+- `data-checked`: Present while the item's checkbox is checked, with `checkable`.
+- `data-unchecked`: Present while the item's checkbox is unchecked, with `checkable`.
+
+### TreeGroup
+`[data-slot="tree-group"]`
+
+- `data-open`: Present while the group's branch is expanded.
+- `data-closed`: Present while the group's branch is collapsed, including while it animates out.
+
+## API Reference
+
+### Tree
+
+- `items?` (`TreeItemData[]`): The items as data: each a `value`, a `label` and, for a branch, `children`. Renders them for you, and gives the tree its whole shape even where rows aren't rendered.
+- `paths?` (`readonly string[]`): Items from file paths, like `["src/index.ts", "README.md"]`: each folder becomes a branch, folders first. A path ending in `/` is an empty folder.
+- `mode?` (`Mode`): How many items can be selected.
+- `value?` (`TreeValue<Mode>`): The selected value. Pass it to control the selection. `null` selects nothing, and with `mode: "multiple"` it's a list.
+- `defaultValue?` (`TreeValue<Mode>`): The value selected at first, when uncontrolled.
+- `onValueChange?` (`((value: TreeValue<Mode>, details: ChangeDetails<TreeValueChangeReason>) => void)`): Runs when the selection wants to change. `details.reason` says why, and `details.cancel()` stops it.
+- `activation?` (`"automatic" | "manual"`): Whether moving focus with the keyboard selects, with one item selectable: `"automatic"` selects the focused item, `"manual"` waits for Enter, Space or a press.
+- `expanded?` (`string[]`): The expanded branches' values. Pass it to control which branches are open.
+- `defaultExpanded?` (`string[]`): The branches expanded at first, when uncontrolled. The ancestors of `current` are added.
+- `onExpandedChange?` (`((expanded: string[], details: ChangeDetails<TreeExpandedChangeReason>) => void)`): Runs when branches want to expand or collapse. `details.reason` says why, and `details.cancel()` stops it.
+- `expandOnPress?` (`boolean`): Whether pressing a branch's row expands or collapses it. Its indicator always does.
+- `checkable?` (`boolean`): Gives every item a tri-state checkbox, kept apart from the selection. Checking a branch checks everything in it, and a branch shows mixed while only some of it is checked. Space checks the focused item.
+- `checked?` (`string[]`): The checked items' values, as `checkStrategy` reports them. Pass it to control the checkboxes.
+- `defaultChecked?` (`string[]`): The items checked at first, when uncontrolled. A branch stands for everything in it.
+- `onCheckedChange?` (`((checked: string[], details: ChangeDetails<TreeCheckedChangeReason>) => void)`): Runs when checkboxes want to change. `details.reason` says why, and `details.cancel()` stops it.
+- `checkStrategy?` (`TreeCheckStrategy`): Which items the checked value lists: `"leaf"` the checked leaves, `"trunk"` the outermost fully checked items, `"branch"` every fully checked item, and `"independent"` each item on its own, with no cascading.
+- `onAction?` (`((value: string, details: TreeActionDetails) => unknown)`): Runs when an item is pressed or Enter is pressed on it, apart from selecting it, like opening a file. Return a Promise to mark the item pending until it settles.
+- `pendingAnnouncement?` (`string`): What screen readers hear once an item's action has been pending for a second, so a slow action doesn't pass in silence. Set it in the page's language. An empty string says nothing.
+- `loadChildren?` (`((value: string, details: { signal: AbortSignal; }) => void | Promise<unknown>)`): Loads a branch's children the first time it expands while it has none. The branch shows `data-loading` and expands once the Promise resolves; a rejection marks it `data-failed` and the next expand tries again. Expanding it again while loading cancels through `signal`.
+- `current?` (`string | null`): The value of the item for the current page. It gets `aria-current="page"`, takes the tab stop first, and its ancestors expand, at first and whenever it changes.
+- `onHighlight?` (`((value: string, details: ListHighlightDetails) => void)`): Runs when the keyboard moves focus to an item, with its row among the items that show, from 0. A virtualized list scrolls that row into view here, so an item it hasn't rendered can take focus once it does.
+- `disabled?` (`boolean`): Disables every item. Items stay focusable unless `focusableWhenDisabled` is false.
+- `focusableWhenDisabled?` (`boolean`): Whether disabled items take focus, so a screen reader still finds them.
+- `keepMounted?` (`boolean`): Whether collapsed branches keep their groups in the page, hidden.
+- `hiddenUntilFound?` (`boolean`): Keeps collapsed groups in the page as `hidden="until-found"`, so the browser's find in page can match their text and expand them.
+- `announcement?` (`((change: TreeAnnouncement) => string | null | undefined)`): What screen readers hear when a branch expands, collapses, starts loading or fails to load. Return null for nothing. Expanding and collapsing are announced on Apple platforms only, where VoiceOver doesn't read the change.
+- `controller?` (`object`): Drives the tree from anywhere. Create one with `createTreeController()`.
+- `debug?` (`boolean`): Logs every state change with its reason to the console, in development builds.
+
+### TreeItem
+
+- `value` (`string`): Identifies the item, unique in the tree. Passed to `onAction`, and listed by the value, `expanded` and `checked`.
+- `branch?` (`boolean`): Whether it's a branch. Adapters set it when it has a group; set it yourself for a branch whose children load later.
+- `disabled?` (`boolean`): Stops it from being selected, checked, expanded or run. It stays focusable unless `focusableWhenDisabled` is false.
+- `label?` (`string`): The text typeahead matches, when its label isn't plain text.
+
+### TreeGroup
+
+- `keepMounted?` (`boolean`): Whether the group stays in the page, hidden, while collapsed. Overrides the tree's.
+- `hiddenUntilFound?` (`boolean`): Whether the group stays findable with `hidden="until-found"` while collapsed. Overrides the tree's.
+
+### Items as Data
+
+Each item in `items`:
+
+- `value` (`string`): Identifies the item. Unique in the tree.
+- `label` (`string`): What it shows, and what typeahead matches.
+- `children?` (`TreeItemData[]`): Its children. Leave it out for a leaf. An empty array is a branch with no children, or one whose children load when it opens.
+- `disabled?` (`boolean`): Whether it can't be selected, checked or activated. It can still take focus.
+- `href?` (`string`): Makes the item a link to this address.
+
+Each row `visibleTreeRows(items, expanded)` returns, for a flat list:
+
+- `item` (`TreeItemData`): The object from your data this row shows, the same one you passed in, children included.
+- `parent` (`string | null`): The value of the item it's nested in, or `null` at the top level.
+- `level` (`number`): Its depth, 1 at the top level.
+- `index` (`number`): Its place among the rows that show, from 0, for a virtualized list.
+
+### State
+
+What render functions, state-based class names and slots receive, per part.
+
+`Tree`:
+
+- `mode` (`TreeMode`): How many items can be selected.
+- `checkable` (`boolean`): Whether items have checkboxes.
+- `disabled` (`boolean`): Whether the whole tree is disabled, by its `disabled` option or a disabled fieldset around it.
+
+`TreeItem`, and its `TreeItemLabel`, `TreeItemIndicator` and `TreeItemCheckbox`:
+
+- `expanded` (`boolean`): Whether it's a branch that's expanded.
+- `selected` (`boolean`): Whether its value is in the tree's value. Separate from `checked`, which its checkbox sets.
+- `checked` (`TreeCheckedState`): Its checkbox: checked, unchecked or `"indeterminate"`. False without `checkable`.
+- `disabled` (`boolean`): Whether it can't be selected, checked, expanded or run.
+- `branch` (`boolean`): Whether it has children, or can load them.
+- `level` (`number`): Its depth, 1 at the top level.
+- `current` (`boolean`): Whether it's the current page's item.
+- `loading` (`boolean`): Whether its children are loading.
+- `failed` (`boolean`): Whether loading its children failed.
+- `pending` (`boolean`): Whether its `onAction` is still running.
+
+`TreeGroup`:
+
+- `expanded` (`boolean`): Whether its branch is expanded.
+- `level` (`number`): The depth of the items in it.
+
+### Reasons
+
+Why branches expanded or collapsed:
+
+- `item-press` (`MouseEvent | KeyboardEvent`): A member of a collection was chosen: a menu item, a tab, a radio or a checkbox item.
+- `trigger-press` (`MouseEvent | KeyboardEvent | TouchEvent`): Click, tap, Enter or Space on the part that opens, closes or toggles. Arrow keys that open a menu or submenu count too. A tap on a combobox's input that opens a sheet reports its `touchend`.
+- `list-navigation` (`KeyboardEvent`): Arrow, Home or End keys moved the selection, typing picked an item, or Ctrl or ⌘ with A selected every item of a listbox.
+- `find-in-page` (`Event`): The browser's find in page matched hidden content.
+- `imperative` (`none`): A controller or `api` call.
+
+Why the selection changed:
+
+- `item-press` (`MouseEvent | KeyboardEvent`): A member of a collection was chosen: a menu item, a tab, a radio or a checkbox item.
+- `list-navigation` (`KeyboardEvent`): Arrow, Home or End keys moved the selection, typing picked an item, or Ctrl or ⌘ with A selected every item of a listbox.
+- `imperative` (`none`): A controller or `api` call.
+
+And why the checkboxes changed:
+
+- `item-press` (`MouseEvent | KeyboardEvent`): A member of a collection was chosen: a menu item, a tab, a radio or a checkbox item.
+- `imperative` (`none`): A controller or `api` call.
+
+### Controller
+
+Create one with `createTreeController()` and pass it as `controller`.
+
+- `getExpanded()` (`() => string[]`): The values of the expanded branches.
+- `setExpanded(expanded, options?)` (`(expanded: string[], options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Expands exactly these branches. Returns false when canceled.
+- `isExpanded(value)` (`(value: string) => boolean`): Whether a branch is expanded.
+- `expand(value, options?)` (`(value: string, options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Expands a branch, loading its children first with `loadChildren` when it has none.
+- `collapse(value, options?)` (`(value: string, options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Collapses a branch. Focus inside it moves to the branch.
+- `toggle(value, options?)` (`(value: string, options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Expands a collapsed branch, or collapses an expanded one.
+- `expandAll(options?)` (`(options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Expands every branch, and every branch that renders inside one later.
+- `collapseAll(options?)` (`(options?: TreeChangeOptions<TreeExpandedChangeReason> | undefined) => boolean`): Collapses every branch.
+- `getValue()` (`() => string | string[] | null`): The selected value: a value or `null`, or a list with `mode: "multiple"`.
+- `setValue(value, options?)` (`(value: string | string[] | null, options?: TreeChangeOptions<TreeValueChangeReason> | undefined) => boolean`): Selects these items.
+- `getChecked()` (`() => string[]`): The checked value, as `checkStrategy` reports it.
+- `setChecked(checked, options?)` (`(checked: string[], options?: TreeChangeOptions<TreeCheckedChangeReason> | undefined) => boolean`): Sets the checked value.
+- `checkedState(value)` (`(value: string) => TreeCheckedState`): Whether an item's checkbox is checked, unchecked or `"indeterminate"`.
+- `reveal(value)` (`(value: string) => void`): Expands an item's ancestors, scrolls it into view and focuses it.
+- `focus(value?)` (`(value?: string | undefined) => void`): Focuses an item, or the item with the tab stop.
+
+## Accessibility
+
+The tree follows the [WAI-ARIA tree view pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Items have the `treeitem` role with `aria-level`, `aria-expanded` on branches, and `aria-checked` when the tree is checkable.
+
+### Keyboard
+
+The tree has one tab stop. Tab enters at the current page, the selected item, or the first item, then returns to the item focused last.
+
+| Key                         | Action                                                 |
+| --------------------------- | ------------------------------------------------------ |
+| Down / Up Arrow             | Focus the next or previous visible item.               |
+| Right Arrow                 | Expand a branch, or enter its first child.             |
+| Left Arrow                  | Collapse a branch, or focus its parent.                |
+| Home / End                  | Focus the first or last visible item.                  |
+| Alt+Right / Alt+Left Arrow  | Expand or collapse a branch and its descendants.       |
+| `*`                         | Expand sibling branches.                               |
+| Enter                       | Select and run the item's action, or follow its link.  |
+| Space                       | Check the item when checkable, otherwise select it.    |
+| Shift+Down / Shift+Up Arrow | Extend a multiple selection.                           |
+| Cmd+A / Ctrl+A              | Select visible items in multiple selection mode.       |
+| Typing                      | Focus the next item whose label starts with that text. |
+
+Option is Alt on a Mac. In right-to-left text, Left and Right swap.
+
+### Tested Behavior
+
+Every line below is an automated test.
+
+**Expanding and collapsing**
+
+- Branches start collapsed, and only top-level items show.
+- Clicking a branch expands it and shows its children.
+- Clicking the indicator expands without selecting.
+- A change can be canceled.
+- A default can expand nested branches.
+- A controller expands and collapses everything.
+- With keepMounted, groups collapsed as they expand are hidden.
+- Reveal expands an item's ancestors and focuses it.
+
+**Keyboard**
+
+- Tab reaches the tree once, on the first item.
+- Down and Up move between the items that show.
+- Right expands a branch, then moves to its first child.
+- Right on a leaf does nothing.
+- Left collapses a branch, then moves to its parent.
+- Home and End move to the first and last items that show.
+- * expands every branch beside the focused item.
+- Alt+Right expands a branch and everything in it.
+- Typing moves to the next item that starts with the text.
+- Enter selects the item and runs its action.
+- A key on a nested item acts on that item only.
+
+**Selection**
+
+- Clicking an item selects it alone.
+- The selected item takes the tab stop.
+- Disabled items take focus but can't be selected.
+- With multiple selection, Shift+Down extends and Ctrl+A selects everything.
+- With automatic activation, moving focus selects.
+- Without selection, items have no aria-selected.
+
+**Checkboxes**
+
+- Checking a branch checks everything in it.
+- Space checks the focused item, and a disabled item keeps its check.
+- Checking a leaf leaves the selection and the branch alone.
+
+**Positions**
+
+- Every item says its level and place among its siblings.
+- The current page's item is marked.
+
+Runs in React, Vue and web components.
+
+Screen readers hear the same thing in each tested framework, recorded by a virtual screen reader:
+
+- Announcements while using the tree with a keyboard.
+- Expanding the focused item is announced on Apple platforms.
+- Nothing is announced elsewhere, where screen readers read the change.
+
+Runs in React, Vue and web components.

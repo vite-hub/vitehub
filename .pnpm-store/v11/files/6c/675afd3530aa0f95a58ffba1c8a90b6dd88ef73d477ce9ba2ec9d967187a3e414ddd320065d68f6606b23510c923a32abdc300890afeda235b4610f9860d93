@@ -1,0 +1,10 @@
+import { type ColorPickerSliderProps, type ColorPickerSliderState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", ColorPickerSliderState> & ColorPickerSliderProps;
+/**
+ * The slider's thumb, at `--color-slider-thumb-position`.
+ * @experimental
+ */
+declare const ColorPickerSliderThumb: import("svelte").Component<$$ComponentProps, {}, "">;
+type ColorPickerSliderThumb = ReturnType<typeof ColorPickerSliderThumb>;
+export default ColorPickerSliderThumb;

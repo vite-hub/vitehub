@@ -1,0 +1,9 @@
+import type { InputGroupState } from "@ui-sdk/core/input";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Empties the field in its group and focuses it. Shown while there's text to clear.
+ * @stable
+ */
+declare const InputClear: import("svelte").Component<PartProps<"button", InputGroupState>, {}, "">;
+type InputClear = ReturnType<typeof InputClear>;
+export default InputClear;

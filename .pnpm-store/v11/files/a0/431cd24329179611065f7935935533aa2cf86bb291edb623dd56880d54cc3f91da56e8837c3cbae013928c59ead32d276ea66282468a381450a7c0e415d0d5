@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * More about its event. It describes the event.
+ * @experimental
+ */
+declare const TimelineDescription: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/timeline").TimelineItemState>, {}, "">;
+type TimelineDescription = ReturnType<typeof TimelineDescription>;
+export default TimelineDescription;

@@ -1,0 +1,10 @@
+import type { CheckboxIndicatorProps, CheckboxIndicatorState } from "@ui-sdk/core/checkbox";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", CheckboxIndicatorState> & CheckboxIndicatorProps;
+/**
+ * The check inside the checkbox. Rendered while it's checked or indeterminate, or always with `keepMounted`.
+ * @stable
+ */
+declare const CheckboxIndicator: import("svelte").Component<$$ComponentProps, {}, "">;
+type CheckboxIndicator = ReturnType<typeof CheckboxIndicator>;
+export default CheckboxIndicator;

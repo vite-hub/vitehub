@@ -1,0 +1,10 @@
+import { type SeparatorOptions, type SeparatorState } from "@ui-sdk/core/separator";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", SeparatorState> & SeparatorOptions;
+/**
+ * A line between groups of content, announced as a separator unless it's `decorative`.
+ * @stable
+ */
+declare const Separator: import("svelte").Component<$$ComponentProps, {}, "">;
+type Separator = ReturnType<typeof Separator>;
+export default Separator;

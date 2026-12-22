@@ -1,0 +1,22 @@
+import type { ISOMonth } from "@ui-sdk/core/calendar";
+import { type DatePickerOptions, type DatePickerState, type DatePickerValue } from "@ui-sdk/core/date-picker";
+import type { PopupContainer } from "../popup.svelte";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", DatePickerState> & Omit<DatePickerOptions, "value" | "month" | "open" | "container"> & {
+    /** The selected value: an ISO date, `[start, end]` in range mode, or `null`. Bind it with `bind:value` to control the date picker. */
+    value?: DatePickerValue;
+    /** The first month the calendar shows, like `"2026-10"`. Bind it with `bind:month` to control the calendar. */
+    month?: ISOMonth;
+    /** Whether the popup is open. Bind it with `bind:open` to control the popup. */
+    open?: boolean;
+    /** Renders the popup into this element instead of in place. */
+    container?: PopupContainer;
+};
+/**
+ * The root, and the hidden inputs that submit ISO dates. Without content it
+ * renders an input, or two in range mode, the trigger and the popup.
+ * @stable
+ */
+declare const DatePicker: import("svelte").Component<$$ComponentProps, {}, "value" | "open" | "month">;
+type DatePicker = ReturnType<typeof DatePicker>;
+export default DatePicker;

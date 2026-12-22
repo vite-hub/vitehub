@@ -1,0 +1,11 @@
+import { type TimeInputSegmentProps, type TimeInputSegmentState } from "@ui-sdk/core/time-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"input", TimeInputSegmentState> & TimeInputSegmentProps;
+/**
+ * A segment, like the hour: an input arrow keys step and digits fill, named
+ * by its unit. The text between segments renders as a span.
+ * @stable
+ */
+declare const TimeInputSegment: import("svelte").Component<$$ComponentProps, {}, "">;
+type TimeInputSegment = ReturnType<typeof TimeInputSegment>;
+export default TimeInputSegment;

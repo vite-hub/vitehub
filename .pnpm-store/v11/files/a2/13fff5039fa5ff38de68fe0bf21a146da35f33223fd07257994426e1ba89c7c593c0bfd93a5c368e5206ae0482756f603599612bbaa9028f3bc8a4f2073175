@@ -1,0 +1,961 @@
+"use client";
+// src/use-primitive.tsx
+import {
+  attrs,
+  commit,
+  directNames,
+  handlers as partHandlers,
+  keep,
+  partState,
+  present,
+  ref,
+  release,
+  renderVersion,
+  runBindWrites,
+  sameSlotState,
+  sameValue,
+  schemaOf,
+  selectedKeys,
+  subscribe,
+  takeOwnId,
+  unwatched,
+  yieldToAuthor
+} from "@ui-sdk/core/renderer";
+import * as React from "react";
+import {
+  mergeProps,
+  mergeRefs,
+  mergeStyles,
+  prevented,
+  renderElement,
+  resolveLazy
+} from "./render-element.js";
+import { jsx } from "react/jsx-runtime";
+var camelCase = (names, prefix = "") => Object.fromEntries(
+  names.split(" ").map((name) => [name.toLowerCase(), prefix + name])
+);
+var propNames = {
+  class: "className",
+  for: "htmlFor",
+  checked: "defaultChecked",
+  .../* @__PURE__ */ camelCase(
+    "tabIndex readOnly inputMode enterKeyHint autoComplete autoCapitalize autoCorrect spellCheck contentEditable maxLength minLength"
+  )
+};
+var booleans = /* @__PURE__ */ new Set([
+  "hidden",
+  "disabled",
+  "readonly",
+  "required",
+  "inert",
+  "checked",
+  "multiple"
+]);
+var styles = /* @__PURE__ */ new Map();
+function styleObject(css) {
+  let style = styles.get(css);
+  if (style) {
+    return style;
+  }
+  style = {};
+  for (const declaration of css.split(";")) {
+    const index = declaration.indexOf(":");
+    if (index === -1) {
+      continue;
+    }
+    const name = declaration.slice(0, index).trim();
+    style[name.startsWith("--") ? name : name.replace(/-(\w)/g, (_, char) => char.toUpperCase())] = declaration.slice(index + 1).trim();
+  }
+  if (styles.size >= 500) {
+    styles.clear();
+  }
+  styles.set(css, style);
+  return style;
+}
+var eventProps = /* @__PURE__ */ Object.assign(
+  /* @__PURE__ */ camelCase(
+    "Click KeyDown KeyUp ContextMenu PointerDown MouseDown PointerUp PointerMove",
+    "on"
+  ),
+  {
+    dblclick: "onDoubleClick",
+    focusin: "onFocus",
+    focusout: "onBlur",
+    input: "onChange",
+    submit: "onSubmit"
+  }
+);
+var host = {
+  by: "framework",
+  attaches: /* @__PURE__ */ Object.keys(eventProps)
+};
+var initialOptions = /* @__PURE__ */ new WeakMap();
+function usePrimitive(primitive, options) {
+  const id = `ui-sdk-${React.useId()}`;
+  const create = (from = {}) => unwatched(
+    () => primitive({
+      ...options,
+      ...from,
+      controller: void 0,
+      id
+    })
+  );
+  const [instance, setInstance] = React.useState(() => {
+    const made = create();
+    if (!made.derives || !made.preview({ ...options, id })) {
+      initialOptions.set(made, options);
+    }
+    return made;
+  });
+  React.useLayoutEffect(() => keep(instance), [instance]);
+  const outers = outersOf(options);
+  const sameInitial = initialOptions.get(instance) === options && !outers;
+  let next;
+  let preview;
+  let shown;
+  if (!sameInitial) {
+    const nextOptions = { ...options, id };
+    next = nextOptions;
+    const base = instance.get();
+    const state = within(outers, () => instance.preview(nextOptions, true));
+    if (state) {
+      preview = {
+        options: nextOptions,
+        outers,
+        base,
+        state,
+        handed: false,
+        pending: /* @__PURE__ */ new Set()
+      };
+    } else if (within(outers, () => instance.preview(nextOptions))) {
+      shown = {
+        options: nextOptions,
+        outers,
+        base: void 0,
+        state: void 0,
+        handed: false
+      };
+    }
+  }
+  React.useLayoutEffect(() => {
+    initialOptions.delete(instance);
+    if (sameInitial && options.controller === void 0) {
+      return;
+    }
+    handOver(instance, next ?? { ...options, id }, preview ?? shown, outers);
+  });
+  const life = React.useRef({ mounted: 0, destroyed: false });
+  React.useEffect(() => {
+    const own = life.current;
+    own.mounted++;
+    hidden.delete(instance);
+    owners?.unregister(own);
+    if (own.destroyed) {
+      own.destroyed = false;
+      setInstance(create(carried(primitive, instance, options)));
+    }
+    return () => {
+      own.mounted--;
+      queueMicrotask(() => {
+        if (own.mounted || own.destroyed) {
+          return;
+        }
+        release(instance);
+        const leave = () => {
+          own.destroyed = true;
+          instance.destroy();
+        };
+        if (!anchors.has(instance)) {
+          owners?.register(own, instance, own);
+        } else if (inPage(instance)) {
+          hide(instance, leave);
+        } else {
+          leave();
+        }
+      });
+    };
+  }, [instance]);
+  React.useEffect(() => runBindWrites());
+  const stable = React.useMemo(() => {
+    const handle = {
+      primitive,
+      instance,
+      get state() {
+        return stateIn(this);
+      },
+      // Read when used, since reading it wakes an asleep instance.
+      get api() {
+        return instance.api;
+      }
+    };
+    return handle;
+  }, [instance]);
+  const given = useGiven(primitive);
+  if (given) {
+    givenAround.set(instance, given);
+  } else {
+    givenAround.delete(instance);
+  }
+  React.useLayoutEffect(
+    () => outsiders.get(instance)?.forEach((rerender) => rerender()),
+    [instance, given]
+  );
+  if (preview) {
+    const previewing = extendHandle(stable, {});
+    previews.set(previewing, preview);
+    return previewing;
+  }
+  if (shown) {
+    const showing = extendHandle(stable, {});
+    showings.set(showing, shown);
+    stables.set(showing, stable);
+    return showing;
+  }
+  return stable;
+}
+var previews = /* @__PURE__ */ new WeakMap();
+var showings = /* @__PURE__ */ new WeakMap();
+var stables = /* @__PURE__ */ new WeakMap();
+var handing;
+function handOver(instance, options, preview, outers) {
+  if (preview) {
+    preview.handed = true;
+  }
+  const outer = handing;
+  handing = preview && "pending" in preview ? preview : void 0;
+  try {
+    within(outers, () => instance.setOptions(options));
+  } finally {
+    handing = outer;
+  }
+}
+var readers = /* @__PURE__ */ new WeakMap();
+function reading(handle, read) {
+  readers.set(read, handle);
+  return read;
+}
+function outersOf(options) {
+  let outers;
+  for (const key in options) {
+    const outer = readers.get(options[key]);
+    if (outer) {
+      ;
+      (outers ??= []).push(outer);
+    }
+  }
+  return outers;
+}
+function within(outers, read) {
+  if (!outers) {
+    return read();
+  }
+  let run = read;
+  for (const outer of outers) {
+    const inner = run;
+    run = () => readIn(outer, inner);
+  }
+  return run();
+}
+function extendHandle(handle, extra) {
+  const copy = Object.defineProperties({}, {
+    ...Object.getOwnPropertyDescriptors(handle),
+    ...Object.getOwnPropertyDescriptors(extra),
+    state: { get: () => stateIn(copy), enumerable: true }
+  });
+  const preview = previews.get(handle);
+  if (preview) {
+    previews.set(copy, preview);
+  }
+  const shown = showings.get(handle);
+  if (shown) {
+    showings.set(copy, shown);
+  }
+  return copy;
+}
+function presentIn(handle, name, props) {
+  const part = handle.instance.part(name, props);
+  return readIn(handle, (showing) => present(part, part.props, showing));
+}
+function slotIn(handle, name, props, user = {}) {
+  const part = handle.instance.part(name, props);
+  return readIn(
+    handle,
+    (showing) => elementProps(part, part.props, user, showing)
+  );
+}
+function stateIn(handle) {
+  const { instance } = handle;
+  const current = instance.get();
+  const own = previews.get(handle);
+  const preview = own ?? showings.get(handle);
+  if (!preview || preview.handed) {
+    return current;
+  }
+  if (preview.base !== current) {
+    preview.base = current;
+    preview.state = within(
+      preview.outers,
+      () => instance.preview(preview.options, preview === own)
+    );
+  }
+  return preview.state ?? current;
+}
+function readIn(handle, read, around) {
+  const state = stateIn(handle);
+  if (state === handle.instance.get() && !around) {
+    return read(state);
+  }
+  return handle.instance.view(state, () => read(state), around);
+}
+var anchors = /* @__PURE__ */ new WeakMap();
+var inPage = (instance) => !!anchors.get(instance)?.isConnected;
+var owners = typeof FinalizationRegistry === "undefined" ? void 0 : new FinalizationRegistry(
+  (instance) => instance.destroy()
+);
+var hidden = /* @__PURE__ */ new Map();
+var sweeping;
+function hide(instance, leave) {
+  hidden.set(instance, leave);
+  sweeping ??= setInterval(() => {
+    for (const [instance2, leave2] of hidden) {
+      if (inPage(instance2)) {
+        continue;
+      }
+      hidden.delete(instance2);
+      leave2();
+    }
+    if (hidden.size) {
+      return;
+    }
+    clearInterval(sweeping);
+    sweeping = void 0;
+  }, 1e3);
+}
+function carried(primitive, instance, options) {
+  const schema = schemaOf(primitive).options;
+  const state = instance.get();
+  const defaults = {};
+  for (const key in state) {
+    const fallback = `default${key[0].toUpperCase()}${key.slice(1)}`;
+    if (fallback in schema && options[key] === void 0) {
+      defaults[fallback] = state[key];
+    }
+  }
+  return defaults;
+}
+var heldRefs = /* @__PURE__ */ new WeakMap();
+var renderedProps = /* @__PURE__ */ new WeakMap();
+var propsBeforeBind = /* @__PURE__ */ new WeakMap();
+function heldRef(part) {
+  let held = heldRefs.get(part);
+  if (held) {
+    return held;
+  }
+  const bindTo = ref(part, host);
+  let releasing = false;
+  held = (el) => {
+    releasing = !el;
+    if (el) {
+      const props = renderedProps.get(part);
+      if (props !== void 0 && props !== part.props) {
+        if (!propsBeforeBind.has(part)) {
+          propsBeforeBind.set(part, part.props);
+        }
+        commit(part, props);
+      }
+      return bindTo(el);
+    }
+    queueMicrotask(() => {
+      if (releasing) {
+        bindTo(null);
+      }
+    });
+  };
+  heldRefs.set(part, held);
+  return held;
+}
+var cachedReactHandlers = /* @__PURE__ */ new WeakMap();
+function reactHandlersOf(part) {
+  const partEvents = partHandlers(part);
+  const cached = cachedReactHandlers.get(part);
+  if (cached && cached.source === partEvents) {
+    return cached.handlers;
+  }
+  let handlers = null;
+  for (const type in partEvents) {
+    const prop = eventProps[type];
+    if (!prop) {
+      continue;
+    }
+    const handler = partEvents[type];
+    (handlers ??= {})[prop] = (event) => {
+      handler(event.nativeEvent);
+      if (event.nativeEvent.defaultPrevented && !event.isDefaultPrevented()) {
+        event.preventDefault();
+      }
+    };
+  }
+  cachedReactHandlers.set(part, { source: partEvents, handlers });
+  return handlers;
+}
+function elementPropsFromAttrs(part, slotAttrs, user, userId, skipRender = false) {
+  const result = {};
+  const handlers = reactHandlersOf(part);
+  if (handlers) {
+    for (const key in handlers) {
+      result[key] = handlers[key];
+    }
+  }
+  for (const key in user) {
+    if (skipRender && key === "render") {
+      continue;
+    }
+    const value = user[key];
+    if (value === void 0) {
+      continue;
+    }
+    const earlier = result[key];
+    if (earlier !== void 0 && typeof earlier === "function" && typeof value === "function") {
+      result[key] = (...args) => {
+        value(...args);
+        if (!prevented(args[0])) {
+          earlier(...args);
+        }
+      };
+    } else {
+      result[key] = value;
+    }
+  }
+  const own = yieldToAuthor(
+    slotAttrs,
+    (name) => user[propNames[name] ?? name] != null,
+    (name) => user[propNames[name] ?? name]
+  );
+  for (const name in own) {
+    const raw = own[name];
+    if (raw === void 0) {
+      continue;
+    }
+    const prop = propNames[name] ?? name;
+    const value = booleans.has(name) ? true : name === "style" ? styleObject(raw) : raw;
+    const earlier = result[prop];
+    if (earlier === void 0) {
+      result[prop] = value;
+    } else if (prop === "className" && earlier) {
+      result.className = `${earlier} ${value}`;
+    } else if (prop === "style" && earlier) {
+      result.style = mergeStyles(earlier, value);
+    } else {
+      result[prop] = value;
+    }
+  }
+  if (userId !== void 0) {
+    result.id = userId;
+  }
+  const slotRef = heldRef(part);
+  result.ref = result.ref ? mergeRefs(result.ref, slotRef) : slotRef;
+  return result;
+}
+function elementProps(part, props, user, state) {
+  takeOwnId(part, user.id);
+  return elementPropsFromAttrs(
+    part,
+    attrs(part, props, state),
+    user,
+    user.id
+  );
+}
+function sameAttrs(a, b, skip) {
+  let aCount = 0;
+  for (const key in a) {
+    aCount++;
+    if ((a[key] !== b[key] || !(key in b)) && !skip?.includes(key)) {
+      return false;
+    }
+  }
+  let bCount = 0;
+  for (const _ in b) {
+    bCount++;
+  }
+  return aCount === bCount;
+}
+var rechecks = /* @__PURE__ */ new WeakMap();
+function changesValues(before, after) {
+  for (const key in before) {
+    if (typeof before[key] === "function" && typeof after[key] === "function") {
+      continue;
+    }
+    if (!sameValue(before[key], after[key])) {
+      return true;
+    }
+  }
+  for (const key in after) {
+    if (key in before) {
+      continue;
+    }
+    if (!sameValue(void 0, after[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+var emptySnapshot = {};
+var emptyAttrs = {};
+function usePartState(handle, name, props, around, needsState, render, restId) {
+  const { instance } = handle;
+  const [, rerender] = React.useReducer((count) => count + 1, 0);
+  const part = instance.part(name, props, true);
+  const rendered = readIn(
+    handle,
+    (showing) => {
+      const shows = present(part, props, showing);
+      let userId = restId;
+      if (shows) {
+        if (render !== void 0) {
+          const resolved = resolveLazy(render);
+          if (React.isValidElement(resolved) && resolved.props.id !== void 0) {
+            userId = resolved.props.id;
+          }
+        }
+        takeOwnId(part, userId);
+      }
+      return {
+        handle,
+        around,
+        props,
+        userId,
+        state: showing,
+        snapshot: shows && needsState ? partState(part, props, showing) : emptySnapshot,
+        // The keys this render read, filled in as it reads them.
+        read: void 0,
+        attrs: shows ? attrs(part, props, showing) : emptyAttrs,
+        present: shows,
+        version: renderVersion(instance)
+      };
+    },
+    around
+  );
+  const state = rendered.present && needsState ? new Proxy(rendered.snapshot, {
+    get(target, key) {
+      if (typeof key === "string") {
+        ;
+        (rendered.read ??= /* @__PURE__ */ new Set()).add(key);
+      }
+      return target[key];
+    }
+  }) : emptySnapshot;
+  const last = React.useRef(rendered);
+  const preview = previews.get(handle);
+  if (preview && !preview.handed) {
+    preview.pending.add(last);
+  }
+  const check = React.useCallback(
+    (full, props2 = false) => {
+      const shown = last.current;
+      const outdated = readIn(
+        shown.handle,
+        (now) => {
+          if (shown.read?.size) {
+            const next = partState(
+              part,
+              shown.props,
+              now
+            );
+            for (const key of shown.read) {
+              if (sameSlotState(next[key], shown.snapshot[key])) {
+                continue;
+              }
+              shown.snapshot = next;
+              return true;
+            }
+          }
+          const shows = present(part, shown.props, now);
+          if (shows !== shown.present) {
+            return true;
+          }
+          if (renderVersion(instance) === shown.version && !props2) {
+            return false;
+          }
+          shown.version = renderVersion(instance);
+          return shows && !sameAttrs(
+            attrs(part, shown.props, now),
+            shown.attrs,
+            full ? void 0 : directNames(part)
+          );
+        },
+        shown.around
+      );
+      if (outdated) {
+        rerender();
+      }
+    },
+    [instance, part]
+  );
+  React.useLayoutEffect(() => {
+    const before = propsBeforeBind.has(part) ? propsBeforeBind.get(part) : part.props;
+    propsBeforeBind.delete(part);
+    const changed = before !== props && changesValues(before, props);
+    commit(part, props);
+    preview?.pending.delete(last);
+    if (part.el && !inPage(instance)) {
+      anchors.set(instance, part.el);
+    }
+    last.current = rendered;
+    if (rendered.state !== instance.get() || rendered.version !== renderVersion(instance) || rendered.around !== void 0 || preview !== void 0) {
+      check(true);
+    }
+    if (changed) {
+      rechecks.get(instance)?.forEach((recheck) => recheck());
+    }
+  });
+  const selected = selectedKeys(part, props);
+  React.useLayoutEffect(() => {
+    const recheck = () => check(true, true);
+    let all = rechecks.get(instance);
+    if (!all) {
+      rechecks.set(instance, all = /* @__PURE__ */ new Set());
+    }
+    all.add(recheck);
+    const unsubscribe = subscribe(
+      part,
+      () => {
+        if (!handing?.pending.has(last)) {
+          check(false);
+        }
+      },
+      last.current.props
+    );
+    return () => {
+      all.delete(recheck);
+      unsubscribe();
+    };
+  }, [part, selected, check]);
+  return { part, rendered, state };
+}
+var kindOf = (spec) => typeof spec === "object" ? spec.kind : spec;
+var fromOf = (spec, key) => {
+  if (typeof spec !== "object") {
+    return void 0;
+  }
+  const [slot, prop = key] = spec.from.split(".");
+  return { slot, prop };
+};
+var pascal = (name) => name.replace(/(^|-)(\w)/g, (_, _dash, char) => char.toUpperCase());
+function split(props, schema) {
+  const named = {};
+  const rest = {};
+  for (const key in props) {
+    ;
+    (key in schema ? named : rest)[key] = props[key];
+  }
+  return [named, rest];
+}
+var scopes = /* @__PURE__ */ new WeakMap();
+function scopeOf(primitive) {
+  let scope = scopes.get(primitive);
+  if (!scope) {
+    scopes.set(
+      primitive,
+      scope = {
+        context: React.createContext(null),
+        provides: /* @__PURE__ */ new Set(),
+        keyed: /* @__PURE__ */ new Set()
+      }
+    );
+  }
+  return scope;
+}
+var giving;
+var startGiving = (next) => void (giving ??= next);
+var givenAround = /* @__PURE__ */ new WeakMap();
+var outsiders = /* @__PURE__ */ new WeakMap();
+function useGiven(primitive, read = true) {
+  return giving && read ? React.use(giving.context(primitive)) : null;
+}
+function keepOwn(props, given) {
+  const kept = {};
+  for (const key of ["children", "ref", "render"]) {
+    if (props[key] !== void 0) {
+      kept[key] = props[key];
+    }
+  }
+  return Object.assign(kept, given);
+}
+function useGivenSlotIn(handle) {
+  const given = useGiven(handle.primitive);
+  return (name, props, user = {}) => slotIn(handle, name, props, given ? keepOwn(user, given(name, user)) : user);
+}
+function HandleScope({
+  handle,
+  connected,
+  children
+}) {
+  const { context } = scopeOf(handle.primitive);
+  const owner = stables.get(handle) ?? handle;
+  const scope = React.useMemo(
+    () => ({ handle: owner, around: {}, connected }),
+    [owner, connected]
+  );
+  return /* @__PURE__ */ jsx(context.Provider, { value: scope, children });
+}
+function useNearest(primitive) {
+  return React.useContext(scopeOf(primitive).context)?.handle;
+}
+function useHandle(primitive) {
+  const handle = useNearest(primitive);
+  if (!handle) {
+    throw new Error(
+      `The ${primitive.name} parts must be used inside their root.`
+    );
+  }
+  return handle;
+}
+var reused = /* @__PURE__ */ new WeakMap();
+var baseScopes = /* @__PURE__ */ new WeakMap();
+function baseScopeOf(handle) {
+  const owner = stables.get(handle) ?? handle;
+  let scope = baseScopes.get(owner);
+  if (!scope) {
+    scope = { handle: owner, around: {} };
+    baseScopes.set(owner, scope);
+  }
+  return scope;
+}
+var emptySlotProps = Object.freeze({});
+function usePart(handle, slot, slotProps, props = {}, tag = "div") {
+  const primitive = typeof handle === "function" ? handle : handle.primitive;
+  const { context, provides, keyed } = scopeOf(primitive);
+  const scope = React.useContext(context);
+  const owner = typeof handle === "function" ? scope?.handle : handle;
+  if (!owner) {
+    throw new Error(
+      `The ${primitive.name} ${slot} part must be used inside its root.`
+    );
+  }
+  const nested = scope?.handle === owner && !scope.connected;
+  const given = useGiven(primitive, nested) ?? givenAround.get(owner.instance);
+  const [, rerender] = React.useReducer((count) => count + 1, 0);
+  React.useLayoutEffect(() => {
+    if (nested) {
+      return;
+    }
+    const check = () => {
+      if (givenAround.get(owner.instance) !== given) {
+        rerender();
+      }
+    };
+    let all = outsiders.get(owner.instance);
+    if (!all) {
+      outsiders.set(owner.instance, all = /* @__PURE__ */ new Set());
+    }
+    all.add(check);
+    check();
+    return () => void all.delete(check);
+  }, [nested, owner.instance, given]);
+  if (given) {
+    props = giving.props(given, slot, props);
+  }
+  const render = props.render;
+  const inside = scope?.handle === owner ? scope : baseScopeOf(owner);
+  const provided = provides.has(slot) ? {
+    handle: inside.handle,
+    around: {
+      ...inside.around,
+      [slot]: keyed.has(slot) ? { ...slotProps, value: slotProps.id } : slotProps
+    },
+    shown: { ...inside.shown, [slot]: slotProps }
+  } : inside;
+  const needsState = typeof render === "function" || typeof props.className === "function" || typeof props.style === "function" || typeof props.children === "function";
+  const { part, rendered, state } = usePartState(
+    owner,
+    slot,
+    slotProps,
+    provided.shown,
+    needsState,
+    render,
+    props.id
+  );
+  React.useLayoutEffect(
+    () => () => {
+      if (part.el) {
+        ref(part, host)(null);
+      }
+    },
+    [part]
+  );
+  React.useInsertionEffect(() => {
+    if (part.props !== slotProps) {
+      renderedProps.set(part, slotProps);
+    }
+  });
+  React.useLayoutEffect(() => {
+    const kept2 = reused.get(part);
+    if (kept2?.shows.has(rendered)) {
+      kept2.committed = rendered;
+    }
+  });
+  const kept = reused.get(part);
+  if (kept?.committed && kept.tag === tag && rendered.present && typeof render !== "function" && typeof props.children !== "function" && sameAttrs(kept.props, props) && sameAttrs(kept.slotProps, slotProps) && sameAttrs(kept.attrs, rendered.attrs) && [...kept.read].every(
+    (key) => sameSlotState(rendered.snapshot[key], kept.snapshot[key])
+  )) {
+    for (const key of kept.read) {
+      void state[key];
+    }
+    kept.shows.add(rendered);
+    return provided === scope ? kept.element : /* @__PURE__ */ jsx(context.Provider, { value: provided, children: kept.element });
+  }
+  const merged = rendered.present ? elementPropsFromAttrs(
+    part,
+    rendered.attrs,
+    props,
+    rendered.userId,
+    true
+  ) : void 0;
+  const element = merged ? renderElement(tag, merged, render, state) : null;
+  if (merged) {
+    reused.set(part, {
+      shows: new WeakSet([rendered]),
+      tag,
+      props,
+      slotProps,
+      attrs: rendered.attrs,
+      snapshot: rendered.snapshot,
+      read: new Set(rendered.read),
+      element
+    });
+  } else {
+    reused.delete(part);
+  }
+  if (provided === scope) {
+    return element;
+  }
+  return /* @__PURE__ */ jsx(context.Provider, { value: provided, children: element });
+}
+function createParts(primitive, tags) {
+  const schema = schemaOf(primitive);
+  const { context, provides, keyed } = scopeOf(primitive);
+  for (const [slot, props] of Object.entries(schema.slots)) {
+    for (const key in props) {
+      const from = fromOf(props[key], key);
+      if (from) {
+        provides.add(from.slot);
+      }
+      if (kindOf(props[key]) === "key") {
+        keyed.add(slot);
+      }
+    }
+  }
+  const name = pascal(primitive.name ?? "");
+  const parts = {};
+  const rootOwn = schema.slots.root ?? {};
+  const hasRootOwn = Object.keys(rootOwn).length > 0;
+  function Root(props) {
+    const [options, rest] = split(props, schema.options);
+    const handle = usePrimitive(
+      primitive,
+      options
+    );
+    if (tags.root) {
+      const [slotProps, elementRest] = hasRootOwn ? split(rest, rootOwn) : [emptySlotProps, rest];
+      return usePart(handle, "root", slotProps, elementRest, tags.root);
+    }
+    return /* @__PURE__ */ jsx(HandleScope, { handle, children: props.children });
+  }
+  Root.displayName = name;
+  parts.Root = Root;
+  for (const [slot, tag] of Object.entries(tags)) {
+    if (slot === "root") {
+      continue;
+    }
+    const own = schema.slots[slot] ?? {};
+    const ownKeys = Object.keys(own);
+    const ids = ownKeys.filter((key2) => kindOf(own[key2]) === "id");
+    const key = ownKeys.find((key2) => kindOf(own[key2]) === "key");
+    const froms = [];
+    for (const prop of ownKeys) {
+      const spec = own[prop];
+      const from = fromOf(spec, prop);
+      if (from) {
+        froms.push({
+          prop,
+          slot: from.slot,
+          fromProp: from.prop,
+          required: !!spec.required
+        });
+      }
+    }
+    const hasOwn = ownKeys.length > 0;
+    const needsScope = key !== void 0 || froms.length > 0;
+    const Part = !hasOwn ? (props) => usePart(
+      primitive,
+      slot,
+      emptySlotProps,
+      props,
+      tag
+    ) : (props) => {
+      const [slotProps, rest] = split(props, own);
+      if (props.id !== void 0) {
+        rest.id = props.id;
+      }
+      for (const idKey of ids) {
+        const id = React.useId();
+        slotProps[idKey] ??= id;
+      }
+      if (needsScope) {
+        const scope = React.useContext(context);
+        if (key) {
+          slotProps.id ??= scope?.handle.api?.internal.keyOf(slotProps[key]);
+        }
+        for (const entry of froms) {
+          if (slotProps[entry.prop] !== void 0) {
+            continue;
+          }
+          const around = scope?.around[entry.slot];
+          if (!around && entry.required) {
+            throw new Error(
+              `<${Part.displayName}> must be used inside <${name}${pascal(entry.slot)}>.`
+            );
+          }
+          slotProps[entry.prop] = around?.[entry.fromProp];
+        }
+      }
+      return usePart(
+        primitive,
+        slot,
+        slotProps,
+        rest,
+        tag
+      );
+    };
+    Part.displayName = name + pascal(slot);
+    parts[pascal(slot)] = Part;
+  }
+  return parts;
+}
+function useAround(primitive, slot) {
+  return React.useContext(scopeOf(primitive).context)?.around[slot];
+}
+function sharesProps(primitive, slot) {
+  scopeOf(primitive).provides.add(slot);
+}
+export {
+  HandleScope,
+  createParts,
+  extendHandle,
+  keepOwn,
+  mergeProps,
+  mergeRefs,
+  presentIn,
+  readIn,
+  reading,
+  renderElement,
+  sharesProps,
+  slotIn,
+  startGiving,
+  useAround,
+  useGivenSlotIn,
+  useHandle,
+  useNearest,
+  usePart,
+  usePrimitive
+};

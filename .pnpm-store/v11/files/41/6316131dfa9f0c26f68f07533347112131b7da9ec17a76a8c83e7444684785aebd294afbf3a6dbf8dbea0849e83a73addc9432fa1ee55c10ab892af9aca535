@@ -1,0 +1,3 @@
+declare const TokenKey: unique symbol;
+declare function useTokenId(part: string): string;
+export { TokenKey, useTokenId };

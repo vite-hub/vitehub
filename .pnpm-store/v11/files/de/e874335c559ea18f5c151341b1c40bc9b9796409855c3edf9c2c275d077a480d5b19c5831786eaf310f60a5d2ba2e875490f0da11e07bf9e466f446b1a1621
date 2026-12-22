@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Describes the drawer while it's rendered. A paragraph by default.
+ * @stable
+ */
+declare const DrawerDescription: import("svelte").Component<PartProps<"p">, {}, "">;
+type DrawerDescription = ReturnType<typeof DrawerDescription>;
+export default DrawerDescription;

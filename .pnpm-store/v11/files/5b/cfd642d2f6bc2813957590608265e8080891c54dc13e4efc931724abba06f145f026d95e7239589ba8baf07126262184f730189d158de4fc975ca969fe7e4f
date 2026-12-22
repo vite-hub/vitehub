@@ -1,0 +1,2 @@
+declare const inputAttributes: Set<string>;
+export { inputAttributes };

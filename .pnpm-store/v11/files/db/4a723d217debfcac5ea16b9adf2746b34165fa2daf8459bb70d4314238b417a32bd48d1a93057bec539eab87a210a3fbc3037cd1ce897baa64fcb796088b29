@@ -1,0 +1,10 @@
+import { type MenuTriggerProps, type MenuTriggerState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", MenuTriggerState> & MenuTriggerProps;
+/**
+ * The button that opens the menu. A trigger outside the menu connects through `controller`.
+ * @stable
+ */
+declare const MenuTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuTrigger = ReturnType<typeof MenuTrigger>;
+export default MenuTrigger;

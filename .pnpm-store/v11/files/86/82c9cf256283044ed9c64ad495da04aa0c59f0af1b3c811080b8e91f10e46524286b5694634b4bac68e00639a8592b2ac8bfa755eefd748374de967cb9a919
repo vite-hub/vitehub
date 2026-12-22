@@ -1,0 +1,9 @@
+import { type TriggerMenuInputState } from "@ui-sdk/core/trigger-menu";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The text field the menu suggests into: a `<textarea>`, or an `<input>` from `render`.
+ * @stable
+ */
+declare const TriggerMenuInput: import("svelte").Component<PartProps<"textarea", TriggerMenuInputState>, {}, "">;
+type TriggerMenuInput = ReturnType<typeof TriggerMenuInput>;
+export default TriggerMenuInput;

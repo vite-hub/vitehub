@@ -1,0 +1,403 @@
+"use client";
+// src/select.tsx
+import {
+  select as selectPrimitive
+} from "@ui-sdk/core/select";
+import {
+  selectAllKey,
+  selectArrow,
+  selectClear,
+  selectEmpty,
+  selectItemIcons,
+  selectItemIndicator,
+  selectItemText,
+  selectSearch,
+  selectSelectAll,
+  selectStatus
+} from "@ui-sdk/core/renderer";
+import * as React from "react";
+import {
+  hasChild,
+  learnLabels,
+  notLabel,
+  NotPlaced,
+  Placed,
+  usePlaceContent,
+  usePlacedContent
+} from "./children.js";
+import { controlRender, useFieldControl } from "./field-context.js";
+import { markSegments, textToMark } from "./list-text.js";
+import {
+  Connected,
+  renderPopup,
+  useSheetViewport,
+  useControllerEntry,
+  useOwnContainer,
+  usePopupContainer
+} from "./popup.js";
+import {
+  createParts,
+  HandleScope,
+  renderElement,
+  sharesProps,
+  useHandle,
+  useAround,
+  useNearest,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { FormInputs } from "./form-inputs.js";
+import { ListItems } from "./list-items.js";
+import { createSelectController } from "@ui-sdk/core/select";
+import { jsx, jsxs } from "react/jsx-runtime";
+var parts = createParts(selectPrimitive, {
+  item: "div",
+  group: "div",
+  "group-label": "div",
+  separator: "div",
+  "scroll-up-arrow": "div",
+  "scroll-down-arrow": "div"
+});
+sharesProps(selectPrimitive, "item");
+var ContainerContext = React.createContext(void 0);
+function useSelect() {
+  return useHandle(selectPrimitive);
+}
+function Select({
+  children,
+  container,
+  ...options
+}) {
+  const field = useFieldControl();
+  const select = usePrimitive(selectPrimitive, {
+    ...options,
+    name: options.name ?? field?.name,
+    disabled: options.disabled || field?.disabled
+  });
+  useControllerEntry(options.controller, select);
+  learnLabels(select.api.internal, children);
+  const found = hasChild(children, SelectContent);
+  const [place, own] = usePlacedContent(!!options.items && !found);
+  return /* @__PURE__ */ jsx(HandleScope, { handle: select, children: /* @__PURE__ */ jsxs(ContainerContext.Provider, { value: container, children: [
+    /* @__PURE__ */ jsx(Placed, { value: place, children }),
+    options.items && !found && /* @__PURE__ */ jsx(NotPlaced, { own, children: /* @__PURE__ */ jsx(SelectContent, {}) }),
+    /* @__PURE__ */ jsx(FormInputs, { handle: select })
+  ] }) });
+}
+function SelectLabel(props) {
+  return usePart(selectPrimitive, "label", {}, props);
+}
+function SelectTrigger({
+  disabled,
+  controller,
+  render,
+  ...props
+}) {
+  const field = useFieldControl(props);
+  const unconnected = () => renderElement(
+    "button",
+    { type: "button", disabled, ...props },
+    controlRender(field, "button", render),
+    {
+      open: false,
+      disabled: !!disabled,
+      readOnly: false,
+      required: false,
+      placeholder: true
+    }
+  );
+  return /* @__PURE__ */ jsx(
+    Connected,
+    {
+      primitive: selectPrimitive,
+      controller,
+      fallback: unconnected,
+      children: /* @__PURE__ */ jsx(
+        TriggerPart,
+        {
+          field,
+          disabled,
+          render,
+          ...props
+        }
+      )
+    }
+  );
+}
+function TriggerPart({
+  field,
+  disabled,
+  render,
+  children = /* @__PURE__ */ jsx(SelectValue, {}),
+  ...props
+}) {
+  const element = {
+    ...props,
+    children,
+    render: controlRender(field, "button", render)
+  };
+  return usePart(
+    selectPrimitive,
+    "trigger",
+    { disabled, named: !!field || props["aria-labelledby"] != null },
+    element,
+    "button"
+  );
+}
+var unselected = {
+  value: null,
+  label: "",
+  labels: [],
+  placeholder: true
+};
+function SelectValue({
+  placeholder,
+  maxLabels,
+  getMoreLabel,
+  render,
+  children,
+  ...props
+}) {
+  if (!useNearest(selectPrimitive)) {
+    return renderElement(
+      "span",
+      { ...props, children: children ?? placeholder ?? null },
+      render,
+      unselected
+    );
+  }
+  return /* @__PURE__ */ jsx(
+    ValuePart,
+    {
+      part: { placeholder, maxLabels, getMoreLabel },
+      render,
+      props,
+      children
+    }
+  );
+}
+function ValuePart({
+  part,
+  render,
+  props,
+  children
+}) {
+  const select = useSelect();
+  const { placeholder } = part;
+  const content = (state) => typeof children === "function" ? children(state) : children ?? (state.placeholder ? placeholder ?? select.state.placeholder ?? null : state.label);
+  return usePart(
+    select,
+    "value",
+    part,
+    { ...props, children: content, render },
+    "span"
+  );
+}
+function SelectContent({
+  side,
+  align,
+  sideOffset,
+  alignOffset,
+  collisionPadding,
+  arrowPadding,
+  anchor,
+  alignItemWithTrigger,
+  initialFocus,
+  finalFocus,
+  keepMounted,
+  container,
+  render,
+  children,
+  ...props
+}) {
+  usePlaceContent();
+  const select = useSelect();
+  const target = usePopupContainer(useOwnContainer(container, ContainerContext));
+  const content = {
+    side,
+    align,
+    sideOffset,
+    alignOffset,
+    collisionPadding,
+    arrowPadding,
+    anchor,
+    alignItemWithTrigger,
+    initialFocus,
+    finalFocus,
+    keepMounted
+  };
+  const body = (state) => typeof children === "function" ? children(state) : children ?? (state.items && select.state.items && /* @__PURE__ */ jsx(SelectItems, { items: state.items }));
+  const element = usePart(select, "content", content, {
+    ...props,
+    children: body,
+    render: useSheetViewport(select, render)
+  });
+  return element && renderPopup(element, target);
+}
+function SelectList({
+  children = listItems,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectSearch);
+  return usePart(select, "list", {}, { ...props, children });
+}
+var listItems = (state) => /* @__PURE__ */ jsx(SelectItems, { items: state.items });
+function SelectInput(props) {
+  const select = useSelect();
+  select.instance.use(selectSearch);
+  return usePart(select, "input", {}, props, "input");
+}
+function SelectEmpty({
+  children,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectEmpty);
+  const content = (state) => typeof children === "function" ? children(state) : state.empty ? children : null;
+  return usePart(select, "empty", {}, { ...props, children: content });
+}
+function SelectStatus(props) {
+  const select = useSelect();
+  select.instance.use(selectStatus);
+  return usePart(select, "status", {}, props);
+}
+var SelectItem = parts.Item;
+function SelectItemText({
+  children,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectItemText);
+  const item = useAround(selectPrimitive, "item");
+  if (!item) {
+    throw new Error("<SelectItemText> must be used inside <SelectItem>.");
+  }
+  const label = item.label ?? item.value;
+  const part = { id: item.value, text: textToMark(children, label) };
+  const content = typeof children === "function" ? children : (state) => markSegments(state.segments);
+  return usePart(
+    select,
+    "item-text",
+    part,
+    { ...props, children: content },
+    "span"
+  );
+}
+function SelectSelectAll({
+  render,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectSelectAll);
+  const part = {
+    id: selectAllKey(
+      useAround(selectPrimitive, "group")?.id
+    )
+  };
+  return usePart(select, "select-all", part, { ...props, render }, "div");
+}
+var SelectItemIndicator = /* @__PURE__ */ notLabel(
+  function SelectItemIndicator2({
+    keepMounted,
+    ...props
+  }) {
+    const select = useSelect();
+    select.instance.use(selectItemIndicator);
+    const item = useAround(selectPrimitive, "item");
+    if (!item) {
+      throw new Error("<SelectItemIndicator> must be used inside <SelectItem>.");
+    }
+    const id = React.useId();
+    return usePart(
+      select,
+      "item-indicator",
+      { id, item: item.value, keepMounted },
+      props,
+      "span"
+    );
+  }
+);
+var SelectItemIcon = /* @__PURE__ */ notLabel(function SelectItemIcon2({
+  mirror,
+  render,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectItemIcons);
+  const part = {
+    id: React.useId(),
+    mirror,
+    item: useAround(selectPrimitive, "item")?.value
+  };
+  return usePart(select, "item-icon", part, { ...props, render }, "span");
+});
+function SelectValueIcon(props) {
+  return useNearest(selectPrimitive) ? /* @__PURE__ */ jsx(SelectValueIconPart, { ...props }) : null;
+}
+function SelectValueIconPart(props) {
+  const select = useSelect();
+  select.instance.use(selectItemIcons);
+  return usePart(select, "value-icon", {}, props, "span");
+}
+var SelectGroup = parts.Group;
+var SelectGroupLabel = parts.GroupLabel;
+var SelectSeparator = parts.Separator;
+function SelectClear({
+  keepMounted,
+  ...props
+}) {
+  const select = useSelect();
+  select.instance.use(selectClear);
+  return usePart(select, "clear", { keepMounted }, props, "button");
+}
+function SelectArrow(props) {
+  const select = useSelect();
+  select.instance.use(selectArrow);
+  return usePart(select, "arrow", {}, props);
+}
+var SelectScrollUpArrow = parts.ScrollUpArrow;
+var SelectScrollDownArrow = parts.ScrollDownArrow;
+function SelectItems({ items }) {
+  const select = useSelect();
+  return /* @__PURE__ */ jsx(
+    ListItems,
+    {
+      items,
+      parts: listParts,
+      keyOf: select.api.internal.keyOf
+    }
+  );
+}
+var listParts = {
+  Item: SelectItem,
+  Group: SelectGroup,
+  GroupLabel: SelectGroupLabel,
+  Separator: SelectSeparator
+};
+export {
+  Select,
+  SelectArrow,
+  SelectClear,
+  SelectContent,
+  SelectEmpty,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectInput,
+  SelectItem,
+  SelectItemIcon,
+  SelectItemIndicator,
+  SelectItemText,
+  SelectItems,
+  SelectLabel,
+  SelectList,
+  SelectScrollDownArrow,
+  SelectScrollUpArrow,
+  SelectSelectAll,
+  SelectSeparator,
+  SelectStatus,
+  SelectTrigger,
+  SelectValue,
+  SelectValueIcon,
+  createSelectController
+};

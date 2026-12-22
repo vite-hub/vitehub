@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The popover's title, which names it. A level 2 heading by default.
+ * @stable
+ */
+declare const PopoverTitle: import("svelte").Component<PartProps<"h2">, {}, "">;
+type PopoverTitle = ReturnType<typeof PopoverTitle>;
+export default PopoverTitle;

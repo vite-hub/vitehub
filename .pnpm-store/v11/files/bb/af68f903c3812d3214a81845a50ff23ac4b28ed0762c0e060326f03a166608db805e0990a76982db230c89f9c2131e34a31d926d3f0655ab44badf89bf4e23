@@ -1,0 +1,10 @@
+import { type FileInputState } from "@ui-sdk/core/file-input";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * The files, as a list. Its content renders once for each file, so put a
+ * FileInputItem in it.
+ * @stable
+ */
+declare const FileInputList: import("svelte").Component<PartProps<"div", FileInputState>, {}, "">;
+type FileInputList = ReturnType<typeof FileInputList>;
+export default FileInputList;

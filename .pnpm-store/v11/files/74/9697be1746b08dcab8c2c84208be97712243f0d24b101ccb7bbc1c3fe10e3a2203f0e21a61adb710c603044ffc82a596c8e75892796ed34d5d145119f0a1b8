@@ -1,0 +1,116 @@
+"use client";
+// src/tooltip.tsx
+import {
+  tooltip
+} from "@ui-sdk/core/tooltip";
+import { tooltipArrow, tooltipShortcut } from "@ui-sdk/core/renderer";
+import * as React from "react";
+import {
+  Connected,
+  renderPopup,
+  useControllerEntry,
+  useOwnContainer,
+  usePopupContainer
+} from "./popup.js";
+import {
+  createParts,
+  HandleScope,
+  renderElement,
+  useHandle,
+  useNearest,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import { createTooltipController } from "@ui-sdk/core/tooltip";
+import { jsx } from "react/jsx-runtime";
+var parts = createParts(tooltip, { trigger: "button" });
+var ContainerContext = React.createContext(void 0);
+var InTriggerContext = React.createContext(false);
+function Tooltip({ children, container, ...options }) {
+  const handle = usePrimitive(tooltip, options);
+  useControllerEntry(options.controller, handle);
+  return /* @__PURE__ */ jsx(HandleScope, { handle, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children }) });
+}
+function TooltipTrigger({ controller, ...props }) {
+  const { payload: _, render, ...rest } = props;
+  const unconnected = () => renderElement("button", { type: "button", ...rest }, render, {
+    open: false
+  });
+  return /* @__PURE__ */ jsx(InTriggerContext.Provider, { value: true, children: /* @__PURE__ */ jsx(
+    Connected,
+    {
+      primitive: tooltip,
+      controller,
+      fallback: unconnected,
+      children: /* @__PURE__ */ jsx(parts.Trigger, { ...props })
+    }
+  ) });
+}
+function TooltipContent({
+  side,
+  align,
+  sideOffset,
+  alignOffset,
+  collisionPadding,
+  arrowPadding,
+  anchor,
+  container,
+  ...props
+}) {
+  const target = usePopupContainer(useOwnContainer(container, ContainerContext));
+  const content = {
+    side,
+    align,
+    sideOffset,
+    alignOffset,
+    collisionPadding,
+    arrowPadding,
+    anchor
+  };
+  const element = usePart(
+    tooltip,
+    "content",
+    content,
+    props
+  );
+  return element && renderPopup(element, target);
+}
+function TooltipArrow(props) {
+  const owner = useHandle(tooltip);
+  owner.instance.use(tooltipArrow);
+  return usePart(owner, "arrow", {}, props);
+}
+var text = (state) => state.text;
+function TooltipShortcut(props) {
+  const inTrigger = React.useContext(InTriggerContext);
+  if (useNearest(tooltip)) {
+    return /* @__PURE__ */ jsx(ShortcutPart, { ...props });
+  }
+  if (inTrigger) {
+    return null;
+  }
+  throw new Error("Tooltip parts must be used inside <Tooltip>.");
+}
+function ShortcutPart({
+  shortcut,
+  children = text,
+  ...props
+}) {
+  const owner = useHandle(tooltip);
+  owner.instance.use(tooltipShortcut);
+  return usePart(
+    owner,
+    "shortcut",
+    { shortcut },
+    { ...props, children },
+    "span"
+  );
+}
+export {
+  Tooltip,
+  TooltipArrow,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+  createTooltipController
+};

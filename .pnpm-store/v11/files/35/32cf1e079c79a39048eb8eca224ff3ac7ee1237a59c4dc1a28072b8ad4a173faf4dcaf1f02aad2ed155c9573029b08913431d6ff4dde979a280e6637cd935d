@@ -1,0 +1,20 @@
+<!--
+@component
+An arrow on the tooltip's edge that points at its trigger.
+@stable
+-->
+<script lang="ts">
+  import { tooltip, type TooltipArrowState } from "@ui-sdk/core/tooltip"
+  import { tooltipArrow } from "@ui-sdk/core/renderer"
+  import Part from "../part.svelte"
+  import { useHandle } from "../instance.js"
+  import { useHandlePart, type PartProps } from "../use-primitive.svelte.js"
+
+  let props: PartProps<"div", TooltipArrowState> = $props()
+
+  const owner = useHandle(tooltip)
+  owner.instance.use(tooltipArrow)
+  const arrow = useHandlePart(owner, "arrow")
+</script>
+
+<Part tag="div" part={arrow} {props} />

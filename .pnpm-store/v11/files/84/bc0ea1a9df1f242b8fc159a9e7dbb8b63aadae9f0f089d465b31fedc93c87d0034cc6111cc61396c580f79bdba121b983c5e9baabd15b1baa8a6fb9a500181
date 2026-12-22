@@ -1,0 +1,397 @@
+import { type Layer } from "../../foundation/platform/layers.js";
+import type { MenubarApi } from "../menubar/menubar.js";
+import type { ButtonElement } from "../../foundation/platform/button.js";
+import { type PopupOpener, type PopupOpenOptions, type PopupResult } from "../../foundation/popups/popup.js";
+import { type Anchor, type PortalProps, type PositionProps } from "../../foundation/platform/position.js";
+import { type ActionDetails } from "../../foundation/kernel/action.js";
+import { createSafeArea } from "../../foundation/popups/safe-area.js";
+import { type ChangeDetails, type ChangeSource } from "../../foundation/kernel/details.js";
+import type { PrimitiveContext } from "../../foundation/kernel/primitive-types.js";
+import type { Store } from "../../foundation/kernel/store.js";
+import type { MenuCheckedChangeReason, MenuData, MenuFinalFocus, MenuOpenChangeReason, MenuOptions, MenuOpenOptions, MenuPayloadChangeReason, MenuValueChangeReason } from "./menu.js";
+type Focus = "first" | "last" | "popup" | "none";
+type Presentation = "popover" | "sheet";
+type Entry = {
+    el: HTMLElement;
+    key: string;
+    kind: "item" | "checkbox" | "radio" | "submenu";
+    label: () => string;
+    disabled: () => boolean;
+    activate: (event?: Event) => void;
+    openSubmenu?: (focus: Focus, reason: MenuPayloadChangeReason, event?: Event) => void;
+};
+type ItemProps = {
+    /** Passed to `onAction` when the item runs. */
+    value?: string;
+    /**
+     * The text typeahead matches, when the content isn't plain text. It isn't the accessible name: use `aria-label` for that.
+     */
+    label?: string;
+    /** Keeps the item focusable but stops it from running, as the menu pattern asks. Sets `data-disabled` and `aria-disabled`. */
+    disabled?: boolean;
+    /** Styles the item as dangerous, like Delete. Sets `data-destructive`. */
+    destructive?: boolean;
+    /** A keyboard shortcut like `"mod+n"`. Shows `⌘N` on Apple platforms and `Ctrl+N` elsewhere, and sets `aria-keyshortcuts`. */
+    shortcut?: string;
+    /**
+     * Whether running the item closes the menu.
+     * @defaultValue true
+     */
+    closeOnSelect?: boolean;
+    /**
+     * Runs when the item is selected, by pointer or keyboard, with the event that selected it, or a
+     * new `select` Event when no DOM event did. Call `event.preventDefault()` to keep the menu open
+     * and skip `onAction`. Return a Promise to mark the item pending until it settles, like `onAction`.
+     * `details.source` says how it was chosen, like `"agent"`.
+     */
+    onSelect?: (event: Event, details: ActionDetails) => unknown;
+};
+type TriggerProps = {
+    /**
+     * Stops the trigger from opening the menu. A native button can't be focused or pressed, unless `focusableWhenDisabled` is set.
+     * @defaultValue false
+     */
+    disabled?: boolean;
+    /**
+     * Keeps a disabled trigger in the tab order with `aria-disabled` instead of the native attribute, so it can host a tooltip that says why. Presses still do nothing.
+     * @defaultValue false
+     */
+    focusableWhenDisabled?: boolean;
+    /** Data for the content to render when this trigger opens the menu, like the row it belongs to. */
+    payload?: unknown;
+    /** A keyboard shortcut that opens the menu from anywhere, like `"mod+j"`. `mod` is Command on Apple platforms and Control elsewhere. Sets `aria-keyshortcuts`. */
+    shortcut?: string;
+};
+type SubTriggerProps = {
+    /** Keeps the submenu trigger focusable but stops it from opening its submenu, as the menu pattern asks. Sets `data-disabled` and `aria-disabled`. */
+    disabled?: boolean;
+};
+type ContextTriggerProps = {
+    /**
+     * Stops a right-click, a long press or Shift+F10 from opening the menu here. The browser's own menu shows instead.
+     * @defaultValue false
+     */
+    disabled?: boolean;
+    /** Data for the content to render when this area opens the menu, like the row it belongs to. */
+    payload?: unknown;
+};
+type CheckboxProps = {
+    /** Identifies the item, in the menu's `onCheckedChange`. */
+    value: string;
+    /**
+     * The text typeahead matches, when the content isn't plain text. It isn't the accessible name: use `aria-label` for that.
+     */
+    label?: string;
+    /** Keeps the item focusable but stops it from toggling, as the menu pattern asks. */
+    disabled?: boolean;
+    /** Whether the item is checked. Pass it to control the item. */
+    checked?: boolean;
+    /**
+     * Whether the item starts checked, when uncontrolled.
+     * @defaultValue false
+     */
+    defaultChecked?: boolean;
+    /** Runs when the item wants to toggle. `details.reason` says why, and `details.cancel()` stops it. */
+    onCheckedChange?: (checked: boolean, details: ChangeDetails<MenuCheckedChangeReason>) => void;
+    /**
+     * Whether toggling closes the menu.
+     * @defaultValue false
+     */
+    closeOnSelect?: boolean;
+};
+type RadioGroupProps<T extends string = string> = {
+    /** @internal Generated by each framework, or a data menu's group name. */
+    name: string;
+    /** @internal Set by each framework when the group's `name` is generated. */
+    unnamed?: boolean;
+    /** The selected value. Pass it to control the group. `null` selects nothing. */
+    value?: T | null;
+    /** The value selected at first, when uncontrolled. */
+    defaultValue?: T | null;
+    /** Runs when the selection wants to change. `details.reason` says why, and `details.cancel()` stops it. */
+    onValueChange?: (value: T, details: ChangeDetails<MenuValueChangeReason>) => void;
+};
+type RadioProps = {
+    /** @internal Provided by the radio group. */
+    group?: string;
+    /** Selected in the group when the item is chosen. */
+    value: string;
+    /**
+     * The text typeahead matches, when the content isn't plain text. It isn't the accessible name: use `aria-label` for that.
+     */
+    label?: string;
+    /** Keeps the item focusable but stops it from being chosen, as the menu pattern asks. */
+    disabled?: boolean;
+    /**
+     * Whether choosing the item closes the menu.
+     * @defaultValue false
+     */
+    closeOnSelect?: boolean;
+};
+type IndicatorProps = {
+    /** @internal The slot of the item the indicator is in. */
+    item: "checkbox-item" | "radio-item";
+    /** @internal The key of the item the indicator is in. */
+    itemKey: string;
+    /** @internal The radio group of the item, for radio items. */
+    group?: string;
+    /**
+     * Whether the indicator stays in the page while its item is unchecked, so it can be styled or animated in both states.
+     * @defaultValue false
+     */
+    keepMounted?: boolean;
+};
+type ContentProps = PositionProps & PortalProps & {
+    /**
+     * Which side of the trigger the menu opens on. Submenus open to the side, mirrored in right-to-left layouts.
+     * @defaultValue "bottom"
+     */
+    side?: PositionProps["side"];
+    /**
+     * How the menu lines up with the trigger along that side.
+     * @defaultValue "start"
+     */
+    align?: PositionProps["align"];
+    /**
+     * Gap between the trigger and the menu, in pixels.
+     * @defaultValue 4
+     */
+    sideOffset?: number;
+    /** Shift along the trigger, in pixels. Submenus default to lining up their first item with the trigger. */
+    alignOffset?: number;
+    /**
+     * Where focus goes when the menu closes while focus is inside it. `"trigger"` returns it to the trigger and `"none"` leaves it. A CSS selector, an element or a function picks a specific element.
+     * @defaultValue "trigger"
+     */
+    finalFocus?: MenuFinalFocus;
+    /**
+     * Whether the menu stays in the page, hidden, while closed. Its content keeps its state between opens.
+     * @defaultValue false
+     */
+    keepMounted?: boolean;
+};
+declare const itemSelector = "[role=\"menuitem\"],[role=\"menuitemcheckbox\"],[role=\"menuitemradio\"]";
+declare function bindItemShortcuts(store: Store<MenuState>, layer: HTMLElement, run: (value: string, source: ChangeSource) => unknown): () => void;
+/**
+ * `menu`'s api, which its slots and controller call. Adapters
+ * expose it as `api`.
+ * @stable
+ */
+interface MenuApi extends ReturnType<typeof menuApiBody> {
+}
+type Show = {
+    focus?: Focus;
+    event?: Event;
+    by?: PopupOpener;
+    reason?: MenuPayloadChangeReason;
+    trigger?: string;
+} & PopupOpenOptions<unknown, MenuPayloadChangeReason>;
+type Close = {
+    reason?: MenuOpenChangeReason;
+    event?: Event;
+    focus?: boolean | "unless-moved";
+    returnValue?: string;
+};
+type MenuInternalOptions = MenuOptions & {
+    parent?: MenuNode;
+    menubar?: () => MenubarApi | undefined;
+};
+type MenuNode = {
+    id: string;
+    root: () => MenuNode;
+    isOpen: () => boolean;
+    presentation: () => Presentation;
+    popupElement: () => HTMLElement | undefined;
+    options: () => MenuInternalOptions;
+    getPayload: () => unknown;
+    show: (options?: Show) => Promise<PopupResult<MenuOpenChangeReason>>;
+    hide: (options?: Close) => boolean;
+    runAction: (value: string, event?: Event, source?: ChangeSource) => unknown;
+    focusTrigger: () => void;
+    triggerElement: () => HTMLElement | undefined;
+    modalSetting: () => boolean | "pointer";
+    treeContains: (target: Node) => boolean;
+    internal: {
+        findEntry: (el: HTMLElement) => {
+            entry: Entry;
+        } | undefined;
+        entryOf: (el: HTMLElement) => Entry | undefined;
+        children: Set<MenuNode>;
+        safeArea: ReturnType<typeof createSafeArea>;
+        register: (el: HTMLElement, entry: Omit<Entry, "el">) => () => void;
+        highlight: (key: string | null, options?: {
+            focus?: boolean;
+            scroll?: boolean;
+        }) => void;
+        childOpenChanged: (childId: string, open: boolean) => void;
+        hoverItem: (el: HTMLElement, event: PointerEvent) => void;
+        cancelHoverOpen: () => void;
+        trackPointer: (event: PointerEvent) => void;
+        layer: () => Layer | undefined;
+        barArrow: (by: 1 | -1, event: KeyboardEvent) => boolean;
+        subscribe: (listener: () => void) => () => void;
+        forgetEscape: () => void;
+    };
+};
+declare function menuApiBody(context: PrimitiveContext<MenuInternalOptions, MenuState, string>): {
+    id: string;
+    options: () => MenuInternalOptions;
+    getPayload: () => unknown;
+    focus: () => void;
+    show: (request?: import("../../index.js").PopupChangeOptions<MenuPayloadChangeReason> & {
+        payload?: unknown;
+        anchor?: Anchor;
+        signal?: AbortSignal;
+    } & Partial<MenuOpenOptions> & {
+        by?: PopupOpener;
+        trigger?: string;
+    }, openReason?: MenuOpenChangeReason | undefined) => Promise<PopupResult<MenuOpenChangeReason, string>>;
+    hide: (request?: Close) => boolean;
+    parentMenu: () => MenuNode | undefined;
+    popupElement: () => HTMLElement | undefined;
+    itemProps: <Props extends object>(slot: string, key: string) => Props | undefined;
+    triggerElement: () => HTMLElement | undefined;
+    focusTriggerItem: () => void;
+    checkboxValue: (itemProps: CheckboxProps) => boolean;
+    radioValue: (group: string) => string | null;
+    forgetOtherPlace: (group: string) => void;
+    setCheckbox: (itemProps: CheckboxProps, event?: Event, reason?: MenuCheckedChangeReason) => boolean;
+    setRadio: (group: string, value: string, event?: Event, reason?: MenuValueChangeReason) => boolean;
+    root: () => MenuNode;
+    treeContains: (target: Node) => boolean;
+    isMounted: () => boolean;
+    modalSetting: () => boolean | "pointer";
+    menubar: () => MenubarApi | undefined;
+    presentation: () => Presentation;
+    anchor: (el?: HTMLElement, setting?: Anchor | string | null) => {
+        getBoundingClientRect: () => {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        };
+    } | {
+        x: number;
+        y: number;
+    } | null | undefined;
+    action(value: string | undefined, event?: Event): void;
+    runAction: (value: string, event?: Event, source?: ChangeSource) => unknown;
+    wait(key: string, pending: PromiseLike<unknown>, done: () => void): void;
+    isPending: (key: string) => boolean;
+    clearError(key: string): void;
+    focusTrigger: () => void;
+    internal: {
+        findEntry: (el: HTMLElement) => {
+            entry: Entry;
+        } | undefined;
+        entryOf: (el: HTMLElement) => Entry | undefined;
+        children: Set<MenuNode>;
+        safeArea: {
+            start(point: {
+                x: number;
+                y: number;
+            }, target: HTMLElement, along?: "x" | "y"): void;
+            stop(): void;
+            active: () => boolean;
+            contains(point: {
+                x: number;
+                y: number;
+            }, onRest: () => void): boolean;
+        };
+        subscribe: (listener: import("../../index.js").Listener) => () => void;
+        register(el: HTMLElement, item: Omit<Entry, "el">): () => void;
+        highlight: (key: string | null, { focus, scroll }?: {
+            focus?: boolean | undefined;
+            scroll?: boolean | undefined;
+        }) => void;
+        childOpenChanged(childId: string, open: boolean): void;
+        hoverItem(el: HTMLElement, event: PointerEvent): void;
+        cancelHoverOpen: () => void;
+        forgetEscape(): void;
+        trackPointer(event: PointerEvent): void;
+        popup: {
+            bind(el: HTMLElement, config?: import("../../foundation/popups/popup.js").AttachConfig): () => void;
+            keydown: (event: KeyboardEvent) => void;
+            triggerKeydown(event: KeyboardEvent): void;
+            opening(by: PopupOpener, event?: Event): void;
+            opener: () => PopupOpener;
+            observe(listener: (open: boolean) => import("../../foundation/popups/popup.js").PopupClose<string, unknown> | undefined): void;
+            requestClose: (reason: import("../../foundation/popups/index.js").PopupCloseReason, event?: Event) => void;
+            returnFocus(mode: import("../../foundation/popups/popup.js").ReturnMode): void;
+            initialFocus: (resolve?: (() => HTMLElement | null | undefined | void) | undefined, chosen?: (() => boolean) | undefined) => void;
+            place: () => void | undefined;
+            checkPlacement: () => void | undefined;
+            updateModal: () => void | undefined;
+            layer: () => Layer | undefined;
+            element: () => HTMLElement | undefined;
+            mountedAs: (open: boolean) => boolean;
+            backdrop(backdrop: HTMLElement): () => void;
+        };
+        arrowElement: () => HTMLElement | undefined;
+        presentation: {
+            open: () => void;
+            resolve: () => string;
+            bind(el: HTMLElement, config: import("../../foundation/popups/index.js").SheetConfig): () => void;
+        };
+        firstTrigger: () => string | undefined;
+        layer: () => Layer | undefined;
+        barArrow: (by: 1 | -1, event: KeyboardEvent) => boolean;
+        barKeydown: (event: KeyboardEvent, el: HTMLElement, key: string, props: TriggerProps) => void;
+        runPendingFocus: () => HTMLElement | undefined;
+        onKeyDown: (event: KeyboardEvent) => void;
+        pointerPress: (trigger: HTMLElement, event: PointerEvent, key: string, payload: unknown) => void;
+        takeOver: ({ trigger, payload, anchor, reason, event, }: {
+            trigger: string;
+            payload: unknown;
+            anchor?: Anchor;
+            reason: MenuPayloadChangeReason;
+            event?: Event;
+        }) => void;
+        contextOpen: (at: Anchor, { event, by, key, payload, }: {
+            event?: Event;
+            by: PopupOpener;
+            key: string;
+            payload: unknown;
+        }) => void;
+        consumePressClick(): boolean;
+    };
+    isOpen: () => boolean;
+    setOpen: (open: boolean, { reason, event }?: import("../../index.js").ChangeOptions<MenuOpenChangeReason>) => boolean;
+    open: (options?: import("../../index.js").PopupChangeOptions<MenuPayloadChangeReason> & {
+        payload?: unknown;
+        anchor?: Anchor;
+        signal?: AbortSignal;
+    } & Partial<MenuOpenOptions>) => Promise<PopupResult<MenuOpenChangeReason, string>>;
+    close: ({ reason, event, returnValue, }?: import("../../index.js").ChangeOptions<MenuOpenChangeReason> & {
+        returnValue?: string | undefined;
+    }) => boolean;
+    toggle: ({ reason, event }?: import("../../index.js").ChangeOptions<MenuOpenChangeReason>) => boolean;
+};
+declare const menuApi: (...args: Parameters<typeof menuApiBody>) => MenuApi;
+type MenuState = {
+    nested: boolean;
+    named?: boolean;
+    barred: boolean;
+    open: boolean;
+    mounted: boolean;
+    highlighted: string | null;
+    values: Record<string, unknown>;
+    presentation: Presentation;
+    openChild: string | null;
+    apple: boolean;
+    trigger: string | null;
+    payload: unknown;
+    barStop: boolean | null;
+    barDisabled: boolean;
+    groupLabels: readonly string[];
+    triggers: readonly string[];
+    triggerElements: Record<string, ButtonElement>;
+    shortcutItems: MenuData | undefined;
+    pending: string[];
+    error: {
+        key: string;
+        reason: unknown;
+    } | null;
+};
+declare const triggerDisabled: (state: MenuState, props: TriggerProps) => boolean;
+export { type MenuInternalOptions, bindItemShortcuts, type CheckboxProps, type ContentProps, type ContextTriggerProps, type Entry, type Focus, type IndicatorProps, type ItemProps, itemSelector, type MenuApi, menuApi, type MenuNode, type MenuState, type Presentation, type RadioGroupProps, type RadioProps, type SubTriggerProps, triggerDisabled, type TriggerProps, };

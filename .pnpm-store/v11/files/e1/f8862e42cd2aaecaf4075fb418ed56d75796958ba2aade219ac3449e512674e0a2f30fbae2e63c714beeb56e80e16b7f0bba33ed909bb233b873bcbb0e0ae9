@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A column's header, like "Name" or "Timeline".
+ * @experimental
+ */
+declare const WaterfallColumnHeader: import("svelte").Component<PartProps<"div">, {}, "">;
+type WaterfallColumnHeader = ReturnType<typeof WaterfallColumnHeader>;
+export default WaterfallColumnHeader;

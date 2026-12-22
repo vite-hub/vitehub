@@ -1,0 +1,5 @@
+/** For a data root: whether its children render the part under `key`. Reading it tracks it. */
+declare function useOwnPart(key: symbol): () => boolean;
+/** For the part: tells the root around it that the app renders it, until it leaves the page. */
+declare function claimOwnPart(key: symbol): void;
+export { claimOwnPart, useOwnPart };

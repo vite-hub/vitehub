@@ -1,0 +1,9 @@
+import type { DatePickerTriggerState } from "@ui-sdk/core/date-picker";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Opens the calendar. Named "Choose date" and the date chosen; pass `aria-label` in another language.
+ * @stable
+ */
+declare const DatePickerTrigger: import("svelte").Component<PartProps<"button", DatePickerTriggerState>, {}, "">;
+type DatePickerTrigger = ReturnType<typeof DatePickerTrigger>;
+export default DatePickerTrigger;

@@ -1,0 +1,10 @@
+import type { PasswordInputState } from "@ui-sdk/core/password-input";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Shows and hides the password. Name it by what it does, like "Show password":
+ * it's a toggle button, and `aria-pressed` says whether the password is shown.
+ * @stable
+ */
+declare const PasswordInputToggle: import("svelte").Component<PartProps<"button", PasswordInputState>, {}, "">;
+type PasswordInputToggle = ReturnType<typeof PasswordInputToggle>;
+export default PasswordInputToggle;

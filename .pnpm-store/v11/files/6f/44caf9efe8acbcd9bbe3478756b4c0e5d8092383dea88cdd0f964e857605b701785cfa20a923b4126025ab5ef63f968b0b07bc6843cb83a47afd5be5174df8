@@ -1,0 +1,29 @@
+<!--
+@lucide/svelte v1.80.0 - ISC
+
+This source code is licensed under the ISC license.
+See the LICENSE file in the root directory of this source tree.
+-->
+
+
+<script module lang="ts">export const __iconData = { "name": "package-question-mark", "size": 24, "node": [["path", { "d": "M12 22V12l8.71-5" }], ["path", { "d": "M21 10.342V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2.33-1.332" }], ["path", { "d": "M3.29 7 12 12" }], ["path", { "d": "m7.5 4.27 9 5.15" }], ["path", { "d": "M19 18.5c.5-1 2-1 2-2.5a2 2 0 00-2-2 2.5 2.5 0 00-2 1" }], ["path", { "d": "M19 22h.01" }]] };
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export const __iconNode = __iconData.node;
+</script>
+
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+
+<!--
+@component
+
+Lucide SVG icon component, renders SVG Element with children.
+
+@preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTIgMjJWMTJsOC43MS01IiAvPgogIDxwYXRoIGQ9Ik0yMSAxMC4zNDJWOGEyIDIgMCAwIDAtMS0xLjczbC03LTRhMiAyIDAgMCAwLTIgMGwtNyA0QTIgMiAwIDAgMCAzIDh2OGEyIDIgMCAwIDAgMSAxLjczbDcgNGEyIDIgMCAwIDAgMiAwbDIuMzMtMS4zMzIiIC8+CiAgPHBhdGggZD0iTTMuMjkgNyAxMiAxMiIgLz4KICA8cGF0aCBkPSJtNy41IDQuMjcgOSA1LjE1IiAvPgogIDxwYXRoIGQ9Ik0xOSAxOC41Yy41LTEgMi0xIDItMi41YTIgMiAwIDAwLTItMiAyLjUgMi41IDAgMDAtMiAxIiAvPgogIDxwYXRoIGQ9Ik0xOSAyMmguMDEiIC8+Cjwvc3ZnPgo=) - https://lucide.dev/icons/package-question-mark
+@see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+-->
+
+<Icon {...props} icon={__iconData} />

@@ -1,0 +1,8 @@
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Shown while no item matches. Its message is announced when it appears.
+ * @stable
+ */
+declare const ComboboxEmpty: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListEmptyState>, {}, "">;
+type ComboboxEmpty = ReturnType<typeof ComboboxEmpty>;
+export default ComboboxEmpty;

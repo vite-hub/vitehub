@@ -1,0 +1,12 @@
+import type { DialogTriggerState } from "@ui-sdk/core/dialog";
+import type { DrawerTriggerProps } from "@ui-sdk/core/drawer";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", DialogTriggerState> & DrawerTriggerProps;
+/**
+ * The button that opens the drawer. A trigger outside the drawer, like one per table row, connects through
+ * `controller`.
+ * @stable
+ */
+declare const DrawerTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type DrawerTrigger = ReturnType<typeof DrawerTrigger>;
+export default DrawerTrigger;

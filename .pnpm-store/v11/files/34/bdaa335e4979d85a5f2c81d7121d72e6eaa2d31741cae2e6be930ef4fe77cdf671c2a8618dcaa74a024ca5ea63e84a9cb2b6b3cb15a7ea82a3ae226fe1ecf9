@@ -1,0 +1,11 @@
+import type { passwordInput } from "@ui-sdk/core/password-input";
+import type { useJoinField } from "../field/context";
+import type { PrimitiveHandle } from "../use-primitive.svelte";
+type PasswordInputContext = PrimitiveHandle<typeof passwordInput> & {
+    field: ReturnType<typeof useJoinField>;
+    value: () => string | undefined;
+    defaultValue: () => string | undefined;
+};
+declare const PasswordInputKey: unique symbol;
+declare function usePasswordInput(part: string): PasswordInputContext;
+export { type PasswordInputContext, PasswordInputKey, usePasswordInput };

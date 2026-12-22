@@ -1,0 +1,838 @@
+// src/components/menu/menu-api.ts
+import { escapesLayerAbove } from "../../foundation/platform/layers.js";
+import { isRTL } from "../../foundation/platform/env.js";
+import {
+  activeElement,
+  composedClosest,
+  composedContains
+} from "../../foundation/platform/platform.js";
+import {
+  createPopup
+} from "../../foundation/popups/create-popup.js";
+import { contentAnchor } from "../../foundation/popups/popup-features.js";
+import { menuPreset } from "../../foundation/popups/popup-presets.js";
+import {
+  deriveOpen,
+  modalTriple,
+  openerOf
+} from "../../foundation/popups/popup.js";
+import "../../foundation/platform/position.js";
+import { sheetModal } from "../../foundation/popups/presentation.js";
+import {
+  announcePending,
+  isPromise
+} from "../../foundation/kernel/action.js";
+import { createOrder } from "../../foundation/kernel/order.js";
+import { createSafeArea } from "../../foundation/popups/safe-area.js";
+import { sourceOf } from "../../foundation/kernel/modality.js";
+import { createTypeahead } from "../../foundation/text/typeahead.js";
+import {
+  createDetails,
+  withSource
+} from "../../foundation/kernel/details.js";
+import { on } from "../../foundation/kernel/events.js";
+import { shortcuts as shortcutManager } from "../../foundation/shortcuts/shortcuts.js";
+import { changeSource } from "../../foundation/kernel/input-source.js";
+import { elements } from "../../foundation/kernel/elements.js";
+var itemSelector = '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]';
+function eachShortcut(items, run) {
+  for (const item of items) {
+    if (typeof item === "string") {
+      continue;
+    }
+    if ((item.type ?? "item") === "item" && "shortcut" in item && item.shortcut && !item.disabled) {
+      run(item.value, item.shortcut);
+    }
+    if (item.type === "group" || item.type === "submenu" && !item.disabled) {
+      eachShortcut(item.items, run);
+    }
+  }
+}
+function wait(store, key, pending, done) {
+  store.set({ pending: [...store.get().pending, key] });
+  const settled = () => store.get().pending.filter((other) => other !== key);
+  pending.then(
+    () => {
+      store.set({ pending: settled() });
+      done();
+    },
+    (reason) => store.set({ pending: settled(), error: { key, reason } })
+  );
+}
+function bindItemShortcuts(store, layer, run) {
+  let bound;
+  let offs;
+  const sync = () => {
+    const { shortcutItems } = store.get();
+    if (shortcutItems === bound) {
+      return;
+    }
+    bound = shortcutItems;
+    if (offs) {
+      offs.forEach((off) => off());
+      offs = void 0;
+    }
+    if (!shortcutItems) {
+      return;
+    }
+    const runShortcut = (value, event) => {
+      const key = `shortcut:${value}`;
+      if (store.get().pending.includes(key)) {
+        return;
+      }
+      if (store.get().error?.key === key) {
+        store.set({ error: null });
+      }
+      const result = run(value, changeSource("action", event));
+      if (isPromise(result)) {
+        wait(store, key, result, () => {
+        });
+      }
+    };
+    const registered = [];
+    eachShortcut(
+      shortcutItems,
+      (value, shortcut) => registered.push(
+        shortcutManager.register(
+          shortcut,
+          (event) => runShortcut(value, event),
+          { layer }
+        )
+      )
+    );
+    if (registered.length) {
+      offs = registered;
+    }
+  };
+  sync();
+  const unsubscribe = store.subscribe(sync);
+  return () => {
+    unsubscribe();
+    offs?.forEach((off) => off());
+  };
+}
+function menuApiBody(context) {
+  const { id, store, options, element, props } = context;
+  deriveOpen(
+    context,
+    ["highlighted"],
+    (open) => open ? void 0 : { highlighted: null }
+  );
+  const parent = options().parent;
+  const entries = createOrder();
+  const byElement = /* @__PURE__ */ new WeakMap();
+  const children = /* @__PURE__ */ new Set();
+  const typeahead = createTypeahead();
+  const safeArea = createSafeArea();
+  let pendingFocus = "none";
+  announcePending(
+    { ...context, options: () => root().options() },
+    () => store.get().pending.length > 0
+  );
+  let hoverTimer;
+  let session = 0;
+  let escapeAsked = false;
+  let pointerX = NaN;
+  let pointerY = NaN;
+  const menubarOf = parent ? void 0 : options().menubar;
+  const bar = () => menubarOf?.();
+  function activeTrigger() {
+    const key = store.get().trigger;
+    if (key === null) {
+      return {
+        el: element("trigger") ?? element("context-trigger"),
+        context: false
+      };
+    }
+    const button = element("trigger", key);
+    if (button) {
+      return { el: button, context: false };
+    }
+    return { el: element("context-trigger", key), context: true };
+  }
+  const triggerElement = () => activeTrigger().el;
+  const pressesTrigger = (target) => elements(context, "trigger").some(
+    ({ el, props: props2 }) => el.contains(target) && !triggerDisabled(store.get(), props2)
+  );
+  const kit = createPopup(
+    context,
+    {
+      preset: menuPreset,
+      // The root closes the whole tree when the window loses focus.
+      behavior: { blur: parent ? "never" : "always" },
+      rules: () => ({
+        trigger: triggerElement,
+        dismiss(reason, { event, focus, returnValue }) {
+          if (reason === "focus-out") {
+            root().focusTrigger();
+            return root().hide({ reason, event, focus: false });
+          }
+          hide({
+            reason,
+            event,
+            focus: reason === "outside-press" ? false : focus === true,
+            returnValue
+          });
+        },
+        // A context area counts as inside only for the secondary button, which
+        // moves the open menu instead of closing it.
+        contains(target, event) {
+          if ([...children].some((child) => child.treeContains(target))) {
+            return true;
+          }
+          if (bar()?.internal.onTrigger(target)) {
+            return true;
+          }
+          if (event && pressesTrigger(target)) {
+            return true;
+          }
+          const { el, context: context2 } = activeTrigger();
+          if (!el?.contains(target)) {
+            return false;
+          }
+          return !context2 || event?.button === 2;
+        },
+        // Submenus share their root's modality, and only the root hides the page.
+        modal: () => ({
+          ...modalTriple(root().modalSetting()),
+          ...parent && { inertAndLock: false }
+        }),
+        // A modal menu in a menubar leaves the menubar usable, so another menu can take over.
+        persistent: () => {
+          const barElement = bar()?.internal.element();
+          return barElement && root().modalSetting() === true ? [barElement] : [];
+        },
+        parent: parent && (() => parent.internal.layer()),
+        // Submenus present like their root. A context menu and a menubar's menus stay popovers.
+        presentation: () => parent ? parent.presentation() : bar() || activeTrigger().context ? "popover" : options().presentation,
+        onOpenChange(open) {
+          escapeAsked = false;
+          children.forEach((child) => child.internal.forgetEscape());
+          parent?.internal.childOpenChanged(id, open);
+          bar()?.internal.openChanged(id, open);
+          if (open) {
+            return;
+          }
+          session++;
+          clearTimeout(hoverTimer);
+          safeArea.stop();
+          typeahead.reset();
+          children.forEach(
+            (child) => child.hide({ reason: "parent-close", focus: false })
+          );
+          store.set({ highlighted: null });
+        },
+        // A submenu closes one level and focuses the item that opened it.
+        onEscape: parent ? (event) => {
+          hide({ reason: "escape-key", event, focus: false });
+          focusTriggerItem();
+        } : void 0,
+        takesEscape: parent && (() => !escapeAsked && parent.isOpen()),
+        // A sibling, or another menu of the menubar, that refuses to close stays the open one.
+        open(request, open) {
+          const { event } = request;
+          const siblings = parent ? [...parent.internal.children] : [];
+          if (!siblings.every(
+            (sibling) => sibling === api || closes(sibling, "submenu-switch")
+          )) {
+            return;
+          }
+          if (bar()?.internal.opening(id, event) === false) {
+            return;
+          }
+          pendingFocus = request.focus ?? "first";
+          openedByHover = request.reason === "trigger-hover";
+          open(request.by ?? openerOf(event));
+        },
+        // Another trigger takes the menu over where it's pressed, so an open
+        // again only moves focus.
+        reopen(request) {
+          pendingFocus = request.focus ?? "first";
+          runPendingFocus()?.focus({ preventScroll: true });
+        },
+        // Submenus close first, so one that refuses keeps its parent open. One
+        // closing with its parent moves focus to its trigger item: a portalled
+        // submenu isn't inside the parent, which then wouldn't return focus.
+        close({ reason, event }, close) {
+          const child = openChild();
+          if (child && !withSource(
+            changeSource(reason, event),
+            () => closes(child, "parent-close")
+          )) {
+            return;
+          }
+          const el = popup.element();
+          const active = el && activeElement(el.ownerDocument);
+          const held = reason === "parent-close" && !!active && composedContains(el, active);
+          if (close() && held) {
+            focusTriggerItem();
+          }
+        }
+      })
+    }
+  );
+  const popup = kit.internal.popup;
+  const presentation = kit.internal.presentation;
+  const control = kit.internal.control;
+  const { show } = control;
+  function hide(request = {}) {
+    const accepted = control.hide(request);
+    escapeAsked ||= accepted && request.reason === "escape-key" && store.get().open;
+    return accepted;
+  }
+  function root() {
+    return parent ? parent.root() : api;
+  }
+  function entryFor(key) {
+    const entry = key === null ? void 0 : entries.get(key);
+    return entry?.el.isConnected ? entry : void 0;
+  }
+  const entryOf = (el) => byElement.get(el);
+  function highlight(key, { focus = true, scroll = false } = {}) {
+    const found = entryFor(key);
+    const child = openChild();
+    if (child && found?.el !== child.triggerElement() && key !== null && !closes(child, "submenu-switch")) {
+      return;
+    }
+    store.set({ highlighted: key });
+    if (!focus) {
+      return;
+    }
+    if (found) {
+      found.el.focus({ preventScroll: true });
+      if (scroll) {
+        found.el.scrollIntoView({ block: "nearest" });
+      }
+    } else {
+      popup.element()?.focus({ preventScroll: true });
+    }
+  }
+  function openChild() {
+    return [...children].find((child) => child.isOpen());
+  }
+  function closes(menu, reason, event) {
+    return !menu.isOpen() || menu.hide({ reason, event, focus: false });
+  }
+  function focusTrigger() {
+    triggerElement()?.focus({ preventScroll: true });
+  }
+  let lastHighlighted;
+  store.subscribe(() => {
+    const next = entryFor(store.get().highlighted)?.el;
+    if (next === lastHighlighted) {
+      return;
+    }
+    lastHighlighted?.removeAttribute("data-highlighted");
+    next?.setAttribute("data-highlighted", "");
+    lastHighlighted = next;
+  });
+  function focusTriggerItem() {
+    const trigger = element("trigger");
+    const key = trigger && parent?.internal.entryOf(trigger)?.key;
+    if (key !== void 0 && parent) {
+      parent.internal.highlight(key);
+    }
+  }
+  function checkboxValue(itemProps) {
+    return itemProps.checked ?? store.get().values[itemProps.value] ?? itemProps.defaultChecked ?? false;
+  }
+  const places = /* @__PURE__ */ new Map();
+  store.subscribe(() => {
+    const content = props("content");
+    if (places.size && !store.get().mounted && !content?.keepMounted) {
+      places.clear();
+    }
+  });
+  function placeKey(group, groupProps) {
+    if (!groupProps?.unnamed || !store.get().mounted) {
+      return;
+    }
+    let place = places.get(group);
+    if (place === void 0) {
+      place = places.size;
+      places.set(group, place);
+    }
+    return `radio@${place}`;
+  }
+  function forgetOtherPlace(group) {
+    const place = placeKey(
+      group,
+      props("radio-group", group)
+    );
+    const { values } = store.get();
+    const kept = place && values[place];
+    if (place && kept !== void 0 && values[`radio:${group}`] === void 0 && !entries.get(`${group}:${kept}`)) {
+      const { [place]: _, ...rest } = values;
+      store.set({ values: rest });
+    }
+  }
+  function radioValue(group) {
+    const groupProps = props("radio-group", group);
+    const place = placeKey(group, groupProps);
+    if (groupProps?.value !== void 0) {
+      return groupProps.value;
+    }
+    const { values } = store.get();
+    const own = values[`radio:${group}`] ?? (place && values[place]);
+    return own ?? groupProps?.defaultValue ?? null;
+  }
+  function notifyCheckable(value, reason, event, own, extra, shared) {
+    const source = changeSource(reason, event);
+    const ownDetails = createDetails({ reason, event }, source);
+    own?.(value, ownDetails);
+    if (ownDetails.canceled) {
+      return false;
+    }
+    const sharedDetails = createDetails({ reason, event, ...extra }, source);
+    shared?.(value, sharedDetails);
+    return !sharedDetails.canceled;
+  }
+  function setCheckbox(itemProps, event, reason = "item-press") {
+    const next = !checkboxValue(itemProps);
+    if (!notifyCheckable(
+      next,
+      reason,
+      event,
+      itemProps.onCheckedChange,
+      { value: itemProps.value },
+      root().options().onCheckedChange
+    )) {
+      return false;
+    }
+    if (itemProps.checked === void 0) {
+      store.set({ values: { ...store.get().values, [itemProps.value]: next } });
+    }
+    return true;
+  }
+  function setRadio(group, value, event, reason = "item-press") {
+    const groupProps = props("radio-group", group);
+    if (radioValue(group) === value) {
+      return false;
+    }
+    if (!notifyCheckable(
+      value,
+      reason,
+      event,
+      groupProps?.onValueChange,
+      { group },
+      root().options().onValueChange
+    )) {
+      return false;
+    }
+    if (groupProps?.value === void 0) {
+      const place = placeKey(group, groupProps);
+      store.set({
+        values: {
+          ...store.get().values,
+          [`radio:${group}`]: value,
+          ...place && { [place]: value }
+        }
+      });
+    }
+    return true;
+  }
+  const api = {
+    ...control.api,
+    id,
+    options,
+    getPayload: () => store.get().payload,
+    focus: () => focusTrigger(),
+    show,
+    hide,
+    parentMenu: () => parent,
+    popupElement: () => popup.element(),
+    itemProps: (slot, key) => props(slot, key),
+    triggerElement,
+    focusTriggerItem,
+    checkboxValue,
+    radioValue,
+    forgetOtherPlace,
+    setCheckbox,
+    setRadio,
+    root,
+    treeContains,
+    isMounted: () => store.get().mounted,
+    // A sheet is modal unless the app says otherwise.
+    modalSetting: () => sheetModal(
+      store.get().presentation,
+      options().modal ?? bar()?.internal.modal(),
+      "pointer"
+    ),
+    menubar: bar,
+    presentation: () => store.get().presentation,
+    anchor: (el, setting) => control.anchor() ?? (el ? contentAnchor(el, setting, triggerElement) : triggerElement()),
+    // Runs a plain item and closes the whole tree. Focus returns to the root
+    // trigger, unless the item opened something that took it, like a dialog.
+    action(value, event) {
+      const top = root();
+      if (value !== void 0) {
+        top.runAction(value, event);
+      }
+      top.hide({ reason: "item-press", event, focus: "unless-moved" });
+    },
+    runAction: (value, event, source = changeSource("action", event)) => options().onAction?.(value, { event, source }),
+    wait(key, pending, done) {
+      const started = session;
+      wait(store, key, pending, () => started === session && done());
+    },
+    isPending: (key) => store.get().pending.includes(key),
+    clearError(key) {
+      if (store.get().error?.key === key) {
+        store.set({ error: null });
+      }
+    },
+    focusTrigger,
+    // Internal. Used by submenus and slots.
+    internal: {
+      findEntry,
+      entryOf,
+      children,
+      safeArea,
+      subscribe: store.subscribe,
+      register(el, item) {
+        const entry = { ...item, el };
+        const remove = entries.add(entry);
+        byElement.set(el, entry);
+        return () => {
+          remove();
+          if (byElement.get(el) === entry) {
+            byElement.delete(el);
+          }
+        };
+      },
+      highlight,
+      childOpenChanged(childId, open) {
+        if (open) {
+          clearTimeout(hoverTimer);
+          store.set({ openChild: childId });
+        } else if (store.get().openChild === childId) {
+          store.set({ openChild: null });
+        }
+      },
+      hoverItem(el, event) {
+        if (event.pointerType === "touch") {
+          return;
+        }
+        const moved = pointerX !== event.clientX || pointerY !== event.clientY;
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+        if (!moved && store.get().highlighted !== null) {
+          return;
+        }
+        hover(el, event);
+      },
+      cancelHoverOpen: () => clearTimeout(hoverTimer),
+      forgetEscape() {
+        escapeAsked = false;
+      },
+      trackPointer(event) {
+        if (event.pointerType === "touch") {
+          return;
+        }
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+      },
+      popup,
+      arrowElement: () => element("arrow"),
+      presentation,
+      firstTrigger: kit.internal.firstTrigger,
+      layer: () => popup.layer(),
+      barArrow,
+      barKeydown,
+      runPendingFocus,
+      onKeyDown,
+      pointerPress,
+      takeOver: control.takeOver,
+      contextOpen,
+      consumePressClick() {
+        const pressed = pressClick;
+        pressClick = false;
+        return pressed;
+      }
+    }
+  };
+  function hover(el, event) {
+    const entry = entryOf(el);
+    if (!entry) {
+      return;
+    }
+    const child = openChild();
+    if (child && child.triggerElement() !== el) {
+      if (safeArea.contains(
+        { x: event.clientX, y: event.clientY },
+        () => hover(el, event)
+      )) {
+        return;
+      }
+      safeArea.stop();
+      if (!closes(child, "submenu-switch", event)) {
+        return;
+      }
+    }
+    if (store.get().highlighted !== entry.key || document.activeElement !== el) {
+      highlight(entry.key);
+    }
+    clearTimeout(hoverTimer);
+    if (entry.openSubmenu && !entry.disabled() && store.get().presentation !== "sheet") {
+      hoverTimer = setTimeout(
+        () => !entry.disabled() && entry.openSubmenu("none", "trigger-hover", event),
+        options().delay ?? 100
+      );
+    }
+  }
+  let pressClick = false;
+  let openedByHover = false;
+  function barArrow(by, event) {
+    const result = bar()?.internal.menuArrow(id, by, event);
+    if (result === "close") {
+      hide({ reason: "escape-key", event });
+    }
+    return !!result;
+  }
+  function barKeydown(event, el, key, props2) {
+    const focus = bar().internal.triggerKeydown(
+      event,
+      id,
+      el,
+      triggerDisabled(store.get(), props2)
+    );
+    if (focus) {
+      show({ focus, event, trigger: key, payload: props2.payload });
+    }
+  }
+  function pointerPress(trigger, event, key, payload) {
+    pressClick = true;
+    const { open, trigger: active } = store.get();
+    const opening = !open || active !== null && active !== key;
+    if (!open) {
+      show({ focus: "popup", event, trigger: key, payload });
+    } else if (opening) {
+      control.takeOver({
+        trigger: key,
+        payload,
+        reason: "trigger-press",
+        event
+      });
+    } else if (!openedByHover) {
+      hide({ reason: "trigger-press", event });
+    } else {
+      requestAnimationFrame(() => {
+        const active2 = activeElement(trigger.ownerDocument);
+        if (store.get().open && active2 && composedContains(trigger, active2)) {
+          highlight(store.get().highlighted);
+        }
+      });
+    }
+    openedByHover = false;
+    const start = { x: event.clientX, y: event.clientY };
+    const off = on(trigger.ownerDocument, "pointerup", (up) => {
+      off();
+      const target = up.composedPath()[0];
+      if (!composedContains(trigger, target)) {
+        pressClick = false;
+      }
+      if (!opening) {
+        return;
+      }
+      const held = up.timeStamp - event.timeStamp >= 200;
+      const moved = Math.hypot(up.clientX - start.x, up.clientY - start.y) > 4;
+      if (!held || !moved && composedContains(trigger, target)) {
+        return;
+      }
+      const item = composedClosest(target, itemSelector);
+      const entry = item && findEntry(item);
+      if (entry && !entry.entry.disabled() && !entry.entry.openSubmenu) {
+        entry.entry.activate(up);
+      } else if (!item && !composedContains(trigger, target) && !root().treeContains(target)) {
+        hide({ reason: "trigger-release", event: up, focus: false });
+      }
+    });
+  }
+  function contextOpen(at, {
+    event,
+    by,
+    key,
+    payload
+  }) {
+    if (store.get().open) {
+      control.takeOver({
+        trigger: key,
+        payload,
+        anchor: at,
+        reason: "trigger-press",
+        event
+      });
+      if (by === "keyboard") {
+        show({ focus: "first", event });
+      }
+      return;
+    }
+    show({
+      focus: by === "keyboard" ? "first" : "popup",
+      event,
+      by,
+      anchor: at,
+      trigger: key,
+      payload
+    });
+  }
+  function findEntry(el) {
+    const entry = entryOf(el);
+    if (entry) {
+      return { entry };
+    }
+    for (const child of children) {
+      const found = child.internal.findEntry(el);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  function treeContains(target) {
+    const el = popup.element() ?? element("content");
+    if (el && composedContains(el, target)) {
+      return true;
+    }
+    return [...children].some((child) => child.treeContains(target));
+  }
+  function shownEntries() {
+    const list = entries.list();
+    const el = popup.element();
+    return el && rendered(el) ? list.filter((entry) => rendered(entry.el)) : list;
+  }
+  function runPendingFocus() {
+    const focus = pendingFocus;
+    pendingFocus = "none";
+    const list = shownEntries();
+    if (focus === "first" && list.length) {
+      highlight(list[0].key, { scroll: true });
+    } else if (focus === "last" && list.length) {
+      highlight(list.at(-1).key, { scroll: true });
+    } else if (focus === "popup") {
+      return popup.element();
+    }
+  }
+  function onKeyDown(event) {
+    const target = event.target;
+    if (target.closest('[role="menu"]') !== popup.element()) {
+      return;
+    }
+    const list = shownEntries();
+    const focused = entryOf(document.activeElement);
+    const currentKey = focused?.key ?? store.get().highlighted;
+    const index = list.findIndex((entry) => entry.key === currentKey);
+    const current = list[index];
+    const loop = options().loop ?? true;
+    const move = (next) => {
+      event.preventDefault();
+      if (!list.length) {
+        return;
+      }
+      const clamped = loop ? (next + list.length) % list.length : Math.max(0, Math.min(list.length - 1, next));
+      highlight(list[clamped].key, { scroll: true });
+    };
+    const rtl = isRTL(popup.element());
+    const key = rtl && event.key === "ArrowRight" ? "ArrowLeft" : rtl && event.key === "ArrowLeft" ? "ArrowRight" : event.key;
+    switch (key) {
+      case "ArrowDown":
+        return move(index === -1 ? 0 : index + 1);
+      case "ArrowUp":
+        return move(index === -1 ? list.length - 1 : index - 1);
+      case "Home":
+      case "PageUp":
+        return move(0);
+      case "End":
+      case "PageDown":
+        return move(list.length - 1);
+      case "ArrowRight":
+        if (current?.openSubmenu && !current.disabled()) {
+          event.preventDefault();
+          current.openSubmenu("first", "trigger-press", event);
+        } else if (root().internal.barArrow(1, event)) {
+          event.preventDefault();
+        }
+        return;
+      case "ArrowLeft":
+        if (parent) {
+          event.preventDefault();
+          hide({ reason: "escape-key", event, focus: false });
+          focusTriggerItem();
+        } else if (barArrow(-1, event)) {
+          event.preventDefault();
+        }
+        return;
+      case "Escape": {
+        const child = openChild();
+        const layer = child ? child.internal.layer() : popup.layer();
+        if (escapesLayerAbove(layer?.order ?? 0, target.ownerDocument)) {
+          return;
+        }
+        if (child && child.internal.layer()?.takesEscape?.() !== false) {
+          event.preventDefault();
+          child.hide({ reason: "escape-key", event, focus: false });
+          return;
+        }
+        if (popup.layer()?.takesEscape?.() === false) {
+          return;
+        }
+        event.preventDefault();
+        if (parent) {
+          hide({ reason: "escape-key", event, focus: false });
+          focusTriggerItem();
+        } else {
+          hide({ reason: "escape-key", event });
+        }
+        return;
+      }
+      case "Tab":
+        return popup.keydown(event);
+      case "Enter":
+      case " ": {
+        if (event.key === " " && typeahead.active()) {
+          const found = typeahead(
+            " ",
+            list.map((entry) => entry.label()),
+            index
+          );
+          if (found !== -1) {
+            event.preventDefault();
+            highlight(list[found].key, { scroll: true });
+            return;
+          }
+          typeahead.reset();
+        }
+        event.preventDefault();
+        if (!current || current.disabled()) {
+          return;
+        }
+        if (current.openSubmenu) {
+          current.openSubmenu("first", "trigger-press", event);
+          return;
+        }
+        withSource(sourceOf(event), () => current.el.click());
+        return;
+      }
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const found = typeahead(
+        event.key,
+        list.map((entry) => entry.label()),
+        index
+      );
+      if (found !== -1) {
+        event.preventDefault();
+        highlight(list[found].key, { scroll: true });
+      }
+    }
+  }
+  return api;
+}
+var rendered = (el) => !el.closest("[inert]") && (el.checkVisibility?.({ visibilityProperty: true }) ?? !el.closest("[hidden]"));
+var menuApi = menuApiBody;
+var triggerDisabled = (state, props) => !!props.disabled || state.barDisabled;
+export {
+  bindItemShortcuts,
+  itemSelector,
+  menuApi,
+  triggerDisabled
+};

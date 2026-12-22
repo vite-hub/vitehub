@@ -1,0 +1,655 @@
+import { type Modal, type PopupFocusTarget } from "../../foundation/popups/popup.js";
+import { type PortalProps, type PositionProps } from "../../foundation/platform/position.js";
+import { type PresentationSetting } from "../../foundation/popups/presentation.js";
+import { type PopupState } from "../../foundation/popups/create-popup.js";
+import { popoverPreset } from "../../foundation/popups/popup-presets.js";
+import type { ChangeDetails, DismissAttemptReason } from "../../foundation/kernel/details.js";
+import type { Named, PrimitiveContext, PrimitiveOptions } from "../../foundation/kernel/primitive-types.js";
+import type { DismissOptions } from "../../foundation/popups/dismissal.js";
+/**
+ * Why a popover opened or closed.
+ * @stable
+ */
+type PopoverOpenChangeReason = "trigger-press" | "trigger-hover" | "outside-press" | "escape-key" | "focus-out" | "window-blur" | "close-press" | "back" | "shortcut" | "swipe" | "anchor-hidden" | "imperative";
+/**
+ * The dismissals `dismissible` refuses that `onDismissAttempt` hears about.
+ * @stable
+ */
+type PopoverDismissReason = Extract<PopoverOpenChangeReason, DismissAttemptReason>;
+/**
+ * Why the popover's payload changed: a trigger opened it, another trigger took it over while open, or a controller opened it or gave the open one another payload.
+ * @stable
+ */
+type PopoverPayloadChangeReason = "trigger-press" | "trigger-hover" | "shortcut" | "imperative";
+/**
+ * Opens, closes and inspects a popover from outside it: a toolbar, a hotkey,
+ * a test, or triggers outside the popover. Pass it as the `controller` option.
+ * `Payload` is the type of the data triggers and `open()` pass to the content,
+ * and `Result` the type of `close({ returnValue })`, which `open()` resolves with.
+ * @stable
+ */
+declare function createPopoverController<Payload = unknown, Result = string>(): import("../../index.js").PopupController<Payload, PopoverOpenChangeReason, {}, Result, PopoverPayloadChangeReason>;
+/**
+ * A controller from `createPopoverController()`. Pass it as the `controller`
+ * option.
+ * @stable
+ */
+type PopoverController<Payload = unknown, Result = string> = ReturnType<typeof createPopoverController<Payload, Result>>;
+/**
+ * Where focus goes when the popover opens. `"auto"` picks the first focusable
+ * element, or the popover itself when it has none. `"content"` focuses the
+ * popover itself and `"none"` leaves focus where it is. A CSS selector, an
+ * element or a function picks a specific element.
+ * @stable
+ */
+type PopoverInitialFocus = "auto" | "content" | "none" | (string & {}) | HTMLElement | (() => HTMLElement | null | undefined);
+/**
+ * Where focus goes when the popover closes while focus was inside it.
+ * `"trigger"` returns it to the trigger and `"none"` leaves it. A CSS
+ * selector, an element or a function picks a specific element.
+ * @stable
+ */
+type PopoverFinalFocus = PopupFocusTarget;
+/**
+ * The options `popover` takes. A component takes them as props on its root.
+ * @stable
+ */
+type PopoverOptions = PortalProps & {
+    /** Whether the popover is open. Pass it to control the popover. */
+    open?: boolean;
+    /**
+     * Whether the popover starts open, when uncontrolled.
+     * @defaultValue false
+     */
+    defaultOpen?: boolean;
+    /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+    onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+    /** Runs once the popover has finished opening or closing, after any animation. */
+    onOpenChangeComplete?: (open: boolean) => void;
+    /**
+     * Runs when the payload the content shows changes: a trigger with another payload opens the
+     * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+     * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+     */
+    onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+    /**
+     * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+     * @defaultValue false, or true while it presents as a sheet
+     */
+    modal?: Extract<Modal, boolean | "trap-focus">;
+    /**
+     * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+     * @defaultValue false
+     */
+    openOnHover?: boolean;
+    /**
+     * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+     * @defaultValue 300
+     */
+    delay?: number;
+    /**
+     * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+     * @defaultValue 0
+     */
+    closeDelay?: number;
+    /**
+     * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+     * @defaultValue "popover"
+     */
+    presentation?: PresentationSetting<"popover">;
+    /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+    controller?: PopoverController<any>;
+} & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions;
+type TriggerProps = {
+    /**
+     * Stops the trigger from opening the popover. A native button can't be focused or pressed, unless `focusableWhenDisabled` is set.
+     * @defaultValue false
+     */
+    disabled?: boolean;
+    /**
+     * Keeps a disabled trigger in the tab order with `aria-disabled` instead of the native attribute, so it can host a tooltip that says why. Presses still do nothing.
+     * @defaultValue false
+     */
+    focusableWhenDisabled?: boolean;
+    /** Data for the content to render when this trigger opens the popover, like the row it belongs to. */
+    payload?: unknown;
+    /** A keyboard shortcut that presses the trigger, like `"mod+i"`. `mod` is Command on Apple platforms and Control elsewhere. Sets `aria-keyshortcuts`. */
+    shortcut?: string;
+};
+type ContentProps = PositionProps & PortalProps & {
+    /**
+     * Which side of the trigger the popover opens on.
+     * @defaultValue "bottom"
+     */
+    side?: PositionProps["side"];
+    /**
+     * How the popover lines up with the trigger along that side.
+     * @defaultValue "center"
+     */
+    align?: PositionProps["align"];
+    /**
+     * Gap between the trigger and the popover, in pixels.
+     * @defaultValue 4
+     */
+    sideOffset?: number;
+    /**
+     * Shift along the trigger, in pixels.
+     * @defaultValue 0
+     */
+    alignOffset?: number;
+    /**
+     * Where focus goes when the popover opens. Opening on hover never moves focus, and opening with touch focuses the popover itself so no on-screen keyboard appears, unless this is set to something other than `"auto"`.
+     * @defaultValue "auto"
+     */
+    initialFocus?: PopoverInitialFocus;
+    /**
+     * Where focus goes when the popover closes while focus is inside it.
+     * @defaultValue "trigger"
+     */
+    finalFocus?: PopoverFinalFocus;
+    /**
+     * Whether the popover stays in the page, hidden, while closed. Its content keeps its state between opens.
+     * @defaultValue false
+     */
+    keepMounted?: boolean;
+    /**
+     * Renders the popover where it is in the page instead of above it, inside its parent's layout and stacking, and leaves placing it to your CSS: `side`, `align` and the offsets don't apply.
+     * @defaultValue false
+     */
+    inline?: boolean;
+};
+type ShortcutProps = {
+    /** The keys to show. Inside a trigger, its `shortcut`. */
+    shortcut?: string;
+};
+/**
+ * The props the `trigger` slot of `popover` takes.
+ * @stable
+ */
+type PopoverTriggerProps = TriggerProps & {
+    /** Connects a trigger outside the popover, like one per table row, to the popover with this controller. */
+    controller?: PopoverController<any>;
+};
+/**
+ * The props the `content` slot of `popover` takes.
+ * @stable
+ */
+type PopoverContentProps = ContentProps;
+/**
+ * The props the `shortcut` slot of `popover` takes.
+ * @stable
+ */
+type PopoverShortcutProps = ShortcutProps;
+/**
+ * The state the `trigger` slot of `popover` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type PopoverTriggerState = {
+    /** Whether the popover is open from this trigger. */
+    open: boolean;
+    /** Set by the trigger's `disabled` prop, which stops it opening the popover. */
+    disabled: boolean;
+};
+/**
+ * The state the `content` slot of `popover` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type PopoverContentState<Payload = unknown> = {
+    /** Whether the popover is open. False while it animates out. */
+    open: boolean;
+    /** The `modal` setting. */
+    modal: boolean | "trap-focus";
+    /** How it presents this time it's open. */
+    presentation: "popover" | "sheet";
+    /**
+     * The payload of the last open, from the trigger that opened it or a
+     * controller, typed as the controller's `Payload`.
+     */
+    payload: Payload | undefined;
+};
+/**
+ * The state the `arrow` slot of `popover` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type PopoverArrowState = {
+    /** Whether the popover is open. False as soon as it starts closing, while it still animates out. */
+    open: boolean;
+};
+/**
+ * The state the `shortcut` slot of `popover` hands `render` functions and
+ * state-based class names.
+ * @stable
+ */
+type PopoverShortcutState = {
+    /** The shortcut formatted for this platform: `⌘I` on Apple platforms and `Ctrl+I` elsewhere. Empty without one. */
+    text: string;
+};
+type PopoverState = PopupState & {
+    apple: boolean;
+};
+/**
+ * `popover`'s api, which its slots and controller call.
+ * Adapters expose it as `api`.
+ * @stable
+ */
+interface PopoverApi extends ReturnType<typeof popoverApiBody> {
+}
+declare function popoverApiBody(context: PrimitiveContext<PopoverOptions, PopoverState, string>): {
+    internal: import("../../foundation/popups/create-popup.js").PopupCore & {
+        dismissal: {
+            allows(reason: string, event?: Event): boolean;
+            sheet: {
+                dismissible: () => boolean;
+                onDismissAttempt: (event?: Event) => void | undefined;
+            };
+        };
+        presentation: {
+            open: () => void;
+            resolve: () => string;
+            bind(el: HTMLElement, config: import("../../foundation/popups/index.js").SheetConfig): () => void;
+        };
+        press: {
+            press: (key: string, props: import("../../index.js").PopupTriggerProps, event?: Event) => void | Promise<import("../../index.js").PopupResult<string, string>>;
+            contains: (target: Node, event?: Event) => boolean;
+            initialFocus: typeof import("../../foundation/popups/index.js").initialFocusTarget;
+            contentAttrs: (state: PopupState, id: string, role: string | undefined) => {
+                "aria-labelledby": string | undefined;
+                "aria-describedby": string | undefined;
+                "aria-modal": string | undefined;
+                "data-presentation": "dialog" | "popover" | "sheet" | undefined;
+            };
+            triggerAttrs(state: PopupState, id: string, key: string, props: import("../../index.js").PopupTriggerProps, role?: string): {
+                disabled: string | undefined;
+                "aria-disabled": string | undefined;
+                "data-disabled": string | undefined;
+                "aria-haspopup": string | undefined;
+                type: string;
+                "data-open": string | undefined;
+                "data-closed": string | undefined;
+                id: string | undefined;
+                "aria-expanded": string;
+                "aria-controls": string | undefined;
+            };
+        };
+        group: {
+            delay: (delay: number) => number;
+            opening: (event?: Event) => void;
+            change(open: boolean): void;
+            instant: () => boolean;
+            join(): void;
+        } | undefined;
+        hover: {
+            clear: () => void;
+            closing(): void;
+            change(open: boolean): void;
+            enter(event: PointerEvent, key?: string, payload?: unknown): void;
+            leave: (event: PointerEvent) => void;
+            leaveContent(event: PointerEvent): void;
+        };
+        focus: {
+            clear: () => void;
+            enter(key: string, payload: unknown, event: FocusEvent): void;
+            leave(event: FocusEvent): void;
+            keydown(event: KeyboardEvent): boolean;
+            triggerAttrs(state: PopupState, id: string, key: string, props: import("../../index.js").PopupTriggerProps, role?: string): {
+                "aria-describedby": string | undefined;
+                "data-disabled": string | undefined;
+                "data-open": string | undefined;
+                "data-closed": string | undefined;
+            };
+        } | undefined;
+        triggerName: {
+            contentAttrs: (state: PopupState, id: string) => {
+                "aria-labelledby": string | undefined;
+                "aria-label": string | undefined;
+                "aria-modal": string | undefined;
+            };
+        } | undefined;
+        rules: import("../../foundation/popups/create-popup.js").PopupRules | undefined;
+    } & {
+        shortcutOf: (el: HTMLElement) => string | undefined;
+    };
+    focus: () => void;
+    close: (options?: (import("../../index.js").PopupChangeOptions<PopoverOpenChangeReason> & {
+        returnValue?: string | undefined;
+    }) | undefined) => boolean;
+    open: (options?: (import("../../index.js").PopupChangeOptions<PopoverPayloadChangeReason> & {
+        payload?: any;
+        anchor?: import("../../index.js").Anchor;
+        signal?: AbortSignal;
+    }) | undefined) => Promise<import("../../index.js").PopupResult<PopoverOpenChangeReason, string>>;
+    toggle: (options?: import("../../index.js").PopupChangeOptions<PopoverOpenChangeReason> | undefined) => boolean;
+    isOpen: () => boolean;
+    setOpen: (open: boolean, options?: import("../../index.js").PopupChangeOptions<PopoverOpenChangeReason> | undefined) => boolean;
+    getPayload: () => any;
+};
+declare const popoverPrimitive: ((initialOptions: PortalProps & {
+    /** Whether the popover is open. Pass it to control the popover. */
+    open?: boolean;
+    /**
+     * Whether the popover starts open, when uncontrolled.
+     * @defaultValue false
+     */
+    defaultOpen?: boolean;
+    /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+    onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+    /** Runs once the popover has finished opening or closing, after any animation. */
+    onOpenChangeComplete?: (open: boolean) => void;
+    /**
+     * Runs when the payload the content shows changes: a trigger with another payload opens the
+     * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+     * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+     */
+    onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+    /**
+     * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+     * @defaultValue false, or true while it presents as a sheet
+     */
+    modal?: Extract<Modal, boolean | "trap-focus">;
+    /**
+     * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+     * @defaultValue false
+     */
+    openOnHover?: boolean;
+    /**
+     * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+     * @defaultValue 300
+     */
+    delay?: number;
+    /**
+     * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+     * @defaultValue 0
+     */
+    closeDelay?: number;
+    /**
+     * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+     * @defaultValue "popover"
+     */
+    presentation?: PresentationSetting<"popover">;
+    /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+    controller?: PopoverController<any>;
+} & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions & {
+    id: string;
+}) => {
+    types: {
+        options: PopoverOptions;
+        state: PopoverState;
+        api: PopoverApi;
+        slots: {
+            trigger: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<TriggerProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverTriggerState>>;
+            content: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<ContentProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverContentState<unknown>>>;
+            viewport: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+            title: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+            description: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+            close: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+            arrow: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, NoInfer<import("../../index.js").PopupPartState>>;
+            shortcut: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<{
+                shortcut?: string;
+            }> & import("../../index.js").BaseSlotProps, NoInfer<{
+                text: string;
+            }>>;
+        };
+    };
+    name: string;
+    id: string;
+    get: () => PopoverState;
+    subscribe: (listener: import("../../index.js").Listener) => () => void;
+    readonly api: PopoverApi;
+    part: <S extends "shortcut" | "close" | "title" | "content" | "arrow" | "trigger" | "viewport" | "description">(slot: S, props?: import("../../index.js").SlotProps<{
+        trigger: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<TriggerProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverTriggerState>>;
+        content: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<ContentProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverContentState<unknown>>>;
+        viewport: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        title: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        description: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        close: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        arrow: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, NoInfer<import("../../index.js").PopupPartState>>;
+        shortcut: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<{
+            shortcut?: string;
+        }> & import("../../index.js").BaseSlotProps, NoInfer<{
+            text: string;
+        }>>;
+    }[S]>, rendering?: boolean) => import("../../index.js").Part<PopoverState, PopoverApi, import("../../index.js").SlotProps<{
+        trigger: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<TriggerProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverTriggerState>>;
+        content: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<ContentProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverContentState<unknown>>>;
+        viewport: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        title: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        description: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        close: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        arrow: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, NoInfer<import("../../index.js").PopupPartState>>;
+        shortcut: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<{
+            shortcut?: string;
+        }> & import("../../index.js").BaseSlotProps, NoInfer<{
+            text: string;
+        }>>;
+    }[S]>>;
+    use: (feature: import("../../index.js").Feature<PopoverApi>) => void;
+    preview(next: PortalProps & {
+        /** Whether the popover is open. Pass it to control the popover. */
+        open?: boolean;
+        /**
+         * Whether the popover starts open, when uncontrolled.
+         * @defaultValue false
+         */
+        defaultOpen?: boolean;
+        /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+        onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+        /** Runs once the popover has finished opening or closing, after any animation. */
+        onOpenChangeComplete?: (open: boolean) => void;
+        /**
+         * Runs when the payload the content shows changes: a trigger with another payload opens the
+         * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+         * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+         */
+        onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+        /**
+         * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+         * @defaultValue false, or true while it presents as a sheet
+         */
+        modal?: Extract<Modal, boolean | "trap-focus">;
+        /**
+         * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+         * @defaultValue false
+         */
+        openOnHover?: boolean;
+        /**
+         * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+         * @defaultValue 300
+         */
+        delay?: number;
+        /**
+         * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+         * @defaultValue 0
+         */
+        closeDelay?: number;
+        /**
+         * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+         * @defaultValue "popover"
+         */
+        presentation?: PresentationSetting<"popover">;
+        /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+        controller?: PopoverController<any>;
+    } & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions & {
+        id: string;
+    }, rendering?: boolean): PopoverState | undefined;
+    readonly derives: boolean;
+    view<T>(state: PopoverState, read: () => T, around?: Record<string, object>): T;
+    setOptions(next: PortalProps & {
+        /** Whether the popover is open. Pass it to control the popover. */
+        open?: boolean;
+        /**
+         * Whether the popover starts open, when uncontrolled.
+         * @defaultValue false
+         */
+        defaultOpen?: boolean;
+        /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+        onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+        /** Runs once the popover has finished opening or closing, after any animation. */
+        onOpenChangeComplete?: (open: boolean) => void;
+        /**
+         * Runs when the payload the content shows changes: a trigger with another payload opens the
+         * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+         * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+         */
+        onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+        /**
+         * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+         * @defaultValue false, or true while it presents as a sheet
+         */
+        modal?: Extract<Modal, boolean | "trap-focus">;
+        /**
+         * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+         * @defaultValue false
+         */
+        openOnHover?: boolean;
+        /**
+         * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+         * @defaultValue 300
+         */
+        delay?: number;
+        /**
+         * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+         * @defaultValue 0
+         */
+        closeDelay?: number;
+        /**
+         * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+         * @defaultValue "popover"
+         */
+        presentation?: PresentationSetting<"popover">;
+        /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+        controller?: PopoverController<any>;
+    } & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions & {
+        id: string;
+    }): void;
+    startState: (next: PortalProps & {
+        /** Whether the popover is open. Pass it to control the popover. */
+        open?: boolean;
+        /**
+         * Whether the popover starts open, when uncontrolled.
+         * @defaultValue false
+         */
+        defaultOpen?: boolean;
+        /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+        onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+        /** Runs once the popover has finished opening or closing, after any animation. */
+        onOpenChangeComplete?: (open: boolean) => void;
+        /**
+         * Runs when the payload the content shows changes: a trigger with another payload opens the
+         * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+         * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+         */
+        onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+        /**
+         * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+         * @defaultValue false, or true while it presents as a sheet
+         */
+        modal?: Extract<Modal, boolean | "trap-focus">;
+        /**
+         * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+         * @defaultValue false
+         */
+        openOnHover?: boolean;
+        /**
+         * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+         * @defaultValue 300
+         */
+        delay?: number;
+        /**
+         * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+         * @defaultValue 0
+         */
+        closeDelay?: number;
+        /**
+         * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+         * @defaultValue "popover"
+         */
+        presentation?: PresentationSetting<"popover">;
+        /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+        controller?: PopoverController<any>;
+    } & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions & {
+        id: string;
+    }) => PopoverState;
+    follow(current: () => PortalProps & {
+        /** Whether the popover is open. Pass it to control the popover. */
+        open?: boolean;
+        /**
+         * Whether the popover starts open, when uncontrolled.
+         * @defaultValue false
+         */
+        defaultOpen?: boolean;
+        /** Runs when the popover wants to open or close. `details.reason` says why, and `details.cancel()` stops it. */
+        onOpenChange?: (open: boolean, details: ChangeDetails<PopoverOpenChangeReason>) => void;
+        /** Runs once the popover has finished opening or closing, after any animation. */
+        onOpenChangeComplete?: (open: boolean) => void;
+        /**
+         * Runs when the payload the content shows changes: a trigger with another payload opens the
+         * popover, or takes the open popover over, which fires no `onOpenChange`, and so does a
+         * controller's `open({ payload })` on the open popover. `details.cancel()` keeps the previous payload.
+         */
+        onPayloadChange?: (payload: unknown, details: ChangeDetails<PopoverPayloadChangeReason>) => void;
+        /**
+         * `false`: the rest of the page stays usable, and focus leaving the popover closes it. `true`: also traps focus, locks scroll and makes the rest of the page inert, and an outside press only closes the popover. `"trap-focus"`: traps focus but leaves the page scrollable and clickable.
+         * @defaultValue false, or true while it presents as a sheet
+         */
+        modal?: Extract<Modal, boolean | "trap-focus">;
+        /**
+         * Whether resting the pointer on the trigger opens the popover. Pressing the trigger still opens it, so keyboard and touch users can too.
+         * @defaultValue false
+         */
+        openOnHover?: boolean;
+        /**
+         * Milliseconds the pointer rests on the trigger before the popover opens, with `openOnHover`.
+         * @defaultValue 300
+         */
+        delay?: number;
+        /**
+         * Milliseconds before the popover closes once the pointer leaves it and its trigger, with `openOnHover`.
+         * @defaultValue 0
+         */
+        closeDelay?: number;
+        /**
+         * How the popover presents. `"sheet"` slides it up from the bottom of the screen, where it can be swiped away, and `"auto"` does that on small touch screens. Decided each time it opens; the server renders `"popover"` for `"auto"`.
+         * @defaultValue "popover"
+         */
+        presentation?: PresentationSetting<"popover">;
+        /** Opens, closes and inspects the popover from anywhere, and connects triggers outside it. Create one with `createPopoverController()`. */
+        controller?: PopoverController<any>;
+    } & DismissOptions<PopoverOpenChangeReason> & PrimitiveOptions & {
+        id: string;
+    }): (state?: PopoverState, before?: PopoverOptions | undefined) => Partial<PopoverState> | undefined;
+    destroy(): void;
+}) & {
+    options: Record<string, import("../../index.js").PropSpec> | undefined;
+    slots: {
+        trigger: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<TriggerProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverTriggerState>>;
+        content: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<ContentProps> & import("../../index.js").BaseSlotProps, NoInfer<PopoverContentState<unknown>>>;
+        viewport: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        title: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        description: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        close: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, {}>;
+        arrow: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, import("../../index.js").BaseSlotProps, NoInfer<import("../../index.js").PopupPartState>>;
+        shortcut: import("../../index.js").SlotDefinition<PopoverState, PopoverApi, NoInfer<{
+            shortcut?: string;
+        }> & import("../../index.js").BaseSlotProps, NoInfer<{
+            text: string;
+        }>>;
+    };
+};
+/**
+ * The type of `popover`.
+ * @stable
+ */
+interface PopoverPrimitive extends Named<typeof popoverPrimitive> {
+}
+/**
+ * The popover primitive, with the slots `trigger`, `content`, `viewport`,
+ * `title`, `description`, `close`, `arrow`, `shortcut`.
+ * Render it with an adapter's `usePrimitive`, or compose it inside your own
+ * primitive.
+ * @stable
+ */
+declare const popover: PopoverPrimitive;
+export { createPopoverController, popover, popoverPreset, type PopoverApi, type PopoverArrowState, type PopoverContentProps, type PopoverContentState, type PopoverController, type PopoverDismissReason, type PopoverFinalFocus, type PopoverInitialFocus, type PopoverOpenChangeReason, type PopoverOptions, type PopoverPayloadChangeReason, type PopoverPrimitive, type PopoverShortcutProps, type PopoverShortcutState, type PopoverTriggerProps, type PopoverTriggerState, };

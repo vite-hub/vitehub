@@ -1,0 +1,29 @@
+<!--
+@lucide/svelte v1.80.0 - ISC
+
+This source code is licensed under the ISC license.
+See the LICENSE file in the root directory of this source tree.
+-->
+
+
+<script module lang="ts">export const __iconData = { "name": "trash-leaf", "size": 24, "node": [["path", { "d": "M10 11v3.123" }], ["path", { "d": "M12 22c0-1.333.84-2.382 2.31-2.667 1.1-.213 2.236-.889 2.69-1.333" }], ["path", { "d": "M14 11h.01" }], ["path", { "d": "M17 22a4 4 0 0 1-.847-7.91c2.723-.587 3.621-.885 4.568-1.996a.253.253 0 0 1 .426.053c.46 1.067.853 2.459.853 4.353 0 3-2.239 5.5-5 5.5" }], ["path", { "d": "M19 6v2.483" }], ["path", { "d": "M3 6h18" }], ["path", { "d": "M8 22H7a2 2 0 0 1-2-2V6" }], ["path", { "d": "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }]] };
+/**
+ * @deprecated Access `__iconData` instead.
+ */
+export const __iconNode = __iconData.node;
+</script>
+
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+
+<!--
+@component
+
+Lucide SVG icon component, renders SVG Element with children.
+
+@preview ![img](data:image/svg+xml;base64,PHN2ZyAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogIHdpZHRoPSIyNCIKICBoZWlnaHQ9IjI0IgogIHZpZXdCb3g9IjAgMCAyNCAyNCIKICBmaWxsPSJub25lIgogIHN0cm9rZT0iIzAwMCIgc3R5bGU9ImJhY2tncm91bmQtY29sb3I6ICNmZmY7IGJvcmRlci1yYWRpdXM6IDJweCIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMTAgMTF2My4xMjMiIC8+CiAgPHBhdGggZD0iTTEyIDIyYzAtMS4zMzMuODQtMi4zODIgMi4zMS0yLjY2NyAxLjEtLjIxMyAyLjIzNi0uODg5IDIuNjktMS4zMzMiIC8+CiAgPHBhdGggZD0iTTE0IDExaC4wMSIgLz4KICA8cGF0aCBkPSJNMTcgMjJhNCA0IDAgMCAxLS44NDctNy45MWMyLjcyMy0uNTg3IDMuNjIxLS44ODUgNC41NjgtMS45OTZhLjI1My4yNTMgMCAwIDEgLjQyNi4wNTNjLjQ2IDEuMDY3Ljg1MyAyLjQ1OS44NTMgNC4zNTMgMCAzLTIuMjM5IDUuNS01IDUuNSIgLz4KICA8cGF0aCBkPSJNMTkgNnYyLjQ4MyIgLz4KICA8cGF0aCBkPSJNMyA2aDE4IiAvPgogIDxwYXRoIGQ9Ik04IDIySDdhMiAyIDAgMCAxLTItMlY2IiAvPgogIDxwYXRoIGQ9Ik04IDZWNGEyIDIgMCAwIDEgMi0yaDRhMiAyIDAgMCAxIDIgMnYyIiAvPgo8L3N2Zz4K) - https://lucide.dev/icons/trash-leaf
+@see https://lucide.dev/guide/packages/lucide-svelte - Documentation
+-->
+
+<Icon {...props} icon={__iconData} />

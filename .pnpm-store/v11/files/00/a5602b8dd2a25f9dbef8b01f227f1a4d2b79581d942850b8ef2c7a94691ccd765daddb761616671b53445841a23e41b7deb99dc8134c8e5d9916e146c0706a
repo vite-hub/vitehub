@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Shows the keys of an item's shortcut, like `⌘S`, inside the item. Hidden from screen readers.
+ * @stable
+ */
+declare const MenuShortcut: import("svelte").Component<PartProps<"span">, {}, "">;
+type MenuShortcut = ReturnType<typeof MenuShortcut>;
+export default MenuShortcut;

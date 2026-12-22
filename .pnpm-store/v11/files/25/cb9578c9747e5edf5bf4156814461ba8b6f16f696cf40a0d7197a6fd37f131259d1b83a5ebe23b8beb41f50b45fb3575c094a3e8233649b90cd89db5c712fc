@@ -1,0 +1,11 @@
+import { type DateInputSegmentProps, type DateInputSegmentState } from "@ui-sdk/core/date-input";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"input", DateInputSegmentState> & DateInputSegmentProps;
+/**
+ * A segment, like the month: an input arrow keys step and digits fill, named
+ * by its unit. The text between segments renders as a span.
+ * @stable
+ */
+declare const DateInputSegment: import("svelte").Component<$$ComponentProps, {}, "">;
+type DateInputSegment = ReturnType<typeof DateInputSegment>;
+export default DateInputSegment;

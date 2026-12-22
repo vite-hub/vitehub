@@ -1,0 +1,10 @@
+import { type MenuCheckboxItemProps, type MenuCheckboxItemState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", MenuCheckboxItemState> & MenuCheckboxItemProps;
+/**
+ * An item that checks and unchecks an option.
+ * @stable
+ */
+declare const MenuCheckboxItem: import("svelte").Component<$$ComponentProps, {}, "checked">;
+type MenuCheckboxItem = ReturnType<typeof MenuCheckboxItem>;
+export default MenuCheckboxItem;

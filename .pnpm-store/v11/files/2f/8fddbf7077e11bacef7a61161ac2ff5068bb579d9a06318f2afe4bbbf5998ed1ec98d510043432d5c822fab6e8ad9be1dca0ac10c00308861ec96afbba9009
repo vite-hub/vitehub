@@ -1,0 +1,9 @@
+import { type ComboboxContentState } from "@ui-sdk/core/combobox";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The listbox. Without children, it renders the combobox's `items`, filtered.
+ * @stable
+ */
+declare const ComboboxList: import("svelte").Component<PartProps<"div", ComboboxContentState>, {}, "">;
+type ComboboxList = ReturnType<typeof ComboboxList>;
+export default ComboboxList;

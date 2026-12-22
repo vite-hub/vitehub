@@ -1,0 +1,11 @@
+import { type FileInputState, type FileInputTriggerProps } from "@ui-sdk/core/file-input";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", FileInputState> & FileInputTriggerProps;
+/**
+ * Opens the file picker. Inside a Field, the field's label names it with the
+ * button's own text. Outside the file input, it connects through `controller`.
+ * @stable
+ */
+declare const FileInputTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type FileInputTrigger = ReturnType<typeof FileInputTrigger>;
+export default FileInputTrigger;

@@ -1,0 +1,22 @@
+<!--
+@component
+An arrow on the content's edge that points at the trigger.
+@experimental
+-->
+<script lang="ts">
+  import { menu, type MenuArrowState } from "@ui-sdk/core/menu"
+  import { menuArrow } from "@ui-sdk/core/renderer"
+  import Part from "../part.svelte"
+  import { useHandle } from "../instance.js"
+  import { useHandlePart, type PartProps } from "../use-primitive.svelte.js"
+
+  let props: PartProps<"div", MenuArrowState> = $props()
+
+  const owner = useHandle(menu)
+  owner.instance.use(menuArrow)
+  const arrow = useHandlePart(owner, "arrow")
+</script>
+
+{#if arrow.present}
+  <Part tag="div" part={arrow} {props} />
+{/if}

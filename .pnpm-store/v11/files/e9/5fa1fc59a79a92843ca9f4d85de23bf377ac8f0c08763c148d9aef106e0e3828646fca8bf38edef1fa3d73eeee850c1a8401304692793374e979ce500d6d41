@@ -1,0 +1,9 @@
+import type { CalendarSelectState } from "@ui-sdk/core/calendar";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * A native select of the months, in the locale, that turns the first month shown.
+ * @stable
+ */
+declare const CalendarMonthSelect: import("svelte").Component<PartProps<"select", CalendarSelectState>, {}, "">;
+type CalendarMonthSelect = ReturnType<typeof CalendarMonthSelect>;
+export default CalendarMonthSelect;

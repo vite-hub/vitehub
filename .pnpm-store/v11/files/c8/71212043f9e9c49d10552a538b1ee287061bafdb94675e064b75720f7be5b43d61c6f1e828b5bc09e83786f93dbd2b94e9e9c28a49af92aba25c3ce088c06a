@@ -1,0 +1,103 @@
+"use client";
+// src/field-context.ts
+import { fieldControlId, madeLabel, renderVersion } from "@ui-sdk/core/renderer";
+import * as React from "react";
+import { resolveLazy } from "./render-element.js";
+import {
+  renderElement,
+  slotIn
+} from "./use-primitive.js";
+var FieldContext = React.createContext(null);
+var noop = () => () => {
+};
+var zero = () => 0;
+function useFieldControl(own) {
+  return useJoinField(React.useContext(FieldContext), own);
+}
+function useJoinField(field, own) {
+  const version = field ? () => renderVersion(field.instance) : zero;
+  React.useSyncExternalStore(
+    field ? field.instance.subscribe : noop,
+    version,
+    version
+  );
+  if (!field) {
+    return null;
+  }
+  return {
+    name: field.name,
+    disabled: field.disabled,
+    // Merges the field's attributes for its control into the control's props,
+    // keeping the control's own description ahead of the field's. The field
+    // decides the id.
+    props: (props) => {
+      const label = props["aria-labelledby"];
+      const merged = slotIn(
+        field,
+        "control",
+        {
+          id: (own ?? props).id,
+          describedBy: props["aria-describedby"],
+          label: props["aria-label"]
+        },
+        {
+          ...props,
+          id: void 0,
+          "aria-labelledby": madeLabel(label) ? void 0 : label
+        }
+      );
+      return {
+        ...merged,
+        "aria-labelledby": merged["aria-labelledby"] ?? label,
+        "data-slot": props["data-slot"]
+      };
+    }
+  };
+}
+function withLabel(field, own) {
+  return {
+    ...field,
+    props: (props) => ({
+      ...field.props({ ...props, "aria-label": own["aria-label"] }),
+      "aria-label": props["aria-label"]
+    })
+  };
+}
+function ownDescription(props, render) {
+  const rendered = resolveLazy(render);
+  const own = React.isValidElement(rendered) ? rendered.props["aria-describedby"] : void 0;
+  if (own === void 0 || !React.isValidElement(rendered)) {
+    return [props, rendered];
+  }
+  const element = React.cloneElement(rendered, {
+    "aria-describedby": void 0
+  });
+  return [{ ...props, "aria-describedby": own }, element];
+}
+function controlRender(field, tag, render, after) {
+  if (!field && !after) {
+    return render;
+  }
+  return (props, state) => {
+    const [own, element] = field ? ownDescription(props, render) : [props, render];
+    return React.createElement(
+      React.Fragment,
+      null,
+      renderElement(tag, field ? field.props(own) : own, element, state),
+      after
+    );
+  };
+}
+function useFieldControlId() {
+  const field = React.useContext(FieldContext);
+  return field ? fieldControlId(field.api.id) : void 0;
+}
+export {
+  FieldContext,
+  controlRender,
+  ownDescription,
+  useFieldControl,
+  useFieldControlId,
+  useJoinField,
+  withLabel
+};

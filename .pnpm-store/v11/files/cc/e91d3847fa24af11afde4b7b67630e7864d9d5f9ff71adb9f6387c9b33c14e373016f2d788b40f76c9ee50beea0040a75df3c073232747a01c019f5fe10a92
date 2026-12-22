@@ -1,0 +1,10 @@
+import { type ColorPickerSwatchItemProps, type ColorPickerSwatchItemState } from "@ui-sdk/core/color-picker";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", ColorPickerSwatchItemState> & ColorPickerSwatchItemProps;
+/**
+ * A preset color, as `--color-picker-color`. Pressing it sets the value.
+ * @experimental
+ */
+declare const ColorPickerSwatchItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type ColorPickerSwatchItem = ReturnType<typeof ColorPickerSwatchItem>;
+export default ColorPickerSwatchItem;

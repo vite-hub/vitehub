@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A visible label for the select. Pressing it focuses the trigger, like a native select's label.
+ * @stable
+ */
+declare const SelectLabel: import("svelte").Component<PartProps<"div">, {}, "">;
+type SelectLabel = ReturnType<typeof SelectLabel>;
+export default SelectLabel;

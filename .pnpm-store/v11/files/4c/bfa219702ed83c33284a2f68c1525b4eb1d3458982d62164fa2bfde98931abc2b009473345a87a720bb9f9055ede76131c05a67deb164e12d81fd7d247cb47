@@ -1,0 +1,10 @@
+import { type TreeItemPartProps, type TreeItemState } from "@ui-sdk/core/tree";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", TreeItemState> & TreeItemPartProps;
+/**
+ * The item's checkbox, with `checkable`. Screen readers hear the item's checked state instead.
+ * @stable
+ */
+declare const TreeItemCheckbox: import("svelte").Component<$$ComponentProps, {}, "">;
+type TreeItemCheckbox = ReturnType<typeof TreeItemCheckbox>;
+export default TreeItemCheckbox;

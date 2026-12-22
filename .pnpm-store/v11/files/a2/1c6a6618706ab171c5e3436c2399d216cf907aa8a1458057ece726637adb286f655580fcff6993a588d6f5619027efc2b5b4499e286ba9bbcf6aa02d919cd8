@@ -1,0 +1,15 @@
+import { toggle as togglePrimitive, } from "@ui-sdk/core/toggle";
+import { getContext } from "svelte";
+const ToggleGroupKey = Symbol("toggle-group");
+/** The group a toggle belongs to, if any. */
+function useToggleGroup() {
+    return getContext(ToggleGroupKey) ?? null;
+}
+function useToggle() {
+    const toggle = getContext(togglePrimitive);
+    if (!toggle) {
+        throw new Error("<ToggleIcon> must be used inside <Toggle>.");
+    }
+    return toggle;
+}
+export { ToggleGroupKey, useToggle, useToggleGroup, };

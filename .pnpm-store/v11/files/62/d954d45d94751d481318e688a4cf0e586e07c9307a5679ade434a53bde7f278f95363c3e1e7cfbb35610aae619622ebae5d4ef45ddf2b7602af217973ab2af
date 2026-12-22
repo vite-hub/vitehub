@@ -1,0 +1,9 @@
+import type { SliderState } from "@ui-sdk/core/slider";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The filled part of the track: up to a single thumb, or between a range's thumbs.
+ * @stable
+ */
+declare const SliderIndicator: import("svelte").Component<PartProps<"div", SliderState>, {}, "">;
+type SliderIndicator = ReturnType<typeof SliderIndicator>;
+export default SliderIndicator;

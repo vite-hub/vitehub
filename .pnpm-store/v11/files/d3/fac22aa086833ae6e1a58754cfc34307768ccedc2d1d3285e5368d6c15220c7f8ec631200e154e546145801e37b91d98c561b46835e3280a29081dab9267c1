@@ -1,0 +1,8 @@
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A line between items or groups, hidden from screen readers.
+ * @stable
+ */
+declare const SelectSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
+type SelectSeparator = ReturnType<typeof SelectSeparator>;
+export default SelectSeparator;

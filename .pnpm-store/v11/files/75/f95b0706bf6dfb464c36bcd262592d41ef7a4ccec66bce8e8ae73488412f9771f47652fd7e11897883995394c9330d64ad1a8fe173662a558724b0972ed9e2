@@ -1,0 +1,12 @@
+import { type ComboboxItemIconProps, type ComboboxItemIconState } from "@ui-sdk/core/combobox";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", ComboboxItemIconState> & ComboboxItemIconProps;
+/**
+ * An icon inside an item. `ComboboxValueIcon` shows the selected item's
+ * next to the input. Screen readers, typeahead and filtering skip it, and
+ * `mirror` flips it in right-to-left text.
+ * @stable
+ */
+declare const ComboboxItemIcon: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxItemIcon = ReturnType<typeof ComboboxItemIcon>;
+export default ComboboxItemIcon;

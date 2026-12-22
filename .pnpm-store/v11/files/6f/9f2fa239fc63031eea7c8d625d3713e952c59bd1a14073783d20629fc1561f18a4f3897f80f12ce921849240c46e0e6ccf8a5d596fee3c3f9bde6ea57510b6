@@ -1,0 +1,10 @@
+import { type PopoverTriggerProps, type PopoverTriggerState } from "@ui-sdk/core/popover";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", PopoverTriggerState> & PopoverTriggerProps;
+/**
+ * The button that opens the popover. A trigger outside the popover connects through `controller`.
+ * @stable
+ */
+declare const PopoverTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type PopoverTrigger = ReturnType<typeof PopoverTrigger>;
+export default PopoverTrigger;

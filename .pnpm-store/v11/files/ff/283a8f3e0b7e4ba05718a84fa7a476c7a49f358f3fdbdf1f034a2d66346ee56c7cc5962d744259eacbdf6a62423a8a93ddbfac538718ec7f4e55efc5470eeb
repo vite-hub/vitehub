@@ -1,0 +1,11 @@
+import { type MenuContextTriggerProps, type MenuContextTriggerState } from "@ui-sdk/core/menu";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", MenuContextTriggerState> & MenuContextTriggerProps;
+/**
+ * An area that opens the menu at the pointer on a right-click or a long
+ * press, and on Shift+F10.
+ * @stable
+ */
+declare const MenuContextTrigger: import("svelte").Component<$$ComponentProps, {}, "">;
+type MenuContextTrigger = ReturnType<typeof MenuContextTrigger>;
+export default MenuContextTrigger;

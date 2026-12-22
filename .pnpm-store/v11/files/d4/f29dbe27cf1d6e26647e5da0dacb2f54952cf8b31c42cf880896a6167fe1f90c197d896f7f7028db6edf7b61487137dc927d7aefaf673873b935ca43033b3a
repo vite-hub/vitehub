@@ -1,0 +1,20 @@
+import { type PreferenceLike } from "@ui-sdk/core";
+import type { Snippet } from "svelte";
+import type { HTMLAttributes } from "svelte/elements";
+type $$ComponentProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
+    /** The preferences to show, from `createPreference` or `createColorScheme`. */
+    preferences: readonly PreferenceLike[];
+    /** The nonce your Content Security Policy gives inline scripts. */
+    nonce?: string;
+    children?: Snippet;
+};
+/**
+ * Shows preferences on `data-*` attributes, so CSS styles by them from the first paint: global ones on `<html>`,
+ * the rest on its own element, which has `display: contents`. On the server it renders one inline script as its
+ * first child, which puts every saved value on its attribute as the page loads, before hydration. Content that
+ * reads a preference, through `usePreference`, catches up after hydration.
+ * @experimental
+ */
+declare const Preferences: import("svelte").Component<$$ComponentProps, {}, "">;
+type Preferences = ReturnType<typeof Preferences>;
+export default Preferences;

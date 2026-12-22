@@ -1,0 +1,10 @@
+import { getContext } from "svelte";
+const PasswordInputKey = Symbol("password-input");
+function usePasswordInput(part) {
+    const context = getContext(PasswordInputKey);
+    if (!context) {
+        throw new Error(`${part} must be used inside <PasswordInput>.`);
+    }
+    return context;
+}
+export { PasswordInputKey, usePasswordInput };

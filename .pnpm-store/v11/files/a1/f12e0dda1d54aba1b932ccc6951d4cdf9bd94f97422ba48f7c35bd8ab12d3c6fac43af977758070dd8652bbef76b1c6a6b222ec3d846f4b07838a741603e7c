@@ -1,0 +1,11 @@
+import type { toolbar } from "@ui-sdk/core/toolbar";
+import type { PrimitiveHandle } from "./use-primitive.svelte";
+type ToolbarContext = PrimitiveHandle<typeof toolbar>;
+declare const ToolbarKey: unique symbol;
+declare const ToolbarGroupKey: unique symbol;
+/**
+ * The arrow keys and tab stop of the toolbar a toggle or a toggle group sits
+ * in, if any. A getter, so options that read it follow the group's disabled.
+ */
+declare function useToolbarScope(): () => (() => import("@ui-sdk/core/renderer").RovingScope) | undefined;
+export { type ToolbarContext, ToolbarGroupKey, ToolbarKey, useToolbarScope };

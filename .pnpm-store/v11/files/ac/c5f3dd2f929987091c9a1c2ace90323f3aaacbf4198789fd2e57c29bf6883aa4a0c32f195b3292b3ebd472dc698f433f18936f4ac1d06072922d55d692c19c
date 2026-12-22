@@ -1,0 +1,11 @@
+import { type SegmentedControlIndicatorProps, type SegmentedControlIndicatorState } from "@ui-sdk/core/segmented-control";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", SegmentedControlIndicatorState> & SegmentedControlIndicatorProps;
+/**
+ * Sits behind the checked item. Its box comes from the
+ * `--segmented-control-indicator-*` variables, measured from the root.
+ * @experimental
+ */
+declare const SegmentedControlIndicator: import("svelte").Component<$$ComponentProps, {}, "">;
+type SegmentedControlIndicator = ReturnType<typeof SegmentedControlIndicator>;
+export default SegmentedControlIndicator;

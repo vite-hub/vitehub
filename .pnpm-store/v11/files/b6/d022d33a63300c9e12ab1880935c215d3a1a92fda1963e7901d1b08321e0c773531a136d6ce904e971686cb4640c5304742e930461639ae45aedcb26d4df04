@@ -1,0 +1,357 @@
+// src/components/select/select-api.ts
+import "../../foundation/lists/async-options.js";
+import {
+  deriveOpen,
+  openerOf
+} from "../../foundation/popups/popup.js";
+import {
+  createPopup
+} from "../../foundation/popups/create-popup.js";
+import { initialFocusTarget } from "../../foundation/popups/popup-features.js";
+import { selectPreset } from "../../foundation/popups/popup-presets.js";
+import { revealInList } from "../../foundation/lists/listbox.js";
+import {
+  createListControl,
+  initialListControlState,
+  syncListControlState
+} from "../../foundation/lists/listbox-control.js";
+import { isDisabled } from "../../foundation/lists/listbox-parts.js";
+import {
+  keepListing
+} from "../../foundation/lists/listbox-listing.js";
+import { opensIntoList } from "../../foundation/lists/listbox-search.js";
+import { isSelectAll } from "../../foundation/lists/listbox-keys.js";
+import { createSelectKeyboard } from "./select-keyboard.js";
+import "../../foundation/lists/item-icon.js";
+import { keepsValueOnReset } from "../../foundation/forms/value.js";
+var virtual = (state) => (state.searchable || state.virtualFocus) && !state.focusInList;
+function initialSelectState(options) {
+  return {
+    ...initialListControlState(options),
+    labeled: null,
+    autoComplete: options.autoComplete,
+    placeholder: options.placeholder,
+    searchable: false,
+    virtualFocus: !!options.virtualFocus
+  };
+}
+function syncSelectState(options) {
+  return {
+    ...syncListControlState(options),
+    virtualFocus: !!options.virtualFocus,
+    autoComplete: options.autoComplete,
+    placeholder: options.placeholder
+  };
+}
+function selectApiBody(context) {
+  const { id, store, options, element } = context;
+  deriveOpen(
+    context,
+    ["highlighted", "prepared"],
+    (open) => open ? void 0 : { highlighted: null, prepared: true }
+  );
+  let pendingFocus = "selected";
+  let alignOffset;
+  const triggerElement = () => element("trigger");
+  const focusTrigger = (options2) => triggerElement()?.focus(options2);
+  const contentElement = () => popup.element() ?? element("content");
+  const searchElement = () => element("input");
+  const searching = () => virtual(store.get());
+  const filterQuery = () => {
+    const { searchable, mounted, query, composingFrom } = store.get();
+    return searchable && mounted ? composingFrom ?? query : "";
+  };
+  let pointerX = NaN;
+  let pointerY = NaN;
+  const listControl = createListControl(context, {
+    focus: () => searching() ? "virtual" : "real",
+    showEmpty: () => store.get().searchable && store.get().mounted && !(store.get().composingFrom ?? store.get().query).trim(),
+    filter: () => store.get().searchable ? options().filter ?? "contains" : void 0,
+    query: filterQuery,
+    contentElement
+  });
+  const { change, listbox, selection, setValue, needsList } = listControl;
+  keepListing(store, listbox, {
+    entry: (key, value) => selection.isSelected(key, value) ? "s" : "",
+    selectedKeys: () => options().isItemEqualToValue ? void 0 : selection.keys(),
+    inputs: () => [store.get().value]
+  });
+  const hooks = {};
+  const kit = createPopup(context, {
+    preset: selectPreset,
+    rules: () => ({
+      dismiss(reason, { event, focus }) {
+        if (reason === "focus-out") {
+          triggerElement()?.focus({ preventScroll: true });
+          return hide({ reason, event, focus: false });
+        }
+        hide({ reason, event, focus });
+      },
+      onOpenChange(open) {
+        if (open) {
+          return;
+        }
+        alignOffset = void 0;
+        listbox.resetTyping();
+        store.set({ highlighted: null });
+      },
+      onOpenChangeComplete(open, closed) {
+        if (!closed) {
+          return;
+        }
+        store.set({ focusInList: false });
+        if (store.get().query) {
+          setQuery("", closed.reason);
+        }
+      },
+      onShow() {
+        if (store.get().presentation === "sheet") {
+          queueMicrotask(revealSelected);
+        }
+      },
+      open(request, open) {
+        const { event, by } = request;
+        if (isDisabled(store.get())) {
+          return;
+        }
+        pendingFocus = request.focus ?? "selected";
+        const intoList = opensIntoList(event);
+        store.set({ focusInList: intoList });
+        open(intoList ? "keyboard" : by ?? openerOf(event));
+      }
+    })
+  });
+  const { control, popup } = kit.internal;
+  const presentation = kit.internal.presentation;
+  const { show, hide } = control;
+  function revealSelected() {
+    const selected = listbox.entries().find((entry) => selection.isSelected(entry.key, entry.value));
+    const el = selected && listbox.element(selected.key);
+    if (el) {
+      revealInList(el, contentElement());
+    }
+  }
+  const chosenFocus = () => (kit.internal.contentProps().initialFocus ?? "auto") !== "auto";
+  function initialFocus() {
+    const list = listbox.entries().filter((entry) => !entry.pinned && !listbox.disabled(entry));
+    const selected = list.find(
+      (entry) => selection.isSelected(entry.key, entry.value)
+    );
+    const target = pendingFocus === "last" ? list.at(-1) : pendingFocus === "first" ? list[0] : selected ?? list[0];
+    pendingFocus = "selected";
+    const setting = kit.internal.contentProps().initialFocus ?? "auto";
+    const content = contentElement();
+    const chosen = setting === "auto" || !content ? null : initialFocusTarget(content, setting);
+    const focusedItem = chosen && list.find((entry) => listbox.element(entry.key)?.contains(chosen));
+    const highlighted = focusedItem ?? target;
+    if (highlighted) {
+      listbox.highlight(highlighted.key, { focus: false });
+    }
+    if (chosen !== null) {
+      return chosen;
+    }
+    if (searching()) {
+      return searchElement() ?? (store.get().virtualFocus ? triggerElement() : void 0) ?? contentElement();
+    }
+    if (!target) {
+      return contentElement();
+    }
+    return listbox.element(target.key) ?? contentElement();
+  }
+  function setQuery(query, reason, event, composing = false) {
+    if (!change("query", query, { reason, event, composing })) {
+      return false;
+    }
+    highlightFirst(event);
+    return true;
+  }
+  function highlightFirst(event) {
+    if (!store.get().open) {
+      return;
+    }
+    const first = listbox.firstEnabled() ?? null;
+    hooks.settling?.(true);
+    try {
+      if (store.get().highlighted !== first) {
+        listbox.highlight(first, { focus: false, event });
+      }
+    } finally {
+      hooks.settling?.(false);
+    }
+    hooks.onHighlightFirst?.(first);
+  }
+  function choose(key, event) {
+    const state = store.get();
+    if (isSelectAll(key)) {
+      if (!isDisabled(state) && !state.readOnly) {
+        hooks.choose?.(key, event);
+      }
+      return;
+    }
+    const entry = listbox.find(key);
+    if (!entry || listbox.disabled(entry) || isDisabled(state) || state.readOnly) {
+      return;
+    }
+    listbox.remember(key, entry.label, entry.value);
+    if (state.multiple) {
+      setValue(selection.toggled(key, entry.value), {
+        reason: "item-press",
+        event
+      });
+      return;
+    }
+    setValue(entry.value, { reason: "item-press", event });
+    hide({ reason: "item-press", event });
+  }
+  function prepare() {
+    if (!store.get().prepared) {
+      store.set({ prepared: true });
+    }
+  }
+  const keyboard = createSelectKeyboard({
+    store,
+    listbox,
+    selection,
+    show,
+    hide,
+    choose,
+    setValue,
+    prepare,
+    searchElement,
+    popupKeyDown: (event) => popup.keydown(event)
+  });
+  function alignedAnchor(content) {
+    const trigger = triggerElement();
+    if (!trigger || popup.opener() === "touch") {
+      return null;
+    }
+    const selected = listbox.entries().find((entry) => selection.isSelected(entry.key, entry.value));
+    const item = selected && listbox.element(selected.key);
+    if (!item) {
+      return null;
+    }
+    const triggerRect = trigger.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    alignOffset ??= itemRect.top - contentRect.top + itemRect.height / 2;
+    const top = triggerRect.top + triggerRect.height / 2 - alignOffset;
+    const view = content.ownerDocument.documentElement;
+    if (top < 8 || top + contentRect.height > view.clientHeight - 8) {
+      return null;
+    }
+    return {
+      getBoundingClientRect: () => ({
+        x: triggerRect.x,
+        y: top,
+        width: triggerRect.width,
+        height: 0
+      })
+    };
+  }
+  let previousValue = store.get().value;
+  store.subscribe(() => {
+    const { value, prepared } = store.get();
+    if (value === previousValue) {
+      return;
+    }
+    previousValue = value;
+    if (!prepared && needsList()) {
+      store.set({ prepared: true });
+    }
+  });
+  const api = {
+    id,
+    ...kit,
+    getValue: () => store.get().value,
+    setValue: (value, { reason, event } = {}) => setValue(value, { reason, event }),
+    clear: ({
+      reason,
+      event
+    } = {}) => setValue(selection.empty(), { reason, event }),
+    getQuery: () => store.get().query,
+    setQuery: (query, {
+      reason = "imperative",
+      event
+    } = {}) => setQuery(query, reason, event),
+    focus: () => focusTrigger(),
+    // Internal. Used by slots and adapters.
+    internal: {
+      ...listControl.internal,
+      context,
+      focusTrigger,
+      hooks,
+      // The icons of items, once an item icon part registers them.
+      get icons() {
+        return hooks.icons;
+      },
+      popup,
+      presentation,
+      show,
+      hide,
+      choose,
+      prepare,
+      initialFocus,
+      chosenFocus,
+      searchElement,
+      filterQuery,
+      matchQuery: filterQuery,
+      setQuery,
+      highlightFirst,
+      // The pointer highlights what it moves onto, focusing it unless focus stays in the search field.
+      hover(key, event) {
+        const { open, highlighted } = store.get();
+        if (event.pointerType === "touch") {
+          return;
+        }
+        const moved = pointerX !== event.clientX || pointerY !== event.clientY;
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+        if (!open || listbox.isItemDisabled(key) || !moved && highlighted !== null) {
+          return;
+        }
+        const el = listbox.element(key);
+        const focused = searching() || el?.ownerDocument.activeElement === el;
+        if (highlighted !== key || !focused) {
+          listbox.highlight(key, { event });
+        }
+      },
+      alignedAnchor,
+      triggerElement,
+      controlElement: triggerElement,
+      onContentKeyDown: keyboard.onContentKeyDown,
+      onTriggerKeyDown: keyboard.onTriggerKeyDown,
+      pointerPress: keyboard.pointerPress,
+      consumePressClick: keyboard.consumePressClick,
+      // Before the items mount, like on the server, the adapter finds the value's labels among its children.
+      learnLabels: selection.learn,
+      scrollElement: () => element("list") ?? contentElement(),
+      // The props an item last rendered with, read live by its registration.
+      itemProps: (key) => context.props("item", key),
+      contentProps: (key) => kit.internal.contentProps(key),
+      reset() {
+        if (keepsValueOnReset(options().value, options().defaultValue)) {
+          return;
+        }
+        setValue(store.get().initial, { reason: "reset" });
+      },
+      // Picks the item a browser's autofill wrote, by its value or its label.
+      autofill(text) {
+        const lower = text.toLowerCase();
+        const entry = listbox.entries().find(
+          (entry2) => entry2.key.toLowerCase() === lower || entry2.label.toLowerCase() === lower
+        );
+        if (entry && !store.get().multiple) {
+          setValue(entry.value, { reason: "item-press" });
+        }
+      }
+    }
+  };
+  return api;
+}
+var selectApi = selectApiBody;
+export {
+  initialSelectState,
+  selectApi,
+  syncSelectState,
+  virtual
+};

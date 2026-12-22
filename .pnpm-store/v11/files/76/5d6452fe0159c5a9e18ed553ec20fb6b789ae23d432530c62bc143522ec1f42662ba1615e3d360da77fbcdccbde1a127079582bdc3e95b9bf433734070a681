@@ -1,0 +1,11 @@
+import { type ListData } from "@ui-sdk/core/combobox";
+type $$ComponentProps = {
+    items: ListData<unknown>;
+};
+/**
+ * Renders data items. Used by data comboboxes, and available for custom layouts.
+ * @stable
+ */
+declare const ComboboxItems: import("svelte").Component<$$ComponentProps, {}, "">;
+type ComboboxItems = ReturnType<typeof ComboboxItems>;
+export default ComboboxItems;

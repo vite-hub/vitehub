@@ -1,0 +1,9 @@
+import type { PaginationStepState } from "@ui-sdk/core/pagination";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * Goes to the previous page. `aria-disabled` on the first page, where it stays focusable.
+ * @stable
+ */
+declare const PaginationPrevious: import("svelte").Component<PartProps<"a", PaginationStepState>, {}, "">;
+type PaginationPrevious = ReturnType<typeof PaginationPrevious>;
+export default PaginationPrevious;

@@ -1,0 +1,9 @@
+import type { CarouselIndicatorProps, CarouselIndicatorState } from "@ui-sdk/core/carousel";
+import { type PartProps } from "../use-primitive.svelte";
+import type { CarouselContext } from "./context";
+type $$ComponentProps = PartProps<"button", CarouselIndicatorState> & CarouselIndicatorProps & {
+    owner: CarouselContext;
+};
+declare const CarouselIndicatorBinding: import("svelte").Component<$$ComponentProps, {}, "">;
+type CarouselIndicatorBinding = ReturnType<typeof CarouselIndicatorBinding>;
+export default CarouselIndicatorBinding;

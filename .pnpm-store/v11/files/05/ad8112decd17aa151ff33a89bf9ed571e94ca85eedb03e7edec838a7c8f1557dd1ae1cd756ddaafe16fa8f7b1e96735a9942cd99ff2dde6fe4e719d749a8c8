@@ -1,0 +1,10 @@
+import { type AutocompleteItemProps, type AutocompleteItemState } from "@ui-sdk/core/autocomplete";
+import { type PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", AutocompleteItemState> & AutocompleteItemProps;
+/**
+ * A suggestion. Choosing it fills the field in with its text.
+ * @stable
+ */
+declare const AutocompleteItem: import("svelte").Component<$$ComponentProps, {}, "">;
+type AutocompleteItem = ReturnType<typeof AutocompleteItem>;
+export default AutocompleteItem;

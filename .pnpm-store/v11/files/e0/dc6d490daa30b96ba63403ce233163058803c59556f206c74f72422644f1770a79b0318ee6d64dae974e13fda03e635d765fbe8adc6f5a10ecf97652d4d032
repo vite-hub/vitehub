@@ -1,0 +1,10 @@
+import { type AvatarState } from "@ui-sdk/core/avatar";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * A real <img>, hidden until it loads. Every image attribute passes through,
+ * like `crossorigin`, `referrerpolicy`, `srcset` and `sizes`.
+ * @stable
+ */
+declare const AvatarImage: import("svelte").Component<PartProps<"img", AvatarState>, {}, "">;
+type AvatarImage = ReturnType<typeof AvatarImage>;
+export default AvatarImage;

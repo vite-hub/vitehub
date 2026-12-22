@@ -1,0 +1,11 @@
+import { type CollapsiblePanelProps, type CollapsiblePanelState } from "@ui-sdk/core/collapsible";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", CollapsiblePanelState> & CollapsiblePanelProps;
+/**
+ * The content the trigger shows and hides. Closed, it leaves the page unless `keepMounted` or
+ * `hiddenUntilFound` keeps it.
+ * @stable
+ */
+declare const CollapsiblePanel: import("svelte").Component<$$ComponentProps, {}, "">;
+type CollapsiblePanel = ReturnType<typeof CollapsiblePanel>;
+export default CollapsiblePanel;

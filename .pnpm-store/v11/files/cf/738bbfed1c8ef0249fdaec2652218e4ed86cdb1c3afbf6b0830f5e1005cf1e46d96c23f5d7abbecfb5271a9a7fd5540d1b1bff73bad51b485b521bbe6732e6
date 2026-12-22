@@ -1,0 +1,10 @@
+import { type WaterfallAxisProps, type WaterfallAxisState } from "@ui-sdk/core/waterfall";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", WaterfallAxisState> & WaterfallAxisProps;
+/**
+ * The ruler of round times above the bars, hidden from screen readers. Without children, it renders its ticks.
+ * @experimental
+ */
+declare const WaterfallAxis: import("svelte").Component<$$ComponentProps, {}, "">;
+type WaterfallAxis = ReturnType<typeof WaterfallAxis>;
+export default WaterfallAxis;

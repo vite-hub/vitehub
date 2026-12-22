@@ -1,0 +1,9 @@
+import { type ScrollAreaState } from "@ui-sdk/core/scroll-area";
+import type { PartProps } from "../use-primitive.svelte";
+/**
+ * Wraps the content inside the viewport.
+ * @stable
+ */
+declare const ScrollAreaContent: import("svelte").Component<PartProps<"div", ScrollAreaState>, {}, "">;
+type ScrollAreaContent = ReturnType<typeof ScrollAreaContent>;
+export default ScrollAreaContent;

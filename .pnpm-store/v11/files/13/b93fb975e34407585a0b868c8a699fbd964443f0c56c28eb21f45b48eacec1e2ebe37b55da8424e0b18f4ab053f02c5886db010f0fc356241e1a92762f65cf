@@ -1,0 +1,9 @@
+import type { NumberInputState } from "@ui-sdk/core/number-input";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * The text field, which shows the formatted number and takes typing.
+ * @stable
+ */
+declare const NumberInputControl: import("svelte").Component<PartProps<"input", NumberInputState>, {}, "">;
+type NumberInputControl = ReturnType<typeof NumberInputControl>;
+export default NumberInputControl;

@@ -1,0 +1,8 @@
+import type { TimelineStatus } from "@ui-sdk/core/timeline";
+declare const ItemKey: unique symbol;
+type ItemContext = {
+    value: () => string;
+    status: () => TimelineStatus | undefined;
+};
+declare function useItem(): ItemContext;
+export { type ItemContext, ItemKey, useItem };

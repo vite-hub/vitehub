@@ -1,0 +1,11 @@
+import { type NavigationMenuLinkIconProps, type NavigationMenuLinkIconState } from "@ui-sdk/core/navigation-menu";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"span", NavigationMenuLinkIconState> & NavigationMenuLinkIconProps;
+/**
+ * An icon inside a link. Screen readers skip it, and `mirror` flips it in
+ * right-to-left text.
+ * @stable
+ */
+declare const NavigationMenuLinkIcon: import("svelte").Component<$$ComponentProps, {}, "">;
+type NavigationMenuLinkIcon = ReturnType<typeof NavigationMenuLinkIcon>;
+export default NavigationMenuLinkIcon;

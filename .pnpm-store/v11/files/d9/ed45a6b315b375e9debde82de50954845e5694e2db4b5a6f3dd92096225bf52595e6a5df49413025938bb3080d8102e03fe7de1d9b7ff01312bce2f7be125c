@@ -1,0 +1,9 @@
+import { type TooltipArrowState } from "@ui-sdk/core/tooltip";
+import { type PartProps } from "../use-primitive.svelte";
+/**
+ * An arrow on the tooltip's edge that points at its trigger.
+ * @stable
+ */
+declare const TooltipArrow: import("svelte").Component<PartProps<"div", TooltipArrowState>, {}, "">;
+type TooltipArrow = ReturnType<typeof TooltipArrow>;
+export default TooltipArrow;

@@ -1,0 +1,105 @@
+"use client";
+// src/rating.tsx
+import {
+  rating,
+  ratingItemValues
+} from "@ui-sdk/core/rating";
+import * as React from "react";
+import {
+  controlRender,
+  FieldContext,
+  useJoinField,
+  withLabel
+} from "./field-context.js";
+import { usePart, usePrimitive } from "./use-primitive.js";
+import { createRatingController } from "@ui-sdk/core/rating";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var ItemContext = React.createContext(
+  null
+);
+function Rating({
+  value,
+  defaultValue,
+  onValueChange,
+  max = 5,
+  step = 1,
+  deselectable,
+  disabled,
+  readOnly,
+  required,
+  name,
+  form,
+  loop,
+  previewOnHover,
+  getValueLabel,
+  controller,
+  debug,
+  render,
+  children,
+  ...props
+}) {
+  const field = useJoinField(React.useContext(FieldContext));
+  const control = usePrimitive(rating, {
+    value,
+    defaultValue,
+    onValueChange,
+    max,
+    step,
+    deselectable,
+    disabled: disabled || field?.disabled,
+    readOnly,
+    required,
+    name: name ?? field?.name,
+    form,
+    loop,
+    previewOnHover,
+    getValueLabel,
+    controller,
+    debug
+  });
+  const stars = Array.from({ length: max }, (_, at) => /* @__PURE__ */ jsx(ItemContext.Provider, { value: { index: at + 1, step }, children: children ?? /* @__PURE__ */ jsx(RatingItem, {}) }, at));
+  return usePart(
+    control,
+    "root",
+    {},
+    {
+      ...props,
+      render: controlRender(field && withLabel(field, props), "div", render),
+      children: stars
+    }
+  );
+}
+function RatingRadio({ value }) {
+  return /* @__PURE__ */ jsxs(Fragment, { children: [
+    usePart(rating, "radio", { value }, {}, "button"),
+    usePart(rating, "input", { value }, {}, "input")
+  ] });
+}
+function RatingItem({
+  children,
+  ...props
+}) {
+  const item = React.useContext(ItemContext);
+  if (!item) {
+    throw new Error("RatingItem must be used inside <Rating>.");
+  }
+  const radios = ratingItemValues(item.index, item.step).map((score) => /* @__PURE__ */ jsx(RatingRadio, { value: String(score) }, score));
+  return usePart(
+    rating,
+    "item",
+    { index: item.index },
+    {
+      ...props,
+      children: (state) => /* @__PURE__ */ jsxs(Fragment, { children: [
+        typeof children === "function" ? children(state) : children,
+        radios
+      ] })
+    },
+    "span"
+  );
+}
+export {
+  Rating,
+  RatingItem,
+  createRatingController
+};

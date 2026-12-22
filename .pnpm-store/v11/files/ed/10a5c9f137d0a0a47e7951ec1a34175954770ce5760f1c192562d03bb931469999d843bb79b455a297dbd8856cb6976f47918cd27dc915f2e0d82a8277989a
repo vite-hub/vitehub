@@ -1,0 +1,10 @@
+import { type WaterfallRowPartProps, type WaterfallRowState } from "@ui-sdk/core/waterfall";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"div", WaterfallRowState> & WaterfallRowPartProps;
+/**
+ * A cell of your own, like a status or a size.
+ * @experimental
+ */
+declare const WaterfallCell: import("svelte").Component<$$ComponentProps, {}, "">;
+type WaterfallCell = ReturnType<typeof WaterfallCell>;
+export default WaterfallCell;

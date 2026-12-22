@@ -1,0 +1,104 @@
+"use client";
+// src/checkbox.tsx
+import {
+  checkbox,
+  checkboxGroup
+} from "@ui-sdk/core/checkbox";
+import * as React from "react";
+import {
+  controlRender,
+  FieldContext,
+  useJoinField
+} from "./field-context.js";
+import {
+  createParts,
+  reading,
+  usePart,
+  usePrimitive
+} from "./use-primitive.js";
+import {
+  createCheckboxController,
+  createCheckboxGroupController
+} from "@ui-sdk/core/checkbox";
+import { jsx } from "react/jsx-runtime";
+var parts = createParts(checkbox, { root: "button", indicator: "span" });
+var CheckboxGroupContext = React.createContext(null);
+var GroupFieldContext = React.createContext(null);
+function CheckboxInput() {
+  return usePart(checkbox, "input", {}, {}, "input");
+}
+function GroupInput() {
+  return usePart(checkboxGroup, "group-input", {}, {}, "input");
+}
+function Checkbox({
+  disabled,
+  name,
+  render,
+  ...props
+}) {
+  const group = React.useContext(CheckboxGroupContext);
+  const nearest = React.useContext(FieldContext);
+  const groupField = React.useContext(GroupFieldContext);
+  const fieldControl = useJoinField(
+    group && nearest === groupField ? null : nearest
+  );
+  return /* @__PURE__ */ jsx(
+    parts.Root,
+    {
+      ...props,
+      disabled: disabled || fieldControl?.disabled,
+      name: name ?? (group ? void 0 : fieldControl?.name),
+      group: group ? reading(group, () => group.api) : void 0,
+      render: controlRender(fieldControl, "button", render, /* @__PURE__ */ jsx(CheckboxInput, {}))
+    }
+  );
+}
+var CheckboxIndicator = parts.Indicator;
+function CheckboxGroup({
+  value,
+  defaultValue,
+  onValueChange,
+  allValues,
+  readOnly,
+  disabled,
+  required,
+  name,
+  form,
+  controller,
+  debug,
+  render,
+  ...props
+}) {
+  const groupField = React.useContext(FieldContext);
+  const field = useJoinField(groupField);
+  const group = usePrimitive(checkboxGroup, {
+    value,
+    defaultValue,
+    onValueChange,
+    allValues,
+    disabled: disabled || field?.disabled,
+    readOnly,
+    required,
+    name: name ?? field?.name,
+    form,
+    controller,
+    debug
+  });
+  return /* @__PURE__ */ jsx(CheckboxGroupContext, { value: group, children: /* @__PURE__ */ jsx(GroupFieldContext, { value: groupField, children: usePart(
+    group,
+    "group",
+    {},
+    {
+      ...props,
+      render: controlRender(field, "div", render, /* @__PURE__ */ jsx(GroupInput, {}))
+    },
+    "div"
+  ) }) });
+}
+export {
+  Checkbox,
+  CheckboxGroup,
+  CheckboxIndicator,
+  createCheckboxController,
+  createCheckboxGroupController
+};

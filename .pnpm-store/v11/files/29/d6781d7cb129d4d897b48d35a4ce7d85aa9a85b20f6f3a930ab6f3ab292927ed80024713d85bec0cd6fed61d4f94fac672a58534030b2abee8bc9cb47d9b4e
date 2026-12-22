@@ -1,0 +1,10 @@
+import { type TabsTabProps, type TabsTabState } from "@ui-sdk/core/tabs";
+import type { PartProps } from "../use-primitive.svelte";
+type $$ComponentProps = PartProps<"button", TabsTabState> & TabsTabProps;
+/**
+ * A tab. Selecting it shows the panel with the same `value`.
+ * @stable
+ */
+declare const TabsTab: import("svelte").Component<$$ComponentProps, {}, "">;
+type TabsTab = ReturnType<typeof TabsTab>;
+export default TabsTab;
