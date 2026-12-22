@@ -226,7 +226,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
       fix: ({ host }: { host?: unknown }) => host === "node"
         ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
-        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+        : host === "aws-lambda"
+          ? "Zip the contents of .output/server and deploy the archive to AWS Lambda with handler index.handler."
+          : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
       why: ({ host }: { host?: unknown }) => host === "unknown"
         ? "`vitehub deploy` could not determine the host from the project config."
         : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,

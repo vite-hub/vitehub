@@ -1191,6 +1191,9 @@ function deploymentPlugins(
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
           for (const service of requestedServices) assertHostService(plan, service)
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          if (building && plan.host === "aws-lambda" && options.schedule) {
+            throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: "[vitehub] ViteHub cannot wake Schedules on AWS Lambda. Disable Schedule or use a host with a Schedule driver." })
+          }
           const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,

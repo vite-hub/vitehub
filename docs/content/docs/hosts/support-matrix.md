@@ -19,7 +19,7 @@ The primitive and feature rows come from the ViteHub feature catalog in
 `@vite-hub/internal/features`. A cell says what `vitehub({...})` does when the
 app enables the feature for that host, including requirements from features it
 enables implicitly. Comments and Connections require a hosted
-`database.connection` on Vercel, Netlify, and Deno. The Local Vite column is
+`database.connection` on Vercel, Netlify, Deno, and AWS Lambda. The Local Vite column is
 `vite dev` with the default Node host; development with a different host can
 select different providers. The Nitro and UnJS column describes generic Nitro output.
 
@@ -27,60 +27,60 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 ## Server primitives
 
 <!-- support-matrix:server-primitives:start -->
-| Primitive | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Browser | Local Chromium | Browser Run | Remote CDP | — | — | Local Chromium | Local Chromium |
-| Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
-| Compress | ETag only | Edge + ETag | Edge + ETag | Edge + ETag | Edge + ETag | Node zlib / Host edge | zstd / br / gzip |
-| Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
-| Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
-| Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
-| Device | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB |
-| Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
-| KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
-| Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
-| Rate Limit | memory | Durable Object | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
-| Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
-| Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
-| Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
-| Shell | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox |
-| Source | Source | Source | Source | Source | Source | Source | Source |
-| Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | libSQL / D1 | libSQL / D1 | libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
-| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | Queue + Database | Queue + Database |
-| Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
-| Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
+| Primitive | Local Vite | Cloudflare | Vercel | Netlify | Deno | AWS Lambda | Nitro and UnJS | Node and self-hosted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Browser | Local Chromium | Browser Run | Remote CDP | — | — | — | Local Chromium | Local Chromium |
+| Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | S3 | Host driver | fs / S3 |
+| Compress | ETag only | Edge + ETag | Edge + ETag | Edge + ETag | Edge + ETag | ETag only | Node zlib / Host edge | zstd / br / gzip |
+| Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | KV | Host driver | fs-lite |
+| Daemon | process | Durable Object | Vercel Daemon | — | — | — | Nitro plugin | process |
+| Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
+| Device | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB |
+| Email | Log | Cloudflare Email | Resend | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
+| KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Upstash / Redis | Host driver | Redis / Postgres / fs-lite |
+| Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
+| Rate Limit | memory | Durable Object | KV (Upstash) | — | — | — | Cloudflare / KV | memory, or KV |
+| Realtime | memory | Durable Objects | Redis or Postgres | — | — | — | Host driver | Postgres or Redis |
+| Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | — | Cloudflare / Vercel / Docker | Docker |
+| Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | — | Provider Wake | process |
+| Shell | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox |
+| Source | Source | Source | Source | Source | Source | Source | Source | Source |
+| Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | libSQL / D1 | libSQL / D1 | libSQL / D1 | libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
+| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | — | Queue + Database | Queue + Database |
+| Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
+| Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | GitHub | Host store | local / GitHub |
 <!-- support-matrix:server-primitives:end -->
 
 ## Agents and app features
 
 <!-- support-matrix:application-features:start -->
-| Feature | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
-| Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
-| Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
-| Choices | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways |
-| CMS | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
-| Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
-| Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
-| Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
-| Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
-| Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
-| Forge | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea |
-| Forms | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
-| AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |
-| I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
-| MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
-| Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
+| Feature | Local Vite | Cloudflare | Vercel | Netlify | Deno | AWS Lambda | Nitro and UnJS | Node and self-hosted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
+| Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Choices | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways |
+| CMS | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
+| Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
+| Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
+| Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
+| Forge | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea |
+| Forms | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |
+| I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
+| MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
+| Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
 <!-- support-matrix:application-features:end -->
 
 ## Deployment
 
-| Contract                  | Local Vite          | Cloudflare           | Vercel               | Netlify                      | Deno                         | Nitro and UnJS               | Node and self-hosted         |
-| ------------------------- | ------------------- | -------------------- | -------------------- | ---------------------------- | ---------------------------- | ---------------------------- | ---------------------------- |
-| Runtime helpers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Package-specific**         | **Package-specific**         |
-| Local providers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Not provided**             | **Local-only**               |
-| Provision support         | **Not provided**    | **Package-specific** | **Package-specific** | **Not provided**             | **Not provided**             | **Not provided**             | **Not provided**             |
+| Contract                  | Local Vite          | Cloudflare           | Vercel               | Netlify                      | Deno                         | AWS Lambda                   | Nitro and UnJS               | Node and self-hosted         |
+| ------------------------- | ------------------- | -------------------- | -------------------- | ---------------------------- | ---------------------------- | ---------------------------- | ---------------------------- | ---------------------------- |
+| Runtime helpers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Package-specific**         | **Package-specific**         | **Package-specific**         |
+| Local providers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Package-specific**         | **Not provided**             | **Local-only**               |
+| Provision support         | **Not provided**    | **Package-specific** | **Package-specific** | **Not provided**             | **Not provided**             | **Not provided**             | **Not provided**             | **Not provided**             |
 ::
 
 ## Provider notes
@@ -88,15 +88,17 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 The table names built-in providers or adapters.
 
 - **Content:** The table shows the editable Blob and Database starter. CMS uses a SQLite-compatible Database for editor sessions. The optional GitHub store replaces Blob, not Database. Read-only Sources do not use the CMS store.
-- **Browser:** Browser Definitions use Browser Run on Cloudflare, a local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. `BROWSER_EXECUTABLE_PATH` picks the local binary, and `BROWSER_CDP_URL` also works on Node. Cloudflare dev uses Browser Run with `remote: true`. Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts.
+- **Browser:** Browser Definitions use Browser Run on Cloudflare, a local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. `BROWSER_EXECUTABLE_PATH` picks the local binary, and `BROWSER_CDP_URL` also works on Node. Cloudflare dev uses Browser Run with `remote: true`. Netlify, Deno, and AWS Lambda can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts.
+- **Compress:** On AWS Lambda, `auto` and `off` return uncompressed responses with weak ETag and 304 validation because Nitro's Lambda adapter (`srvx`) corrupts compressed text responses. `mode: 'always'` fails the build with `COMPRESS_ENCODINGS_UNSUPPORTED`, and static precompression is disabled.
 - **Email:** `email: true` selects Cloudflare Email on the Cloudflare host. On other hosts, `vite dev` keeps each message in the development outbox and sends nothing, and a production build fails with `VITE_HUB_R0089` until you set `email.driver`, such as `resend`.
-- **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify and Deno builds with Realtime Definitions fail.
+- **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify, Deno, and AWS Lambda builds with Realtime Definitions fail.
+- **Schedule:** Schedule is unsupported on AWS Lambda. Enabling `schedule` fails the build because ViteHub does not configure EventBridge.
 
 Local Vite delivers Queue Jobs in the dev server through the local driver, which stores jobs in `.vitehub/data/queue`. For every Queue driver, development follows the retry, delay, and size rules of the driver of the build, and `vitehub queue jobs list` shows the jobs. The build still generates the hosted driver output. `vitehub({ queue })` fails on Netlify, also with `queue: { driver }`, because the host has no Queue Provider. `vitehub({ sandbox: { tasks: true } })` runs each Sandbox Task in a Docker container on the Node host and in Local Vite, and fails on the Netlify host. Set `sandbox: { tasks: { driver: 'vercel' } }` to use Vercel Sandbox with Vercel credentials. Cloudflare Sandbox works only on the Cloudflare host, because it needs a Cloudflare binding.
 
 Workspace on Cloudflare uses the memory store by default, so its state stays in one Worker isolate. Select the Cloudflare Artifacts or GitHub Workspace Store for durable state. On other hosts, `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` at build time selects Vercel Blob. Without them at build time, Vercel uses process-local memory. On the other hosts, Workspace Definitions without a Workspace `store` or `root` check them at runtime and use local files when they are missing. Realtime on Node and Vercel shares rooms across instances with Redis or Postgres. With `memory`, rooms stay in one process.
 
-When enabled, Workflow defaults to OpenWorkflow on Node and in Local Vite with the `node` preset, and each server runs the OpenWorkflow worker. It uses `OPENWORKFLOW_POSTGRES_URL`, then the app's Postgres Default Database, else a SQLite file on one host. Local Vite uses the SQLite file unless `workflow.remote` is `true`. On Node with Workflow enabled, Agent turns are OpenWorkflow runs: any server's worker executes them, and a queued turn runs after a restart. Deno builds with Workflow enabled require a driver or OpenWorkflow storage. Netlify requires an explicit `workflow.driver`. An explicit `workflow.driver` always wins.
+When enabled, Workflow defaults to OpenWorkflow on Node and in Local Vite with the `node` preset, and each server runs the OpenWorkflow worker. It uses `OPENWORKFLOW_POSTGRES_URL`, then the app's Postgres Default Database, else a SQLite file on one host. Local Vite uses the SQLite file unless `workflow.remote` is `true`. On Node with Workflow enabled, Agent turns are OpenWorkflow runs: any server's worker executes them, and a queued turn runs after a restart. Deno, Netlify, and AWS Lambda builds with Workflow enabled require an explicit `workflow.driver`. An explicit `workflow.driver` always wins.
 
 ## Test status
 
@@ -113,6 +115,7 @@ The tables show what CI exercises on each host. See the [live smoke runs](https:
 | Vercel | Live tested | The live smoke calls the eight primitives in the next table. CI on `main` runs Database, KV, Schedule, and Workflow on a local function bridge with local Redis and libSQL. |
 | Netlify | Experimental | CI on `main` builds one Agent app and sends one chat request to it through Netlify CLI. No CI run calls a primitive on Netlify. |
 | Deno | Experimental | CI builds one app and starts its Deno server. No CI run calls a primitive on Deno. |
+| AWS Lambda | Experimental | CI builds the AWS Lambda host fixture to `.output/server/index.mjs`. No CI run deploys to AWS Lambda yet. |
 | Node and self-hosted | Tested locally | Package tests run Node providers, such as Blob `fs`, KV `fs-lite`, the local Queue, and Rate Limit `memory`. Service tests run Database, KV, and Schedule with real Postgres and Redis. No CI job deploys a Node server. |
 
 Local Vite and Nitro and UnJS have no test status. Local Vite is the dev server, and Nitro is integration glue.
@@ -209,5 +212,6 @@ Packages without a row:
 - **Local Vite:** Active integrations expose their imports, generated registries, and local state (Blob `fs`, KV `fs-lite`, Rate Limit `memory`, Workspace `local` or `memory`), and can still build output for an explicit or detected host.
 - **Cloudflare and Vercel:** Integrations write host output (`wrangler.json` or `.vercel/output`), bindings, routes, and package-owned output; ViteHub can provision R2, D1, KV, and Queues on Cloudflare, and Blob stores plus project env on Vercel.
 - **Netlify and Deno:** Netlify writes `.netlify/v1/functions` for Agent HTTP routes and static Schedules and uses `netlify-blobs`. Deno stages the Nitro app under `.output` (plus `.output/main.ts` and `Deno.cron` output with `schedule: true`) and needs documented Deno permissions for `deno-kv` and routes. Neither host has provisioning or live tests.
+- **AWS Lambda:** Builds a Nitro `aws-lambda` bundle at `.output/server/index.mjs` for Node 24. It outputs the Lambda function bundle only and adds no new AWS drivers. Blob uses the existing `s3` driver with the Lambda execution role, while remote Database, KV, Email, Workflow, and Workspace drivers are explicit. Schedule, Queue, Rate Limit, Realtime, Sandbox, and Daemon are unsupported, and Compress returns uncompressed responses with weak ETags. ViteHub provides no AWS provisioning, `vitehub link`, or `vitehub deploy` for AWS Lambda.
 - **Nitro and UnJS:** Nitro is integration glue for package handlers and bridges, not a storage or execution provider, and has no provisioning or live matrix.
 - **Node and self-hosted:** Local memory and filesystem providers stay single-process after deployment. ViteHub emits no single Node deployment bundle, provisioning plan, or live suite. Do not import generated package files in app code.

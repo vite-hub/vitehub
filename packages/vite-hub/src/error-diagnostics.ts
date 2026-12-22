@@ -201,7 +201,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_R0132: withFix("Set `agent.invocations: false` in `vitehub()` and set `invocations` on each Agent Definition, or build for a host that runs Agents in Nitro."),
     VITE_HUB_R0135: withFix("Put `vitehub()` before `nitro()` in the `plugins` list of vite.config.ts."),
     VITE_HUB_R0136: withFix("Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again."),
-    VITE_HUB_R0137: withFix("Remove `schedule.providerOutput` from `vitehub()` to run Schedules in the server process, or set `schedule: { providerOutput: false }` to start them yourself."),
+    VITE_HUB_R0137: withFix("Disable Schedule on AWS Lambda. On Node, remove `schedule.providerOutput` from `vitehub()` to run Schedules in the server process, or set `schedule: { providerOutput: false }` to start them yourself."),
     VITE_HUB_R0141: withFix("Remove `queue.driver` from `vitehub()`, or set `host: \"node\"`."),
     VITE_HUB_R0142: withFix("Set vitehub({ systemd }) to one-line values: a unit name of letters, digits, and _.:-, an absolute workingDirectory, and environment names such as PORT. Or set systemd: false and write the unit yourself."),
     VITE_HUB_R0143: {

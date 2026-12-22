@@ -19,7 +19,7 @@ import type { SetupError, SetupInitPlan, SetupMissing, SetupStatus } from "../sr
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url))
 const installation = join(repository, "fixtures/docs-hosts/installation")
-const hosts = ["cloudflare", "vercel", "netlify", "deno", "node"] as const
+const hosts = ["cloudflare", "vercel", "netlify", "deno", "node", "aws-lambda"] as const
 
 type InitResult = SetupInitPlan & { error?: SetupError, missing?: SetupMissing[], rerun?: string }
 type StatusResult = SetupStatus & { stack: SetupInitPlan["stack"] | null }
@@ -64,7 +64,7 @@ describe("vitehub init", () => {
     const status = await runSetup<StatusResult>(["status", "--json"], root)
     expect(status.json.host).toEqual({ name: host, source: "config" })
     for (const id of features) expect(status.json.features.find(item => item.id === id)?.enabled).toBe("on")
-    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",")} --framework vite --pm ${host === "cloudflare" ? "pnpm" : "npm"} --yes`, omits: [] })
+    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",") || "''"} --framework vite --pm ${host === "cloudflare" ? "pnpm" : "npm"} --yes`, omits: [] })
     expect(result.json.stack).toEqual(status.json.stack)
   })
 
@@ -182,13 +182,13 @@ describe("vitehub init", () => {
     const parent = await createProject()
     const json = await init(["app", "--features", "kv", "--yes"], parent)
     expect(json.exitCode).toBe(2)
-    expect(json.json.error).toMatchObject({ code: "SETUP_INPUT_NEEDED", message: "Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal." })
+    expect(json.json.error).toMatchObject({ code: "SETUP_INPUT_NEEDED", message: "Pass --host (cloudflare, vercel, netlify, deno, node, aws-lambda) when running without an interactive terminal." })
     expect(json.json.missing).toEqual([{ choices: [...hosts], field: "host" }])
     expect(json.json.rerun).toBe("pnpm dlx vite-hub init app --host '<host>' --features kv --yes --json")
 
     const text = await runSetup(["init", "app", "--features", "kv", "--yes"], parent)
     expect(text.exitCode).toBe(2)
-    expect(text.stderr).toContain("Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.")
+    expect(text.stderr).toContain("Pass --host (cloudflare, vercel, netlify, deno, node, aws-lambda) when running without an interactive terminal.")
     expect(existsSync(join(parent, "app"))).toBe(false)
 
     const none = await init([], parent)

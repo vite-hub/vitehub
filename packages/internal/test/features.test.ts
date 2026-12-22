@@ -16,7 +16,7 @@ function manifest(name: string): OwnerManifest {
   return JSON.parse(readFileSync(new URL(`../../${name}/package.json`, import.meta.url), "utf8"))
 }
 
-const presets: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
+const presets: ViteHubHost[] = ["aws-lambda", "cloudflare", "deno", "netlify", "node", "vercel"]
 
 describe("feature catalog", () => {
   it.each([

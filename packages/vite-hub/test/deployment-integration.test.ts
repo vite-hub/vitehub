@@ -82,7 +82,7 @@ describe("built-in host integration", () => {
     },
   );
 
-  it.each(["cloudflare", "netlify", "vercel", "deno", "node"] as const)("resolves the minimal %s host with real owner plugins", async (host) => {
+  it.each(["aws-lambda", "cloudflare", "netlify", "vercel", "deno", "node"] as const)("resolves the minimal %s host with real owner plugins", async (host) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-preset-config-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
     const config = await resolveConfig({
@@ -92,6 +92,40 @@ describe("built-in host integration", () => {
     expect(config.plugins.map(plugin => plugin.name)).not.toContain("@vite-hub/sandbox/task/vite")
     expect((config as typeof config & { nitro?: { preset?: string } }).nitro?.preset).toBeTruthy()
   })
+
+  it("builds an AWS Lambda handler for HTTP API events with an explicit S3 store", async () => {
+    const root = await tempRoot("vitehub-aws-lambda-")
+    await writeIndexApp(root)
+    await writeSource(root, "server/routes/store.ts", `
+      import { blob } from "vite-hub/blob"
+      export default () => blob.capabilities.nativeRange ? "ranges".repeat(512) : "full"
+    `)
+    const builder = await createBuilder({
+      logLevel: "silent",
+      root,
+      plugins: [vitehub({ host: "aws-lambda", compress: true, blob: { driver: "s3", bucket: "example-bucket", region: "eu-north-1" } })],
+    })
+    await builder.buildApp()
+    const output = join(root, ".output")
+    expect(JSON.parse(await readFile(join(output, "deployment.json"), "utf8"))).toMatchObject({
+      host: "aws-lambda",
+      output: { entry: "server/index.mjs" },
+      runtime: "node",
+      services: { blob: { configured: true, supported: true }, queue: { supported: false } },
+    })
+    const response = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { handler } from "./index.mjs"
+      const result = await handler({
+        version: "2.0", rawPath: "/store", rawQueryString: "", headers: { host: "example.test", "accept-encoding": "gzip" },
+        requestContext: { http: { method: "GET", path: "/store", protocol: "HTTP/1.1", sourceIp: "127.0.0.1" } },
+      }, {})
+      console.log(JSON.stringify(result))
+    `], { cwd: join(output, "server"), encoding: "utf8" })
+    const result = JSON.parse(response)
+    expect(result).toMatchObject({ statusCode: 200, body: "ranges".repeat(512) })
+    expect(result.headers["content-encoding"]).toBeUndefined()
+    expect(result.headers.etag).toBeTruthy()
+  }, 120_000)
 
   it.each([undefined, true, false] as const)("turns Agents on from server/agents with agent %s", async (agent) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-option-"))

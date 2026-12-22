@@ -190,6 +190,7 @@ describe("hubBrowser", () => {
     expect(selectBrowserDriver("cloudflare", true, false)).toBe("cloudflare")
     expect(selectBrowserDriver("cloudflare", false, false)).toBe("local")
     expect(selectBrowserDriver("cloudflare", false, true)).toBe("cloudflare")
+    expect(selectBrowserDriver("aws-lambda", true, false)).toBe("cdp")
     expect(selectBrowserDriver("vercel", true, false)).toBe("cdp")
     expect(selectBrowserDriver("vercel", false, false)).toBe("local")
     expect(selectBrowserDriver("node", true, false)).toBe("local")

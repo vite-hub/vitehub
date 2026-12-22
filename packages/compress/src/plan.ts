@@ -1,7 +1,7 @@
 /**
  * Contract: resolves validated compression options into a host- and environment-specific `ResolvedCompressPlan`
  * including static asset precompression config (`plan.staticPrecompress`).
- * Callers rely on exact host/mode/dev semantics across Node, Cloudflare, Vercel, Netlify, and Deno,
+ * Callers rely on exact host/mode/dev semantics across AWS Lambda, Node, Cloudflare, Vercel, Netlify, and Deno,
  * and on `COMPRESS_ENCODINGS_UNSUPPORTED` being thrown if `mode: "always"` leaves no supported encodings on a host.
  * This module is pure and does not touch files or Nitro config.
  */
@@ -12,7 +12,7 @@ import { normalizeCompressOptions } from "./options.ts"
 import type { CompressMode, CompressOption, CompressPolicy, Encoding } from "./types.ts"
 
 /** Deployment hosts supported by ViteHub compression policy resolution. */
-export type CompressHost = "node" | "cloudflare" | "vercel" | "netlify" | "deno"
+export type CompressHost = (typeof compressHosts)[number]
 
 /** Nitro `compressPublicAssets` configuration for precompressing static files on Node. */
 export interface StaticPrecompressOptions {
@@ -33,13 +33,14 @@ export interface ResolveCompressPlanOptions {
   dev?: boolean
 }
 
-const VALID_HOSTS: ReadonlySet<string> = new Set<CompressHost>(["node", "cloudflare", "vercel", "netlify", "deno"])
+export const compressHosts = ["node", "cloudflare", "vercel", "netlify", "deno", "aws-lambda"] as const
+const VALID_HOSTS: ReadonlySet<string> = new Set(compressHosts)
 
 /** Asserts that `host` is a supported `CompressHost`, throwing `COMPRESS_OPTION_INVALID` otherwise. */
 export function assertCompressHost(host: unknown): asserts host is CompressHost {
   if (typeof host !== "string" || !VALID_HOSTS.has(host)) {
     throw compressErrors.COMPRESS_OPTION_INVALID({
-      expected: '"node", "cloudflare", "vercel", "netlify", or "deno"',
+      expected: '"node", "cloudflare", "vercel", "netlify", "deno", or "aws-lambda"',
       option: "host",
       value: host,
     })
@@ -51,6 +52,7 @@ function staticPrecompressFor(enabled: boolean): StaticPrecompressOptions | fals
 }
 
 function resolveEncodingsForHost(encodings: readonly Encoding[], host: CompressHost): Encoding[] {
+  if (host === "aws-lambda") return []
   if (host === "node") return [...encodings]
   if (host === "cloudflare" || host === "deno") return encodings.filter(encoding => encoding === "gzip")
   return encodings.filter(encoding => encoding !== "zstd")
@@ -88,7 +90,7 @@ export function resolveCompressPlan(
   }
 
   if (normalized.mode === "auto") {
-    if (dev) {
+    if (dev || host === "aws-lambda") {
       return {
         ...base,
         compressor: "off",

@@ -32,7 +32,6 @@ import type { AgentProcessHostDurabilityInput, AgentRecoveryDurabilityInput, Age
 import { createNativePackageLoading, createNoExternalAddition, createProviderOutputEnvironmentOwner, hasNitroConfigContext, isServerEnvironment, generatedViteHubWatchIgnoredAddition, publishViteHubDevServer, renderNativePackageInstallPlugin, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import type { ProviderOutputEnvironmentOwner } from "@vite-hub/internal/build/vite"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
-import { getHostingProvider } from "@vite-hub/internal/hosting"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
 import { isWebContainer } from "@vite-hub/web-container/env"
@@ -701,7 +700,7 @@ type GeneratedLibsqlAgentStateOptions = Pick<AgentSqlStateProviderOptions, "jour
   authTokenEnvNames?: string[]
   database?: string
   durableUrlRequired?: boolean
-  ephemeralHosting?: "cloudflare" | "netlify" | "vercel"
+  ephemeralHosting?: EphemeralHost
   localDefault?: true
 }
 
@@ -711,7 +710,14 @@ function readStringField(value: unknown, field: "host" | "preset"): string | und
   return isRuntimeRecord(value) && typeof value[field] === "string" ? value[field] : undefined
 }
 
-function resolveAgentHosting(config: unknown): "cloudflare" | "netlify" | "vercel" | undefined {
+type EphemeralHost = "aws-lambda" | "cloudflare" | "netlify" | "vercel"
+
+function ephemeralHost(preset: string | undefined): EphemeralHost | undefined {
+  const host = hostFromNitroPreset(preset)
+  if (host === "aws-lambda" || host === "cloudflare" || host === "netlify" || host === "vercel") return host
+}
+
+function resolveAgentHosting(config: unknown): EphemeralHost | undefined {
   const target = isRuntimeRecord(config) ? config : {}
   const values = [
     readStringField(target.vitehub, "host"),
@@ -719,13 +725,14 @@ function resolveAgentHosting(config: unknown): "cloudflare" | "netlify" | "verce
     process.env.VITEHUB_HOST,
   ]
   for (const value of values) {
-    const provider = getHostingProvider(value)
-    if (provider === "cloudflare" || provider === "netlify" || provider === "vercel") return provider
+    const provider = ephemeralHost(value)
+    if (provider) return provider
   }
 
   if (process.env.CLOUDFLARE_WORKER || process.env.CF_PAGES) return "cloudflare"
   if (process.env.VERCEL || process.env.VERCEL_ENV) return "vercel"
   if (process.env.NETLIFY || process.env.NETLIFY_DEV || process.env.NETLIFY_LOCAL) return "netlify"
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME) return "aws-lambda"
 }
 
 function resolveWorkerPackageAliases(): Record<string, string> {
@@ -777,7 +784,7 @@ function resolveLibsqlAgentState(
   const preset = nitroPreset || readStringField(target.nitro, "preset") || process.env.NITRO_PRESET || process.env.SERVER_PRESET
   const host = hostFromNitroPreset(preset || readStringField(target.vitehub, "host") || process.env.VITEHUB_HOST)
   const explicitEphemeralHosting = options.runtime === "cloudflare-agents" ? "cloudflare" : options.runtime === "vercel" ? "vercel" : undefined
-  const ephemeralHosting = localDevelopment ? undefined : explicitEphemeralHosting || (preset ? getHostingProvider(preset) : resolveAgentHosting(config))
+  const ephemeralHosting = localDevelopment ? undefined : explicitEphemeralHosting || (preset ? ephemeralHost(preset) : resolveAgentHosting(config))
   const localProduction = target.command === "build" && !ephemeralHosting && options.runtime !== "deno"
     && (preset ? host === "node" : !host || host === "node")
   if (auto && !url && localProduction && database) {
@@ -857,7 +864,7 @@ export function warnChatSendPrerequisites(config: ViteHubHintsConfig, serverDirs
 }
 
 function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: GeneratedLibsqlAgentStateOptions | undefined): void {
-  if (!state?.durableUrlRequired || (state.ephemeralHosting !== "vercel" && state.ephemeralHosting !== "netlify")) return
+  if (!state?.durableUrlRequired || (!state.ephemeralHosting || state.ephemeralHosting === "cloudflare")) return
   if (process.env.VITEHUB_AGENT_STATE_URL?.trim()) return
   reportViteHubHint(config, agentDiagnostics.AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD({ host: state.ephemeralHosting }))
 }
