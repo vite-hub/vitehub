@@ -58,7 +58,7 @@ it('still writes every column and runs side effects when the snapshot changes', 
   await inbox.close()
 })
 
-it('stores no payload for an ignored delivery but keeps its reason and deduplication', async () => {
+it('keeps results and deduplicates ignored and accepted deliveries without storing payloads', async () => {
   const { storage } = counted()
   const inbox = new PullRequestInbox({ storage, repositories: [repository] })
   const ignored = await post(inbox, 'ignored', 'ping', {})
@@ -68,8 +68,11 @@ it('stores no payload for an ignored delivery but keeps its reason and deduplica
   expect(JSON.parse(String(row!.result))).toMatchObject({ ignored: true, reason: 'irrelevant event' })
   expect(await post(inbox, 'ignored', 'ping', {})).toMatchObject({ duplicate: true })
   await inbox.seed(repository, pr)
-  await post(inbox, 'kept', 'issue_comment', human('Please repair this'))
-  const [kept] = await storage.execute(`SELECT payload FROM ${storage.tablePrefix}deliveries WHERE id='kept'`)
-  expect(kept!.payload).not.toBeNull()
+  const comment = human('Please repair this')
+  await post(inbox, 'accepted', 'issue_comment', comment)
+  const [accepted] = await storage.execute(`SELECT payload, result FROM ${storage.tablePrefix}deliveries WHERE id='accepted'`)
+  expect(accepted!.payload).toBeNull()
+  expect(JSON.parse(String(accepted!.result))).toMatchObject({ accepted: true, updated: [pr.number] })
+  expect(await post(inbox, 'accepted', 'issue_comment', comment)).toMatchObject({ duplicate: true })
   await inbox.close()
 })
