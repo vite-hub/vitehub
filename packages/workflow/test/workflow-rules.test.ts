@@ -84,6 +84,16 @@ describe("checkWorkflowSource step use", () => {
     const source = workflowWith("    await step.sleep(\"pause\", \"1m\")\n    const row = { step: 1 }\n    return await step.do(\"charge\", async () => row.step)")
     expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
   })
+
+  it("accepts a type with a field that is named step", () => {
+    const source = workflowWith("    let failure: { step: string, detail: string } | undefined\n    return await step.do(\"charge\", async () => 1)")
+    expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+
+  it.each(["step as unknown", "step!", "step satisfies object"])("rejects `%s` saved in a variable", (expression) => {
+    const source = workflowWith(`    const saved = ${expression}\n    return saved`)
+    expect(() => checkWorkflowSource(source, file)).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED" }))
+  })
 })
 
 describe("checkWorkflowSource step options", () => {

@@ -222,6 +222,7 @@ function assertStepUsedOnlyForCalls(body: Node, stepName: string, file: string):
     if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && !node.callee.computed && node.callee.property.type === "Identifier") called.add(node.callee.object)
   })
   walk(body, (node, parent) => {
+    if (node.type.startsWith("TS") && !expressionWrappers.has(node.type)) return false
     if (node.type !== "Identifier" || node.name !== stepName || called.has(node)) return
     if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed) return
     if (parent?.type === "Property" && parent.key === node && !parent.computed && !parent.shorthand) return
