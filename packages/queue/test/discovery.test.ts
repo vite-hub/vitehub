@@ -117,6 +117,18 @@ describe("discoverQueueDefinitions", () => {
     ])
   })
 
+  it("leaves a suffix file without a default export to its framework", async () => {
+    const rootDir = await createTempDir("vitehub-queue-route-file-")
+    await mkdir(join(rootDir, "app", "routes"), { recursive: true })
+    await mkdir(join(rootDir, "src"), { recursive: true })
+    await writeFile(join(rootDir, "app", "routes", "jobs.queue.ts"), "export async function loader() {\n  return Response.json({ default: 1 })\n}\n", "utf8")
+    await writeFile(join(rootDir, "src", "welcome.queue.ts"), "export default defineQueue({ run() {} })\n", "utf8")
+    await writeFile(join(rootDir, "src", "billing.queue.ts"), "const billing = defineQueue({ run() {} })\nexport { billing as default }\n", "utf8")
+    await writeFile(join(rootDir, "src", "shared.queue.ts"), "export { default } from \"./welcome.queue.ts\"\n", "utf8")
+
+    expect(discoverQueueDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["billing", "shared", "welcome"])
+  })
+
   it("scans equivalent server roots only once", async () => {
     const rootDir = await createTempDir("vitehub-queue-equivalent-roots-")
     await mkdir(join(rootDir, "server", "queues"), { recursive: true })

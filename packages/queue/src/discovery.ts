@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import {
   createDirectoryDefinitionSource,
   createSuffixDefinitionSource,
@@ -14,11 +16,13 @@ import type { CollectedQueueContribution } from "./contributions.ts"
 import type { DiscoveredQueueDefinition } from "./types.ts"
 
 const queueSuffixPattern = /\.queue\.(?:c|m)?[jt]s$/i
+const defaultExportPattern = /\bexport\s+default\b|\bexport\s*\{[^}]*\bdefault\b|\bas\s+default\b/
 
 /** Discovery source of Queue Definitions that Vite plugins contribute through `vitehub.queues`. */
 export const contributedQueueSource = "vite-plugin-contribution"
 
 function normalizeSuffixQueueName(rootDir: string, file: string) {
+  if (!defaultExportPattern.test(readFileSync(file, "utf8"))) return undefined
   return normalizeSuffixDefinitionName(rootDir, file, queueSuffixPattern, { stripPrefix: "src/" })
 }
 
