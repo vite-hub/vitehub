@@ -11,7 +11,7 @@ const props = defineProps<{
 const primitiveIcon = computed(() => resolveConsolePrimitiveIconName(props.icon));
 const primitiveBody = computed(() => primitiveIcon.value ? consolePrimitiveIconBody(primitiveIcon.value) : undefined);
 const logo = computed(() => /^data:image\/svg\+xml,[\w%.!~*'()-]+$/.test(props.icon) ? props.icon : undefined);
-const mask = computed(() => logo.value?.includes("currentColor") ? `url("${logo.value}")` : undefined);
+const mask = computed(() => logo.value && /currentcolor/i.test(logo.value) ? `url("${logo.value}")` : undefined);
 </script>
 
 <template>
