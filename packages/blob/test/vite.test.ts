@@ -54,6 +54,14 @@ function bundleNode(options: Parameters<typeof bundle>[0]) {
   })
 }
 
+function expectOnlyNodeExternals(result: Awaited<ReturnType<typeof bundleNode>>) {
+  const externalImports = Object.values(result.metafile.outputs)
+    .flatMap(output => output.imports)
+    .filter(imported => imported.external)
+    .map(imported => imported.path)
+  expect(externalImports.every(path => path.startsWith("node:"))).toBe(true)
+}
+
 function blobRouteStubPlugin(name: string, contents: string[]) {
   return {
     name,
@@ -416,13 +424,9 @@ describe("hubBlob", () => {
       "console.log(JSON.stringify({ archiveValue, defaultValue }))",
       "",
     ].join("\n"), "utf8")
-    const buildResult = await bundleNode({ entryPoints: [entryFile], metafile: true, outfile: artifactFile })
+    const buildResult = await bundleNode({ entryPoints: [entryFile], outfile: artifactFile })
 
-    const externalImports = Object.values(buildResult.metafile.outputs)
-      .flatMap(output => output.imports)
-      .filter(imported => imported.external)
-      .map(imported => imported.path)
-    expect(externalImports.every(path => path.startsWith("node:"))).toBe(true)
+    expectOnlyNodeExternals(buildResult)
     const { stdout } = await execFileAsync(process.execPath, [artifactFile], { cwd: artifactRoot })
     expect(JSON.parse(stdout)).toEqual({ archiveValue: "named-store", defaultValue: "default-store" })
   })
@@ -523,7 +527,6 @@ describe("hubBlob", () => {
     const buildResult = await bundleNode({
       alias: { "@vite-hub/blob/runtime/state": join(import.meta.dirname, "../dist/runtime/state.js") },
       entryPoints: [entryFile],
-      metafile: true,
       outfile: artifactFile,
     })
     const artifactSource = await readFile(artifactFile, "utf8")
@@ -531,11 +534,7 @@ describe("hubBlob", () => {
     expect(artifactSource).not.toContain("files-sdk/netlify-blobs")
     expect(artifactSource).not.toContain("files-sdk/vercel-blob")
     expect(artifactSource).not.toContain("files-sdk/s3")
-    const externalImports = Object.values(buildResult.metafile.outputs)
-      .flatMap(output => output.imports)
-      .filter(imported => imported.external)
-      .map(imported => imported.path)
-    expect(externalImports.every(path => path.startsWith("node:"))).toBe(true)
+    expectOnlyNodeExternals(buildResult)
     const netlifyContext = Buffer.from(JSON.stringify({ siteID: "test-site", token: "test-token" })).toString("base64")
     const { stdout } = await execFileAsync(process.execPath, [artifactFile], {
       cwd: artifactRoot,
@@ -1522,18 +1521,12 @@ describe("hubBlob in vite dev", () => {
     expect(runtimes[1]).toBe(runtimes[0])
   })
 
-  it("gives the Cloudflare dev plugin a local fs fallback", async () => {
-    const root = await resolveConfig(hubBlob(), "serve", { preset: "cloudflare_module" })
-
-    const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
-    expect(nitroPlugin).toContain('"localFallback":{"base":".vitehub/data/blob","driver":"fs"}')
-  })
-
-  it("gives an explicit cloudflare store the local fs fallback in the dev plugin", async () => {
-    const root = await resolveConfig(hubBlob({ binding: "TASK_ASSETS", driver: "cloudflare" }), "serve", { preset: "cloudflare_module" })
-
-    const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
-    expect(nitroPlugin).toContain('"localFallback":{"base":".vitehub/data/blob","driver":"fs"}')
+  it.each([
+    ["inferred cloudflare store", undefined],
+    ["explicit cloudflare store", { binding: "TASK_ASSETS", driver: "cloudflare" as const }],
+  ])("gives %s a local fs fallback in the dev plugin", async (_label, options) => {
+    const root = await resolveConfig(hubBlob(options), "serve", { preset: "cloudflare_module" })
+    expect(await readGenerated(root, "nitro", "blob", "plugin.ts")).toContain('"localFallback":{"base":".vitehub/data/blob","driver":"fs"}')
   })
 
   it("keeps the Nitro files that the dev server loads when nuxt prepare replays the build", async () => {
