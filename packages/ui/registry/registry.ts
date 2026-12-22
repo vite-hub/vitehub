@@ -203,7 +203,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
       for (const specifier of importsOf(content).filter((value) => value.startsWith("."))) {
         const resolved = posix.normalize(posix.join(posix.dirname(source), specifier));
         const installed = companions.includes(resolved) ? `./${posix.basename(resolved)}` : installedImports[resolved];
-        if (installed) content = content.replaceAll(`"${specifier}"`, `"${installed}"`);
+        if (installed) content = content.replaceAll(`"${specifier}"`, `"${port === "react" ? installed.replace(/\.ts$/, "") : installed}"`);
         else if (companions.includes(source)) throw invariantError(`The registry companion "${source}" has no installed import for "${specifier}".`);
         else if (port) {
           if (resolved.startsWith(directory) && !sources.includes(resolved)) throw invariantError(`The ${port} item "${item.name}" ships "${source}", which imports "${specifier}". That file is for Vue only. Move the shared part to a file that imports no Vue package.`);
