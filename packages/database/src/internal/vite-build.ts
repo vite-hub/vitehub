@@ -84,7 +84,7 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
   })
 }
 
-/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel uses `assertVercelDatabaseConnections`. */
+/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel and Netlify use `assertServerlessDatabaseConnections`. */
 export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare"]) {
   if (!providers.includes("cloudflare")) return
   const unprojectedNativeDatabases = runtimeConfig.databaseNames.filter((name) => {
@@ -178,7 +178,7 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
   })
 }
 
-function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
+function getServerlessUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return false
@@ -216,13 +216,14 @@ export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, datab
   })
 }
 
-export function assertVercelDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
+/** Fails a Vercel or Netlify build for a SQLite Definition that would open a local file in a function. */
+export function assertServerlessDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, host: "netlify" | "vercel") {
   const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
-  const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
+  const unsupported = new Set(getServerlessUnsupportedDatabases(runtimeConfig))
   const databases = runtimeConfig.definitions
     .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
     .map(definition => definition.name)
-  if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases })
+  if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases, host })
 }
 
 /** Reports whether a Definition reaches its database over the network: D1 HTTP or a remote libSQL URL. */
@@ -242,5 +243,5 @@ export function supportsHostedDatabaseRuntime(provider: DBProvider, runtimeConfi
   return provider === "cloudflare"
     ? getCloudflareUnsupportedDatabases(runtimeConfig, provisionState).length === 0
       && getCloudflareDatabasesMissingNames(runtimeConfig, provisionState).length === 0
-    : getVercelUnsupportedDatabases(runtimeConfig).length === 0
+    : getServerlessUnsupportedDatabases(runtimeConfig).length === 0
 }

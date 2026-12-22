@@ -858,6 +858,38 @@ describe("Database Nuxt integration", () => {
     await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset: "vercel" })).resolves.toBeUndefined()
   })
 
+  it("fails a Netlify build of a local SQLite Database with a named error", async () => {
+    const rootDir = await createProject(".vitest-nuxt-netlify-local-", process.cwd())
+    await writeDefaultDefinition(rootDir)
+    const build = await setupNuxtDb({ rootDir })
+    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "netlify" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output needs a hosted connection for \"default\""),
+    })
+
+    const hosted = await setupNuxtDb({ rootDir }, { connection: { url: "libsql://database.example" } })
+    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "netlify" })).resolves.toBeUndefined()
+
+    const idle = await setupNuxtDb({ rootDir: await createProject(".vitest-nuxt-netlify-idle-", process.cwd()) })
+    await expect(callHook(idle.hooks, "nitro:config", { alias: {}, preset: "netlify" })).resolves.toBeUndefined()
+  })
+
+  it.each([
+    { name: "a local SQLite file", code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+    { name: "remote libSQL", options: "connection: { url: 'libsql://database.example.com' }," },
+  ])("checks Netlify connections after Nitro resolves its preset: $name", async ({ options, code }) => {
+    const rootDir = await createProject(".vitest-nuxt-netlify-late-", process.cwd())
+    await writeDefaultDefinition(rootDir, `${options ?? ""} schema: {}`, true)
+    await writeFile(join(rootDir, "nitro.config.ts"), "export default { preset: 'netlify' }\n")
+    const { hooks } = await setupNuxtDb({ rootDir }, { projectRoot: "." })
+    const { createNitro } = await import("nitro/builder")
+    const config = { rootDir, alias: {} }
+    const result = callHook(hooks, "nitro:config", config).then(() => createNitro(config))
+    if (code) return await expect(result).rejects.toMatchObject({ code, why: expect.stringContaining("Netlify output") })
+    const nitro = await result
+    await nitro.close()
+  })
+
   it.each([
     ["an Env URL that is not set at build time", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL },"],
     ["an Env URL with a local fallback", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL || \"file:.data/local.db\" },"],

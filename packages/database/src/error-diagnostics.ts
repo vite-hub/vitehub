@@ -508,7 +508,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       },
     },
     DATABASE_MISSING_HOSTED_CONNECTION: {
-      why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,
+      why: ({ databases, host }: { databases: readonly string[], host: "netlify" | "vercel" }) => {
+        const name = host === "netlify" ? "Netlify" : "Vercel"
+        return `${name} output needs a hosted connection for ${quoteList(databases)}. A ${name} Function keeps no local SQLite file.`
+      },
       fix: "Set `connection.url` and `connection.authToken` to a remote libSQL database, for example `env({ source: env.source('TURSO_DATABASE_URL') })`. In Nuxt, set them in `vitehub.database.connection`. D1 over HTTP and Postgres also work.",
     },
     DATABASE_MIXED_DEFINITIONS: {
