@@ -1720,7 +1720,7 @@ describe("vitehub", () => {
       options: {
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
-        output: { dir: join(rootDir, ".output"), serverDir },
+        output: { dir: join(rootDir, ".output"), publicDir: join(rootDir, ".output/public"), serverDir },
         preset: "cloudflare_module",
         rootDir,
       },
@@ -1729,6 +1729,29 @@ describe("vitehub", () => {
     module(nitro)
     return { commands: nitro.options.commands, modules: nitroConfig.modules, nitro }
   }
+
+  function runBuildBefore(nitro: { hooks: { hook: ReturnType<typeof vi.fn> } }) {
+    for (const [name, callback] of nitro.hooks.hook.mock.calls) if (name === "build:before") callback()
+  }
+
+  it("moves a Cloudflare server folder that another plugin put inside the public folder to the standard layout", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
+    nitro.options.output = { dir: "/app/dist", publicDir: "/app/dist", serverDir: "/app/dist/_worker.js" }
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual({ dir: "/app/.output", publicDir: "/app/.output/public", serverDir: "/app/.output/server" })
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it("keeps a Cloudflare layout whose server folder is outside the public folder", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/.output/cloudflare worker")
+    const output = { ...nitro.options.output }
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual(output)
+  })
 
   it.each([undefined, true])("deploys Cloudflare builds with the generated Wrangler config when deployConfig is %s", async deployConfig => {
     const { commands } = await cloudflareCommands(

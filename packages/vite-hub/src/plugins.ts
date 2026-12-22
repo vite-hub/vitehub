@@ -3,6 +3,7 @@ import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cac
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
+import { isPathInside } from "@vite-hub/internal/paths"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -989,12 +990,13 @@ function deploymentNitroModule(
   return async (nitro: {
     hooks: {
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
+        & ((name: "build:before", callback: () => void) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
       beforeEach: (callback: (event: { name: string }) => void) => void
       hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, publicDir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
     let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
@@ -1008,6 +1010,12 @@ function deploymentNitroModule(
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
+      nitro.hooks.hook("build:before", () => {
+        const { output, rootDir } = nitro.options
+        if (!isPathInside(output.publicDir, output.serverDir)) return
+        const dir = resolve(rootDir, plan.output.directory)
+        nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
+      })
     }
     if (plan.host === "cloudflare" && nitro.options.cloudflare?.deployConfig !== false && !isDeployCommandOwned()) {
       const config = outputRelativeArgument(nitro.options.output.dir, join(nitro.options.output.serverDir, "wrangler.json"))
