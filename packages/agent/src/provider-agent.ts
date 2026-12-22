@@ -2940,7 +2940,7 @@ async function startProviderDriver<
   if (state.codexCredentialHome && providerEnvironmentOverrides?.CODEX_HOME !== undefined) {
     throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
   }
-  if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
+  if (options.provider === "codex" && (options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
     && providerEnvironmentOverrides?.[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })
   }
@@ -3236,7 +3236,9 @@ async function startProviderDriver<
   const environmentLaunchArgs = state.providerRuntimeEnvironment[codexLaunchArgsEnv]
   const composeEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
   const overrideLaunchArgs = isolated && !composeEnvironmentLaunchArgs && environmentLaunchArgs?.trim() ? environmentLaunchArgs : undefined
-  const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
+  const generatedLaunchArgs = options.provider === "codex"
+    ? codexLaunchArgs(options)
+    : options.provider === "claude-code" && options.reasoningEffort ? `--effort ${options.reasoningEffort}` : undefined
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),

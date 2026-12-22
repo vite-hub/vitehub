@@ -735,7 +735,7 @@ ViteHub translates provider output into normalized Invocation events covering te
 | `credentialProfile` | Codex only. Persistent Home name at `.vitehub/data/codex/<credentialProfile>`. Requires `credentials`. |
 | `isolated` | Codex only. Defaults to `false`. Gives each Invocation an empty `HOME` and Codex Home and disables plugins, apps, browser use, computer use, image generation, and bundled Skills. See [Run Codex in isolation for evals](#run-codex-in-isolation-for-evals). |
 | `credentials` | Codex only. `auth.json` string, sealed Server Env value, or per-Invocation resolver. Inspection reports only whether it is set. |
-| `reasoningEffort` | Codex only. Model-supported effort such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. |
+| `reasoningEffort` | Codex and Claude Code. For Codex, an effort that the model supports, such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. For Claude Code, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. It overrides `--effort` in `providerSettings.launchArgs`. |
 | `reasoningSummary` | Codex only. `"auto"`, `"concise"`, `"detailed"`, or `"none"`. Requires `model`. |
 | `workspaceWrite` | Codex only. `{ network?, packageCaches? }`, both `false` by default, active under `"allow-edits"` or `"allow-edits-unattended"`. `network: true` enables network access in Codex's `workspace-write` sandbox. `packageCaches: true` allows writes to package manager stores and caches (`npm_config_store_dir`, `npm_config_cache_dir`, `~/.local/share/pnpm`, `~/.cache/pnpm`, `~/.cache/node/corepack`, `~/.npm`). |
 | `model` | Optional provider model ID. |
@@ -780,7 +780,7 @@ Harnesses other than Codex and Claude Code share these limits.
 
 - Require `permissions: 'allow-all'` because ViteHub cannot enforce approvals inside them. Other values fail with `AGENT_R0470`. Set this only when you trust the harness to run native actions without approval.
 - Cannot run in a [Sandbox](#run-a-provider-driver-in-a-sandbox). Setting `sandbox` fails with `AGENT_R0955`.
-- Reject Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningEffort`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
+- Reject `reasoningEffort` and the Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
 - Only [Gemini CLI](#gemini-cli), [Antigravity](#antigravity), and [Kimi Code](#kimi-code) receive Agent-owned Skills in a private Home when configured with a gateway. For other harnesses, place Skills in their native Skills directory to avoid `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). Setting `VITEHUB_MODELS=emulate` on other harnesses fails with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install other CLIs on the host, or let ACP agents (Gemini CLI, Kimi Code, `acpDriver()`) install from the ACP registry. Use `providerSettings.binaryPath` to point to an installed binary.
