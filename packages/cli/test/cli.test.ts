@@ -681,7 +681,7 @@ export default {
 
     const help = await runCli({ args: ["drain", "--help"], cwd: "/app", loadConfig })
     expect(help.exitCode).toBe(0)
-    expect(help.stdout).toBe("Usage: vitehub drain MAINPID [STATUS_URL]\n")
+    expect(help.stdout).toBe("Usage: vitehub drain MAINPID [STATUS_URL]\n\nDrain a running Node server before it stops, for systemd ExecStop. Needs no project.\n")
     const bad = await runCli({ args: ["drain", "nope"], cwd: "/app", loadConfig })
     expect(bad.exitCode).toBe(2)
     expect(bad.stderr).toBe("usage: vitehub drain MAINPID [STATUS_URL]\n")
