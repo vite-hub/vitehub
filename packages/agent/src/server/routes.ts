@@ -3565,10 +3565,12 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       }
       const untracked = isUntrackedChannelWebhook(registration)
       if (!untracked) await deliveryState.state.connect()
+      const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
+      const messageIdentity = untracked ? undefined : agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
+      const payloadFingerprints = untracked ? [] : await agentChannelDeliveryPayloadFingerprints(webhookPayload)
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
-          const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
           const input = {
             agentName: context.agentIdentity?.name || "agent",
             channelId: registration.channelId,
@@ -3577,8 +3579,6 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             sourceId: webhookDeliverySourceId(request, registration.provider, webhookPayload),
           }
           if (untracked) return untrackedAgentChannelDelivery(input)
-          const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-          const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
           const delivery = await openAgentChannelDelivery(deliveryState.state, input)
           if (messageIdentity) {
             await bindAgentChannelDeliveryMessage(
