@@ -152,6 +152,21 @@ Set `pageviews: false` to disable both injections. Calls to `track()` in the bro
 
 To send events to another destination or customize storage, set `driver` to a path starting with `./` or `../`, resolved from the project root:
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    analytics: {
+      driver: './server/my-analytics.ts',
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
@@ -166,6 +181,8 @@ export default defineConfig({
   ],
 })
 ```
+:::
+::
 
 The module must default-export a factory function `(env) => AnalyticsDriver`. ViteHub calls the factory lazily on the first event or read with the server environment variables (`process.env`, active Cloudflare bindings, and test env values).
 
