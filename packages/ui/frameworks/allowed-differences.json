@@ -53,5 +53,17 @@
     "match": "media query listeners: 1",
     "example": "progress",
     "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it. It is not a listener of the Progress component."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "match": "<option selected value=",
+    "reason": "React writes the selected attribute on the option that matches a select's value; Vue sets only the select's value property. The attribute marks the option a form reset goes back to. The chosen option is the same: the check compares the select's live value on its own line."
+  },
+  {
+    "framework": "svelte",
+    "field": "tree",
+    "match": "<option selected value=",
+    "reason": "Svelte writes the selected attribute on the option that matches a select's value; Vue sets only the select's value property. The attribute marks the option a form reset goes back to. The chosen option is the same: the check compares the select's live value on its own line."
   }
 ]
