@@ -1,0 +1,9 @@
+---
+import { useAuth } from "vite-hub/auth/server"
+
+const session = await useAuth(Astro.request).api.getSession({ headers: Astro.request.headers })
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>account</title></head>
+	<body><main><h1>Account</h1><p>user:{session?.user.email ?? "nobody"}</p><p>secret:guarded-loader-data</p></main></body>
+</html>

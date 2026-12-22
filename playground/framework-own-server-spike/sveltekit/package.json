@@ -1,0 +1,35 @@
+{
+  "name": "s3a-sveltekit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.31",
+    "@better-auth/drizzle-adapter": "^1.7.31",
+    "drizzle-orm": "1.0.0-rc.6",
+    "nitro": "3.0.261211-rc",
+    "valibot": "^1.5.0",
+    "vite-hub": "file:../packs/vite-hub-0.17.0.tgz",
+    "@vite-hub/kv": "file:../packs/vite-hub-kv-0.17.0.tgz",
+    "@vite-hub/queue": "file:../packs/vite-hub-queue-0.17.0.tgz",
+    "@vite-hub/auth": "file:../packs/vite-hub-auth-0.17.0.tgz",
+    "@vite-hub/database": "file:../packs/vite-hub-database-0.17.0.tgz"
+  },
+  "devDependencies": {
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "svelte": "^5.57.3",
+    "typescript": "^6.0.3",
+    "vite": "8.4.5",
+    "wrangler": "^4.176.2",
+    "drizzle-kit": "1.0.0-rc.6",
+    "playwright-core": "^1.50.0"
+  },
+  "imports": {
+    "#lib": "./src/lib/index.js",
+    "#lib/*": "./src/lib/*"
+  }
+}

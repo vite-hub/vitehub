@@ -1,0 +1,9 @@
+---
+import { useAuth } from "vite-hub/auth/server"
+
+const session = await useAuth(Astro.request).api.getSession({ headers: Astro.request.headers })
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>who</title></head>
+	<body><main><p>user:{session?.user.email ?? "nobody"}</p></main></body>
+</html>

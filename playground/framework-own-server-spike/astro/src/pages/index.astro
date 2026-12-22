@@ -1,0 +1,16 @@
+---
+import { number } from "valibot"
+import { kv } from "vite-hub/kv"
+import { useQueue } from "vite-hub/queue"
+
+const [error, stored] = await kv.get("visits", { schema: number() })
+if (error) throw error
+const visits = (stored ?? 0) + 1
+await kv.set("visits", visits)
+const job = await useQueue("welcome-email").send({ email: `visitor-${visits}@example.com` })
+Astro.cookies.set("page_cookie", "1", { path: "/" })
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>index</title></head>
+	<body><main><h1>Visits: {visits}</h1><pre>{JSON.stringify(job)}</pre></main></body>
+</html>

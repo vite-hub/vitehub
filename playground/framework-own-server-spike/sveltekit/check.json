@@ -1,0 +1,1 @@
+{ "name": "sveltekit", "dev": "vite dev", "build": "vite build", "builtOnce": "building client environment", "form": { "path": "/form", "devChecksOrigin": false }, "hmrFile": "src/routes/hydrate/+page.svelte" }

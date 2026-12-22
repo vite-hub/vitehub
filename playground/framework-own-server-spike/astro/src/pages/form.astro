@@ -1,0 +1,9 @@
+---
+import { actions } from "astro:actions"
+
+const result = Astro.getActionResult(actions.greet)
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>form</title></head>
+	<body><main><form method="POST" action={actions.greet}><input name="name" /><button>send</button></form>{result?.data && <p id="greeting">greeting:{result.data.greeting}</p>}</main></body>
+</html>

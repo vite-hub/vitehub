@@ -1,0 +1,10 @@
+---
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>hydrate</title></head>
+	<body><main><p id="hmr">hmr-text-0</p><button id="count">clicks:0</button><script>
+	let count = 0
+	const button = document.querySelector("#count")
+	button?.addEventListener("click", () => { button.textContent = `clicks:${++count}` })
+</script></main></body>
+</html>

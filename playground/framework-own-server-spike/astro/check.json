@@ -1,0 +1,1 @@
+{ "name": "astro", "dev": "astro dev --ignore-lock", "build": "astro build", "builtOnce": "Building server entrypoints", "form": { "path": "/form?_action=greet", "devChecksOrigin": true }, "editReloads": true, "hmrFile": "src/pages/hydrate.astro" }

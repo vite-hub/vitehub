@@ -1,0 +1,12 @@
+---
+import { number } from "valibot"
+import { kv } from "vite-hub/kv"
+
+// Reads KV while the page is prerendered. astro.config.mjs decides whether this page is prerendered.
+const [error, visits] = await kv.get("visits", { schema: number() })
+if (error) throw error
+---
+<html lang="en">
+	<head><meta charset="utf-8" /><title>stats</title></head>
+	<body><main><p>stats-visits:{visits ?? 0}</p><p>rendered:{Date.now()}</p></main></body>
+</html>
