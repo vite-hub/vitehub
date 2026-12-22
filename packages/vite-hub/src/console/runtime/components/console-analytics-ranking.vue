@@ -8,7 +8,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
 import type { ConsoleAnalyticsField, ConsoleAnalyticsRow } from "../client/analytics";
-import { analyticsGroupLabel, readAnalytics } from "../client/analytics";
+import { analyticsGroupLabel, isAnalyticsUnsupported, readAnalytics } from "../client/analytics";
 import { consoleNumber } from "../client/format";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
@@ -65,7 +65,8 @@ onBeforeUnmount(() => request?.abort());
       <ConsoleTabs v-if="fields.length > 1" v-model="field" :items="[...fields]" segmented size="xs" :aria-label="`${title} by`" />
       <span v-else class="flex h-7 items-center text-xs text-dimmed">{{ valueLabel }}</span>
     </template>
-    <ConsoleState v-if="error" compact :error="error" :title="`Could not load ${title.toLowerCase()}`" :retry="load" />
+    <p v-if="isAnalyticsUnsupported(error)" class="min-h-71 text-sm text-muted">The driver of this app cannot show this list.</p>
+    <ConsoleState v-else-if="error" compact :error="error" :title="`Could not load ${title.toLowerCase()}`" :retry="load" />
     <div v-else class="vh-ranking min-h-71 content-start transition-opacity" :class="{ 'opacity-60': loading && rows }">
       <div v-if="!rows" role="status" :aria-label="`Loading ${title.toLowerCase()}`" class="grid gap-1">
         <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-8" />

@@ -407,7 +407,7 @@ function addContributedRoutes(navigation) {
       continue;
     }
     if (details.view.kind === "webhooks" || details.view.kind === "analytics") {
-      router.addRoute({
+      addRoute({
         component: details.view.kind === "analytics" ? ConsoleAnalytics : ConsoleWebhooks,
         name,
         path: `/${section}`,
