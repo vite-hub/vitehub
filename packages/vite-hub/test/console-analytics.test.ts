@@ -9,7 +9,7 @@ import { describeViteHubConsoleSection } from "@vite-hub/internal/console"
 
 import { discoverConsoleBuildCatalog, withConsoleDocumentEditorSections } from "../src/console/build.ts"
 import { parseConsoleContributedSection, parseConsoleSectionContent } from "../src/console/runtime/definitions.ts"
-import { analyticsChange, analyticsGroupLabel, analyticsPeriods, analyticsQueryInput } from "../src/console/runtime/client/analytics.ts"
+import { analyticsChange, analyticsGroupLabel, analyticsPeriods, analyticsQueryInput, isAnalyticsUnsupported, readAnalytics } from "../src/console/runtime/client/analytics.ts"
 
 import type { Component } from "vue"
 
@@ -19,6 +19,8 @@ import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.
 interface AnalyticsState {
   chips: Array<{ clear: () => void, label: string, value: string }>
   error: unknown
+  series: object | undefined
+  seriesError: unknown
   headline: Array<{ label: string, note: string, text: string }> | undefined
   metric: string
   pick: (field: string, value: string) => void
@@ -26,6 +28,7 @@ interface AnalyticsState {
 }
 
 interface AnalyticsInput {
+  every?: string
   until: string
   where: Record<string, string>
 }
@@ -51,10 +54,10 @@ async function mountAnalytics(path = "/analytics") {
   return { router, state }
 }
 
-function answer(names: unknown[], current = 12, previous = 10, older = 10) {
+function answer(current = 12, previous = 10, older = 10) {
   const earlier = (input: { until: string }) => Date.parse(input.until) < Date.now() - 3_600_000
   const oldest = (input: { until: string }) => Date.parse(input.until) < Date.now() - 31 * 86_400_000
-  operation.mockImplementation(async (name, input) => name === "analytics.names" ? names : [{ value: oldest(input) ? older : earlier(input) ? previous : current }])
+  operation.mockImplementation(async (_name, input) => [{ value: oldest(input) ? older : earlier(input) ? previous : current }])
 }
 
 it("compares a day that is still running with the same part of an earlier day", () => {
@@ -67,11 +70,11 @@ it("compares a day that is still running with the same part of an earlier day", 
   expect(analyticsPeriods("24h", now).current).toEqual({ every: "hour", since: "2026-12-21T16:00:00.000Z", until: "2026-12-22T15:30:00.000Z" })
 })
 
-it("counts page views unless the page filters on another event", () => {
+it("counts every metric over page views unless the page filters on another event", () => {
   const { current } = analyticsPeriods("7d", 0)
   expect(analyticsQueryInput("views", current, {}, undefined)).toMatchObject({ event: "pageview", metric: "events" })
   expect(analyticsQueryInput("views", current, { country: "ES" }, "signup")).toMatchObject({ event: "signup", metric: "events", where: { country: "ES" } })
-  expect(analyticsQueryInput("visitors", current, {}, undefined)).not.toHaveProperty("event")
+  expect(analyticsQueryInput("visitors", current, {}, undefined)).toMatchObject({ event: "pageview", metric: "visitors" })
 })
 
 it("names a change and a ranking row in words", () => {
@@ -97,7 +100,7 @@ it("keeps the playground section equal to the owner section", async () => {
 })
 
 it("shows each number with its change from the period before", async () => {
-  answer([{ name: "pageview" }])
+  answer()
   const { state } = await mountAnalytics()
   expect(state.headline).toMatchObject([
     { label: "Visitors", note: "+20% from the 30 days before", text: "12" },
@@ -107,13 +110,13 @@ it("shows each number with its change from the period before", async () => {
 })
 
 it("shows no change when the store holds only a part of the period before", async () => {
-  answer([{ name: "pageview" }], 90, 1, 0)
+  answer(90, 1, 0)
   const { state } = await mountAnalytics()
   expect(state.headline?.map(({ note, text }) => [note, text])).toEqual([["", "90"], ["", "90"], ["", "90"]])
 })
 
 it("filters every read of the page by a picked row, and keeps the filter in the address", async () => {
-  answer([{ name: "pageview" }])
+  answer()
   const { router, state } = await mountAnalytics()
   operation.mockClear()
   state.pick("country", "ES")
@@ -130,8 +133,33 @@ it("filters every read of the page by a picked row, and keeps the filter in the 
 })
 
 it("tells an app without events from an app that failed to answer", async () => {
-  answer([], 0, 0)
+  answer(0, 0)
   expect((await mountAnalytics()).state.recorded).toBe(false)
   operation.mockRejectedValue(new Error("offline"))
   expect((await mountAnalytics()).state).toMatchObject({ error: expect.any(Error), recorded: undefined })
+})
+
+it("keeps the totals when only the chart fails, and clears the failure with the next chart", async () => {
+  answer()
+  const totals = operation.getMockImplementation()!
+  operation.mockImplementation(async (name, input) => {
+    if (input.every) throw new Error("offline")
+    return await totals(name, input)
+  })
+  const { state } = await mountAnalytics()
+  await vi.waitFor(() => expect(state.seriesError).toBeInstanceOf(Error))
+  expect(state).toMatchObject({ error: undefined, series: undefined })
+  operation.mockImplementation(totals)
+  state.pick("country", "ES")
+  await vi.waitFor(() => expect(state.series).toBeDefined())
+  expect(state.seriesError).toBeUndefined()
+})
+
+it("tells a query that the driver cannot answer from a failed one", async () => {
+  const failure = (code: string) => {
+    vi.stubGlobal("fetch", operationRpcFetch(async (_input: string | URL | Request, _init?: RequestInit) => Response.json({ ok: false, code, message: "No.", status: 501 }, { status: 501 })))
+    return readAnalytics({}, new AbortController().signal).catch((cause: unknown) => isAnalyticsUnsupported(cause))
+  }
+  expect(await failure("ANALYTICS_OPERATION_UNSUPPORTED")).toBe(true)
+  expect(await failure("ANALYTICS_OPERATION_FAILED")).toBe(false)
 })

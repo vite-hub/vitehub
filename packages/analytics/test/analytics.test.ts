@@ -67,6 +67,7 @@ it.each([
   ["a crawler", browserRequest(page, { "user-agent": "Googlebot/2.1" }), 204],
   ["a body that is not an event", browserRequest({ name: "x" }), 400],
   ["a property that is an object", browserRequest({ ...page, props: { a: {} } }), 400],
+  ["an event name of ViteHub", browserRequest({ ...page, name: "vitehub.rate_limited" }), 400],
   ["a large body", browserRequest({ ...page, url: "x".repeat(20_000) }), 413],
 ])("records nothing for %s", async (_, request, status) => {
   const { driver, events } = recorder()

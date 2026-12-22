@@ -1,7 +1,4 @@
-import { requestConsoleOperation } from "./request"
-
-/** The operations of `@vite-hub/analytics` that the section calls. */
-export const analyticsOperations = { names: "analytics.names", query: "analytics.query" } as const
+import { ConsoleRequestError, requestConsoleOperation } from "./request"
 
 export const analyticsRanges = ["24h", "7d", "30d", "90d"] as const
 
@@ -48,14 +45,13 @@ export function analyticsPeriods(range: ConsoleAnalyticsRange, now: number): { b
   return { before: { since: period(length * 2).since, until: period(length).since }, current: period(0), previous: period(length) }
 }
 
-/** The input of `analytics.query` that counts a metric. Page views count `pageview`, or the event that the page filters on. */
-export function analyticsQueryInput(metric: ConsoleAnalyticsMetric, period: ConsoleAnalyticsPeriod, filters: ConsoleAnalyticsFilters, event: string | undefined): Record<string, unknown> {
-  const name = metric === "views" ? event ?? "pageview" : event
+/** The input of `analytics.query` that counts a metric. Every metric counts `pageview`, or the event that the page filters on. */
+export function analyticsQueryInput(metric: ConsoleAnalyticsMetric, period: ConsoleAnalyticsPeriod, filters: ConsoleAnalyticsFilters, event = "pageview"): Record<string, unknown> {
   return {
     metric: metric === "views" ? "events" : metric,
     since: period.since,
     until: period.until,
-    ...name === undefined ? {} : { event: name },
+    event,
     ...Object.keys(filters).length ? { where: filters } : {},
   }
 }
@@ -81,12 +77,14 @@ const maxReadsPostHogAccepts = 3
 let reads = 0
 const waiting: Array<() => void> = []
 
-async function readInTurn(operation: string, input: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+/** Reads rows with `analytics.query`. */
+export async function readAnalytics(input: Record<string, unknown>, signal: AbortSignal): Promise<ConsoleAnalyticsRow[]> {
   if (reads >= maxReadsPostHogAccepts) await new Promise<void>(resolve => waiting.push(resolve))
   else reads++
   try {
     signal.throwIfAborted()
-    return await requestConsoleOperation(operation, input, { signal })
+    // SAFETY: `analytics.query` answers with an array of rows.
+    return await requestConsoleOperation("analytics.query", input, { signal }) as ConsoleAnalyticsRow[]
   }
   finally {
     const next = waiting.shift()
@@ -95,17 +93,16 @@ async function readInTurn(operation: string, input: Record<string, unknown>, sig
   }
 }
 
-export async function readAnalytics(input: Record<string, unknown>, signal: AbortSignal): Promise<ConsoleAnalyticsRow[]> {
-  // SAFETY: `analytics.query` answers with an array of rows.
-  return await readInTurn(analyticsOperations.query, input, signal) as ConsoleAnalyticsRow[]
-}
-
 export async function readAnalyticsTotal(input: Record<string, unknown>, signal: AbortSignal): Promise<number> {
   return (await readAnalytics(input, signal))[0]?.value ?? 0
 }
 
 /** Whether the app recorded any event in the last 90 days. */
 export async function hasAnalyticsEvents(signal: AbortSignal): Promise<boolean> {
-  const names = await readInTurn(analyticsOperations.names, { since: "90d" }, signal)
-  return Array.isArray(names) && names.length > 0
+  return await readAnalyticsTotal({ metric: "events", since: "90d" }, signal) > 0
+}
+
+/** Whether the driver of the app cannot answer this query, so another try gives the same result. */
+export function isAnalyticsUnsupported(error: unknown): boolean {
+  return error instanceof ConsoleRequestError && error.code === "ANALYTICS_OPERATION_UNSUPPORTED"
 }

@@ -8,7 +8,7 @@ icon: i-lucide-chart-line
 
 After you record events with `analytics: true`, you can read them in the [ViteHub Console](/docs/console) (the web interface that inspects your app's primitives), build your own dashboard inside it, or let Agents, the CLI, and external coding tools run the same read queries.
 
-All four surfaces call the same three read **operations** (named server actions with one input schema): `analytics.query`, `analytics.names`, and `analytics.funnel`.
+All four surfaces call the same two read **operations** (named server actions with one input schema): `analytics.query` and `analytics.funnel`.
 
 ## See your numbers in the Console
 
@@ -17,7 +17,7 @@ When `analytics` is enabled, the Console adds an **Analytics** section under **S
 It shows:
 
 - **Period selector**: switch between `24h` (hourly steps), `7d`, `30d` (default), and `90d` (daily steps), with a refresh button.
-- **Headline totals**: **Visitors**, **Page views** (or **Events** when filtered to a custom event), and **Sessions**, each with its percent change against the matching period right before it. The change stays hidden until the store has events older than that period, because a new site or a short `retention` would show growth that did not happen.
+- **Headline totals**: **Visitors**, **Page views** (or **Events** when filtered to a custom event), and **Sessions**. All three count page views, or the event you filter on. Each shows its percent change against the matching period right before it. The change stays hidden until the store has events older than that period, because a new site or a short `retention` would show growth that did not happen.
 - **Time series chart**: plots the selected metric over time in UTC, with the current incomplete hour or day drawn as a dashed line.
 - **Four ranking panels**: **Pages** (`path`), **Sources** (`referrer`, `source`, and `campaign`), **Events** (`name`), and **Visitors** (`country`, `device`, `browser`, and `os`). Each panel lists the top 8 rows and expands to 100 with **Show more**.
 
@@ -124,7 +124,7 @@ export default defineAgent({
 })
 ```
 
-ViteHub exposes each matched operation as a tool with underscores in place of dots: `analytics_query`, `analytics_names`, and `analytics_funnel`. Because all three are read operations and `operations()` defaults `approve` to `'write'`, none of them pause for approval.
+ViteHub exposes each matched operation as a tool with underscores in place of dots: `analytics_query` and `analytics_funnel`. Because both are read operations and `operations()` defaults `approve` to `'write'`, neither pauses for approval.
 
 When `console.authorize` is set, the capability checks it for `context.via === 'agent'` using the Invoker's Auth user and offers Analytics tools only when `analytics:read` (or `analytics`) is granted. Without `console.authorize`, `include` is the only gate. See [Operations](/docs/console/operations#call-it) for all capability options.
 
@@ -140,11 +140,11 @@ Run `vitehub analytics query` against your local dev server, or pass `--url` for
 pnpm vitehub analytics query --event signup --every day --since 7d
 ```
 
-`analytics.query` is the default command under `vitehub analytics`, so `pnpm vitehub analytics --event signup --every day --since 7d` runs the same query. Use `pnpm vitehub analytics names` and `pnpm vitehub analytics funnel pageview signup order_paid` for the other two operations, and see [Run any operation](/docs/cli/inspect#run-any-operation) for `--url` and `--json`.
+`analytics.query` is the default command under `vitehub analytics`, so `pnpm vitehub analytics --event signup --every day --since 7d` runs the same query. Use `pnpm vitehub analytics --by name` to list the event names and `pnpm vitehub analytics funnel --steps pageview --steps signup --steps order_paid` for a funnel, and see [Run any operation](/docs/cli/inspect#run-any-operation) for `--url` and `--json`.
 
 ### ViteHub MCP
 
-Connect your coding agent to the account ViteHub MCP at `https://console.vitehub.dev/mcp/account` as shown in [ViteHub MCP](/docs/console/mcp). Because `analytics.query`, `analytics.names`, and `analytics.funnel` are cataloged read operations, your agent can inspect their input schemas with `list_operations` and run them with `read_operation` without write confirmation:
+Connect your coding agent to the account ViteHub MCP at `https://console.vitehub.dev/mcp/account` as shown in [ViteHub MCP](/docs/console/mcp). Because `analytics.query` and `analytics.funnel` are cataloged read operations, your agent can inspect their input schemas with `list_operations` and run them with `read_operation` without write confirmation:
 
 ```json [read_operation input]
 {

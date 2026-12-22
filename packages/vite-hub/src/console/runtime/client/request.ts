@@ -261,6 +261,7 @@ const readOnlyOperationSuffixes = [
   ".get",
   ".browse",
   ".query",
+  ".funnel",
   ".inspect",
   ".peek",
   ".usage",

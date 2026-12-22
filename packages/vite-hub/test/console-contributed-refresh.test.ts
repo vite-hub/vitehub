@@ -18,7 +18,7 @@ it("replaces stored descriptors and document pages in the active route", async (
   const addRoutes = runInNewContext(`${source.slice(start, end)}\naddContributedRoutes`, {
     router, consoleSectionRouteName, describeConsoleSectionRoutes,
     ConsoleAuth: component, ConsoleDocuments: component,
-    ConsoleOperationView: component, ConsoleDefinitions: component, sectionsBase: "/sections",
+    ConsoleOperationView: component, ConsoleDefinitions: component, ConsoleAnalytics: component, ConsoleWebhooks: component, sectionsBase: "/sections",
   })
   const apply = (details: object) => addRoutes({ sections: ["inventory"], contributions: { inventory: details } })
   apply({ id: "inventory", label: "Inventory", view: { kind: "operation-view", operation: "inventory.old" } })
@@ -36,4 +36,8 @@ it("replaces stored descriptors and document pages in the active route", async (
   expect(router.hasRoute("vitehub-console-inventory--old")).toBe(false)
   expect(router.resolve("/inventory/-/new").meta.consolePage).toBe("new")
   expect(router.currentRoute.value.name).toBe("vitehub-console")
+  apply({ id: "inventory", label: "Inventory", view: { kind: "analytics" } })
+  expect(router.hasRoute("vitehub-console-inventory")).toBe(true)
+  addRoutes({ sections: [], contributions: {} })
+  expect(router.hasRoute("vitehub-console-inventory")).toBe(false)
 })

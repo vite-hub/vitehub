@@ -14,6 +14,7 @@ import {
   analyticsQueryInput,
   analyticsRanges,
   hasAnalyticsEvents,
+  isAnalyticsUnsupported,
   readAnalytics,
   readAnalyticsTotal,
 } from "../client/analytics";
@@ -73,6 +74,7 @@ const totals = ref<Totals>();
 const series = ref<{ metric: ConsoleAnalyticsMetric; every: "day" | "hour"; rows: ConsoleAnalyticsRow[] }>();
 const recorded = ref<boolean>();
 const error = ref<unknown>();
+const seriesError = ref<unknown>();
 const loading = ref(true);
 let totalsRequest: AbortController | undefined;
 let seriesRequest: AbortController | undefined;
@@ -90,7 +92,8 @@ async function loadTotals(): Promise<void> {
       const [now, earlier, older] = await Promise.all([count(name, current), count(name, previous), olderEvents]);
       return { current: now, previous: older ? earlier : undefined };
     };
-    const [visitors, views, sessions, any] = await Promise.all([pair("visitors"), pair("views"), pair("sessions"), recorded.value || hasAnalyticsEvents(controller.signal)]);
+    const [visitors, views, sessions] = await Promise.all([pair("visitors"), pair("views"), pair("sessions")]);
+    const any = recorded.value || views.current > 0 || await hasAnalyticsEvents(controller.signal);
     if (controller.signal.aborted) return;
     totals.value = { sessions, views, visitors };
     recorded.value = any;
@@ -110,9 +113,13 @@ async function loadSeries(): Promise<void> {
   const { every } = periods.value.current;
   try {
     const rows = await readAnalytics({ ...rankingInput.value, every }, controller.signal);
-    if (!controller.signal.aborted) series.value = { every, metric: shown, rows };
+    if (controller.signal.aborted) return;
+    series.value = { every, metric: shown, rows };
+    seriesError.value = undefined;
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = cause;
+    if (controller.signal.aborted) return;
+    series.value = undefined;
+    seriesError.value = cause;
   }
 }
 
@@ -195,6 +202,10 @@ function pick(field: ConsoleAnalyticsField | "name", value: string): void {
           :format="consoleNumber"
           :format-x="stepLabel"
         />
+        <div v-else-if="seriesError" class="grid h-52 content-center">
+          <p v-if="isAnalyticsUnsupported(seriesError)" class="text-center text-sm text-muted">The driver of this app cannot show this metric over time.</p>
+          <ConsoleState v-else compact :error="seriesError" title="Could not load the chart" :retry="loadSeries" />
+        </div>
         <div v-else data-slot="skeleton" aria-hidden="true" class="h-52" />
         <div class="grid gap-x-10 gap-y-7 @3xl/usage-main:grid-cols-2">
           <ConsoleAnalyticsRanking title="Pages" :fields="[{ label: 'Page', value: 'path' }]" :input="rankingInput" :value-label="metricLabels[metric]" @pick="pick" />

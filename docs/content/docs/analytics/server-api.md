@@ -207,21 +207,6 @@ export default defineEventHandler(async () => {
 - Events with `visitor: null` (server events tracked without `{ event }`) are not counted in funnels.
 - `since` defaults to `'30d'` and `until` defaults to now.
 
-## `analytics.names()`
-
-Lists the event names recorded in a time range, ordered by count descending then name ascending (up to 1,000 names). Each entry is `{ name: string, count: number, lastSeen: number }`, where `lastSeen` is milliseconds since the Unix epoch.
-
-```ts [server/api/analytics/names.get.ts]
-import { analytics } from 'vite-hub/analytics'
-import { defineEventHandler } from 'vite-hub/server'
-
-export default defineEventHandler(async () => {
-  const [error, events] = await analytics.names({ since: '7d' })
-  if (error) return { error: error.code }
-  return { events }
-})
-```
-
 ## `createAnalytics()`
 
 In scripts or unit tests outside a running ViteHub server, create a standalone instance over any `AnalyticsDriver`:
@@ -243,13 +228,13 @@ await instance.track('order_paid', { total: 42 })
 
 ## CLI and MCP operations
 
-Analytics registers three read operations (`analytics.query`, `analytics.names`, and `analytics.funnel`) for the CLI, the [Console](/docs/console), and MCP. `analytics.query` is the default CLI command under `vitehub analytics`:
+Analytics registers two read operations (`analytics.query` and `analytics.funnel`) for the CLI, the [Console](/docs/console), and MCP. `analytics.query` is the default CLI command under `vitehub analytics`:
 
 ```bash [commands/cli]
 pnpm vitehub analytics --metric visitors --every day --since 7d
 pnpm vitehub analytics --event pageview --by path --limit 10
-pnpm vitehub analytics names --since 30d
-pnpm vitehub analytics funnel pageview signup order_paid --since 30d
+pnpm vitehub analytics --by name --since 30d
+pnpm vitehub analytics funnel --steps pageview --steps signup --steps order_paid --since 30d
 ```
 
 `--since` takes a duration, such as `24h` or `7d`, or an ISO timestamp, such as `2026-12-01T00:00:00Z`. `--until` takes an ISO timestamp and defaults to now. Add `--json` to any command for JSON output.
