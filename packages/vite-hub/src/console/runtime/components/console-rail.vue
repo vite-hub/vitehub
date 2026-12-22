@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { SidebarFooter } from "@vite-hub/ui";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleNavigation } from "../client/sections";
@@ -15,7 +15,7 @@ import { isConsoleSignInRequired, requestConsoleOperation } from "../client/requ
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
 import { consoleSiteAccessProject } from "../client/site-access";
-import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarLabels, openConsoleSearch } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
@@ -87,7 +87,9 @@ const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route
 async function open(routeName: string): Promise<void> {
   const name = resolveConsoleRouteName(route.name, routeName);
   const agent = decodeAgentRouteParam(route.params.agent);
+  const drawer = consoleSidebarDrawer.value && consoleSidebarOpen.value;
   closeConsoleSidebarDrawer();
+  if (drawer) void nextTick(() => document.getElementById("vitehub-console-content")?.focus());
   await router.push({
     name,
     ...(name === resolveConsoleRouteName(route.name, "vitehub-console-usage") && agent ? { query: { returnAgent: agent } } : {}),
