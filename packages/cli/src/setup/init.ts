@@ -948,7 +948,7 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
 }
 
 export const initCommandDefinition: ViteHubCliCommand = {
-  description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app, with a host and features. --template starts a new app from a ViteHub template. --from starts from a browser demo URL or a .zip.",
+  description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app. Pick a host and features. --template starts a new app from a ViteHub template. --from starts from a browser demo URL or a .zip.",
   name: "init",
   run: (args, context) => runInit(args, context),
   usage,
