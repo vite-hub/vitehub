@@ -101,6 +101,17 @@ describe("ViteHub imports in a framework server environment", () => {
     await expect.poll(async () => (await environment.dispatchFetch(page("second"))).json(), { interval: 500, timeout: 30_000 }).toEqual({ delivered: "edited:second" })
   })
 
+  it.each([
+    { specifier: "vite-hub/database", feature: "Database" },
+    { specifier: "vite-hub/blob", feature: "Blob" },
+  ])("fails the build when framework server code imports $specifier while $feature is off", { timeout: 240_000 }, async ({ specifier, feature }) => {
+    const root = await appWithFrameworkQueueSender()
+    await writeFile(join(root, "app/entry-server.ts"), `import * as feature from ${JSON.stringify(specifier)}\nexport default { fetch: () => Response.json(Object.keys(feature)) }\n`)
+    const builder = await createBuilder({ configFile: false, logLevel: "silent", plugins: [vitehub(options)], root })
+
+    await expect(builder.buildApp()).rejects.toThrow(`${feature} is disabled but`)
+  })
+
   it("bundles one copy of the runtime in a Node build", { timeout: 240_000 }, async () => {
     const root = await appWithFrameworkQueueSender()
     const builder = await createBuilder({ configFile: false, logLevel: "silent", plugins: [vitehub(options)], root })

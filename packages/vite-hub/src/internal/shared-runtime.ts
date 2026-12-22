@@ -9,12 +9,16 @@
  *   uses `__VITE_ENVIRONMENT_RUNNER_IMPORT__`, the convention of `@vitejs/plugin-rsc` that the Nitro dev worker
  *   defines and that Nitro uses for its own `nitro/*` imports.
  *
+ * The other plugins resolve the import first and the plugin drops their answer, so a guard that rejects an import of
+ * a disabled feature still stops the build or the request.
+ *
  * Client subpaths such as `vite-hub/auth/vue` render with the framework and stay in the importing environment.
- * Vitest has no Nitro dev worker, so the plugin does nothing there.
+ * A dev environment that runs in the Vite process, such as the one the ViteHub CLI loads project code in, and Vitest
+ * have no Nitro dev worker, so their imports stay as they are.
  */
-import { viteHubPackagePath } from "../vitest-inline.ts"
+import { isRunnableDevEnvironment, type Plugin } from "vite"
 
-import type { Plugin } from "vite"
+import { viteHubPackagePath } from "../vitest-inline.ts"
 
 const proxyPrefix = "\0vite-hub/shared-runtime:"
 const exportsPrefix = "virtual:vite-hub/shared-runtime/"
@@ -37,10 +41,12 @@ export function sharedRuntimePlugin(): Plugin {
     },
     resolveId: {
       order: "pre",
-      handler(id, importer) {
+      async handler(id, importer, options) {
         if (this.environment.name === "nitro") return id.startsWith(exportsPrefix) ? `\0${id}` : undefined
         if (!isSharedRuntimeImport(id) || (importer && viteHubPackagePath.test(importer))) return
-        return this.environment.mode === "build" ? { id, external: true } : proxyPrefix + id
+        await this.resolve(id, importer, { ...options, skipSelf: true })
+        if (this.environment.mode === "build") return { id, external: true }
+        return isRunnableDevEnvironment(this.environment) ? undefined : proxyPrefix + id
       },
     },
     load(id) {
