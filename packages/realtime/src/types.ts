@@ -241,6 +241,7 @@ interface RealtimeDocumentFields {
     checkpoint: true | { message?: string }
   }
   persistence?: RealtimePersistenceOptions | false
+  room?: (context: RealtimeRequestContext & { documentId: string }) => string | Promise<string>
   schema?: RealtimeSchema
 }
 

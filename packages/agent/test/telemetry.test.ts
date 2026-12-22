@@ -10,6 +10,7 @@ import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { agentTelemetryConfigurationForContent } from "../src/invocation/telemetry.ts"
 import type { AgentRuntimeContextInput } from "../src/types.ts"
 
 function otlpText(stringValue: string) {
@@ -593,7 +594,7 @@ describe("Agent telemetry", () => {
     await host.settle()
 
     const events = telemetry.mock.calls[0]![0].spans
-      .filter((span: { name: string }) => span.name === "agent.tool")
+      .filter((span: { name: string }) => span.name.startsWith("execute_tool "))
       .flatMap((span: { events?: Array<{ attributes: Record<string, unknown>, name: string }> }) => span.events || [])
     expect(events.map((event: { attributes: Record<string, unknown>, name: string }) => ({
       capabilityId: event.attributes["capability.id"],
@@ -609,6 +610,202 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(events)).not.toContain("private report")
     expect(JSON.stringify(events)).not.toContain("private failure")
     expect(JSON.stringify(events)).not.toContain('"capability.id":"unused"')
+  })
+
+  it("exports chat spans with call tokens and nests a subagent under the tool span that started it", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const fetch = stubFetch()
+    const host = hostRuntime()
+    const exporter = otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })
+    const usage = (total: number, output: number, cacheRead: number) => ({
+      inputTokens: { cacheRead, cacheWrite: 1, noCache: total - cacheRead - 1, total },
+      outputTokens: { reasoning: 0, text: output, total: output },
+    })
+    const child = defineAgent({ capabilities: [telemetryCapability(exporter)], driver: { run: () => "child done" }, name: "researcher" })
+    const parent = defineAgent({
+      capabilities: [
+        telemetryCapability(exporter),
+        defineCapability({
+          id: "delegation",
+          tools: {
+            delegate: {
+              description: "Ask the researcher.",
+              execute: async () => await runAgentWithContext(child, host.context(), { prompt: "look it up" }),
+              name: "delegate",
+            },
+          },
+        }),
+      ],
+      driver: {
+        model: new MockLanguageModelV3({
+          doGenerate: [
+            {
+              content: [{ input: "{}", toolCallId: "call-1", toolName: "delegate", type: "tool-call" }],
+              finishReason: { raw: "tool_use", unified: "tool-calls" },
+              usage: usage(10, 4, 6),
+              warnings: [],
+            },
+            {
+              content: [{ text: "all done", type: "text" }],
+              finishReason: { raw: "end_turn", unified: "stop" },
+              usage: usage(20, 7, 12),
+              warnings: [],
+            },
+          ],
+          modelId: "test-model",
+          provider: "test-provider",
+        }),
+      },
+      name: "lead",
+    })
+
+    await runAgentWithContext(parent, host.context({ run: { runId: "run-lead" } }), { prompt: "research it" })
+    await host.settle()
+
+    type Span = { attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }
+    const spans: Span[] = fetch.mock.calls.flatMap((_call, index) => postedBody(fetch, index).resourceSpans[0].scopeSpans[0].spans)
+    const tree = (parentSpanId?: string): unknown[] => spans.filter(span => span.parentSpanId === parentSpanId)
+      .map(span => ({ children: tree(span.spanId), name: span.name }))
+    expect(tree(undefined)).toEqual([{
+      children: [
+        { children: [], name: "chat test-model" },
+        { children: [{ children: [], name: "vitehub.run" }], name: "execute_tool delegate" },
+        { children: [], name: "chat test-model" },
+      ],
+      name: "vitehub.run",
+    }])
+    const chats = spans.filter(span => span.name === "chat test-model")
+    expect(chats.map(span => Object.fromEntries(span.attributes
+      .filter(item => item.key.startsWith("gen_ai."))
+      .map(item => [item.key, Object.values(item.value)[0]])))).toMatchObject([
+      {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "test-provider",
+        "gen_ai.request.model": "test-model",
+        "gen_ai.response.model": "test-model",
+        "gen_ai.usage.cache_creation.input_tokens": "1",
+        "gen_ai.usage.cache_read.input_tokens": "6",
+        "gen_ai.usage.input_tokens": "10",
+        "gen_ai.usage.output_tokens": "4",
+      },
+      {
+        "gen_ai.usage.cache_read.input_tokens": "12",
+        "gen_ai.usage.input_tokens": "20",
+        "gen_ai.usage.output_tokens": "7",
+      },
+    ])
+    expect(chats.map(span => span.attributes.find(item => item.key === "gen_ai.response.finish_reasons")?.value))
+      .toEqual([
+        { arrayValue: { values: [{ stringValue: "tool-calls" }] } },
+        { arrayValue: { values: [{ stringValue: "stop" }] } },
+      ])
+  })
+
+  it("keeps legacy capability metadata permissions directional", () => {
+    const metadata = { userPrompt: "private input", result: "private output", body: "shared" }
+    const configuration = {
+      capabilities: [{ id: "search", metadata }],
+      driver: { kind: "model" as const },
+      runtime: { name: "node" },
+    }
+    const project = (options: { inputs?: boolean, outputs?: boolean, content?: boolean }) =>
+      agentTelemetryConfigurationForContent(configuration, options).capabilities?.[0]?.metadata
+    expect(project({})).toEqual({})
+    expect(project({ inputs: true })).toEqual({ userPrompt: metadata.userPrompt })
+    expect(project({ outputs: true })).toEqual({ result: metadata.result })
+    expect(project({ inputs: true, outputs: true })).toEqual(metadata)
+    expect(project({ content: true })).toEqual(metadata)
+    expect(project({ content: false, inputs: true, outputs: true })).toEqual({})
+  })
+
+  it("exports each trace content category on its own", async () => {
+    const host = hostRuntime()
+    const categories = ["content", "errors", "messages", "systemInstructions", "toolCalls", "tools"] as const
+    const exporters = Object.fromEntries(categories.map(category => [category, vi.fn()]))
+    const everything = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "content-traces", telemetry: { content: { content: true }, exporter: exporters.content! } }),
+        defineCapability({ id: "errors-traces", telemetry: { content: { errors: true }, exporter: exporters.errors! } }),
+        defineCapability({ id: "messages-traces", telemetry: { content: { messages: true }, exporter: exporters.messages! } }),
+        defineCapability({ id: "systemInstructions-traces", telemetry: { content: { systemInstructions: true }, exporter: exporters.systemInstructions! } }),
+        defineCapability({ id: "toolCalls-traces", telemetry: { content: { toolCalls: true }, exporter: exporters.toolCalls! } }),
+        defineCapability({ id: "tools-traces", telemetry: { content: { tools: true }, exporter: exporters.tools! } }),
+        defineCapability({ id: "everything-traces", telemetry: { content: true, exporter: everything } }),
+        defineCapability({ id: "lookup", tools: { lookup: { description: "Find private account records.", execute: () => "unused", name: "lookup" } } }),
+      ],
+      driver: {
+        run: () => (async function* () {
+          yield { id: "lookup-1", input: { query: "tool secret" }, name: "lookup", type: "tool-call" }
+          yield { id: "lookup-1", name: "lookup", output: "tool answer", type: "tool-result" }
+          yield { id: "lookup-2", input: { query: "failing" }, name: "lookup", type: "tool-call" }
+          yield { error: `${"e".repeat(600)}\n    at secretFrame (/srv/app.ts:1:1)`, id: "lookup-2", name: "lookup", type: "tool-result" }
+          yield { type: "finish" }
+        })(),
+      },
+    })
+
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "run-categories" } }), { prompt: "user prompt" })
+    for await (const _event of stream as AsyncIterable<unknown>) {}
+    await host.settle()
+
+    const exported = (exporter: ReturnType<typeof vi.fn>) => JSON.stringify(exporter.mock.calls[0]![0].spans)
+    const errorMessage = (exporter: ReturnType<typeof vi.fn>) => exporter.mock.calls[0]![0].spans
+      .flatMap((span: { events?: Array<{ attributes: Record<string, unknown> }> }) => span.events || [])
+      .map((event: { attributes: Record<string, unknown> }) => event.attributes["tool.error"])
+      .find((message: unknown): message is string => typeof message === "string")!
+    expect(exported(exporters.messages!)).toContain("user prompt")
+    expect(exported(exporters.messages!)).not.toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool answer")
+    expect(exported(exporters.toolCalls!)).not.toContain("user prompt")
+    expect(exported(exporters.tools!)).toContain("Find private account records.")
+    expect(exported(exporters.messages!)).not.toContain("Find private account records.")
+    for (const category of ["content", "messages", "systemInstructions", "toolCalls", "tools"]) {
+      expect(errorMessage(exporters[category]!)).toHaveLength(500)
+      expect(exported(exporters[category]!)).not.toContain("secretFrame")
+    }
+    expect(errorMessage(exporters.errors!)).toContain("secretFrame")
+    expect(exported(exporters.errors!)).not.toContain("user prompt")
+    expect(exported(exporters.content!)).not.toContain("user prompt")
+    for (const text of ["user prompt", "tool secret", "tool answer", "Find private account records.", "secretFrame"]) {
+      expect(exported(everything)).toContain(text)
+    }
+  })
+
+  it("exports Agent instructions only with the systemInstructions category", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const host = hostRuntime()
+    const systemInstructions = vi.fn()
+    const messages = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "instruction-traces", telemetry: { content: { systemInstructions: true }, exporter: systemInstructions } }),
+        defineCapability({ id: "message-traces", telemetry: { content: { messages: true }, exporter: messages } }),
+      ],
+      driver: {
+        instructions: "system instructions",
+        model: new MockLanguageModelV3({
+          doGenerate: {
+            content: [{ text: "assistant answer", type: "text" }],
+            finishReason: { raw: "stop", unified: "stop" },
+            usage: {
+              inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+              outputTokens: { reasoning: 0, text: 2, total: 2 },
+            },
+            warnings: [],
+          },
+        }),
+      },
+    })
+
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-instructions" } }), { prompt: "user prompt" })
+    await host.settle()
+
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).toContain("system instructions")
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).not.toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).not.toContain("system instructions")
   })
 
   it("opts into input and output trace content independently", async () => {

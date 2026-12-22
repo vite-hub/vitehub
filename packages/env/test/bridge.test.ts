@@ -1,37 +1,25 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
 import { createEnvBridge } from "../src/bridge.ts";
-import { createDatabaseEnvStore } from "../src/database.ts";
 import { agentEnvAccess } from "./agent-access.ts";
 import { connectionEnvAccess } from "../src/internal/connections.ts";
 import type { EnvAccessContext } from "../src/bridge.ts";
 import { adminContext, agentTokenContext } from "./helpers.ts";
+import { createTestBridge } from "./support/database.ts";
+import { tempDir } from "./support/env.ts";
 
 const admin = await adminContext();
 const attribution = { traceId: "trace-1", invocationId: "run-1" };
 const agent = agentEnvAccess({ name: "review" }, attribution);
-const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => {
-  for (const close of cleanup.splice(0)) await close();
-});
 function setup(url = ":memory:") {
-  const client = createClient({ url });
-  cleanup.push(() => client.close());
-  const db = drizzle({ client: client });
-  const store = createDatabaseEnvStore({
-    db,
-    encryptionKeys: [new Uint8Array(32).fill(7)],
+  return createTestBridge({
     previews: true,
+    runtimeActor: agent.actor,
+    runtimeAttribution: () => attribution,
+    url,
   });
-  const emit = vi.fn();
-  const bridge = createEnvBridge({ ...store, runtimeActor: agent.actor, runtimeAttribution: () => attribution, emit });
-  return { bridge, client, db, store, emit };
 }
 
 describe("Env Bridge", () => {
@@ -194,8 +182,7 @@ describe("Env Bridge", () => {
     ).rejects.toMatchObject({ code: "ENV_BRIDGE_CONFLICT" });
   });
   it("survives restart with values, grants and activity intact", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "env-bridge-"));
-    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDir("env-bridge-");
     const url = `file:${join(directory, "env.db")}`;
     const first = setup(url);
     await first.bridge.replace(admin, {
@@ -204,7 +191,7 @@ describe("Env Bridge", () => {
       expectedRevision: null,
     });
     await first.bridge.grant(admin, { actor: agent.actor, key: "key", permissions: ["use"] });
-    first.client.close();
+    first.client!.close();
     const second = setup(url);
     expect(await second.bridge.read({ env: {}, keys: ["key"] })).toEqual({
       key: "persistent-secret",

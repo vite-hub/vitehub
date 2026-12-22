@@ -1,20 +1,18 @@
 // @vitest-environment happy-dom
 
-import { Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { mapEditorItems } from "../src/editor/handlers.ts";
+import { createTestEditor } from "./support/stubs.ts";
 
-let editor: Editor;
+let editor: ReturnType<typeof createTestEditor>;
 
 function openEditor(content: string) {
-  editor = new Editor({ extensions: [StarterKit.configure({ trailingNode: false }), TaskList, TaskItem.configure({ nested: true }), Image.configure({ inline: true })], content });
+  editor = createTestEditor({ extensions: [StarterKit.configure({ trailingNode: false }), TaskList, TaskItem.configure({ nested: true }), Image.configure({ inline: true })], content });
   return editor;
 }
-
-afterEach(() => editor.destroy());
 
 it.each([["bulletList", "ul"], ["orderedList", "ol"]])("converts only the selected tasks to a %s", (kind, tag) => {
   const task = (text: string, checked: boolean) => `<li data-type="taskItem" data-checked="${checked}"><p>${text}</p></li>`;

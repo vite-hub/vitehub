@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 
 import { CodeBlockContent, CodeBlockLine, useHighlightedCode } from "../src/index.ts";
+import { mountTest } from "./support/dom.ts";
 
 const shiki = vi.hoisted(() => ({ failures: 1 }));
 
@@ -26,14 +27,12 @@ const Highlighted = defineComponent({
 
 describe("useHighlightedCode", () => {
   it("loads Shiki again for the next code block after a failed load", async () => {
-    const first = mount(Highlighted, { props: { code: "const a = 1" } });
+    const first = mountTest(Highlighted, { props: { code: "const a = 1" } });
     await vi.waitFor(() => expect(shiki.failures).toBe(0));
     await flushPromises();
     expect(first.html()).not.toContain("--shiki-light");
 
-    const second = mount(Highlighted, { props: { code: "const b = 2" } });
+    const second = mountTest(Highlighted, { props: { code: "const b = 2" } });
     await vi.waitFor(() => expect(second.html()).toContain("--shiki-light:"), { timeout: 5_000 });
-    first.unmount();
-    second.unmount();
   });
 });

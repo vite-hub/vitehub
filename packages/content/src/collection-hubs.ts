@@ -51,7 +51,7 @@ export function createCollectionHubs(sources: ComarkContent[], documents: Conten
   documents?.events.onPublish(async (names) => {
     await Promise.all(live(published).filter(({ instance }) => names.includes(instance.name)).map(({ instance }) => instance.refresh()))
   })
-  const sync = createHeadSync({ loaded: ref => ref === "draft" ? draftHub().loaded : published, head: ref => documents!.head(ref), refreshed })
+  const sync = createHeadSync({ loaded: ref => ref === "draft" ? draftHub().loaded : published, head: ref => documents!.sourceHead(ref), refreshed })
   return {
     hub,
     draft: () => draftHub().hub,

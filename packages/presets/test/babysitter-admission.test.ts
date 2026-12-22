@@ -1,7 +1,7 @@
 import { createClient } from "@libsql/client";
 import { createLibsqlAgentInvocationStore } from "@vite-hub/agent/invocations";
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { babysitterModelAdmission, createBabysitterAdmission, babysitterAdmissionDecision, babysitterBudgetWindows, resolveBabysitterAdmissionLimits } from "../src/babysitter/admission.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -111,19 +111,18 @@ it("gates recovery model work on host admission and the same-head progress budge
 
 it("includes live SQLite observations and exposes retained-journal accounting after pruning", async () => {
   const client = createClient({ url: ":memory:" });
+  onTestFinished(() => { client.close(); });
   const store = createLibsqlAgentInvocationStore({ client, maxRecords: 1, maxAge: false });
   const now = Date.now();
   const timestamp = new Date(now).toISOString();
   const invocations = defineAgentInvocations({ store });
   const limits = resolveBabysitterAdmissionLimits({ minFreeTmpMb: false, inputTokens: { hourly: 5 } });
-  try {
-    await store.create({ id: "live", traceId: "live", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
-    await store.update("live", { timestamp, appendObservation: { name: "usage", type: "run", timestamp, attributes: { "usage.inputTokens": 6, "vitehub.observation.id": "usage-1" } } });
-    expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accepting: false, state: { hourlyInputTokens: 6 } });
-    await store.update("live", { timestamp, status: "completed" });
-    await store.create({ id: "next", traceId: "next", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
-    await store.update("next", { timestamp, status: "completed" });
-    expect(await store.get("live")).toBeUndefined();
-    expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accounting: "best-effort-retained-journal", accepting: true, state: { hourlyInputTokens: 0 } });
-  } finally { client.close(); }
+  await store.create({ id: "live", traceId: "live", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
+  await store.update("live", { timestamp, appendObservation: { name: "usage", type: "run", timestamp, attributes: { "usage.inputTokens": 6, "vitehub.observation.id": "usage-1" } } });
+  expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accepting: false, state: { hourlyInputTokens: 6 } });
+  await store.update("live", { timestamp, status: "completed" });
+  await store.create({ id: "next", traceId: "next", createdAt: timestamp, updatedAt: timestamp, status: "running", observations: [] });
+  await store.update("next", { timestamp, status: "completed" });
+  expect(await store.get("live")).toBeUndefined();
+  expect(await createBabysitterAdmission({ invocations, limits })(now)).toMatchObject({ accounting: "best-effort-retained-journal", accepting: true, state: { hourlyInputTokens: 0 } });
 });

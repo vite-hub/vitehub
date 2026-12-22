@@ -1,5 +1,5 @@
 import { MockLanguageModelV3 } from "ai/test"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { agentWithColocatedInstructions, defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
@@ -35,6 +35,26 @@ function queuedAgent(starts: string[], run: (prompt: string) => unknown) {
   })
 }
 
+type LazyResult = { textStream: unknown, toUIMessageStream: () => unknown }
+
+function lockedStream() {
+  const stream = new ReadableStream({})
+  stream.getReader()
+  return stream
+}
+
+function pendingSource() {
+  const cancel = vi.fn(async () => ({ done: true as const, value: undefined }))
+  const source = {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next: vi.fn(async () => new Promise<IteratorResult<unknown>>(() => {})),
+    return: cancel,
+  }
+  return { cancel, source }
+}
+
 function hangingIterator(onReturn: () => void, gate?: Promise<void>): AsyncIterableIterator<never> {
   const iterator: AsyncIterableIterator<never> = {
     [Symbol.asyncIterator]: () => iterator,
@@ -48,21 +68,19 @@ function hangingIterator(onReturn: () => void, gate?: Promise<void>): AsyncItera
   return iterator
 }
 
+const notStreamOutput = {
+  answer: 42,
+  get stream() {
+    return "not a stream"
+  },
+}
+
 const schema = {
   "~standard": {
     validate: (value: unknown) => ({ value }),
     vendor: "vitehub-test",
     version: 1 as const,
   },
-}
-
-async function withFakeTimers(body: () => Promise<void>) {
-  vi.useFakeTimers()
-  try {
-    await body()
-  } finally {
-    vi.useRealTimers()
-  }
 }
 
 function deferred() {
@@ -88,15 +106,12 @@ function uiMessageStream(id: string, gate: Promise<void>): ReadableStream<unknow
 }
 
 describe("Agent Driver capacity", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("cancels Driver streams when output renderer setup fails", async () => {
-    const cancel = vi.fn(async () => ({ done: true as const, value: undefined }))
-    const source = {
-      [Symbol.asyncIterator]() {
-        return this
-      },
-      next: vi.fn(async () => new Promise<IteratorResult<unknown>>(() => {})),
-      return: cancel,
-    }
+    const { cancel, source } = pendingSource()
     const renderError = new Error("render failed")
     const agent = defineAgent({
       capabilities: [defineCapability({
@@ -122,14 +137,7 @@ describe("Agent Driver capacity", () => {
   })
 
   it("cancels Driver streams discarded by output renderers", async () => {
-    const cancel = vi.fn(async () => ({ done: true as const, value: undefined }))
-    const source = {
-      [Symbol.asyncIterator]() {
-        return this
-      },
-      next: vi.fn(async () => new Promise<IteratorResult<unknown>>(() => {})),
-      return: cancel,
-    }
+    const { cancel, source } = pendingSource()
     const agent = defineAgent({
       capabilities: [defineCapability({
         id: "replacement-renderer",
@@ -282,34 +290,22 @@ describe("Agent Driver capacity", () => {
   })
 
   it("keeps non-stream accessors out of structured materialization", async () => {
-    const output = {
-      answer: 42,
-      get stream() {
-        return "not a stream"
-      },
-    }
     const agent = driverAgent({
       capacity: { concurrency: 1 },
       output: { schema },
-      run: () => output,
+      run: () => notStreamOutput,
     })
 
     await expect(runAgentInline(agent, runtime(), {})).resolves.toEqual({ answer: 42, stream: "not a stream" })
   })
 
   it("returns custom event-mode results whose stream accessor is not a stream", async () => {
-    const output = {
-      answer: 42,
-      get stream() {
-        return "not a stream"
-      },
-    }
     const agent = driverAgent({
       capacity: { concurrency: 1 },
-      run: () => output,
+      run: () => notStreamOutput,
     })
 
-    await expect(streamAgentInline(agent, runtime(), {}, { output: "events" })).resolves.toEqual(output)
+    await expect(streamAgentInline(agent, runtime(), {}, { output: "events" })).resolves.toEqual(notStreamOutput)
   })
 
   it("materializes structured stream output while holding capacity", async () => {
@@ -445,17 +441,23 @@ describe("Agent Driver capacity", () => {
     expect(starts).toEqual(["first", "second"])
   })
 
-  it("cancels eager sibling streams before completing UI-message output", async () => {
+  it.each(Object.entries({
+    "cancels eager sibling streams before completing UI-message output": {
+      settle: (consumption: Promise<void>) => consumption,
+      toUIMessageStream: (prompt: string) => uiMessageStream(prompt, Promise.resolve()),
+    },
+    "cancels UI-message siblings when stream creation fails": {
+      settle: (consumption: Promise<void>) => expect(consumption).rejects.toThrow("UI stream failed"),
+      toUIMessageStream: () => { throw new Error("UI stream failed") },
+    },
+  }))("%s", async (_title, { settle, toUIMessageStream }) => {
     const starts: string[] = []
     const returnGate = deferred()
     let returned = false
     const agent = queuedAgent(starts, (prompt) => {
       if (prompt === "second") return { toUIMessageStream: () => uiMessageStream("second", Promise.resolve()) }
       const fullStream = hangingIterator(() => { returned = true }, returnGate.promise)
-      return {
-        fullStream,
-        toUIMessageStream: () => uiMessageStream(prompt, Promise.resolve()),
-      }
+      return { fullStream, toUIMessageStream: () => toUIMessageStream(prompt) }
     })
 
     const first = await streamAgentInline(agent, runtime(), { prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
@@ -465,32 +467,7 @@ describe("Agent Driver capacity", () => {
     expect(starts).toEqual(["first"])
 
     returnGate.resolve()
-    await consumption
-    await second
-    expect(starts).toEqual(["first", "second"])
-  })
-
-  it("cancels UI-message siblings when stream creation fails", async () => {
-    const starts: string[] = []
-    const returnGate = deferred()
-    let returned = false
-    const agent = queuedAgent(starts, (prompt) => {
-      if (prompt === "second") return { toUIMessageStream: () => uiMessageStream("second", Promise.resolve()) }
-      const fullStream = hangingIterator(() => { returned = true }, returnGate.promise)
-      return {
-        fullStream,
-        toUIMessageStream() { throw new Error("UI stream failed") },
-      }
-    })
-
-    const first = await streamAgentInline(agent, runtime(), { prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
-    const second = streamAgentInline(agent, runtime(), { prompt: "second" }, { output: "ui-message-stream" })
-    const consumption = (async () => { for await (const _event of first) {} })()
-    await vi.waitFor(() => expect(returned).toBe(true))
-    expect(starts).toEqual(["first"])
-
-    returnGate.resolve()
-    await expect(consumption).rejects.toThrow("UI stream failed")
+    await settle(consumption)
     await second
     expect(starts).toEqual(["first", "second"])
   })
@@ -665,257 +642,251 @@ describe("Agent Driver capacity", () => {
   })
 
   it("rejects promptly when aborted during a stuck sample and recovers later admissions", async () => {
-    await withFakeTimers(async () => {
-      const sampleStarted = deferred()
-      const run = vi.fn(() => "done")
-      let samples = 0
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 0,
-            intervalMs: 100,
-            sample: () => {
-              samples++
-              if (samples === 1) {
-                sampleStarted.resolve()
-                return new Promise<never>(() => {})
-              }
-              return { concurrency: 1 }
-            },
-            sampleTimeoutMs: 100,
+    vi.useFakeTimers()
+    const sampleStarted = deferred()
+    const run = vi.fn(() => "done")
+    let samples = 0
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 0,
+          intervalMs: 100,
+          sample: () => {
+            samples++
+            if (samples === 1) {
+              sampleStarted.resolve()
+              return new Promise<never>(() => {})
+            }
+            return { concurrency: 1 }
           },
-          concurrency: 1,
-          queue: { maxPending: 1 },
+          sampleTimeoutMs: 100,
         },
-        run,
-      })
-      const controller = new AbortController()
-
-      const aborted = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
-      await sampleStarted.promise
-      controller.abort(new DOMException("stop", "AbortError"))
-
-      await expect(aborted).rejects.toMatchObject({ name: "AbortError" })
-      expect(run).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(100)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
-        active: 0,
-        effectiveConcurrency: 0,
-        pending: 0,
-        reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 100ms.",
-      })
-
-      const recovered = runAgentInline(agent, runtime(), {})
-      await vi.advanceTimersByTimeAsync(0)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1)
-      await vi.advanceTimersByTimeAsync(100)
-
-      await expect(recovered).resolves.toBe("done")
-      expect(run).toHaveBeenCalledTimes(1)
-      expect(samples).toBe(2)
+        concurrency: 1,
+        queue: { maxPending: 1 },
+      },
+      run,
     })
+    const controller = new AbortController()
+
+    const aborted = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
+    await sampleStarted.promise
+    controller.abort(new DOMException("stop", "AbortError"))
+
+    await expect(aborted).rejects.toMatchObject({ name: "AbortError" })
+    expect(run).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(100)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
+      active: 0,
+      effectiveConcurrency: 0,
+      pending: 0,
+      reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 100ms.",
+    })
+
+    const recovered = runAgentInline(agent, runtime(), {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1)
+    await vi.advanceTimersByTimeAsync(100)
+
+    await expect(recovered).resolves.toBe("done")
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(samples).toBe(2)
   })
 
   it("keeps existing queued work visible during a later adaptive sample", async () => {
-    await withFakeTimers(async () => {
-      let resolveNextSample!: (sample: { concurrency: number }) => void
-      const nextSample = new Promise<{ concurrency: number }>((resolve) => {
-        resolveNextSample = resolve
-      })
-      const nextSampleStarted = deferred()
-      let samples = 0
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 0,
-            intervalMs: 100,
-            sample: () => {
-              samples++
-              if (samples === 1) return { concurrency: 0 }
-              nextSampleStarted.resolve()
-              return nextSample
-            },
-          },
-          concurrency: 1,
-          queue: { maxPending: 1 },
-        },
-        run: () => "done",
-      })
-
-      const invocation = runAgentInline(agent, runtime(), {})
-      await vi.advanceTimersByTimeAsync(0)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
-        effectiveConcurrency: 0,
-        pending: 1,
-      })
-
-      await vi.advanceTimersByTimeAsync(100)
-      await nextSampleStarted.promise
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1)
-
-      resolveNextSample({ concurrency: 1 })
-      await expect(invocation).resolves.toBe("done")
-      expect(samples).toBe(2)
+    vi.useFakeTimers()
+    let resolveNextSample!: (sample: { concurrency: number }) => void
+    const nextSample = new Promise<{ concurrency: number }>((resolve) => {
+      resolveNextSample = resolve
     })
+    const nextSampleStarted = deferred()
+    let samples = 0
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 0,
+          intervalMs: 100,
+          sample: () => {
+            samples++
+            if (samples === 1) return { concurrency: 0 }
+            nextSampleStarted.resolve()
+            return nextSample
+          },
+        },
+        concurrency: 1,
+        queue: { maxPending: 1 },
+      },
+      run: () => "done",
+    })
+
+    const invocation = runAgentInline(agent, runtime(), {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
+      effectiveConcurrency: 0,
+      pending: 1,
+    })
+
+    await vi.advanceTimersByTimeAsync(100)
+    await nextSampleStarted.promise
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1)
+
+    resolveNextSample({ concurrency: 1 })
+    await expect(invocation).resolves.toBe("done")
+    expect(samples).toBe(2)
   })
 
   it("allows prompt abort while sampling adaptive capacity without a queue", async () => {
-    await withFakeTimers(async () => {
-      const sampleStarted = deferred()
-      const run = vi.fn(() => "done")
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 0,
-            intervalMs: 100,
-            sample: () => {
-              sampleStarted.resolve()
-              return new Promise<never>(() => {})
-            },
-            sampleTimeoutMs: 100,
+    vi.useFakeTimers()
+    const sampleStarted = deferred()
+    const run = vi.fn(() => "done")
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 0,
+          intervalMs: 100,
+          sample: () => {
+            sampleStarted.resolve()
+            return new Promise<never>(() => {})
           },
-          concurrency: 1,
+          sampleTimeoutMs: 100,
         },
-        run,
-      })
-      const controller = new AbortController()
-
-      const invocation = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
-      await sampleStarted.promise
-      controller.abort(new DOMException("stop", "AbortError"))
-
-      await expect(invocation).rejects.toMatchObject({ name: "AbortError" })
-      expect(run).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(100)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
-        active: 0,
-        pending: 0,
-        reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 100ms.",
-      })
-      expect(vi.getTimerCount()).toBe(0)
+        concurrency: 1,
+      },
+      run,
     })
+    const controller = new AbortController()
+
+    const invocation = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
+    await sampleStarted.promise
+    controller.abort(new DOMException("stop", "AbortError"))
+
+    await expect(invocation).rejects.toMatchObject({ name: "AbortError" })
+    expect(run).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(100)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
+      active: 0,
+      pending: 0,
+      reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 100ms.",
+    })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("applies queue bounds and timeout while an adaptive sample is stuck", async () => {
-    await withFakeTimers(async () => {
-      const sampleStarted = deferred()
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 0,
-            intervalMs: 100,
-            sample: () => {
-              sampleStarted.resolve()
-              return new Promise<never>(() => {})
-            },
-            sampleTimeoutMs: 500,
+    vi.useFakeTimers()
+    const sampleStarted = deferred()
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 0,
+          intervalMs: 100,
+          sample: () => {
+            sampleStarted.resolve()
+            return new Promise<never>(() => {})
           },
-          concurrency: 1,
-          queue: { maxPending: 1, timeout: 50 },
+          sampleTimeoutMs: 500,
         },
-        run: () => "done",
-      })
-
-      const prospectiveInvocation = runAgentInline(agent, runtime(), {})
-      await sampleStarted.promise
-      const pendingInvocation = runAgentInline(agent, runtime(), {})
-      await vi.advanceTimersByTimeAsync(0)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
-        active: 0,
-        effectiveConcurrency: 0,
-        pending: 1,
-      })
-      await expect(runAgentInline(agent, runtime(), {})).rejects.toMatchObject({
-        code: "AGENT_CAPACITY_QUEUE_FULL",
-        message: "[vitehub] Agent driver capacity is full (0 active, 1 queued).",
-      })
-
-      const prospectiveTimedOut = expect(prospectiveInvocation).rejects.toMatchObject({
-        code: "AGENT_CAPACITY_QUEUE_TIMEOUT",
-        name: "TimeoutError",
-      })
-      const pendingTimedOut = expect(pendingInvocation).rejects.toMatchObject({
-        code: "AGENT_CAPACITY_QUEUE_TIMEOUT",
-        name: "TimeoutError",
-      })
-      await vi.advanceTimersByTimeAsync(50)
-      await Promise.all([prospectiveTimedOut, pendingTimedOut])
-      expect(vi.getTimerCount()).toBe(1)
-
-      await vi.advanceTimersByTimeAsync(450)
-      expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
-        active: 0,
-        pending: 0,
-        reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 500ms.",
-      })
-      expect(vi.getTimerCount()).toBe(0)
+        concurrency: 1,
+        queue: { maxPending: 1, timeout: 50 },
+      },
+      run: () => "done",
     })
+
+    const prospectiveInvocation = runAgentInline(agent, runtime(), {})
+    await sampleStarted.promise
+    const pendingInvocation = runAgentInline(agent, runtime(), {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
+      active: 0,
+      effectiveConcurrency: 0,
+      pending: 1,
+    })
+    await expect(runAgentInline(agent, runtime(), {})).rejects.toMatchObject({
+      code: "AGENT_CAPACITY_QUEUE_FULL",
+      message: "[vitehub] Agent driver capacity is full (0 active, 1 queued).",
+    })
+
+    const prospectiveTimedOut = expect(prospectiveInvocation).rejects.toMatchObject({
+      code: "AGENT_CAPACITY_QUEUE_TIMEOUT",
+      name: "TimeoutError",
+    })
+    const pendingTimedOut = expect(pendingInvocation).rejects.toMatchObject({
+      code: "AGENT_CAPACITY_QUEUE_TIMEOUT",
+      name: "TimeoutError",
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    await Promise.all([prospectiveTimedOut, pendingTimedOut])
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(450)
+    expect(createAgentInspectionMetadata(agent).config?.driver.capacity).toMatchObject({
+      active: 0,
+      pending: 0,
+      reason: "sample-error: [vitehub] Adaptive Agent capacity sample timed out after 500ms.",
+    })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("aborts a custom adaptive sampler when its sample timeout expires", async () => {
-    await withFakeTimers(async () => {
-      const sampleStarted = deferred()
-      let sampleSignal: AbortSignal | undefined
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 1,
-            intervalMs: 100,
-            sample: ({ signal }) => new Promise((_resolve, reject) => {
-              sampleSignal = signal
-              sampleStarted.resolve()
-              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-            }),
-            sampleTimeoutMs: 100,
-          },
-          concurrency: 1,
-          queue: { maxPending: 1, timeout: 1_000 },
+    vi.useFakeTimers()
+    const sampleStarted = deferred()
+    let sampleSignal: AbortSignal | undefined
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 1,
+          intervalMs: 100,
+          sample: ({ signal }) => new Promise((_resolve, reject) => {
+            sampleSignal = signal
+            sampleStarted.resolve()
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+          }),
+          sampleTimeoutMs: 100,
         },
-        run: () => "done",
-      })
-
-      const invocation = runAgentInline(agent, runtime(), {})
-      await sampleStarted.promise
-      expect(sampleSignal?.aborted).toBe(false)
-
-      await vi.advanceTimersByTimeAsync(100)
-
-      expect(sampleSignal?.aborted).toBe(true)
-      expect(sampleSignal?.reason).toMatchObject({
-        code: "AGENT_CAPACITY_SAMPLE_TIMEOUT",
-        name: "TimeoutError",
-      })
-      await expect(invocation).resolves.toBe("done")
-      expect(vi.getTimerCount()).toBe(0)
+        concurrency: 1,
+        queue: { maxPending: 1, timeout: 1_000 },
+      },
+      run: () => "done",
     })
+
+    const invocation = runAgentInline(agent, runtime(), {})
+    await sampleStarted.promise
+    expect(sampleSignal?.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(sampleSignal?.aborted).toBe(true)
+    expect(sampleSignal?.reason).toMatchObject({
+      code: "AGENT_CAPACITY_SAMPLE_TIMEOUT",
+      name: "TimeoutError",
+    })
+    await expect(invocation).resolves.toBe("done")
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("clears adaptive refresh timers when the pending queue becomes empty", async () => {
-    await withFakeTimers(async () => {
-      const agent = driverAgent({
-        capacity: {
-          adaptive: {
-            fallbackConcurrency: 0,
-            intervalMs: 100,
-            sample: () => ({ concurrency: 0 }),
-          },
-          concurrency: 1,
-          queue: { maxPending: 1 },
+    vi.useFakeTimers()
+    const agent = driverAgent({
+      capacity: {
+        adaptive: {
+          fallbackConcurrency: 0,
+          intervalMs: 100,
+          sample: () => ({ concurrency: 0 }),
         },
-        run: () => "done",
-      })
-      const controller = new AbortController()
-
-      const invocation = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
-      await vi.waitFor(() => expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1))
-      expect(vi.getTimerCount()).toBe(1)
-
-      controller.abort(new DOMException("stop", "AbortError"))
-      await expect(invocation).rejects.toMatchObject({ name: "AbortError" })
-      expect(vi.getTimerCount()).toBe(0)
+        concurrency: 1,
+        queue: { maxPending: 1 },
+      },
+      run: () => "done",
     })
+    const controller = new AbortController()
+
+    const invocation = runAgentInline(agent, runtime(), { abortSignal: controller.signal })
+    await vi.waitFor(() => expect(createAgentInspectionMetadata(agent).config?.driver.capacity?.pending).toBe(1))
+    expect(vi.getTimerCount()).toBe(1)
+
+    controller.abort(new DOMException("stop", "AbortError"))
+    await expect(invocation).rejects.toMatchObject({ name: "AbortError" })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("shares one adaptive scheduler across Agent Definitions using the same process capacity", async () => {
@@ -1228,39 +1199,30 @@ describe("Agent Driver capacity", () => {
     secondController.abort()
   })
 
-  it("releases capacity when a UI-message stream factory throws", async () => {
+  it.each(Object.entries({
+    "releases capacity when a UI-message stream factory throws": {
+      access: (first: LazyResult) => expect(() => first.toUIMessageStream()).toThrow("stream construction failed"),
+      result: () => ({ toUIMessageStream() { throw new Error("stream construction failed") } }),
+    },
+    "releases capacity when a UI-message stream factory returns a locked stream": {
+      access: (first: LazyResult) => expect(() => first.toUIMessageStream()).toThrow(),
+      result: () => ({ toUIMessageStream: lockedStream }),
+    },
+    "releases capacity when a lazy text stream resolves to a non-stream": {
+      access: (first: LazyResult) => expect(first.textStream).toBe("not a stream"),
+      result: () => ({ get textStream() { return "not a stream" } }),
+    },
+    "releases capacity when wrapping a lazy text stream fails": {
+      access: (first: LazyResult) => expect(() => first.textStream).toThrow(),
+      result: () => ({ get textStream() { return lockedStream() } }),
+    },
+  }))("%s", async (_title, { access, result }) => {
     const starts: string[] = []
-    const agent = queuedAgent(starts, () => {
-      return {
-        toUIMessageStream() {
-          throw new Error("stream construction failed")
-        },
-      }
-    })
+    const agent = queuedAgent(starts, result)
 
-    const first = await runAgentInline(agent, runtime(), { prompt: "first" }) as {
-      toUIMessageStream: () => ReadableStream<unknown>
-    }
+    const first = await runAgentInline(agent, runtime(), { prompt: "first" }) as LazyResult
     const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    expect(() => first.toUIMessageStream()).toThrow("stream construction failed")
-
-    await second
-    expect(starts).toEqual(["first", "second"])
-  })
-
-  it("releases capacity when a UI-message stream factory returns a locked stream", async () => {
-    const starts: string[] = []
-    const lockedStream = new ReadableStream({})
-    lockedStream.getReader()
-    const agent = queuedAgent(starts, () => {
-      return { toUIMessageStream: () => lockedStream }
-    })
-
-    const first = await runAgentInline(agent, runtime(), { prompt: "first" }) as {
-      toUIMessageStream: () => ReadableStream<unknown>
-    }
-    const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    expect(() => first.toUIMessageStream()).toThrow()
+    access(first)
 
     await second
     expect(starts).toEqual(["first", "second"])
@@ -1312,40 +1274,25 @@ describe("Agent Driver capacity", () => {
     expect(starts).toEqual(["first", "second"])
   })
 
-  it("does not evaluate a lazy text stream while detecting stream results", async () => {
-    let textStreamCalls = 0
+  it.each(Object.entries({
+    "does not evaluate a lazy text stream while detecting stream results": { key: "textStream", text: "text" },
+    "resolves a lazy primary stream exactly once": { key: "stream", text: "done" },
+  } as const))("%s", async (_title, { key, text }) => {
+    let calls = 0
     const agent = driverAgent({
       capacity: { concurrency: 1 },
       run: () => ({
-        get textStream() {
-          textStreamCalls++
-          return (async function* () { yield "text" })()
+        get [key]() {
+          calls++
+          return (async function* () { yield text })()
         },
       }),
     })
 
-    const result = await runAgentInline(agent, runtime(), {}) as { textStream: AsyncIterable<string> }
-    expect(textStreamCalls).toBe(0)
-    for await (const _chunk of result.textStream) {}
-    expect(textStreamCalls).toBe(1)
-  })
-
-  it("resolves a lazy primary stream exactly once", async () => {
-    let streamCalls = 0
-    const agent = driverAgent({
-      capacity: { concurrency: 1 },
-      run: () => ({
-        get stream() {
-          streamCalls++
-          return (async function* () { yield "done" })()
-        },
-      }),
-    })
-
-    const result = await runAgentInline(agent, runtime(), {}) as { stream: AsyncIterable<string> }
-    expect(streamCalls).toBe(0)
-    for await (const _chunk of result.stream) {}
-    expect(streamCalls).toBe(1)
+    const result = await runAgentInline(agent, runtime(), {}) as Record<typeof key, AsyncIterable<string>>
+    expect(calls).toBe(0)
+    for await (const _chunk of result[key]) {}
+    expect(calls).toBe(1)
   })
 
   it("finishes when a primary stream accessor resolves to a non-stream", async () => {
@@ -1390,7 +1337,14 @@ describe("Agent Driver capacity", () => {
     expect(streamCalls).toBe(0)
   })
 
-  it("cancels an earlier primary stream when later wrapping fails", async () => {
+  it.each(Object.entries({
+    "cancels an earlier primary stream when later wrapping fails": {
+      build: (stream: unknown, locked: ReadableStream) => ({ fullStream: locked, stream }),
+    },
+    "cancels primary streams when eager textStream wrapping fails": {
+      build: (stream: unknown, locked: ReadableStream) => ({ stream, textStream: locked }),
+    },
+  }))("%s", async (_title, { build }) => {
     const starts: string[] = []
     const returnGate = deferred()
     let returned = false
@@ -1398,8 +1352,7 @@ describe("Agent Driver capacity", () => {
     lockedStream.getReader()
     const agent = queuedAgent(starts, (prompt) => {
       if (prompt === "second") return "done"
-      const stream = hangingIterator(() => { returned = true }, returnGate.promise)
-      return { fullStream: lockedStream, stream }
+      return build(hangingIterator(() => { returned = true }, returnGate.promise), lockedStream)
     })
 
     const first = runAgentInline(agent, runtime(), { prompt: "first" })
@@ -1486,59 +1439,6 @@ describe("Agent Driver capacity", () => {
     const result = await runAgentInline(agent, runtime(), {}) as { stream: AsyncIterable<string> }
     for await (const _chunk of result.stream) {}
     expect(returned).toBe(true)
-  })
-
-  it("cancels primary streams when eager textStream wrapping fails", async () => {
-    const starts: string[] = []
-    const returnGate = deferred()
-    let returned = false
-    const lockedTextStream = new ReadableStream({})
-    lockedTextStream.getReader()
-    const agent = queuedAgent(starts, (prompt) => {
-      if (prompt === "second") return "done"
-      const stream = hangingIterator(() => { returned = true }, returnGate.promise)
-      return { stream, textStream: lockedTextStream }
-    })
-
-    const first = runAgentInline(agent, runtime(), { prompt: "first" })
-    await vi.waitFor(() => expect(returned).toBe(true))
-    const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    expect(starts).toEqual(["first"])
-
-    returnGate.resolve()
-    await expect(first).rejects.toThrow()
-    await expect(second).resolves.toBe("done")
-    expect(starts).toEqual(["first", "second"])
-  })
-
-  it("releases capacity when a lazy text stream resolves to a non-stream", async () => {
-    const starts: string[] = []
-    const agent = queuedAgent(starts, () => {
-      return { get textStream() { return "not a stream" } }
-    })
-
-    const first = await runAgentInline(agent, runtime(), { prompt: "first" }) as { textStream: unknown }
-    const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    expect(first.textStream).toBe("not a stream")
-
-    await second
-    expect(starts).toEqual(["first", "second"])
-  })
-
-  it("releases capacity when wrapping a lazy text stream fails", async () => {
-    const starts: string[] = []
-    const lockedStream = new ReadableStream({})
-    lockedStream.getReader()
-    const agent = queuedAgent(starts, () => {
-      return { get textStream() { return lockedStream } }
-    })
-
-    const first = await runAgentInline(agent, runtime(), { prompt: "first" }) as { textStream: ReadableStream<unknown> }
-    const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    expect(() => first.textStream).toThrow()
-
-    await second
-    expect(starts).toEqual(["first", "second"])
   })
 
   it("awaits accessed textStream cancellation before releasing capacity", async () => {
@@ -1929,41 +1829,30 @@ describe("Agent Driver capacity", () => {
     expect(starts).toEqual(["first", "second"])
   })
 
-  it("awaits converted async iterable cancellation before releasing capacity", async () => {
+  it.each(Object.entries({
+    "awaits converted async iterable cancellation before releasing capacity": {
+      signal: true,
+      cancel: async (_first: ReadableStream<unknown>, controller: AbortController) => {
+        controller.abort(new DOMException("stop", "AbortError"))
+      },
+    },
+    "awaits converted async iterable consumer cancellation before releasing capacity": {
+      signal: false,
+      cancel: (first: ReadableStream<unknown>) => first.cancel(),
+    },
+  }))("%s", async (_title, { cancel, signal }) => {
     const starts: string[] = []
     const controller = new AbortController()
     const returnGate = deferred()
     let returned = false
     const agent = queuedAgent(starts, (prompt) => {
       if (prompt === "second") return "done"
-      const iterator = hangingIterator(() => { returned = true }, returnGate.promise)
-      return iterator
+      return hangingIterator(() => { returned = true }, returnGate.promise)
     })
 
-    await streamAgentInline(agent, runtime(), { abortSignal: controller.signal, prompt: "first" }, { output: "ui-message-stream" })
+    const first = await streamAgentInline(agent, runtime(), { ...(signal && { abortSignal: controller.signal }), prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    controller.abort(new DOMException("stop", "AbortError"))
-    await vi.waitFor(() => expect(returned).toBe(true))
-    expect(starts).toEqual(["first"])
-
-    returnGate.resolve()
-    await second
-    expect(starts).toEqual(["first", "second"])
-  })
-
-  it("awaits converted async iterable consumer cancellation before releasing capacity", async () => {
-    const starts: string[] = []
-    const returnGate = deferred()
-    let returned = false
-    const agent = queuedAgent(starts, (prompt) => {
-      if (prompt === "second") return "done"
-      const iterator = hangingIterator(() => { returned = true }, returnGate.promise)
-      return iterator
-    })
-
-    const first = await streamAgentInline(agent, runtime(), { prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
-    const second = runAgentInline(agent, runtime(), { prompt: "second" })
-    const cancelled = first.cancel()
+    const cancelled = cancel(first, controller)
     await vi.waitFor(() => expect(returned).toBe(true))
     expect(starts).toEqual(["first"])
 
@@ -1972,7 +1861,6 @@ describe("Agent Driver capacity", () => {
     await second
     expect(starts).toEqual(["first", "second"])
   })
-
   it("releases capacity when streamed output is cancelled", async () => {
     const starts: string[] = []
     const agent = queuedAgent(starts, (prompt) => {

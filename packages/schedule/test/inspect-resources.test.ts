@@ -1,34 +1,25 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { collectViteHubResourceSummaries } from "@vite-hub/internal/inspect"
 
 import { hubSchedule } from "../src/vite.ts"
+import { resolvePluginConfig, runPluginConfig, scheduleProject } from "./support/setup.ts"
 
-const roots: string[] = []
-
-afterAll(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
-async function project() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-resources-"))
-  roots.push(root)
-  await mkdir(join(root, "server", "schedules"), { recursive: true })
-  await writeFile(join(root, "server", "schedules", "cleanup.ts"), "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n", "utf8")
-  await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
-  await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n", "utf8")
-  return root
+function project() {
+  return scheduleProject("vitehub-schedule-resources-", {
+    "server/schedules/cleanup.ts": "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n",
+    "server/schedules/daily.ts": "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n",
+    "server/schedules/reminder.ts": "export default defineSchedule({ run: () => {} })\n",
+  })
 }
 
-async function resolvePlugin(root: string, preset: string, options?: Parameters<typeof hubSchedule>[0]) {
+async function resolvePlugin(root: string, preset?: string, options?: Parameters<typeof hubSchedule>[0]) {
   const plugin = hubSchedule(options)
-  const config: Record<string, unknown> = { command: "build", nitro: { preset }, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
-  await (plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<void>)(config, { command: "build", mode: "production" })
-  await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)(config)
+  const config: Record<string, unknown> = preset
+    ? { command: "build", nitro: { preset }, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
+    : { command: "build", root }
+  await runPluginConfig(plugin, config)
+  await resolvePluginConfig(plugin, config)
   return { config, plugin }
 }
 
@@ -57,24 +48,14 @@ describe("hubSchedule resources", () => {
 })
 
 describe("hubSchedule standalone resources", () => {
-  async function suffixProject() {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-resources-suffix-"))
-    roots.push(root)
-    await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n", "utf8")
-    return root
-  }
-
-  async function resolveWithoutNitro(root: string, options?: Parameters<typeof hubSchedule>[0]) {
-    const plugin = hubSchedule(options)
-    const config: Record<string, unknown> = { command: "build", root }
-    await (plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<void>)(config, { command: "build", mode: "production" })
-    await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)(config)
-    return plugin
+  function suffixProject() {
+    return scheduleProject("vitehub-schedule-resources-suffix-", {
+      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n",
+    })
   }
 
   it.each([[undefined], [{ providerOutput: "standalone" as const }]])("lists the cron of the standalone Schedule Worker when no host is known, for %j", async (options) => {
-    const plugin = await resolveWithoutNitro(await suffixProject(), options)
+    const { plugin } = await resolvePlugin(await suffixProject(), undefined, options)
     expect(await collectViteHubResourceSummaries([plugin])).toEqual([
       expect.objectContaining({ definition: "cleanup", host: "cloudflare", kind: "cloudflare-cron", name: "0 3 * * *", standalone: true }),
     ])

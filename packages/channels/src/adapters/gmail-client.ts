@@ -418,7 +418,7 @@ async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient
   return parsed.output
 }
 
-function decodeBase64UrlBytes(data: string): Uint8Array {
+function decodeBase64UrlBytes(data: string): Uint8Array<ArrayBuffer> {
   const base64 = data.replaceAll("-", "+").replaceAll("_", "/")
   const binary = atob(base64.padEnd(base64.length + (4 - base64.length % 4) % 4, "="))
   return Uint8Array.from(binary, character => character.charCodeAt(0))
@@ -593,49 +593,44 @@ async function toGmailMessage(client: GmailClient, message: v.InferOutput<typeof
   }
 }
 
-/** Reads one message. Returns `undefined` when Gmail no longer has it. */
-export async function getGmailMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  let message: v.InferOutput<typeof apiMessageSchema>
+async function optionalGmailRequest<TSchema extends v.GenericSchema>(client: GmailClient, schema: TSchema, request: GmailRequest): Promise<v.InferOutput<TSchema> | undefined> {
   try {
-    message = await gmailRequest(client, apiMessageSchema, { method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "full" } })
+    return await gmailRequest(client, schema, request)
   }
   catch (error) {
     if (gmailErrorStatus(error) === 404) return undefined
     throw error
   }
-  return await toGmailMessage(client, message, bodyLimit)
+}
+
+async function mapInBatches<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
+  const result: R[] = []
+  for (let start = 0; start < items.length; start += messageFetchConcurrency) {
+    result.push(...await Promise.all(items.slice(start, start + messageFetchConcurrency).map(run)))
+  }
+  return result
+}
+
+/** Reads one message. Returns `undefined` when Gmail no longer has it. */
+export async function getGmailMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
+  const message = await optionalGmailRequest(client, apiMessageSchema, { method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "full" } })
+  return message ? await toGmailMessage(client, message, bodyLimit) : undefined
 }
 
 export async function getGmailInboxMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  let metadata: { labelIds?: string[] }
-  try {
-    metadata = await gmailRequest(client, v.object({ labelIds: v.optional(v.array(v.string())) }), {
-      method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "minimal" },
-    })
-  }
-  catch (error) {
-    if (gmailErrorStatus(error) === 404) return undefined
-    throw error
-  }
-  return metadata.labelIds?.includes("INBOX") ? await getGmailMessage(client, id, bodyLimit) : undefined
+  const metadata = await optionalGmailRequest(client, v.object({ labelIds: v.optional(v.array(v.string())) }), {
+    method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "minimal" },
+  })
+  return metadata?.labelIds?.includes("INBOX") ? await getGmailMessage(client, id, bodyLimit) : undefined
 }
 
 export async function getGmailMessages(client: GmailClient, ids: readonly string[], bodyLimit: number): Promise<GmailMessage[]> {
-  const messages: (GmailMessage | undefined)[] = []
-  for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
-    messages.push(...await Promise.all(ids.slice(start, start + messageFetchConcurrency).map(id => getGmailMessage(client, id, bodyLimit))))
-  }
-  return messages.filter(message => message !== undefined)
+  return (await mapInBatches(ids, id => getGmailMessage(client, id, bodyLimit))).filter(message => message !== undefined)
 }
 
 export async function getGmailThread(client: GmailClient, threadId: string, bodyLimit: number): Promise<GmailMessage[]> {
   const thread = await gmailRequest(client, threadSchema, { method: "GET", path: `threads/${encodeURIComponent(threadId)}`, query: { format: "full" } })
-  const messages = thread.messages || []
-  const result: GmailMessage[] = []
-  for (let start = 0; start < messages.length; start += messageFetchConcurrency) {
-    result.push(...await Promise.all(messages.slice(start, start + messageFetchConcurrency).map(message => toGmailMessage(client, message, bodyLimit))))
-  }
-  return result
+  return await mapInBatches(thread.messages || [], message => toGmailMessage(client, message, bodyLimit))
 }
 
 const labelCaches = new WeakMap<GmailClient, { fetchedAt: number, labels: GmailApiLabel[] }>()
@@ -749,12 +744,6 @@ function jsonSegment(segment: string): unknown {
   }
 }
 
-function base64UrlBytes(segment: string): Uint8Array<ArrayBuffer> {
-  const base64 = segment.replaceAll("-", "+").replaceAll("_", "/")
-  const binary = atob(base64.padEnd(base64.length + (4 - base64.length % 4) % 4, "="))
-  return Uint8Array.from(binary, character => character.charCodeAt(0))
-}
-
 export interface GoogleOidcExpectation {
   audience: string
   fetch: typeof fetch
@@ -779,7 +768,7 @@ export async function verifyGoogleOidcToken(token: string, expected: GoogleOidcE
   if (!key) return "unknown signing key"
   let signature: Uint8Array<ArrayBuffer>
   try {
-    signature = base64UrlBytes(signatureSegment)
+    signature = decodeBase64UrlBytes(signatureSegment)
   }
   catch {
     return "malformed token"
@@ -873,7 +862,7 @@ export async function listGmailHistory(client: GmailClient, options: { pageToken
 }
 
 export async function gmailMailboxAddress(client: GmailClient): Promise<string> {
-  return (await gmailRequest(client, profileSchema, { method: "GET", path: "profile" })).emailAddress
+  return (await gmailMailboxProfile(client)).emailAddress
 }
 
 /** The address and current history ID of the mailbox. */
@@ -883,7 +872,7 @@ export async function gmailMailboxProfile(client: GmailClient): Promise<{ emailA
 
 /** The current history ID of the mailbox. A poll starts the cursor at it, like the first push. */
 export async function gmailMailboxHistoryId(client: GmailClient): Promise<string> {
-  return (await gmailRequest(client, profileSchema, { method: "GET", path: "profile" })).historyId
+  return (await gmailMailboxProfile(client)).historyId
 }
 
 export async function startGmailWatch(client: GmailClient, topic: string): Promise<{ expiration: string, historyId: string }> {

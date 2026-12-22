@@ -2,10 +2,10 @@ import { execFile, spawnSync } from "node:child_process"
 import { createServer } from "node:http"
 import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { runViteHubCli } from "@vite-hub/cli"
 
 import { loadViteHubCliConfig } from "../src/internal/cli-config.ts"
@@ -14,15 +14,35 @@ import { operationRpcReply, operationRpcRequest } from "./support/operation-rpc.
 import { consoleTestKey } from "./support/console-signature.ts";
 
 const roots: string[] = []
+const vitestTmp = resolve(import.meta.dirname, "../.vitest-tmp")
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-async function createProject(config: "nuxt" | "vite") {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cli-config-"))
+async function tempRoot(prefix: string, parent = tmpdir()) {
+  await mkdir(parent, { recursive: true })
+  const root = await mkdtemp(join(parent, prefix))
   roots.push(root)
-  await mkdir(root, { recursive: true })
+  return root
+}
+
+async function writeFiles(root: string, files: Record<string, string>) {
+  for (const [file, contents] of Object.entries(files)) {
+    await mkdir(dirname(join(root, file)), { recursive: true })
+    await writeFile(join(root, file), contents, "utf8")
+  }
+}
+
+async function guardProject(files: Record<string, string>) {
+  const root = await tempRoot("vitehub-cli-guard-")
+  await writeFiles(root, files)
+  return root
+}
+
+async function createProject(config: "nuxt" | "vite") {
+  const root = await tempRoot("vitehub-cli-config-")
   await writeFile(join(root, `${config}.config.ts`), "export default {}\n", "utf8")
   return root
 }
@@ -50,15 +70,12 @@ describe("ViteHub CLI config loading", () => {
     "import { vitehub as hub } from 'vite-hub'\nexport default { plugins: [hub({ agent: false })] }\n",
     "import { vitehub as hub } from 'vite-hub'\nexport default { plugins: [hub({ agent: { cli: false } })] }\n",
   ])("honors an Agent CLI opt-out without evaluating config", async source => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), source, "utf8")
+    const root = await guardProject({ "vite.config.ts": source })
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
   })
 
   it("runs agent emulator without the project only for an explicit emulator, help, or no config", async () => {
-    const empty = await mkdtemp(join(tmpdir(), "vitehub-emulator-guard-"))
-    roots.push(empty)
+    const empty = await tempRoot("vitehub-emulator-guard-")
     const vite = await createProject("vite")
     const nuxt = await createProject("nuxt")
     expect(isAgentEmulatorStandalone([], {}, empty)).toBe(true)
@@ -71,9 +88,7 @@ describe("ViteHub CLI config loading", () => {
   })
 
   it("keeps the Agent CLI enabled when the config scanner cannot load vite", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), "export default {}\n", "utf8")
+    const root = await guardProject({ "vite.config.ts": "export default {}\n" })
     const missing = (name: string) => Object.assign(new Error(`Cannot find package '${name}' imported from /app/node_modules/vite-hub/dist/scan-module.js`), { code: "ERR_MODULE_NOT_FOUND" })
     await expect(loadConfigScanner(() => Promise.reject(missing("vite")))).resolves.toBeUndefined()
     await expect(loadConfigScanner(() => Promise.reject(missing("oxc")))).rejects.toThrow("'oxc'")
@@ -81,32 +96,26 @@ describe("ViteHub CLI config loading", () => {
   })
 
   it("handles nested Agent options and ignores comments or unrelated objects", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       // agent: false
       const unrelated = { agent: false }
       export default { vitehub: { agent: { providers: { state: { driver: "memory" } }, cli: false } } }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
   })
 
   it("handles regular expression braces before the Agent CLI opt-out", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       export default { vitehub: { pattern: /}/, agent: { cli: false } } }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
   })
 
   it("does not treat unrelated agent options in a plugin call as ViteHub config", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       const plugin = (options: unknown) => options
       export default { plugins: [plugin({ agent: false })] }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(true)
   })
 
@@ -132,9 +141,7 @@ describe("ViteHub CLI config loading", () => {
     ["nuxt.config.ts", `export default defineNuxtConfig({ nitro: { preset: 'deno-server' }, vitehub: { agent: { ${state} } } })`, {}, undefined],
     ["nuxt.config.ts", `export default defineNuxtConfig({ vitehub: { host: 'node', agent: { ${state} } }, ...shared })\n`, {}, undefined],
   ])("reads the file: Agent State URL of %s for the Invocation journal: %#", async (file, source, env, expected) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, file), source, "utf8")
+    const root = await guardProject({ [file]: source })
     await expect(readAgentJournalStateUrl(root, env)).resolves.toBe(expected)
   })
 
@@ -160,11 +167,7 @@ describe("ViteHub CLI config loading", () => {
     [vite("host: 'node', agent: { ...options }, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
     [vite("host: 'node', agent: true, database: true"), postgresDatabase("connection: { url: new URL(process.env.DATABASE_URL).href }, "), { PGHOST: "db", DATABASE_URL: "postgres://other/app" }, undefined],
   ])("finds the Postgres default Database of the default journal: %#", async (config, definition, env, expected) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), config, "utf8")
-    await mkdir(join(root, "server/databases/default"), { recursive: true })
-    await writeFile(join(root, "server/databases/default/index.ts"), definition, "utf8")
+    const root = await guardProject({ "vite.config.ts": config, "server/databases/default/index.ts": definition })
     await expect(readAgentJournalPostgres(root, env)).resolves.toEqual(expected)
   })
 
@@ -173,40 +176,38 @@ describe("ViteHub CLI config loading", () => {
     ["'cloudflare-module'", undefined],
     ["process.env.APP_PRESET", undefined],
   ])("uses the Nuxt Nitro preset to select the Postgres journal: %s", async (preset, expected) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "nuxt.config.ts"), `export default defineNuxtConfig({ nitro: { preset: ${preset} }, vitehub: { agent: true, database: true } })`)
-    await mkdir(join(root, "server/databases/default"), { recursive: true })
-    await writeFile(join(root, "server/databases/default/index.ts"), postgresDatabase(envUrl))
+    const root = await guardProject({
+      "nuxt.config.ts": `export default defineNuxtConfig({ nitro: { preset: ${preset} }, vitehub: { agent: true, database: true } })`,
+      "server/databases/default/index.ts": postgresDatabase(envUrl),
+    })
     await expect(readAgentJournalPostgres(root, { DATABASE_URL: "postgres://db/app" })).resolves.toEqual(expected)
   })
 
   it.each(["'backend'", "process.env.APP_SERVER_DIR"])("does not read a stale Postgres journal with Nuxt serverDir %s", async (serverDir) => {
     const root = await createProject("nuxt")
-    await writeFile(join(root, "nuxt.config.ts"), `export default defineNuxtConfig({ serverDir: ${serverDir}, vitehub: { agent: true, database: true } })`)
-    await mkdir(join(root, "server/databases"), { recursive: true })
-    await writeFile(join(root, "server/databases/default.ts"), postgresDatabase("connection: { url: 'postgres://old/app' }, "))
-    await mkdir(join(root, "backend/databases"), { recursive: true })
-    await writeFile(join(root, "backend/databases/default.ts"), postgresDatabase("connection: { url: 'postgres://live/app' }, "))
+    await writeFiles(root, {
+      "nuxt.config.ts": `export default defineNuxtConfig({ serverDir: ${serverDir}, vitehub: { agent: true, database: true } })`,
+      "server/databases/default.ts": postgresDatabase("connection: { url: 'postgres://old/app' }, "),
+      "backend/databases/default.ts": postgresDatabase("connection: { url: 'postgres://live/app' }, "),
+    })
     await expect(readAgentJournalPostgres(root, {})).resolves.toBeUndefined()
   })
 
   it("does not infer the Nuxt Postgres journal when local layers can change discovery", async () => {
     const root = await createProject("nuxt")
-    await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({ vitehub: { agent: true, database: true } })")
-    await mkdir(join(root, "server/databases"), { recursive: true })
-    await writeFile(join(root, "server/databases/default.ts"), postgresDatabase(envUrl))
-    await mkdir(join(root, "layers/shared"), { recursive: true })
-    await writeFile(join(root, "layers/shared/nuxt.config.ts"), "export default defineNuxtConfig({ serverDir: 'backend' })")
+    await writeFiles(root, {
+      "nuxt.config.ts": "export default defineNuxtConfig({ vitehub: { agent: true, database: true } })",
+      "server/databases/default.ts": postgresDatabase(envUrl),
+      "layers/shared/nuxt.config.ts": "export default defineNuxtConfig({ serverDir: 'backend' })",
+    })
     await expect(readAgentJournalPostgres(root, { DATABASE_URL: "postgres://db/app" })).resolves.toBeUndefined()
   })
 
   it("finds the Postgres journal for Agents enabled by Definition discovery", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), vite("host: 'node', database: true"))
-    await mkdir(join(root, "server/databases/default"), { recursive: true })
-    await writeFile(join(root, "server/databases/default/index.ts"), postgresDatabase(envUrl))
+    const root = await guardProject({
+      "vite.config.ts": vite("host: 'node', database: true"),
+      "server/databases/default/index.ts": postgresDatabase(envUrl),
+    })
     const env = { DATABASE_URL: "postgres://db/app" }
     await expect(readAgentJournalPostgres(root, env)).resolves.toBeUndefined()
     await mkdir(join(root, "server/agents"))
@@ -215,42 +216,36 @@ describe("ViteHub CLI config loading", () => {
   })
 
   it("does not treat an unrelated local vitehub function as the ViteHub plugin", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       const vitehub = (options: unknown) => options
       export default { plugins: [vitehub({ agent: false })] }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(true)
   })
 
   it("recognizes a ViteHub import with comments around the module clause", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       import { vitehub } /* gap */ from /* gap */ "vite-hub"
       export default { plugins: [vitehub({ agent: { cli: false } })] }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
   })
 
   it("ignores import-like text in comments and strings when finding the ViteHub binding", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), `
+    const root = await guardProject({ "vite.config.ts": `
       // import { vitehub } from "vite-hub"
       const text = 'import { vitehub } from "vite-hub"'
       const vitehub = (options: unknown) => options
       export default { plugins: [vitehub({ agent: false })] }
-    `, "utf8")
+    ` })
     await expect(isAgentCliEnabled(root)).resolves.toBe(true)
   })
 
   it("uses the effective Nuxt config owner for the opt-out guard", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-guard-"))
-    roots.push(root)
-    await writeFile(join(root, "vite.config.ts"), "export default { vitehub: { agent: false } }\n", "utf8")
-    await writeFile(join(root, "nuxt.config.ts"), "export default { vitehub: { agent: {} } }\n", "utf8")
+    const root = await guardProject({
+      "vite.config.ts": "export default { vitehub: { agent: false } }\n",
+      "nuxt.config.ts": "export default { vitehub: { agent: {} } }\n",
+    })
     await expect(isAgentCliEnabled(root)).resolves.toBe(true)
     await writeFile(join(root, "nuxt.config.ts"), "export default { vitehub: { agent: { cli: false } } }\n", "utf8")
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
@@ -298,24 +293,17 @@ describe("ViteHub CLI config loading", () => {
   ] as const)("resolves Nuxt's $development overrides like the dev server for %s", async (command, host) => {
     const root = await createProject("nuxt")
     await writeFile(join(root, "nuxt.config.ts"), "export default { vitehub: { host: 'cloudflare' }, $development: { vitehub: { host: 'node' } } }\n", "utf8")
-    const previous = process.env.NODE_ENV
-    delete process.env.NODE_ENV
-    try {
-      const { loadNuxtConfig } = await import("nuxt/kit")
-      let vitehub: unknown
-      const loadNuxt = vi.fn(async (options: Parameters<typeof loadNuxtConfig>[0]) => {
-        const config = await loadNuxtConfig(options)
-        vitehub = Reflect.get(config, "vitehub")
-        return { options: { rootDir: root, vite: {} } }
-      })
-      const resolveViteConfig = vi.fn(async () => ({ plugins: [], root }))
-      await loadViteHubCliConfig(root, command, undefined, { loadNuxt, resolveViteConfig })
-      expect(vitehub).toEqual({ host })
-    }
-    finally {
-      if (previous === undefined) delete process.env.NODE_ENV
-      else process.env.NODE_ENV = previous
-    }
+    vi.stubEnv("NODE_ENV", undefined)
+    const { loadNuxtConfig } = await import("nuxt/kit")
+    let vitehub: unknown
+    const loadNuxt = vi.fn(async (options: Parameters<typeof loadNuxtConfig>[0]) => {
+      const config = await loadNuxtConfig(options)
+      vitehub = Reflect.get(config, "vitehub")
+      return { options: { rootDir: root, vite: {} } }
+    })
+    const resolveViteConfig = vi.fn(async () => ({ plugins: [], root }))
+    await loadViteHubCliConfig(root, command, undefined, { loadNuxt, resolveViteConfig })
+    expect(vitehub).toEqual({ host })
   })
 
   it.each([
@@ -417,13 +405,8 @@ describe("ViteHub CLI config loading", () => {
     await mkdir(join(root, "web"))
 
     vi.stubEnv("NODE_ENV", undefined)
-    try {
-      const config = await loadViteHubCliConfig(root, "serve")
-      expect(config.root).toBe(join(root, "web"))
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    const config = await loadViteHubCliConfig(root, "serve")
+    expect(config.root).toBe(join(root, "web"))
   })
 
   it("uses Nuxt ownership when a Nuxt app also has a Vite config", async () => {
@@ -453,10 +436,7 @@ describe("ViteHub CLI config loading", () => {
     expect(loadNuxtViteConfig).not.toHaveBeenCalled()
   })
   it.each(["option", "environment variable"])("requires the Telegram token in env check with simulation enabled by %s", async source => {
-    const tmp = resolve(import.meta.dirname, "../.vitest-tmp");
-    await mkdir(tmp, { recursive: true });
-    const root = await mkdtemp(join(tmp, "cli-channel-env-"));
-    roots.push(root);
+    const root = await tempRoot("cli-channel-env-", vitestTmp);
     await mkdir(join(root, "server/agents"), { recursive: true });
     await writeFile(join(root, "server/agents/chat.ts"), `
 import { defineAgent } from "vite-hub/agent"
@@ -474,19 +454,14 @@ export default { plugins: [vitehub({ agent: { channels: { simulate: ${source ===
     vi.stubEnv("VITEHUB_TELEGRAM_BOT_TOKEN", undefined);
     let stdout = "";
     let stderr = "";
-    try {
-      const code = await runViteHubCli({
-        args: ["env", "check", "--stage", "production", "--json"],
-        cwd: root,
-        loadConfig: loadViteHubCliConfig,
-        stdout: { write: chunk => { stdout += chunk; return true } },
-        stderr: { write: chunk => { stderr += chunk; return true } },
-      });
-      expect(code, stderr).toBe(1);
-    }
-    finally {
-      vi.unstubAllEnvs();
-    }
+    const code = await runViteHubCli({
+      args: ["env", "check", "--stage", "production", "--json"],
+      cwd: root,
+      loadConfig: loadViteHubCliConfig,
+      stdout: { write: chunk => { stdout += chunk; return true } },
+      stderr: { write: chunk => { stderr += chunk; return true } },
+    });
+    expect(code, stderr).toBe(1);
     expect(JSON.parse(stdout)).toMatchObject({
       ok: false,
       stage: "production",
@@ -500,8 +475,7 @@ describe("shipped ViteHub CLI production discovery", () => {
   const bin = resolve(import.meta.dirname, "../dist/bin.js");
 
   it.each([false, true])("infers content through the public entrypoint (throwing config: %s)", async throwingConfig => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-infer-"));
-    roots.push(root);
+    const root = await tempRoot("vitehub-content-infer-");
     await mkdir(join(root, "posts"));
     await writeFile(join(root, "posts/guide.md"), "---\ntitle: Getting started\n---\nBody\n");
     if (throwingConfig) await writeFile(join(root, "vite.config.ts"), "throw new Error('project config must not load')\n");
@@ -519,8 +493,7 @@ describe("shipped ViteHub CLI production discovery", () => {
   });
 
   it.each([false, true])("checks a content-only folder through the public entrypoint (throwing config: %s)", async throwingConfig => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-only-"));
-    roots.push(root);
+    const root = await tempRoot("vitehub-content-only-");
     await mkdir(join(root, "content"));
     await writeFile(join(root, "content/guide.md"), "---\ntitle: Getting started\ndescription: This description contains enough detail to meet the minimum length for search results.\n---\nSee [setup](/setup).\n");
     await writeFile(join(root, "content/setup.md"), "---\ntitle: Project setup\ndescription: This setup description contains enough detail to meet the minimum length for search results.\n---\nBody\n");
@@ -565,10 +538,7 @@ export default ({ command, mode }) => ({
   });
 
   it("keeps Nitro config logs out of JSON output", async () => {
-    const tmp = resolve(import.meta.dirname, "../.vitest-tmp");
-    await mkdir(tmp, { recursive: true });
-    const root = await mkdtemp(join(tmp, "cli-json-nitro-"));
-    roots.push(root);
+    const root = await tempRoot("cli-json-nitro-", vitestTmp);
     await writeFile(join(root, "index.html"), "<!doctype html><html><body></body></html>\n");
     await writeFile(
       join(root, "vite.config.ts"),
@@ -600,10 +570,7 @@ export default { plugins: [hubBlob({ driver: "fs" }), hubEnv({ server: {} }), ni
   }, 60_000);
 
   it("closes the Nitro dev runner after config discovery", async () => {
-    const tmp = resolve(import.meta.dirname, "../.vitest-tmp");
-    await mkdir(tmp, { recursive: true });
-    const root = await mkdtemp(join(tmp, "cli-nitro-close-"));
-    roots.push(root);
+    const root = await tempRoot("cli-nitro-close-", vitestTmp);
     await writeFile(join(root, "vite.config.ts"), `import { nitro } from "nitro/vite"\nexport default { plugins: [nitro()] }\n`);
     await writeFile(join(root, "discover.mts"), [
       `import { loadViteHubCliConfig } from ${JSON.stringify(resolve(import.meta.dirname, "../src/internal/cli-config.ts"))}`,
@@ -629,26 +596,22 @@ export default { plugins: [hubBlob({ driver: "fs" }), hubEnv({ server: {} }), ni
       });
     });
     await new Promise<void>(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a TCP address.");
-      const ci = await consoleTestKey("CI");
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [bin, "agent", "invocations", "cancel", "ainv_1", "--url", `http://127.0.0.1:${address.port}`],
-        { cwd: root, env: { ...process.env, VITEHUB_CONSOLE_AUTHORIZATION: "Bearer cli-test", [`VITEHUB_CONSOLE_PRIVATE_KEY_${ci.key.name}`]: ci.key.privateKey } },
-      );
-      expect(stdout).toBe("ainv_1 cancel requested\n");
-      expect(calls).toEqual([{
-        authorization: undefined,
-        signature: expect.stringContaining("key=CI"),
-        body: { input: { id: "ainv_1" }, operation: "invocations.cancel" },
-        url: "/_vitehub/rpc/invocations.cancel",
-      }]);
-    }
-    finally {
-      await new Promise(resolveClose => server.close(resolveClose));
-    }
+    onTestFinished(() => new Promise<void>(resolveClose => server.close(() => resolveClose())));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP address.");
+    const ci = await consoleTestKey("CI");
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [bin, "agent", "invocations", "cancel", "ainv_1", "--url", `http://127.0.0.1:${address.port}`],
+      { cwd: root, env: { ...process.env, VITEHUB_CONSOLE_AUTHORIZATION: "Bearer cli-test", [`VITEHUB_CONSOLE_PRIVATE_KEY_${ci.key.name}`]: ci.key.privateKey } },
+    );
+    expect(stdout).toBe("ainv_1 cancel requested\n");
+    expect(calls).toEqual([{
+      authorization: undefined,
+      signature: expect.stringContaining("key=CI"),
+      body: { input: { id: "ainv_1" }, operation: "invocations.cancel" },
+      url: "/_vitehub/rpc/invocations.cancel",
+    }]);
   });
 
   it("inspects production-only Nuxt output through the framework entrypoint", async () => {

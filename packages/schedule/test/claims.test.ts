@@ -2,6 +2,7 @@ import { createMemoryLeaseStore, createSqlLeaseStore } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createOccurrenceClaims } from "../src/runtime/claims.ts"
+import { deferred } from "./support/setup.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
 
@@ -51,16 +52,16 @@ describe("Schedule occurrence claims", () => {
       await new Promise(resolve => setTimeout(resolve, 250))
       return get(key)
     })
-    let finish!: () => void
+    const finish = deferred()
     const first = claims(leases).run("occurrence", async (markFinal) => {
       markFinal()
-      await new Promise<void>(resolve => { finish = resolve })
+      await finish.promise
     })
     await vi.advanceTimersByTimeAsync(320)
     const second = vi.fn()
     expect(await claims(leases).run("occurrence", second)).toBe("held")
     expect(second).not.toHaveBeenCalled()
-    finish()
+    finish.resolve()
     expect(await first).toBe("ran")
   })
 
@@ -94,28 +95,28 @@ describe("Schedule occurrence claims", () => {
     vi.useFakeTimers()
     const leases = createMemoryLeaseStore()
     const acquire = leases.acquire.bind(leases)
-    let finishRenew!: () => void
+    const renewGate = deferred()
     vi.spyOn(leases, "acquire").mockImplementation(async (key, options) => {
       const result = await acquire(key, options)
       const lease = result[1]
       if (lease && !key.endsWith("/done")) {
         lease.renew = async () => {
-          await new Promise<void>(resolve => { finishRenew = resolve })
+          await renewGate.promise
           return [undefined, false]
         }
       }
       return result
     })
-    let finishRun!: () => void
+    const runGate = deferred()
     const onError = vi.fn()
     const run = claims(leases, onError).run("occurrence", (markFinal) => {
       markFinal()
-      return new Promise<void>(resolve => { finishRun = resolve })
+      return runGate.promise
     })
     await vi.advanceTimersByTimeAsync(100)
-    finishRun()
+    runGate.resolve()
     await vi.advanceTimersByTimeAsync(0)
-    finishRenew()
+    renewGate.resolve()
     expect(await run).toBe("ran")
     await vi.advanceTimersByTimeAsync(0)
     expect(onError).not.toHaveBeenCalled()

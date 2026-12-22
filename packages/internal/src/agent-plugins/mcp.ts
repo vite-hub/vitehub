@@ -9,7 +9,7 @@
 import * as v from "valibot"
 
 import { jsonRecord } from "../valibot.ts"
-import { isLexicallyContained, stdioCwdForm } from "./expansion.ts"
+import { isLexicallyContained, stdioCwdForm } from "./lexical.ts"
 import { commandSchema, extensionsSchema, issueReports, ownSchema, readComponentDocument } from "./shared.ts"
 
 import type { AgentPluginsVersion, PluginParseResult } from "./shared.ts"

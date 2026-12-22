@@ -36,6 +36,20 @@ describe("lineage", () => {
     expect(readDerivedFrom("media/logo.png", new Uint8Array([0, 255, 254]))).toBeUndefined()
   })
 
+  it("compares each translation against the current source on every scan", () => {
+    const updated = encode("Updated guide")
+    const translation = (digest: string) => encode(JSON.stringify({ derivedFrom: { path: "en.md", digest } }))
+    const files = new Map([
+      ["en.md", english],
+      ["es.json", translation(digest)],
+      ["fr.json", translation(lineageDigest(updated))],
+    ])
+
+    expect(staleDerivedFiles(files).map(file => file.path)).toEqual(["fr.json"])
+    files.set("en.md", updated)
+    expect(staleDerivedFiles(files).map(file => file.path)).toEqual(["es.json"])
+  })
+
   it("lists derived files whose source changed or is gone, with the digest of the source now", () => {
     const changed = encode("---\ntitle: Guide\n---\n\nInstall it with pnpm.\n")
     const derived = (source: string, sourceDigest: string) => encode(`---\nderivedFrom: { path: ${source}, digest: ${sourceDigest} } # translated\n---\n`)

@@ -11,7 +11,7 @@ import * as v from "valibot"
 
 import { isPlainRecord } from "../object.ts"
 import { jsonRecord } from "../valibot.ts"
-import { isLexicallyContained } from "./expansion.ts"
+import { isLexicallyContained } from "./lexical.ts"
 
 export const agentPluginsVersions = ["1.0.0", "1.1.0"] as const
 

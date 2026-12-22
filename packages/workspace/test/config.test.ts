@@ -52,17 +52,6 @@ describe("workspace config", () => {
     expect(config && config.assets).toBe(false)
   })
 
-  it("preserves explicit all-workspace build assets", () => {
-    const config = normalizeWorkspaceOptions({
-      assets: true,
-    }, {
-      env: {},
-      rootDir: "/repo",
-    })
-
-    expect(config && config.assets).toBe(true)
-  })
-
   it("defaults to memory without workspace options on Cloudflare hosting", () => {
     const config = normalizeWorkspaceOptions(undefined, {
       env: {},

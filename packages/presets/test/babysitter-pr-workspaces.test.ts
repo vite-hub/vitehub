@@ -1,26 +1,27 @@
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitHubHost } from "../src/github/index.ts";
 import { defineAgent } from "@vite-hub/agent";
 import { babysitter } from "../src/babysitter.ts";
 import { createPullRequestWorkspaces, providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaceRecord } from "../src/babysitter/pr-workspaces.ts";
+import { gitAsTest as git, tempDir } from "./support/git.ts";
 
-const exec = promisify(execFile);
-const git = async (cwd: string, ...args: string[]) => (await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd })).stdout.trim();
-const roots: string[] = [];
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
+async function recordEntry(workspaces: ReturnType<typeof createPullRequestWorkspaces>, number: number, record: Partial<PullRequestWorkspaceRecord> = {}, file?: string) {
+  const entry = await workspaces.acquire("acme/app", number);
+  await mkdir(entry.work, { recursive: true });
+  if (file !== undefined) await writeFile(join(entry.work, "file"), file);
+  await entry.record({ head: "a".repeat(40), ok: true, ...record });
+  await entry.release();
+}
+
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-"));
-  roots.push(root);
+  const root = await tempDir("vitehub-pr-workspaces-");
   const base = join(root, "base.git");
   const fork = join(root, "fork.git");
   const source = join(root, "source");
@@ -51,6 +52,7 @@ async function fixture() {
     try {
       const plan = workspaceDecision(entry.previous, head, entry.existed);
       const { result, left } = await github.withPullRequestCheckout({ repository: "acme/app", number: 12, headSha: head, headRepository: "contributor/app", headRef: "fix" }, async (prepared) => {
+        await mkdir(entry.work, { recursive: true });
         const result = await prepared.prepareWorkspace(entry.work, { reuse: plan.reuse, reason: plan.reason });
         expect(await git(entry.work, "rev-parse", "HEAD")).toBe(head);
         return { result, left: await work(entry, target => prepared.push(target)) };
@@ -148,15 +150,9 @@ describe("Babysitter PR workspaces", () => {
 
   it("removes terminal, unknown, idle and over-budget entries but keeps one a pass holds", async () => {
     let now = Date.now();
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-sweep-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-sweep-");
     const workspaces = createPullRequestWorkspaces({ root, idleDays: 1, budgetGb: 0, minFreePercent: 0, now: () => now });
-    for (const number of [1, 2, 3, 4]) {
-      const entry = await workspaces.acquire("acme/app", number);
-      await writeFile(join(entry.work, "file"), "x");
-      await entry.record({ head: "a".repeat(40), ok: true });
-      await entry.release();
-    }
+    for (const number of [1, 2, 3, 4]) await recordEntry(workspaces, number, {}, "x");
     const held = await workspaces.acquire("acme/app", 4);
     now += 2 * 24 * 60 * 60_000;
     const status = async (_repository: string, number: number) => number === 1 ? "terminal" as const : number === 2 ? "unknown" as const : "open" as const;
@@ -169,17 +165,12 @@ describe("Babysitter PR workspaces", () => {
   });
 
   it("deletes every provider session that no pass can continue, and a finished PR's last one", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-sessions-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-sessions-");
     const deleted: string[] = [];
     const workspaces = createPullRequestWorkspaces({ root, resumeThreads: true, deleteSession: async (repository, number, session) => {
       deleted.push(`${repository}#${number}:${session}`);
     } });
-    const pass = async (result: Omit<PullRequestWorkspaceRecord, "head" | "ok">) => {
-      const entry = await workspaces.acquire("acme/app", 7);
-      await entry.record({ head: "a".repeat(40), ok: true, ...result });
-      await entry.release();
-    };
+    const pass = (result: Omit<PullRequestWorkspaceRecord, "head" | "ok">) => recordEntry(workspaces, 7, result);
     await pass({ resumable: true, session: "run-1" });
     expect(deleted).toEqual([]);
     await pass({ resumable: true, session: "run-1" });
@@ -218,15 +209,14 @@ describe("Babysitter PR workspaces", () => {
 
   it("validates warmWorkspaces", () => {
     expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: { resumeThreads: true, budgetGb: 10 } } })).not.toThrow();
-    for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { unknown: 1 }]) {
+    for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { minFreeGb: -1 }, { unknown: 1 }]) {
       expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: warmWorkspaces as never } })).toThrow(/warmWorkspaces must be/);
     }
   });
 
   it("skips disk usage on doomed over-budget, cached and low-disk entries while preserving LRU eviction", async () => {
     let now = 1_700_000_000_000;
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-du-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-du-");
     const bin = join(root, "bin");
     const duLog = join(root, "du.log");
     await mkdir(bin, { recursive: true });
@@ -239,10 +229,7 @@ describe("Babysitter PR workspaces", () => {
     const workspaces = createPullRequestWorkspaces({ root: pool, budgetGb: 2, minFreePercent: 0, idleDays: 7, now: () => now });
     for (let number = 1; number <= 8; number++) {
       now += 1000;
-      const entry = await workspaces.acquire("acme/app", number);
-      await writeFile(join(entry.work, "file"), "x");
-      await entry.record({ head: "a".repeat(40), ok: true });
-      await entry.release();
+      await recordEntry(workspaces, number, {}, "x");
     }
     now += 1000;
     const first = await workspaces.sweep(async () => "open");
@@ -268,9 +255,7 @@ describe("Babysitter PR workspaces", () => {
     });
     for (const number of [1, 2, 3]) {
       now += 1000;
-      const entry = await lowDiskWorkspaces.acquire("acme/app", number);
-      await entry.record({ head: "b".repeat(40), ok: true, resumable: true, session: `run-${number}` });
-      await entry.release();
+      await recordEntry(lowDiskWorkspaces, number, { head: "b".repeat(40), resumable: true, session: `run-${number}` });
     }
     const lowDiskResult = await lowDiskWorkspaces.sweep(async () => "open");
     expect(lowDiskResult).toEqual({
@@ -282,16 +267,31 @@ describe("Babysitter PR workspaces", () => {
     expect(await readFile(duLog, "utf8")).toBe("");
   });
 
+  it("leaves an unused checkout cold when a pass runs elsewhere", async () => {
+    const pool = createPullRequestWorkspaces({ root: await tempDir("vitehub-unused-checkout-") });
+    const first = await pool.acquire("acme/app", 1);
+    expect(existsSync(first.work)).toBe(false);
+    await first.record({ head: "head", ok: false });
+    await first.release();
+    const next = await pool.acquire("acme/app", 1);
+    expect(workspaceDecision(next.previous, "head", next.existed).reason).toBe("cold");
+    await next.release();
+  });
+
+  it("honors the larger explicit free space reserve", async () => {
+    const root = await tempDir("vitehub-absolute-reserve-");
+    for (const options of [{ minFreeGb: Number.MAX_SAFE_INTEGER, minFreePercent: 0 }, { minFreeGb: 0, minFreePercent: 100 }]) {
+      const pool = createPullRequestWorkspaces({ root, ...options });
+      await recordEntry(pool, 1);
+      expect((await pool.sweep(async () => "open")).removed).toEqual([{ name: "acme+app+1", reason: "low-disk" }]);
+    }
+  });
+
   it("cleans up a terminal session even if another status lookup fails", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-error-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-error-");
     const deleteSession = vi.fn(async () => {});
     const pool = createPullRequestWorkspaces({ root, deleteSession });
-    for (const number of [1, 2]) {
-      const entry = await pool.acquire("acme/app", number);
-      await entry.record({ head: "a", ok: true, resumable: true, session: "run-" + number });
-      await entry.release();
-    }
+    for (const number of [1, 2]) await recordEntry(pool, number, { head: "a", resumable: true, session: `run-${number}` });
     let signalReady!: () => void;
     const ready = new Promise<void>(resolve => { signalReady = resolve; });
     await expect(pool.sweep(async (_repository, number) => {
@@ -308,14 +308,9 @@ describe("Babysitter PR workspaces", () => {
 
   it.each([0, 100])("skips a workspace refreshed during eviction with minFreePercent %i", async (minFreePercent) => {
     let now = Date.now();
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-refresh-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-refresh-");
     const pool = createPullRequestWorkspaces({ root, budgetGb: 0, minFreePercent, now: () => now });
-    const pass = async () => {
-      const entry = await pool.acquire("acme/app", 1);
-      await entry.record({ head: "a", ok: true });
-      await entry.release();
-    };
+    const pass = () => recordEntry(pool, 1, { head: "a" });
     await pass();
     const result = await pool.sweep(async () => {
       now++;
@@ -329,15 +324,9 @@ describe("Babysitter PR workspaces", () => {
 
   it("preserves cross-process locks, refreshes idle state under lock, and bounds sweep concurrency", async () => {
     let now = 1_700_000_000_000;
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-locks-"));
-    roots.push(root);
+    const root = await tempDir("vitehub-pr-workspaces-locks-");
     const workspaces = createPullRequestWorkspaces({ root, idleDays: 1, budgetGb: 60, minFreePercent: 0, now: () => now });
-    for (let number = 1; number <= 12; number++) {
-      const entry = await workspaces.acquire("acme/app", number);
-      await writeFile(join(entry.work, "file"), "x");
-      await entry.record({ head: "c".repeat(40), ok: true });
-      await entry.release();
-    }
+    for (let number = 1; number <= 12; number++) await recordEntry(workspaces, number, { head: "c".repeat(40) }, "x");
     await mkdir(join(root, ".trash-acme+app+99-old"), { recursive: true });
     await writeFile(join(root, ".trash-acme+app+99-old", "leftover"), "x");
     await writeFile(join(root, "acme+app+1", "lock"), String(process.ppid));
@@ -353,9 +342,7 @@ describe("Babysitter PR workspaces", () => {
       await new Promise(resolve => setTimeout(resolve, 10));
       if (number === 3 && !refreshedIdle) {
         refreshedIdle = true;
-        const entry = await workspaces.acquire("acme/app", 3);
-        await entry.record({ head: "c".repeat(40), ok: true });
-        await entry.release();
+        await recordEntry(workspaces, 3, { head: "c".repeat(40) });
       }
       inFlight--;
       return number === 2 ? "terminal" : "open";

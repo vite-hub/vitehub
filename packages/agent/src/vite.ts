@@ -675,6 +675,18 @@ function generatedAgentWorkspaceDependencyRuntime(options: AgentGeneratedImportO
   }
 }
 
+function generatedAgentRouteRuntime(options: AgentGeneratedImportOptions & { runtime?: "vite" }) {
+  const routeCapabilities = generatedAgentRouteCapabilities(options)
+  const workflow = generatedAgentWorkflowRuntime(options)
+  const workspace = generatedAgentWorkspaceDependencyRuntime(options)
+  return {
+    routeCapabilities,
+    runtimeImports: [...workflow.imports, ...workspace.imports, ...routeCapabilities.imports],
+    runtimeRouteOption: options.runtime === "vite" ? ", runtime: 'vite'" : "",
+    runtimeSetup: ["", ...workflow.setup, ...workspace.setup],
+  }
+}
+
 type NitroConfig = Record<string, unknown> & CloudflareAgentStateRollupTarget & CloudflareAgentStateTarget
 type RollupExternalFunction = (source: string, importer?: string, isResolved?: boolean) => boolean | null | undefined | void
 type RollupExternalOption = string | RegExp | (string | RegExp)[] | RollupExternalFunction
@@ -1515,6 +1527,17 @@ function unwrapTypeScriptExpression(node: PositionedNode): PositionedNode {
   return expression
 }
 
+function generatedRoutePathHelper(): string[] {
+  return [
+    "function routePath(route, values) {",
+    "  return route",
+    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
+    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
+    "}",
+    "",
+  ]
+}
+
 function generatedRuntimeHelpers(): string[] {
   return [
     "type ViteHubGeneratedCloudflare = { context?: unknown, env?: Record<string, unknown> }",
@@ -1996,10 +2019,7 @@ async function generateAgentWebhookRouteHandler(
   handlerPath: string,
   options: { webhookAliases?: ResolvedAgentModuleOptions["routes"]["aliases"], preparation?: AgentOptions["preparation"], cloudflareState?: boolean, inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, processDiscordGateway?: boolean, runtime?: "vite", explicitWebhookAliasPaths?: readonly string[], standaloneChannels?: readonly StandaloneChannel[], webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
     standaloneChannels: options.standaloneChannels,
@@ -2025,13 +2045,9 @@ async function generateAgentWebhookRouteHandler(
     ...(options.processDiscordGateway ? [`import { createDiscordGatewayHandler, hasDiscordGatewayChannel, runDiscordGatewayListeners } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     ...(options.libsqlState ? [`import { createAgentWebhookWarmup, installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     ...(options.cloudflareState && !options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
+    ...runtimeImports,
     `import { getStandardContext } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     "function toWebhookRequest(request: Request): Request {",
     "  const { headers, method, signal, url } = request",
@@ -2167,10 +2183,7 @@ async function generateAgentNetlifyFunctionRouteHandler(
   handlerPath: string,
   options: { discordGatewayRoute?: false | string, inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, runtime?: "vite", webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
   })
@@ -2182,18 +2195,9 @@ async function generateAgentNetlifyFunctionRouteHandler(
     ...(options.libsqlState ? [`import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`] : []),
     ...(options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
     `import { createDiscordGatewayRouteHandler, isViteHubBearerSecretEqual } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
-    "function routePath(route, values) {",
-    "  return route",
-    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
-    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
-    "}",
-    "",
+    ...runtimeImports,
+    ...runtimeSetup,
+    ...generatedRoutePathHelper(),
     ...deploymentCatalog.setup,
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState) : []),
     ...generatedNetlifyRuntimeHelpers(),
@@ -2447,10 +2451,7 @@ async function generateAgentDiscordGatewayRouteHandler(
   handlerPath: string,
   options: { discordGatewayRoute?: false | string, runtime?: "vite", webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
-  const runtimeRouteOption = options.runtime === "vite" ? ", runtime: 'vite'" : ""
+  const { routeCapabilities, runtimeImports, runtimeRouteOption, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     channelHandlers: false,
     typescript: true,
@@ -2460,12 +2461,8 @@ async function generateAgentDiscordGatewayRouteHandler(
     ...deploymentCatalog.imports,
     `import { createDiscordGatewayRouteHandler } from ${JSON.stringify(agentRuntimeModule("server"))}`,
     `import { getStandardContext, isViteHubBearerSecretEqual } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeImports,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     ...generatedRuntimeHelpers(),
     "",
@@ -2473,12 +2470,7 @@ async function generateAgentDiscordGatewayRouteHandler(
     "  return cloudflare?.env?.[key] ?? (typeof process === 'object' ? process.env[key] : undefined)",
     "}",
     "",
-    "function routePath(route, values) {",
-    "  return route",
-    "    .replace(/\\[([^\\]]+)\\]/g, (_, key) => encodeURIComponent(Object.hasOwn(values, key) ? values[key] : ''))",
-    "    .replace(/(^|\\/):([^/]+)/g, (_, prefix, key) => `${prefix}${encodeURIComponent(Object.hasOwn(values, key) ? values[key] : '')}`)",
-    "}",
-    "",
+    ...generatedRoutePathHelper(),
     ...routeCapabilities.setup,
     `const webhookRoute = ${JSON.stringify(generatedWebhookRoute(options.webhookRoute))}`,
     `const defaultDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
@@ -2527,9 +2519,7 @@ async function generateAgentDenoServer(
   handlerPath: string,
   options: { inspectionRoute?: false | string, libsqlState?: GeneratedLibsqlAgentStateOptions, webhookRoute?: false | string } & AgentGeneratedImportOptions = {},
 ): Promise<string> {
-  const routeCapabilities = generatedAgentRouteCapabilities(options)
-  const workflowRuntime = generatedAgentWorkflowRuntime(options)
-  const workspaceDependencyRuntime = generatedAgentWorkspaceDependencyRuntime(options)
+  const { routeCapabilities, runtimeImports, runtimeSetup } = generatedAgentRouteRuntime(options)
   const deploymentCatalog = await generateAgentDeploymentCatalog(definitions, handlerPath, {
     inspection: options.inspectionRoute,
     typescript: true,
@@ -2539,12 +2529,8 @@ async function generateAgentDenoServer(
     ...deploymentCatalog.imports,
     ...(options.libsqlState ? [`import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`] : []),
     ...(options.libsqlState ? [`import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`] : []),
-    ...workflowRuntime.imports,
-    ...workspaceDependencyRuntime.imports,
-    ...routeCapabilities.imports,
-    "",
-    ...workflowRuntime.setup,
-    ...workspaceDependencyRuntime.setup,
+    ...runtimeImports,
+    ...runtimeSetup,
     ...deploymentCatalog.setup,
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState, true) : []),
     ...generatedNamedChannelRoutes(options.standaloneChannels, true),

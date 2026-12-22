@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 
 import { createAuthMiddleware } from "better-auth/api"
+import { admin, organization } from "better-auth/plugins"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
 import { getLogger } from "evlog/nitro/v3"
@@ -106,6 +107,20 @@ describe("Auth outcomes on the request's wide event", () => {
 
     expect(response.status).toBe(200)
     expect(authFields(log)).toEqual([{ path: "/sign-in/email", outcome: "success", userId: user.id }])
+  })
+
+  it.each([{ requireEmailVerification: true }, { autoSignIn: false }])("reports an invitation refusal for both new and existing addresses (%j)", async (options) => {
+    const definition = createDefinition({ emailAndPassword: { enabled: true, ...options }, plugins: [admin(), organization()] })
+    const path = "/api/auth/sign-up/email"
+    const payload = { ...credentials, name: "Ada" }
+    expect((await handleAuthRequest(definition, post(path, payload))).status).toBe(200)
+    for (const email of ["guest@shop.example", credentials.email]) {
+      const log = evlogLogger()
+      const response = await handleAuthRequest(definition, post(path, { ...payload, email }, log))
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({ code: "AUTH_SIGN_UP_INVITATION_REQUIRED" })
+      expect(authFields(log)).toMatchObject([{ outcome: "failure", status: 403, code: "AUTH_SIGN_UP_INVITATION_REQUIRED" }])
+    }
   })
 
   it.each([{ requireEmailVerification: true }, { autoSignIn: false }])("logs account creation without a session (%j)", async (options) => {

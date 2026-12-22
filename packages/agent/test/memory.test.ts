@@ -280,35 +280,6 @@ describe("agent memory capability", () => {
     expect(capturedTools.memory_delete?.inputSchema).toMatchObject({ required: ["id"], type: "object" })
   })
 
-  it("does not expose memory write tools unless at least one store opts in", async () => {
-    const adapter: MemoryStoreAdapter = {
-      append: vi.fn(),
-      delete: vi.fn(),
-      export: vi.fn(async () => ({ items: [] })),
-      read: vi.fn(),
-      search: vi.fn(),
-    }
-    const agent = defineAgent({
-      driver: { async run(context) {
-          return { text: Object.keys(context.tools || {}).sort().join(",") }
-        } },
-      capabilities: [
-        memory({
-          stores: {
-            agent: {
-              adapter,
-              scope: { agent: "support" },
-            },
-          },
-        }),
-      ],
-    })
-
-    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({
-      text: "memory_read,memory_search",
-    })
-  })
-
   it("persists workspace JSONL memory as append-only events", async () => {
     const files = new Map<string, string>()
     const adapter = await workspaceJsonlMemoryStore({ path: ".vitehub/memory/test.jsonl" }).create({

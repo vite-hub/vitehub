@@ -101,6 +101,24 @@ export function defineRateLimitConformanceSuite(host: RateLimitConformanceHost):
       await expect(fixed().consume({ cost, key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_COST_INVALID" })
     })
 
+    it.runIf(fixed().capabilities.keyLimit)("counts with the limit of the call", async () => {
+      const limiter = host.create({ limit: 1, window: "1m" })
+      await expect(limiter.consume({ key: "tenant", limit: 3 })).resolves.toMatchObject([undefined, { limit: 3 }])
+      await expect(limiter.consume({ key: "tenant", limit: 3 })).resolves.toMatchObject([undefined, { limit: 3 }])
+      await expect(limiter.consume({ key: "tenant" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { limit: 1 } }, undefined])
+      await expect(limiter.consume({ key: "tenant", limit: 3 })).resolves.toMatchObject([undefined, { limit: 3 }])
+      await expect(limiter.consume({ key: "tenant", limit: 3 })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { limit: 3 } }, undefined])
+    })
+
+    it.runIf(!fixed().capabilities.keyLimit)("throws for a limit of the call that is not the limit of the policy", async () => {
+      await expect(fixed().consume({ key: "tenant", limit: 4 })).rejects.toMatchObject({ code: "RATE_LIMIT_KEY_LIMIT_UNSUPPORTED" })
+      await expect(fixed().consume({ key: "tenant", limit: 3 })).resolves.toMatchObject([undefined, { limit: 3 }])
+    })
+
+    it.each([0, -1, 1.5, Number.NaN])("throws for the limit %s", async (limit) => {
+      await expect(fixed().consume({ key: "user", limit })).rejects.toMatchObject({ code: "RATE_LIMIT_KEY_LIMIT_INVALID" })
+    })
+
     it.runIf(capabilities.peek)("reads a counter without consuming a token", async () => {
       const limiter = host.create({ limit: 3, window: "1m" })
       await limiter.consume({ cost: 2, key: "user" })

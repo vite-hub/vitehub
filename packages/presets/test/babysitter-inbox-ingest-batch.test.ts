@@ -1,21 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, it } from 'vitest'
 import { createNodeSqliteInboxStorage, type PullRequestInboxStorage } from '../src/babysitter/inbox/storage.ts'
-import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
+import type { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
+import { tempDir } from './support/git.ts'
+import { checkRunEvent, issueCommentEvent, openInbox, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
 
 const repository = 'vite-hub/vitehub'
-const pr = (number: number, patch: Record<string, unknown> = {}) => ({
-  number,
-  state: 'open',
-  user: { login: 'onmax' },
-  head: { sha: `head-${number}`, ref: `fix-${number}` },
-  base: { sha: 'base', ref: 'main' },
-  updated_at: '2026-09-13T10:00:00Z',
-  ...patch,
-})
 
 function tracked(path = ':memory:') {
   const base = createNodeSqliteInboxStorage(path)
@@ -48,7 +38,7 @@ function tracked(path = ':memory:') {
 
 it('coalesces a concurrent check burst into one transaction and one snapshot write per PR while deduplicating replays', async () => {
   const probe = tracked()
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'] })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'] })
   await inbox.seed(repository, pr(1))
   await inbox.seed(repository, pr(2))
   probe.reset()
@@ -59,26 +49,20 @@ it('coalesces a concurrent check burst into one transaction and one snapshot wri
     for (const number of [1, 2]) {
       for (let checkId = 1; checkId <= 6; checkId++) {
         seq++
-        burst.push(inbox.ingest(`check-${seq}`, 'check_run', {
-          repository: { full_name: repository },
-          action: phase,
-          check_run: {
-            id: number * 100 + checkId,
-            name: `ci-${checkId}`,
-            head_sha: `head-${number}`,
-            status: phase === 'created' ? 'queued' : phase,
-            conclusion: phase === 'completed' ? 'success' : null,
-          },
-        }))
+        burst.push(inbox.ingest(`check-${seq}`, 'check_run', checkRunEvent(repository, {
+          id: number * 100 + checkId,
+          name: `ci-${checkId}`,
+          head_sha: `head-${number}`,
+          status: phase === 'created' ? 'queued' : phase,
+          conclusion: phase === 'completed' ? 'success' : null,
+        }, phase)))
       }
     }
   }
   for (let dup = 1; dup <= 6; dup++) {
-    burst.push(inbox.ingest(`check-${dup}`, 'check_run', {
-      repository: { full_name: repository },
-      action: 'created',
-      check_run: { id: 100 + dup, name: `ci-${dup}`, head_sha: 'head-1', status: 'queued', conclusion: null },
-    }))
+    burst.push(inbox.ingest(`check-${dup}`, 'check_run', checkRunEvent(repository, {
+      id: 100 + dup, name: `ci-${dup}`, head_sha: 'head-1', status: 'queued', conclusion: null,
+    }, 'created')))
   }
 
   const results = await Promise.all(burst)
@@ -96,33 +80,28 @@ it('coalesces a concurrent check burst into one transaction and one snapshot wri
   }
   const deliveryRows = await probe.base.execute(`SELECT id FROM ${probe.base.tablePrefix}deliveries`)
   expect(deliveryRows).toHaveLength(36)
-  await inbox.close()
 })
 
 it('preserves FIFO visibility for open, synchronize, stale check, and close/reopen within one batch', async () => {
   const probe = tracked()
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'] })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'] })
   await inbox.seed(repository, pr(7, { head: { sha: 'sha-old', ref: 'fix-7' } }))
   await inbox.seed(repository, pr(8))
   await inbox.seed(repository, pr(9))
-  await inbox.ingest('comment-8', 'issue_comment', {
-    repository: { full_name: repository },
-    action: 'created',
-    issue: { number: 8, pull_request: {} },
-    comment: { id: 80, body: 'Old comment', user: { login: 'human', type: 'User' } },
-  })
+  await inbox.ingest('comment-8', 'issue_comment', issueCommentEvent(repository, 8, { id: 80, body: 'Old comment', user: { login: 'human', type: 'User' } }))
   probe.reset()
 
+  const prEvent = (action: string, pull_request: Record<string, unknown>) => ({ repository: { full_name: repository }, action, pull_request })
   const results = await Promise.all([
-    inbox.ingest('open-10', 'pull_request', { repository: { full_name: repository }, action: 'opened', pull_request: pr(10, { head: { sha: 'sha-10', ref: 'fix-10' } }) }),
-    inbox.ingest('check-10', 'check_run', { repository: { full_name: repository }, action: 'completed', check_run: { id: 1001, name: 'ci', head_sha: 'sha-10', status: 'completed', conclusion: 'success' } }),
-    inbox.ingest('sync-7', 'pull_request', { repository: { full_name: repository }, action: 'synchronize', pull_request: pr(7, { head: { sha: 'sha-new', ref: 'fix-7' }, updated_at: '2026-09-13T11:00:00Z' }) }),
-    inbox.ingest('stale-7', 'check_run', { repository: { full_name: repository }, action: 'completed', check_run: { id: 701, name: 'ci', head_sha: 'sha-old', status: 'completed', conclusion: 'failure' } }),
-    inbox.ingest('fresh-7', 'check_run', { repository: { full_name: repository }, action: 'completed', check_run: { id: 702, name: 'ci', head_sha: 'sha-new', status: 'completed', conclusion: 'success' } }),
-    inbox.ingest('close-8', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: pr(8, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' }) }),
-    inbox.ingest('reopen-8', 'pull_request', { repository: { full_name: repository }, action: 'reopened', pull_request: pr(8, { state: 'open', updated_at: '2026-09-13T12:00:00Z' }) }),
-    inbox.ingest('close-9', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: pr(9, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' }) }),
-    inbox.ingest('late-9', 'check_run', { repository: { full_name: repository }, action: 'completed', check_run: { id: 901, name: 'ci', head_sha: 'head-9', status: 'completed', conclusion: 'failure' } }),
+    inbox.ingest('open-10', 'pull_request', prEvent('opened', pr(10, { head: { sha: 'sha-10', ref: 'fix-10' } }))),
+    inbox.ingest('check-10', 'check_run', checkRunEvent(repository, { id: 1001, name: 'ci', head_sha: 'sha-10', status: 'completed', conclusion: 'success' })),
+    inbox.ingest('sync-7', 'pull_request', prEvent('synchronize', pr(7, { head: { sha: 'sha-new', ref: 'fix-7' }, updated_at: '2026-09-13T11:00:00Z' }))),
+    inbox.ingest('stale-7', 'check_run', checkRunEvent(repository, { id: 701, name: 'ci', head_sha: 'sha-old', status: 'completed', conclusion: 'failure' })),
+    inbox.ingest('fresh-7', 'check_run', checkRunEvent(repository, { id: 702, name: 'ci', head_sha: 'sha-new', status: 'completed', conclusion: 'success' })),
+    inbox.ingest('close-8', 'pull_request', prEvent('closed', pr(8, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' }))),
+    inbox.ingest('reopen-8', 'pull_request', prEvent('reopened', pr(8, { state: 'open', updated_at: '2026-09-13T12:00:00Z' }))),
+    inbox.ingest('close-9', 'pull_request', prEvent('closed', pr(9, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' }))),
+    inbox.ingest('late-9', 'check_run', checkRunEvent(repository, { id: 901, name: 'ci', head_sha: 'head-9', status: 'completed', conclusion: 'failure' })),
   ])
 
   expect(probe.transactions()).toBe(1)
@@ -147,7 +126,6 @@ it('preserves FIFO visibility for open, synchronize, stale check, and close/reop
   const pr9 = await inbox.get(repository, 9)
   expect(pr9?.status).toBe('terminal')
   expect(pr9?.checks).toEqual({})
-  await inbox.close()
 })
 
 it('rolls back every delivery in a failed batch commit and commits cleanly on retry', async () => {
@@ -159,7 +137,7 @@ it('rolls back every delivery in a failed batch commit and commits cleanly on re
     if (failCommit) throw new Error('disk full')
     return result
   })
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
   await inbox.get(repository, 1)
   failCommit = true
 
@@ -175,7 +153,6 @@ it('rolls back every delivery in a failed batch commit and commits cleanly on re
   const retried = await Promise.all(deliveries.map(item => inbox.ingest(item.id, 'pull_request', item.payload)))
   expect(retried.every(result => !result.duplicate && result.updated.length === 1)).toBe(true)
   expect(await inbox.summary()).toHaveLength(8)
-  await inbox.close()
 })
 
 it('commits the other deliveries of a batch when one delivery cannot be stored', async () => {
@@ -188,7 +165,7 @@ it('commits the other deliveries of a batch when one delivery cannot be stored',
       return await tx.execute(sql, args)
     },
   }))
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
   await inbox.get(repository, 1)
 
   const settled = await Promise.allSettled([1, 2, 3, 4, 5].map(number => inbox.ingest(`poison-${number}`, 'pull_request', {
@@ -196,27 +173,16 @@ it('commits the other deliveries of a batch when one delivery cannot be stored',
   })))
   expect(settled.map(entry => entry.status)).toEqual(['fulfilled', 'fulfilled', 'rejected', 'fulfilled', 'fulfilled'])
   expect((await inbox.summary()).map(entry => entry.number).sort()).toEqual([1, 2, 4, 5])
-  await inbox.close()
 })
 
 it('isolates an aborted delivery from sibling deliveries in the same batch', async () => {
   const probe = tracked()
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
   await inbox.seed(repository, pr(1))
 
   const aborted = new AbortController()
-  const p1 = inbox.ingest('aborted-1', 'issue_comment', {
-    repository: { full_name: repository },
-    action: 'created',
-    issue: { number: 1, pull_request: {} },
-    comment: { id: 1, body: 'Should not land', user: { login: 'human', type: 'User' } },
-  }, aborted.signal)
-  const p2 = inbox.ingest('kept-2', 'issue_comment', {
-    repository: { full_name: repository },
-    action: 'created',
-    issue: { number: 1, pull_request: {} },
-    comment: { id: 2, body: 'Should land', user: { login: 'human', type: 'User' } },
-  })
+  const p1 = inbox.ingest('aborted-1', 'issue_comment', issueCommentEvent(repository, 1, { id: 1, body: 'Should not land', user: { login: 'human', type: 'User' } }), aborted.signal)
+  const p2 = inbox.ingest('kept-2', 'issue_comment', issueCommentEvent(repository, 1, { id: 2, body: 'Should land', user: { login: 'human', type: 'User' } }))
   aborted.abort(new Error('client disconnected'))
 
   await expect(p1).rejects.toThrow('client disconnected')
@@ -224,53 +190,32 @@ it('isolates an aborted delivery from sibling deliveries in the same batch', asy
   const snapshot = await inbox.get(repository, 1)
   expect(snapshot?.comments['1']).toBeUndefined()
   expect(snapshot?.comments['2']?.body).toBe('Should land')
-  await inbox.close()
 })
 
 it('uses the head index for check lookups, skips head scans for comment events, and bounds batch size', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'babysitter-ingest-batch-'))
+  const dir = await tempDir('babysitter-ingest-batch-')
   const dbPath = join(dir, 'inbox.sqlite')
   const probe = tracked(dbPath)
-  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
-  try {
-    await inbox.seed(repository, pr(1))
-    probe.reset()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.seed(repository, pr(1))
+  probe.reset()
 
-    await inbox.ingest('comment-only', 'issue_comment', {
-      repository: { full_name: repository },
-      action: 'created',
-      issue: { number: 1, pull_request: {} },
-      comment: { id: 10, body: 'Direct PR comment', user: { login: 'human', type: 'User' } },
-    })
-    expect(probe.statements.some(entry => /SELECT number FROM \w*pull_requests/.test(entry.sql))).toBe(false)
+  await inbox.ingest('comment-only', 'issue_comment', issueCommentEvent(repository, 1, { id: 10, body: 'Direct PR comment', user: { login: 'human', type: 'User' } }))
+  expect(probe.statements.some(entry => /SELECT number FROM \w*pull_requests/.test(entry.sql))).toBe(false)
 
-    probe.reset()
-    await inbox.ingest('check-indexed', 'check_run', {
-      repository: { full_name: repository },
-      action: 'completed',
-      check_run: { id: 55, name: 'ci', head_sha: 'head-1', status: 'completed', conclusion: 'success' },
-    })
-    const headQuery = probe.statements.find(entry => /WHERE scope=\? AND repository=\? AND state='open' AND head_sha=\?/.test(entry.sql))
-    expect(headQuery).toBeDefined()
-    const db = new DatabaseSync(dbPath)
-    try {
-      const plan = db.prepare(`EXPLAIN QUERY PLAN ${headQuery!.sql}`).all(...(headQuery!.args as string[])).map(row => String(row.detail)).join('\n')
-      expect(plan).toMatch(/USING INDEX \w*pull_requests_head \(scope=\? AND repository=\? AND state=\? AND head_sha=\?\)/)
-    } finally {
-      db.close()
-    }
+  probe.reset()
+  await inbox.ingest('check-indexed', 'check_run', checkRunEvent(repository, { id: 55, name: 'ci', head_sha: 'head-1', status: 'completed', conclusion: 'success' }))
+  const headQuery = probe.statements.find(entry => /WHERE scope=\? AND repository=\? AND state='open' AND head_sha=\?/.test(entry.sql))
+  expect(headQuery).toBeDefined()
+  const db = openSqlite(dbPath)
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${headQuery!.sql}`).all(...(headQuery!.args as string[])).map(row => String(row.detail)).join('\n')
+  expect(plan).toMatch(/USING INDEX \w*pull_requests_head \(scope=\? AND repository=\? AND state=\? AND head_sha=\?\)/)
 
-    probe.reset()
-    const large = await Promise.all(Array.from({ length: 100 }, (_, index) => inbox.ingest(`bulk-${index % 80}`, 'check_run', {
-      repository: { full_name: repository },
-      action: 'completed',
-      check_run: { id: 200 + (index % 80), name: `job-${index % 80}`, head_sha: 'head-1', status: 'completed', conclusion: 'success' },
-    })))
-    expect(probe.transactions()).toBe(2)
-    expect(large.filter(result => result.duplicate).length).toBe(20)
-    expect(Object.keys((await inbox.get(repository, 1))?.checks ?? {})).toHaveLength(81)
-  } finally {
-    await inbox.close()
-    await rm(dir, { recursive: true, force: true })
-  }
+  probe.reset()
+  const large = await Promise.all(Array.from({ length: 100 }, (_, index) => inbox.ingest(`bulk-${index % 80}`, 'check_run', checkRunEvent(repository, {
+    id: 200 + (index % 80), name: `job-${index % 80}`, head_sha: 'head-1', status: 'completed', conclusion: 'success',
+  }))))
+  expect(probe.transactions()).toBe(2)
+  expect(large.filter(result => result.duplicate).length).toBe(20)
+  expect(Object.keys((await inbox.get(repository, 1))?.checks ?? {})).toHaveLength(81)
 })

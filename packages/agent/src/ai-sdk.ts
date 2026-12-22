@@ -38,7 +38,9 @@ import {
   withAgentToolExecutionBudget,
   withAgentToolReplay,
   toJsonCompatibleValue,
+  toolCallIdFromExecutionOptions,
 } from "./tool-runtime.ts"
+import { activeAgentInvocationScope, runInAgentInvocationScope } from "./internal/invocation-scope.ts"
 import {
   aiSdkTelemetryIntegration,
   hasAgentTraceLog,
@@ -844,7 +846,11 @@ function prepareAiSdkTools(
     if (execute) {
       overrides.execute = async (input, ...args) => {
         try {
-          const output = await execute.call(tool, input, ...args)
+          const scope = activeAgentInvocationScope()
+          const toolCallId = toolCallIdFromExecutionOptions(args[0])
+          const output = scope && toolCallId
+            ? await runInAgentInvocationScope({ ...scope, toolCallId }, () => execute.call(tool, input, ...args))
+            : await execute.call(tool, input, ...args)
           capture?.collect({ output, toolName: name, type: "tool-result" })
           return output
         }

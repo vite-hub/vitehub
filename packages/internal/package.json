@@ -18,6 +18,11 @@
       "import": "./dist/agent-plugins/index.js",
       "default": "./dist/agent-plugins/index.js"
     },
+    "./agent-plugins/format": {
+      "types": "./dist/agent-plugins/format.d.ts",
+      "import": "./dist/agent-plugins/format.js",
+      "default": "./dist/agent-plugins/format.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
@@ -268,6 +273,11 @@
       "import": "./dist/systemd.js",
       "default": "./dist/systemd.js"
     },
+    "./tar": {
+      "types": "./dist/tar.d.ts",
+      "import": "./dist/tar.js",
+      "default": "./dist/tar.js"
+    },
     "./standard-schema": {
       "types": "./dist/standard-schema.d.ts",
       "import": "./dist/standard-schema.js",
@@ -302,6 +312,11 @@
       "types": "./dist/runtime/vercel-oidc.d.ts",
       "import": "./dist/runtime/vercel-oidc.js",
       "default": "./dist/runtime/vercel-oidc.js"
+    },
+    "./runtime/sqlite-url": {
+      "types": "./dist/runtime/sqlite-url.d.ts",
+      "import": "./dist/runtime/sqlite-url.js",
+      "default": "./dist/runtime/sqlite-url.js"
     },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",

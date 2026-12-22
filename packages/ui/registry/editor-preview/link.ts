@@ -1,5 +1,6 @@
+import type { Editor } from "@tiptap/vue-3";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export interface SourceBlock {
@@ -87,6 +88,19 @@ export function sourceLinkPlugin(): Plugin<string | null> {
       },
     },
   });
+}
+
+export function markSourceBlock(editor: Editor, path: string | undefined): void {
+  const next = path ?? null;
+  if (editor.isDestroyed || sourceLinkKey.getState(editor.state) === next) return;
+  editor.view.dispatch(editor.state.tr.setMeta(sourceLinkKey, next));
+}
+
+export function focusSourceBlock(editor: Editor, path: string): void {
+  const block = sourceBlock(editor.state.doc, path);
+  if (!block) return;
+  if (block.node.isLeaf) editor.chain().focus().setNodeSelection(block.pos).scrollIntoView().run();
+  else editor.chain().focus(Selection.near(editor.state.doc.resolve(block.pos + 1)).from).scrollIntoView().run();
 }
 
 export const sourceLinkCss = `[data-source-hovered]{outline:1px dashed var(--vh-source-link);outline-offset:3px}[data-source-active],[data-source-revealed]{outline:2px solid var(--vh-source-link);outline-offset:3px}`;

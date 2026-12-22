@@ -1,49 +1,18 @@
 // @vitest-environment happy-dom
 
-import { createCommentsClient, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
+import { createCommentsClient, type CommentThread as CommentThreadModel } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
 import { defineComponent, h, shallowRef } from "vue";
 import { CommentPanel, type CommentSource, useComments } from "../src/index.ts";
-
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
-const pricing = { id: "/pricing", kind: "page" };
-
-const ButtonStub = defineComponent({
-  setup(_props, { attrs, slots }) {
-    return () => h("button", { ...attrs, type: "button" }, [slots.leading?.(), slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined)]);
-  },
-});
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
-
-const mounted: VueWrapper[] = [];
-
-afterEach(() => {
-  for (const wrapper of mounted.splice(0)) wrapper.unmount();
-  document.body.innerHTML = "";
-});
-
-function thread(n: number): CommentThreadModel {
-  const id = `thread-${n}`;
-  return {
-    anchor: { kind: "page" },
-    author: ana,
-    createdAt: 1_000,
-    id,
-    messages: [{ attachments: [], author: ana, body: `Comment ${n}`, createdAt: 1_000, id: `message-${n}`, mentions: [], threadId: id }],
-    n,
-    scope: "site",
-    status: "open",
-    subject: pricing,
-    updatedAt: 1_000,
-  };
-}
+import { commentAuthor as ana, commentGlobal as global, commentSubject as pricing, makeCommentThread as thread } from "./support/comments.ts";
+import { mountTest, useBodyCleanup } from "./support/dom.ts";
 
 async function panel(props: Record<string, unknown> = {}) {
+  useBodyCleanup();
   const comments = createCommentsClient({ transport: createMemoryTransport({ threads: [thread(1), thread(2), thread(3)], user: ana, users: [ana] }), user: ana });
-  const wrapper = mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing, ...props } });
-  mounted.push(wrapper);
+  const wrapper = mountTest(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing, ...props } });
   await vi.waitFor(() => expect(comments.status).toBe("ready"));
   await flushPromises();
   return { comments, wrapper };
@@ -199,8 +168,8 @@ describe("CommentPanel inline", () => {
         return () => h(CommentPanel, { comments: { ...state, threads: list }, inline: true });
       },
     });
-    const wrapper = mount(Host, { attachTo: document.body, global });
-    mounted.push(wrapper);
+    useBodyCleanup();
+    const wrapper = mountTest(Host, { attachTo: document.body, global });
     await flushPromises();
     await wrapper.get('[data-slot=comment-panel-item][data-thread-id="local-1"]').trigger("click");
     await flushPromises();

@@ -350,51 +350,49 @@ describe("vitehub", () => {
   ] as const)("resolves Nitro routes once with %s configuration", async (_name, source, serverDir) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-server-dir-"))
     const { createNitro } = await import("nitro/builder")
-    try {
-      await mkdir(join(root, "server/api"), { recursive: true })
-      await mkdir(join(root, "custom-server/api"), { recursive: true })
-      for (const directory of ["server", "custom-server"]) {
-        for (const feature of ["plugins", "modules", "tasks"]) {
-          await mkdir(join(root, directory, feature), { recursive: true })
-        }
-        await writeFile(join(root, directory, "plugins/example.ts"), "export default () => {}")
-        await writeFile(join(root, directory, "modules/example.ts"), `export default { setup(nitro) { nitro.options.runtimeConfig.scannedModule = ${JSON.stringify(directory)} } }`)
-        await writeFile(join(root, directory, "tasks/example.ts"), "export default { run() { return {} } }")
-      }
-      await writeFile(join(root, "server/api/default.ts"), "export default () => 'default'")
-      await writeFile(join(root, "custom-server/api/custom.ts"), "export default () => 'custom'")
-      await writeFile(join(root, ".env.production"), "VITEHUB_TEST_SERVER_DIR=custom-server")
-      await writeFile(join(root, "nitro.config.ts"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(join(root, "loads"))}, "load\\n"); ${source}`)
-      const preset = dependencyPluginByName(vitehub({ host: "node" }), "vite-hub/deployment-host")
-      const config = { root, nitro: {} }
-      await callHook(preset.config, [config, { command: "build", mode: "production" }])
-      await expect(readFile(join(root, "loads"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-      expect(preset.nitro).toBeDefined()
-      const nitro = await createNitro({ ...config.nitro, rootDir: root, builder: "vite", experimental: { tasks: true }, modules: [preset.nitro!] }, {
-        dotenv: { fileName: [".env", ".env.local", ".env.production", ".env.production.local"] },
-      })
-      try {
-        expect(nitro.options.serverDir).toBe(serverDir === false ? false : `${join(root, serverDir)}/`)
-        expect(nitro.scannedHandlers.map(handler => handler.route)).toEqual(serverDir === false ? [] : [serverDir === "server" ? "/api/default" : "/api/custom"])
-        if (serverDir !== false) {
-          expect(nitro.options.plugins).toContain(join(root, serverDir, "plugins/example.ts"))
-          expect(nitro.options.tasks.example?.handler).toBe(join(root, serverDir, "tasks/example.ts"))
-          expect(nitro.options.runtimeConfig.scannedModule).toBe(serverDir)
-        }
-        else {
-          expect(nitro.options.plugins.some(plugin => plugin.endsWith("plugins/example.ts"))).toBe(false)
-          expect(nitro.options.tasks.example).toBeUndefined()
-          expect(nitro.options.runtimeConfig.scannedModule).toBeUndefined()
-        }
-        expect(await readFile(join(root, "loads"), "utf8")).toBe("load\n")
-      }
-      finally {
-        await nitro.close()
-      }
-    }
-    finally {
+    onTestFinished(async () => {
       delete process.env.VITEHUB_TEST_SERVER_DIR
       await rm(root, { recursive: true, force: true })
+    })
+    await mkdir(join(root, "server/api"), { recursive: true })
+    await mkdir(join(root, "custom-server/api"), { recursive: true })
+    for (const directory of ["server", "custom-server"]) {
+      for (const feature of ["plugins", "modules", "tasks"]) {
+        await mkdir(join(root, directory, feature), { recursive: true })
+      }
+      await writeFile(join(root, directory, "plugins/example.ts"), "export default () => {}")
+      await writeFile(join(root, directory, "modules/example.ts"), `export default { setup(nitro) { nitro.options.runtimeConfig.scannedModule = ${JSON.stringify(directory)} } }`)
+      await writeFile(join(root, directory, "tasks/example.ts"), "export default { run() { return {} } }")
+    }
+    await writeFile(join(root, "server/api/default.ts"), "export default () => 'default'")
+    await writeFile(join(root, "custom-server/api/custom.ts"), "export default () => 'custom'")
+    await writeFile(join(root, ".env.production"), "VITEHUB_TEST_SERVER_DIR=custom-server")
+    await writeFile(join(root, "nitro.config.ts"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(join(root, "loads"))}, "load\\n"); ${source}`)
+    const preset = dependencyPluginByName(vitehub({ host: "node" }), "vite-hub/deployment-host")
+    const config = { root, nitro: {} }
+    await callHook(preset.config, [config, { command: "build", mode: "production" }])
+    await expect(readFile(join(root, "loads"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    expect(preset.nitro).toBeDefined()
+    const nitro = await createNitro({ ...config.nitro, rootDir: root, builder: "vite", experimental: { tasks: true }, modules: [preset.nitro!] }, {
+      dotenv: { fileName: [".env", ".env.local", ".env.production", ".env.production.local"] },
+    })
+    try {
+      expect(nitro.options.serverDir).toBe(serverDir === false ? false : `${join(root, serverDir)}/`)
+      expect(nitro.scannedHandlers.map(handler => handler.route)).toEqual(serverDir === false ? [] : [serverDir === "server" ? "/api/default" : "/api/custom"])
+      if (serverDir !== false) {
+        expect(nitro.options.plugins).toContain(join(root, serverDir, "plugins/example.ts"))
+        expect(nitro.options.tasks.example?.handler).toBe(join(root, serverDir, "tasks/example.ts"))
+        expect(nitro.options.runtimeConfig.scannedModule).toBe(serverDir)
+      }
+      else {
+        expect(nitro.options.plugins.some(plugin => plugin.endsWith("plugins/example.ts"))).toBe(false)
+        expect(nitro.options.tasks.example).toBeUndefined()
+        expect(nitro.options.runtimeConfig.scannedModule).toBeUndefined()
+      }
+      expect(await readFile(join(root, "loads"), "utf8")).toBe("load\n")
+    }
+    finally {
+      await nitro.close()
     }
   })
 
@@ -2304,20 +2302,18 @@ describe("vitehub", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
     const frontend = join(root, "frontend")
     const worker = `shop--${"a".repeat(46)}`
-    try {
-      await mkdir(frontend)
-      await mkdir(join(root, ".vitehub"))
-      await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "shop-renamed" }))
-      await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: worker } }))
-      vi.stubEnv("VITEHUB_LINK_ROOT", root)
-      const config = await applyDeploymentConfig({ host: "cloudflare", blob: true }, { root: frontend })
-      expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: worker } } })
-      expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: `shop-${"a".repeat(43)}` })
-    }
-    finally {
+    onTestFinished(async () => {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true })
-    }
+    })
+    await mkdir(frontend)
+    await mkdir(join(root, ".vitehub"))
+    await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "shop-renamed" }))
+    await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: worker } }))
+    vi.stubEnv("VITEHUB_LINK_ROOT", root)
+    const config = await applyDeploymentConfig({ host: "cloudflare", blob: true }, { root: frontend })
+    expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: worker } } })
+    expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: `shop-${"a".repeat(43)}` })
   })
 
   describe("Cloudflare Workers Builds deployment identity", () => {
@@ -2548,14 +2544,12 @@ describe("vitehub", () => {
     vi.stubEnv("BROWSER_CDP_URL", "")
     vi.stubEnv("BROWSER_EXECUTABLE_PATH", "")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      expect(pluginNames(vitehub({ browser: true, host: "netlify" }))).toContain("@vite-hub/browser/vite")
-      expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith(undefined)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
-    }
-    finally {
+    onTestFinished(() => {
       warn.mockRestore()
       vi.unstubAllEnvs()
-    }
+    })
+    expect(pluginNames(vitehub({ browser: true, host: "netlify" }))).toContain("@vite-hub/browser/vite")
+    expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith(undefined)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
   })
 })

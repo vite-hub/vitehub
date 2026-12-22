@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { loadViteHubPageTools, stopViteHubPageTools, viteHubPageToolsEdgeAt } from "../src/runtime/page-tools-loader.ts"
 import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageSessionUrl } from "../src/runtime/page-tools-shared.ts"
+import { blockTrustedHtml, dragPointer, openModalDialog, stubElementSize, stubViewportSize } from "./support/dom.ts"
 
 import type { ViteHubPageSessionHandoff } from "../src/runtime/page-tools-shared.ts"
 
@@ -127,9 +128,7 @@ describe("loadViteHubPageTools", () => {
   it("starts tools and keeps exit usable when Trusted Types blocks HTML sinks", async () => {
     page("/?vitehub")
     session({ tools: [consoleTool] })
-    vi.spyOn(ShadowRoot.prototype, "innerHTML", "set").mockImplementation(() => {
-      throw new TypeError("This document requires 'TrustedHTML' assignment.")
-    })
+    blockTrustedHtml()
     const { load, started, stopped } = modules({ console: false })
 
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([consoleTool])
@@ -629,23 +628,16 @@ describe("loadViteHubPageTools", () => {
     const { element } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
     const toolbar = element.shadowRoot!.querySelector<HTMLElement>('[role="toolbar"]')!
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(size)
-    vi.spyOn(element, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(element, "offsetHeight", "get").mockReturnValue(size)
-    vi.spyOn(mark, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(mark, "offsetHeight", "get").mockReturnValue(size)
+    stubViewportSize(1200, 676)
+    stubElementSize(toolbar, size, size)
+    stubElementSize(element as HTMLElement, size, size)
+    stubElementSize(mark, size, size)
     vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(600 - size / 2, 338 - size / 2, size, size))
     const computed = getComputedStyle(element)
     const read = computed.getPropertyValue.bind(computed)
     vi.spyOn(computed, "getPropertyValue").mockImplementation(name => name.startsWith("--safe-") ? name === "--safe-left" || name === "--safe-top" ? "100px" : "20px" : read(name))
     vi.stubGlobal("getComputedStyle", () => computed)
-    mark.setPointerCapture = () => {}
-    mark.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 338, pointerId: 1 }))
-    mark.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, pointerId: 1 }))
-    mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    dragPointer(mark, [600, 338], [[x, y]])
     expect(JSON.parse(localStorage.getItem("vitehub-tools-dock")!)).toEqual({ edge, at: expected })
   })
 
@@ -653,16 +645,12 @@ describe("loadViteHubPageTools", () => {
     await startSession({ tools: [consoleTool] })
     const { element } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
-    mark.setPointerCapture = () => {}
     vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(586, 642, 28, 28))
     const width = 1200
     const height = 676
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(height)
+    stubViewportSize(width, height)
     const press = (x: number, y: number, to: Array<[number, number]>) => {
-      mark.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: x, clientY: y, pointerId: 1, bubbles: true }))
-      for (const [clientX, clientY] of to) mark.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY, pointerId: 1, bubbles: true }))
-      mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+      dragPointer(mark, [x, y], to, { bubbles: true })
       mark.click()
     }
     press(width / 2, height - 20, [[width / 2 + 2, height - 20]])
@@ -683,15 +671,11 @@ describe("loadViteHubPageTools", () => {
     localStorage.setItem("vitehub-tools-off", "1")
     await showSession({ tools: [consoleTool] })
     const { element, button } = offMark()
-    button.setPointerCapture = () => {}
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(592, 660, 16, 14))
     const width = 1200
     const height = 676
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(height)
-    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 667, pointerId: 1 }))
-    for (const [clientX, clientY] of [[600, 338], [width - 4, height / 2]]) button.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY, pointerId: 1 }))
-    button.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    stubViewportSize(width, height)
+    dragPointer(button, [600, 667], [[600, 338], [width - 4, height / 2]])
     button.click()
     expect(element.isConnected).toBe(true)
     expect(element.hasAttribute("dragging")).toBe(false)
@@ -713,8 +697,7 @@ describe("loadViteHubPageTools", () => {
     const capture = vi.fn()
     button.setPointerCapture = capture
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(592, 660, 16, 14))
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
+    stubViewportSize(1200, 676)
 
     button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 667, pointerId: 1 }))
     button.dispatchEvent(new PointerEvent("pointermove", { clientX: 1196, clientY: 338, pointerId: 1 }))
@@ -767,12 +750,8 @@ describe("loadViteHubPageTools", () => {
     const draft = editor.contentDocument!.querySelector("textarea")!
     draft.value = "Unsaved editor draft"
     const before = document.body
-    const dialog = document.createElement("dialog")
+    const dialog = openModalDialog(before)
     try {
-      const matches = dialog.matches.bind(dialog)
-      dialog.matches = selector => selector === ":modal" ? dialog.open : matches(selector)
-      before.append(dialog)
-      dialog.showModal()
       await vi.waitFor(() => expect(element.parentElement).toBe(dialog))
       expect(host.parentElement).toBe(document.documentElement)
       before.replaceWith(document.createElement("body"))
@@ -1372,8 +1351,7 @@ describe("the account item", () => {
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge, at }))
     await showSession({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out" } })
     const { button, menu } = account()
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800)
+    stubViewportSize(width, 800)
     vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60, left: at === 0 ? 8 : width - 168, width: 160 } as DOMRect)
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue({ right: at === 0 ? 155 : width - 12 } as DOMRect)
     vi.spyOn(menu, "getBoundingClientRect").mockImplementation(() => {
@@ -1401,8 +1379,7 @@ describe("the account item", () => {
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge, at: 50 }))
     await showSession({ tools: [comments], account: ada })
     const { button, menu } = account()
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(820)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(360)
+    stubViewportSize(820, 360)
     vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 16, y: edge === "bottom" ? 300 : 16, width: 240, height: 44 }))
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 160, y: buttonTop, width: 44, height: 44 }))
     button.click()

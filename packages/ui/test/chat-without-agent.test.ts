@@ -3,10 +3,11 @@
 import { Chat as AIChat } from "@ai-sdk/vue";
 import { convertToModelMessages, DefaultChatTransport, simulateReadableStream, streamText, type UIMessage } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { Chat, PromptInput } from "../src/index.ts";
+import { mountTest, stubResizeObserver } from "./support/dom.ts";
 
 vi.mock("@vite-hub/agent", () => {
   throw new Error("@vite-hub/ui loaded @vite-hub/agent");
@@ -36,14 +37,7 @@ async function tutorRoute(request: Request): Promise<Response> {
   return result.toUIMessageStreamResponse();
 }
 
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
-beforeEach(() => vi.stubGlobal("ResizeObserver", ResizeObserverStub));
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => stubResizeObserver());
 
 describe("Chat with a plain AI SDK route", () => {
   it("renders the question and the streamed answer, and sends from PromptInput", async () => {
@@ -81,7 +75,7 @@ describe("Chat with a plain AI SDK route", () => {
       },
     });
 
-    const wrapper = mount(Page, { global: { stubs: { ViteHubIcon: true } } });
+    const wrapper = mountTest(Page, { global: { stubs: { ViteHubIcon: true } } });
     await wrapper.get("textarea").setValue("What does vale mean?");
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(chat.status).toBe("ready"));
@@ -96,6 +90,5 @@ describe("Chat with a plain AI SDK route", () => {
     expect(transcript.text()).toContain("Vale means okay.");
     expect(transcript.find("strong").text()).toBe("Vale");
     expect(wrapper.get("textarea").element.value).toBe("");
-    wrapper.unmount();
   });
 });

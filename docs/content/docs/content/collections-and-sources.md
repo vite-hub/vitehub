@@ -117,6 +117,10 @@ See [Sources and collections together](/docs/content/configure#sources-and-colle
 
 When the Markdown files must stay in your repository, keep using a collection and choose the GitHub store. Documents are files in your repository. A save is a commit on a draft branch, and a publish is a commit on `main`, or a pull request. Editors still work in the Console, with no build and no deploy for a publish. A checkout and the Console meet in Git. See [GitHub store](/docs/cms/configure#github-store).
 
+## Share base documents across tenants
+
+With `tenants` in `defineContent()`, a collection with `tenants: 'override'` gives each tenant the published base documents, and a tenant saves its own version of any of them. Seed files of the collection follow the repository on each deploy. See [Base documents in every tenant](/docs/cms/configure#base-documents-in-every-tenant).
+
 ## Move existing Markdown into a collection
 
 To move files that a Source reads into a collection, import them once as drafts, publish them, and delete the files. See [Import existing Markdown](/docs/cms/configure#import-existing-markdown).

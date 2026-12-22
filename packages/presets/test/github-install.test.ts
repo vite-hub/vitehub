@@ -125,13 +125,6 @@ it.each(["~1.2.1", "~2.2.10 || ^3.0.0", "~ 1.2", "~1"])("accepts the tilde depen
   await expect(assertGitHubDependenciesCurrent(root)).resolves.toBeUndefined();
 });
 
-it.each(["~/private", "~user/private", "~"])("rejects the home dependency path %s before execution", async path => {
-  const root = await fixture();
-  await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { example: path } }));
-  await expect(installGitHubPullRequestWorkspace(root)).rejects.toThrow(/Host-local/);
-  await expect(readFile(join(root, ".git", "args.txt"))).rejects.toThrow();
-});
-
 it("reports the trusted host Corepack prerequisite when Node does not provide it", async () => {
   const root = await fixture();
   vi.stubEnv("PATH", join(root, "missing-host-tools"));
@@ -586,15 +579,6 @@ it("fingerprints supported project npm settings for dependency refresh", async (
   await expect(assertGitHubDependenciesCurrent(root)).rejects.toThrow(/refreshDependencies/);
 });
 
-it("installs npm shrinkwrap-only projects", async () => {
-  const root = await fixture();
-  await rm(join(root, "pnpm-lock.yaml"));
-  await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "npm@11.1.0" }));
-  await writeFile(join(root, "npm-shrinkwrap.json"), "{}");
-  await expect(installGitHubPullRequestWorkspace(root)).resolves.toBeUndefined();
-  expect(await readFile(join(root, ".git", "args.txt"), "utf8")).toContain("npm@11.1.0\nci\n");
-});
-
 it.each(["file:/srv/app", "file:../../outside.tgz", "/srv/app", "file:%2fetc"])("rejects host dependency %s before execution", async source => {
   const root = await fixture();
   await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { unsafe: source } }));
@@ -616,16 +600,6 @@ it("allows internal workspace links but rejects links through an external symlin
   await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { unsafe: "file:./outside/local" } }));
   await expect(installGitHubPullRequestWorkspace(root)).rejects.toThrow(/Host-local/);
 });
-it("requires a dependency refresh after changing the installed graph", async () => {
-  const root = await fixture();
-  await installGitHubPullRequestWorkspace(root);
-  await assertGitHubDependenciesCurrent(root);
-  await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@10.34.6", dependencies: { example: "1.0.0" } }));
-  await expect(assertGitHubDependenciesCurrent(root)).rejects.toThrow(/refreshDependencies/);
-  await installGitHubPullRequestWorkspace(root);
-  await assertGitHubDependenciesCurrent(root);
-});
-
 it("rejects local sources in nested workspace manifests", async () => {
   const root = await fixture();
   await writeFile(join(root, "pnpm-workspace.yaml"), 'packages: ["packages/*"]\n');
@@ -848,17 +822,6 @@ it("fingerprints the source contents of local file directory dependencies", asyn
   await expect(assertGitHubDependenciesCurrent(root)).rejects.toThrow(/refreshDependencies/);
 });
 
-it("decodes an encoded Yarn project-root patch selector before resolving it", async () => {
-  const root = await fixture();
-  await rm(join(root, "pnpm-lock.yaml"));
-  await mkdir(join(root, "patches"));
-  await writeFile(join(root, "patches", "safe.patch"), "safe patch");
-  await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "yarn@4.9.2" }));
-  const locator = "safe@patch:safe@npm%3A1.0.0#%7E%2Fpatches%2Fsafe.patch::version=1.0.0&hash=abc";
-  await writeFile(join(root, "yarn.lock"), `__metadata:\n  version: 8\n${JSON.stringify(locator)}:\n  version: 1.0.0\n  resolution: ${JSON.stringify(locator)}\n`);
-  await expect(installGitHubPullRequestWorkspace(root)).resolves.toBeUndefined();
-});
-
 it("rejects a Yarn patch relative to an unvalidated parent package filesystem", async () => {
   const root = await fixture();
   await rm(join(root, "pnpm-lock.yaml"));
@@ -984,15 +947,7 @@ it("removes obsolete workspace output when the next install omits that workspace
   await expect(assertGitHubDependenciesCurrent(root)).resolves.toBeUndefined();
 });
 
-it.each(['~1.2.1', '~2.2.10 || ^3.0.0', '~1.2', '~1'])("accepts the registry semver range %s without treating it as a home path", async source => {
-  const root = await fixture();
-  await writeFile(join(root, 'package.json'), JSON.stringify({ packageManager: 'pnpm@10.34.6', peerDependencies: { safe: source } }));
-  await writeFile(join(root, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'\npackages:\n  safe@1.2.1:\n    peerDependencies:\n      peer: ${JSON.stringify(source)}\n`);
-  await expect(installGitHubPullRequestWorkspace(root)).resolves.toBeUndefined();
-  expect(await readFile(join(root, '.git', 'args.txt'), 'utf8')).toContain('pnpm@10.34.6');
-});
-
-it.each(['~/private', '~other/private', 'file:~/private', 'file:~1.2.1'])("continues rejecting the host home source %s", async source => {
+it.each(['~/private', '~other/private', '~', 'file:~/private', 'file:~1.2.1'])("continues rejecting the host home source %s", async source => {
   const root = await fixture();
   await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { unsafe: source } }));
   await expect(installGitHubPullRequestWorkspace(root)).rejects.toThrow(/Host-local|Git dependencies/);

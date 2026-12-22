@@ -27,6 +27,7 @@ export interface PrimitiveRailProps {
   open?: boolean;
   defaultOpen?: boolean;
   closeLabel?: string;
+  collapsed?: boolean;
 }
 export interface PrimitiveRailEmits { "update:open": [open: boolean] }
 export interface PrimitiveRailItemProps { label: string; current?: boolean }
@@ -188,13 +189,15 @@ export const PrimitiveRail = defineComponent({
     closeLabel: { type: String, default: "Close" },
     /** Accessible name of the navigation landmark. */
     label: { required: true, type: String },
+    /** Keep the rail on its icons. Hover and keyboard focus do not expand it. */
+    collapsed: Boolean,
   },
   // SAFETY: Vue uses Object as its runtime slots marker. Each slot receives the shared expanded boolean.
   slots: Object as SlotsType<PrimitiveRailSlots>,
   setup(props, { attrs, slots }) {
     const initialOpen = props.defaultOpen;
     const open = useModel(props, "open", { get: value => value ?? initialOpen });
-    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer });
+    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer || props.collapsed });
     const expanded = computed(() => props.drawer || expansion.expanded.value);
 
     function closeDrawer(event: MouseEvent): void {

@@ -1,18 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import type { RenameRow } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("engine")
+import { runPrimitives } from "./helpers.ts"
 
 describe("primitives: engine", () => {
   it("does nothing for an app that is already current", async () => {
-    const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const run = await runPrimitives({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     expect(run.result.edits).toEqual([])
     expect(run.result.followUps).toEqual([])
   })

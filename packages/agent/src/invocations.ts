@@ -2877,11 +2877,15 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           while (observationWrite && Date.now() < observationDeadline) {
             await boundedStore(() => observationWrite!, Math.min(storeTimeoutMs, observationDeadline - Date.now()))
           }
-          const outcomeObservations = [...finishingObservations, activeObservation, ...pendingObservations]
-            .filter((observation): observation is TraceEventLogEntry => observation !== undefined)
-            .filter((observation, index, observations) => observations.findIndex(candidate => sameObservation(candidate, observation)) === index)
-          const unpersistedOutcomes = outcomeObservations
-            .filter(observation => !persistedObservations.has(observationPersistenceKey(observation)))
+          const seen = new Set<string | TraceEventLogEntry>()
+          const unpersistedOutcomes: TraceEventLogEntry[] = []
+          for (const observation of [...finishingObservations, activeObservation, ...pendingObservations]) {
+            if (!observation || persistedObservations.has(observationPersistenceKey(observation))) continue
+            const key = observationIdentity(observation) ?? observation
+            if (seen.has(key)) continue
+            seen.add(key)
+            unpersistedOutcomes.push(observation)
+          }
           const pendingOutcomes = await Promise.all(retainedPriorityOutcomes(unpersistedOutcomes, limits.maxCount)
             .map(observation => boundedJournalObservation({
               ...observation,

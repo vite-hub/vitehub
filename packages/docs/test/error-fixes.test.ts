@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
@@ -7,6 +5,7 @@ import { expect, it } from "vitest"
 import { checkDocsLinks } from "../src/check-links.ts"
 import { docsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { resolveDocsSources } from "../src/manifest.ts"
+import { tempDirSync } from "./support/temp.ts"
 
 it("gives each Docs code a fix and its own docs page", () => {
   for (const [code, create] of Object.entries(docsErrorDiagnostics)) {
@@ -24,14 +23,9 @@ it("reports a docs source mount with `..` with its code and fix", () => {
 })
 
 it("reports a missing docs output folder with its code and fix", () => {
-  const root = mkdtempSync(join(tmpdir(), "vitehub-docs-output-"))
-  try {
-    expect(() => checkDocsLinks({ dir: join(root, "missing"), siteUrl: "https://docs.test" })).toThrow(expect.objectContaining({
-      code: "DOCS_OUTPUT_MISSING",
-      fix: expect.stringContaining("checkDocsLinks({ dir })"),
-    }))
-  }
-  finally {
-    rmSync(root, { force: true, recursive: true })
-  }
+  const root = tempDirSync("vitehub-docs-output-")
+  expect(() => checkDocsLinks({ dir: join(root, "missing"), siteUrl: "https://docs.test" })).toThrow(expect.objectContaining({
+    code: "DOCS_OUTPUT_MISSING",
+    fix: expect.stringContaining("checkDocsLinks({ dir })"),
+  }))
 })

@@ -10,6 +10,7 @@ export default defineConfig({
     dts: true,
     entry: [
       "src/abort.ts",
+      "src/agent-plugins/format.ts",
       "src/agent-plugins/index.ts",
       "src/agent-workflow.ts",
       "src/arrays.ts",
@@ -69,6 +70,7 @@ export default defineConfig({
       "src/standard-schema.ts",
       "src/strings.ts",
       "src/systemd.ts",
+      "src/tar.ts",
       "src/valibot.ts",
       "src/vite-stage.ts",
       "src/workspace-inventory.ts",
@@ -105,6 +107,7 @@ export default defineConfig({
       "src/runtime/client-request-plugin.ts",
       "src/runtime/cloudflare-env.ts",
       "src/runtime/cloudflare-env-lookup.ts",
+      "src/runtime/sqlite-url.ts",
       "src/runtime/sqlite-wasm.ts",
       "src/runtime/client-rate-limit.ts",
       "src/runtime/cloudflare-hosted.ts",

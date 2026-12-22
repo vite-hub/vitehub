@@ -77,7 +77,7 @@ import type { RouteLocationRaw } from "vue-router";
 import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentPublishExpectation, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
-import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
+import type { ConsoleBlockTarget, ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
@@ -1758,12 +1758,12 @@ const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
 const previewHighlight = ref<string>();
-const previewBlock = shallowRef<string[]>();
-function showInLive(text: string[]): void {
+const previewBlock = shallowRef<ConsoleBlockTarget>();
+function showInLive(target: ConsoleBlockTarget): void {
   userClosedPanel.value = false;
   previewView.value = "draft";
   workbench.value?.openSurface("browser");
-  previewBlock.value = text;
+  previewBlock.value = target;
 }
 const liveBody = ref<string>();
 let liveBodyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2453,6 +2453,8 @@ const menuItems = computed(() => [[
         embedded
         @close="onPanelOpenChange(false)"
         @select="onPreviewSelect"
+        @hover-block="bodyEditor?.markBlock($event)"
+        @focus-block="bodyEditor?.focusBlock($event)"
         @edit="onPreviewEdit"
       />
     </template>

@@ -84,7 +84,7 @@ export default defineContent({
 })
 ```
 
-On first use, Content validates all files and commits them together to `published` in the Blob + Database store. Include only files ready for readers. If the store already has a draft or published revision, Content skips the entire seed. A restart, a new deploy, or a change to `seed` leaves edits and deletions intact. Each empty store starts independently. For the GitHub store, commit the files to the published branch.
+On first use, Content validates all files and commits them together to `published` in the Blob + Database store. Include only files ready for readers. If the store already has a draft or published revision, Content skips the entire seed. A restart, a new deploy, or a change to `seed` leaves edits and deletions intact. In a collection with `tenants: 'override'`, a changed seed file reaches `published` on the next deploy while no editor changed or deleted that file. See [Base documents in every tenant](/docs/cms/configure#base-documents-in-every-tenant). Each empty store starts independently. For the GitHub store, commit the files to the published branch.
 
 ### Define collections
 

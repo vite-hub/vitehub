@@ -1,9 +1,8 @@
 import { createServer as createHttpServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { execFile, spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, parse, relative, resolve } from "node:path"
-import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -24,23 +23,16 @@ import {
   DB_VIRTUAL_SCHEMA_ID,
   hubDatabase,
 } from "../src/vite.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-vite-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
+const createTempProject = () => tempDir("vitehub-db-vite-")
 
 async function writeDefinition(rootDir: string, path: string, table = "notes", options: { cloudflare?: string, connection?: string } = {}) {
-  const file = join(rootDir, path)
   const name = /(?:^|\/)src\/([^/]+)\.database\./.exec(path)?.[1]
     ?? /(?:^|\/)server\/databases\/([^/]+)\/index\./.exec(path)?.[1]
     ?? "default"
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
+  return await writeProjectFile(join(rootDir, path), [
     "import { defineDatabase } from '@vite-hub/database'",
     "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
     `const ${table} = sqliteTable('${table}', { title: text('title') })`,
@@ -50,9 +42,7 @@ async function writeDefinition(rootDir: string, path: string, table = "notes", o
     ...(options.connection ? ["  connection: {", options.connection, "  },"] : []),
     `  schema: { ${table} },`,
     "})",
-    "",
-  ].join("\n"))
-  return file
+  ])
 }
 
 async function resolveCliContributor(plugin: ReturnType<typeof hubDatabase>) {
@@ -184,11 +174,10 @@ async function createCloudflareNitro(rootDir: string) {
   return nitro
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 describe("hubDatabase", () => {
@@ -1281,9 +1270,7 @@ describe("hubDatabase", () => {
   })
 
   it("writes snake_case columns of snakeCase tables into migration folders and queries", async () => {
-    await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-    const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/drizzle-casing-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("drizzle-casing-", vitestTmpDir)
     await mkdir(join(rootDir, "server/databases/default"), { recursive: true })
     await writeFile(join(rootDir, "server/databases/default/schema.ts"), [
       "import { integer, snakeCase, text } from 'drizzle-orm/sqlite-core'",
@@ -1322,9 +1309,7 @@ describe("hubDatabase", () => {
   })
 
   it("routes several databases to their own Drizzle configs", async () => {
-    await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-    const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/drizzle-several-databases-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("drizzle-several-databases-", vitestTmpDir)
     for (const name of ["accounts", "billing"] as const) {
       await mkdir(join(rootDir, "server/databases", name), { recursive: true })
       await writeFile(join(rootDir, "server/databases", name, "index.ts"), [

@@ -344,6 +344,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass the collection and id of a document that `trash()` lists, or restore an earlier version with `restore(id, revision)`. A purged record is gone, but `revisions()` still lists the revisions that held the document.",
       why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} is not in the trash. It was never removed, is back on the draft, or was purged.`,
     },
+    CONTENT_OVERRIDES_TENANTS_REQUIRED: {
+      fix: "Add `tenants` to `defineContent()`, or remove `tenants: \"override\"` from the collection.",
+      why: ({ name }: { name: string }) => `[vitehub] Content collection ${JSON.stringify(name)} has tenants: "override", but defineContent() has no tenants to override it.`,
+    },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
       why: ({ document, path }: { document: string, path?: string }) => path === undefined
@@ -535,8 +539,8 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
     },
     CONTENT_TENANT_MISMATCH: {
-      fix: "Open the preview or the link again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links.",
-      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant or link of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
+      fix: "Open the preview, the link, or the live document again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links, and has its own live rooms.",
+      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant, link, or live room of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
     },
     CONTENT_TENANT_REQUIRED: {
       fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",

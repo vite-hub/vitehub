@@ -1,26 +1,20 @@
 import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { connect } from "node:net"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { serveSsh, sshLaunch } from "../src/ssh.ts"
 import type { SshLaunchOptions, SshServerOptions } from "../src/ssh.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 const run = promisify(execFile)
-const cleanup: Array<() => Promise<unknown>> = []
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
 
 async function fixture(serve: Partial<SshServerOptions> = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-ssh-test-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const root = await tempRoot("vitehub-ssh-test-")
   const hostKeyFile = join(root, "host")
   const identityFile = join(root, "identity")
   const otherKeyFile = join(root, "other")
@@ -37,7 +31,7 @@ async function fixture(serve: Partial<SshServerOptions> = {}) {
     acceptEnvironment: ["VITEHUB_SSH_TEST_SECRET"],
     ...serve,
   })
-  cleanup.push(() => server.close())
+  onTestFinished(() => server.close())
   const options = { host: "127.0.0.1", user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub`, port: server.port }
   function launch(args: string[], overrides: Partial<SshLaunchOptions> = {}, env: NodeJS.ProcessEnv = {}) {
     const definition = sshLaunch({ ...options, ...overrides })({ command: process.execPath, cwd })
@@ -50,7 +44,7 @@ async function fixture(serve: Partial<SshServerOptions> = {}) {
       child.once("error", reject)
       child.once("close", code => resolve({ code, stdout, stderr }))
     })
-    cleanup.push(async () => {
+    onTestFinished(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM")
       await done
     })
@@ -259,14 +253,14 @@ describe.skipIf(process.platform === "win32")("SSH command runner", () => {
     let stdout = ""
     child.stdout.on("data", chunk => { stdout += chunk })
     const done = once(child, "close")
-    cleanup.push(async () => {
+    onTestFinished(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM")
       await done
     })
     child.stdin.write("sent early\n")
     await new Promise(resolve => setTimeout(resolve, 1000))
     const restarted = await serveSsh({ hostKeyFile: options.hostKeyFile.slice(0, -".pub".length), authorizedKeyFile: `${options.identityFile}.pub`, user: "agent", cwd: root, host: "127.0.0.1", port })
-    cleanup.push(() => restarted.close())
+    onTestFinished(() => restarted.close())
     await vi.waitFor(() => expect(stdout).toBe("sent early\n"), { timeout: 10_000 })
     child.stdin.end()
     expect((await done)[0]).toBe(0)
@@ -334,8 +328,7 @@ describe("SSH launch environment", () => {
 
 describe.skipIf(process.platform === "win32")("SSH launch retry", () => {
   async function launchWithFakeSsh(attempts: Array<{ stderr: string, code: number }>, overrides: Partial<SshLaunchOptions> = {}) {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-ssh-retry-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const root = await tempRoot("vitehub-ssh-retry-")
     const log = join(root, "attempts")
     await writeFile(join(root, "ssh"), `#!${process.execPath}
 const { appendFileSync, readFileSync } = require("node:fs")

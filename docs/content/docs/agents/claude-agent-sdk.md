@@ -23,10 +23,10 @@ Start from the app of [Installation](/docs/getting-started/installation). You ne
 ### Install the packages
 
 ```bash [Terminal]
-pnpm add @vite-hub/agent @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @vite-hub/agent @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
-The SDK installs one native Claude Code package for your OS and CPU. ViteHub uses that package and downloads nothing during the build or at startup.
+The SDK installs one native Claude Code package for your OS and CPU. ViteHub uses that package and downloads nothing during the build or at startup. Use 0.3.326 or newer: older Claude Code builds ignore the tool server that ViteHub passes, so the Agent runs without its tools.
 
 ### Enable Agents on the Node host
 

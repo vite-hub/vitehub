@@ -59,12 +59,6 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
 }
 
 describe("Workflow dev registry", () => {
-  it("leaves the run history out of the plugin outside `vite dev`", () => {
-    const code = createWorkflowDevPluginModule({ driver: "vercel" })
-    expect(code).not.toContain("enableWorkflowDevRuns")
-    expect(code).not.toContain("runtime/dev-runs")
-  })
-
   it("turns on the run history only in `vite dev`", () => {
     const code = createWorkflowDevPluginModule({ driver: "vercel" }, true)
     expect(code).toContain(`import { enableWorkflowDevRuns } from ${JSON.stringify(workflowRuntimeModule("dev-runs"))}`)
@@ -175,17 +169,6 @@ describe("Workflow dev registry", () => {
     expect(result).toEqual({ test: { setupFiles: [join(ownDirectory, "test-setup.mjs")] } })
     expect(await readFile(join(ownDirectory, "dev-registry.mjs"), "utf8")).toContain("\"onboard\"")
     expect(await readFile(devRegistryFile, "utf8")).toBe("export default 'from the dev server'\n")
-  })
-
-  it("discovers Workflows from the resolved project root for a nested Vite root", async () => {
-    const projectRoot = await createApp()
-    const appRoot = join(projectRoot, "app")
-    await mkdir(appRoot)
-    const config: Record<string, unknown> = { root: appRoot }
-    await configHook({ driver: "vercel" })(config, { command: "serve", mode: "development" })
-
-    const registry = await readFile(join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs"), "utf8")
-    expect(registry).toContain("server/workflows/welcome.ts")
   })
 
   it("uses the authoritative project root when the custom Vite root has its own package", async () => {

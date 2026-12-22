@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import semver from "semver"
 import { array, object, parse, record, string } from "valibot"
@@ -21,6 +20,7 @@ import {
   type PackageName,
 } from "./utils/repo"
 import { readReleaseArtifactTarballs } from "./utils/release-artifacts"
+import { tempDirSync } from "./utils/temp-dir"
 
 const ignoredGeneratedDirs = new Set([
   ".nuxt",
@@ -159,43 +159,38 @@ describe("package manifest contracts", () => {
   })
 
   it("includes the repository license and declared executables in every packed public package", () => {
-    const packDir = mkdtempSync(join(tmpdir(), "vitehub-license-pack-"))
+    const packDir = tempDirSync("vitehub-license-pack-")
     const license = readFileSync(join(repoRoot, "LICENSE"), "utf8")
     const releaseTarballs = readReleaseArtifactTarballs(repoRoot)
     const tarballs = releaseTarballs ?? new Map<string, string>()
 
-    try {
-      if (!releaseTarballs) {
-        const output = execFileSync("pnpm", [
-          "--recursive",
-          "--workspace-concurrency=1",
-          ...packageInfos.flatMap(info => ["--filter", info.packageName]),
-          "pack",
-          "--pack-destination", packDir,
-          "--json",
-        ], { cwd: repoRoot, encoding: "utf8", stdio: "pipe" })
-        const value: unknown = JSON.parse(output)
-        const packed = parse(array(object({ filename: string(), name: string() })), value)
-        expect(packed.map(pkg => pkg.name).sort()).toEqual(packageInfos.map(info => info.packageName).sort())
-        expect(readdirSync(packDir)).toHaveLength(packageInfos.length)
-        for (const pkg of packed) tarballs.set(pkg.name, pkg.filename)
-      }
-      for (const info of packageInfos) {
-        const tarball = tarballs.get(info.packageName)
-        expect(tarball, `${info.packageName} should have a packed tarball`).toBeDefined()
-        const listing = execFileSync("tar", ["-tzf", tarball!], { encoding: "utf8" }).split("\n")
-        expect(listing, `${info.packageName} should include the root license`).toContain("package/LICENSE")
-        expect(execFileSync("tar", ["-xOf", tarball!, "package/LICENSE"], { encoding: "utf8" }))
-          .toBe(license)
-        for (const bin of Object.values(readPackageManifest(info.name).bin ?? {})) {
-          expect(listing, `${info.packageName} should include ${bin}`).toContain(`package/${bin.replace(/^\.\//u, "")}`)
-        }
-      }
-      expect(tarballs.size).toBe(packageInfos.length)
+    if (!releaseTarballs) {
+      const output = execFileSync("pnpm", [
+        "--recursive",
+        "--workspace-concurrency=1",
+        ...packageInfos.flatMap(info => ["--filter", info.packageName]),
+        "pack",
+        "--pack-destination", packDir,
+        "--json",
+      ], { cwd: repoRoot, encoding: "utf8", stdio: "pipe" })
+      const value: unknown = JSON.parse(output)
+      const packed = parse(array(object({ filename: string(), name: string() })), value)
+      expect(packed.map(pkg => pkg.name).sort()).toEqual(packageInfos.map(info => info.packageName).sort())
+      expect(readdirSync(packDir)).toHaveLength(packageInfos.length)
+      for (const pkg of packed) tarballs.set(pkg.name, pkg.filename)
     }
-    finally {
-      rmSync(packDir, { recursive: true })
+    for (const info of packageInfos) {
+      const tarball = tarballs.get(info.packageName)
+      expect(tarball, `${info.packageName} should have a packed tarball`).toBeDefined()
+      const listing = execFileSync("tar", ["-tzf", tarball!], { encoding: "utf8" }).split("\n")
+      expect(listing, `${info.packageName} should include the root license`).toContain("package/LICENSE")
+      expect(execFileSync("tar", ["-xOf", tarball!, "package/LICENSE"], { encoding: "utf8" }))
+        .toBe(license)
+      for (const bin of Object.values(readPackageManifest(info.name).bin ?? {})) {
+        expect(listing, `${info.packageName} should include ${bin}`).toContain(`package/${bin.replace(/^\.\//u, "")}`)
+      }
     }
+    expect(tarballs.size).toBe(packageInfos.length)
   }, 30_000)
 
   it("publishes security reporting and project policy links", () => {

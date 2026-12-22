@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { H3Event } from "h3"
@@ -23,6 +22,7 @@ import { viteHubPlugins } from "../src/plugins.ts"
 import { markCmsStoreFeaturesResolved } from "../src/internal/cms-store-features.ts"
 import { isNitroOrderPlugin } from "../src/nitro-order.ts"
 import { renderRequestPolicyNitroPlugin, requestPolicyVitePlugin, trustProxyEnvPlugin } from "../src/request-policy-vite.ts"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 function post(url: string, headers: Record<string, string>, method = "POST"): Request {
   return new Request(url, { method, headers })
@@ -243,17 +243,12 @@ describe("request policy Vite plugin", () => {
   })
 
   it.each(["node", "cloudflare", "netlify", "vercel", "deno"] as const)("registers the %s policy before configured async plugins", async (host) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-request-policy-"))
-    try {
-      const config: { root: string, nitro?: { plugins?: string[] } } = { root, nitro: { plugins: ["async-plugin.mjs"] } }
-      await (requestPolicyVitePlugin(host, { trustProxy: true, sameOriginWrites: true }, undefined).config as (config: object, env: object) => Promise<void>)(config, { command: "build", mode: "production" })
-      const file = join(root, ".vitehub/nitro/request-policy.mjs")
-      expect(config.nitro?.plugins).toEqual([file, "async-plugin.mjs"])
-      expect(await readFile(file, "utf8")).toContain(`{"trustProxy":true,"trustProxyAddress":${host === "node"},"sameOriginWrites":{"exclude":[]}}`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-request-policy-")
+    const config: { root: string, nitro?: { plugins?: string[] } } = { root, nitro: { plugins: ["async-plugin.mjs"] } }
+    await (requestPolicyVitePlugin(host, { trustProxy: true, sameOriginWrites: true }, undefined).config as (config: object, env: object) => Promise<void>)(config, { command: "build", mode: "production" })
+    const file = join(root, ".vitehub/nitro/request-policy.mjs")
+    expect(config.nitro?.plugins).toEqual([file, "async-plugin.mjs"])
+    expect(await readFile(file, "utf8")).toContain(`{"trustProxy":true,"trustProxyAddress":${host === "node"},"sameOriginWrites":{"exclude":[]}}`)
   })
 
   it("renders installRequestPolicy, installCompress, and installSecurity in exact order", () => {
@@ -314,29 +309,24 @@ describe("request policy Vite plugin", () => {
   })
 
   it("sets nitro.compressPublicAssets on Node build unless already configured", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-request-policy-compress-"))
-    try {
-      const builtPlan = resolveCompressPlan({ static: true }, "node", { dev: false })!
-      const devPlan = resolveCompressPlan(true, "node", { dev: true })!
-      const compress = { builtPlan, devPlan, runtimeModule: "/virtual/compress/install.node.js" }
-      const plugin = requestPolicyVitePlugin("node", {}, undefined, compress)
-      const configHook = plugin.config as (config: object, env: object) => Promise<void>
+    const root = await tempDir("vitehub-request-policy-compress-")
+    const builtPlan = resolveCompressPlan({ static: true }, "node", { dev: false })!
+    const devPlan = resolveCompressPlan(true, "node", { dev: true })!
+    const compress = { builtPlan, devPlan, runtimeModule: "/virtual/compress/install.node.js" }
+    const plugin = requestPolicyVitePlugin("node", {}, undefined, compress)
+    const configHook = plugin.config as (config: object, env: object) => Promise<void>
 
-      const buildConfig: { root: string, nitro?: { compressPublicAssets?: unknown, plugins?: string[] } } = { root }
-      await configHook(buildConfig, { command: "build", mode: "production" })
-      expect(buildConfig.nitro?.compressPublicAssets).toEqual({ gzip: true, brotli: true, zstd: true })
+    const buildConfig: { root: string, nitro?: { compressPublicAssets?: unknown, plugins?: string[] } } = { root }
+    await configHook(buildConfig, { command: "build", mode: "production" })
+    expect(buildConfig.nitro?.compressPublicAssets).toEqual({ gzip: true, brotli: true, zstd: true })
 
-      const userConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root, nitro: { compressPublicAssets: false } }
-      await configHook(userConfig, { command: "build", mode: "production" })
-      expect(userConfig.nitro?.compressPublicAssets).toBe(false)
+    const userConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root, nitro: { compressPublicAssets: false } }
+    await configHook(userConfig, { command: "build", mode: "production" })
+    expect(userConfig.nitro?.compressPublicAssets).toBe(false)
 
-      const serveConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root }
-      await configHook(serveConfig, { command: "serve", mode: "development" })
-      expect(serveConfig.nitro?.compressPublicAssets).toBeUndefined()
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const serveConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root }
+    await configHook(serveConfig, { command: "serve", mode: "development" })
+    expect(serveConfig.nitro?.compressPublicAssets).toBeUndefined()
   })
 
   it("keeps nitroOrderPlugins last and avoids double-registering compress in vitehub()", () => {
@@ -356,15 +346,10 @@ describe("request policy Vite plugin", () => {
 })
 
 it("declares VITEHUB_TRUST_PROXY in Server Env with a description", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-trust-proxy-env-"))
-  try {
-    await resolveConfig({ root, configFile: false, plugins: [trustProxyEnvPlugin(), hubEnv() as Plugin] }, "build")
-    const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string, names?: string[] }[] } }
-    const entry = describeServerEnv().entries.find(item => item.path === "env.server.vitehub.trustProxy")
-    expect(entry).toMatchObject({ names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false })
-    expect(entry?.description).toMatch(/proxy/i)
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const root = await tempDir("vitehub-trust-proxy-env-")
+  await resolveConfig({ root, configFile: false, plugins: [trustProxyEnvPlugin(), hubEnv() as Plugin] }, "build")
+  const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string, names?: string[] }[] } }
+  const entry = describeServerEnv().entries.find(item => item.path === "env.server.vitehub.trustProxy")
+  expect(entry).toMatchObject({ names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false })
+  expect(entry?.description).toMatch(/proxy/i)
 })

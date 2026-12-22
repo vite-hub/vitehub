@@ -1,21 +1,19 @@
-import { createHash } from "node:crypto"
-import { chmod, link, mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, link, mkdir, readdir, rename, stat, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
 import { sidecarFiles, sidecarFolder } from "./fs-sidecars.ts"
+import { fsDriver, sha256 } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
-const tempDirs: string[] = []
 const readOnlyDirs: string[] = []
 const canTestReadOnly = process.platform !== "win32" && process.getuid?.() !== 0
 
 afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(readOnlyDirs.splice(0).map(dir => chmod(dir, 0o755)))
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 async function makeReadOnly(dir: string) {
@@ -26,13 +24,8 @@ async function makeReadOnly(dir: string) {
   await Promise.all(readOnlyDirs.map(path => chmod(path, 0o555)))
 }
 
-function sha256(value: string) {
-  return createHash("sha256").update(value).digest("hex")
-}
-
 async function storeInFlatSidecarLayout(blobs: number) {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
-  tempDirs.push(base)
+  const base = await tempRoot("vitehub-blob-layout-")
   const meta = join(base, ".vitehub", "blob-meta")
   const hashes = join(base, ".vitehub", "blob-hashes")
   await mkdir(meta, { recursive: true })
@@ -99,9 +92,7 @@ describe("fs Blob sidecar layout", () => {
   })
 
   it("rejects a hard-linked generation sidecar", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
-    tempDirs.push(base)
-    const driver = createDriver({ base, driver: "fs" })
+    const { base, driver } = await fsDriver("vitehub-blob-layout-")
     await driver.put("docs/a.txt", "a")
     const [generation] = (await sidecarFiles(base)).filter(path => path.includes("generation-"))
     await link(generation!, join(base, ".vitehub", "generation-backup"))
@@ -130,9 +121,8 @@ describe("fs Blob sidecar layout", () => {
   })
 
   it.skipIf(!canTestReadOnly)("reads a new layout store that the process cannot write", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
-    tempDirs.push(base)
-    await createDriver({ base, driver: "fs" }).put("docs/a.txt", "a", { contentType: "text/plain", metadata: { name: "a" } })
+    const { base, driver } = await fsDriver("vitehub-blob-layout-")
+    await driver.put("docs/a.txt", "a", { contentType: "text/plain", metadata: { name: "a" } })
     await makeReadOnly(base)
     vi.resetModules()
     const reader = (await import("../src/drivers/fs.ts")).createDriver({ base, driver: "fs" })

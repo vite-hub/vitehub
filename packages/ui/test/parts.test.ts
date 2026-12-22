@@ -2,10 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mount } from "@vue/test-utils";
-import { renderToString } from "@vue/server-renderer";
-import { createSSRApp, h, nextTick, ref, type VNode } from "vue";
+import { h, nextTick, ref, type VNode } from "vue";
 import { describe, expect, it } from "vitest";
+import { mountTest, renderSSR } from "./support/dom.ts";
 import {
   Attachment,
   AttachmentAction,
@@ -59,7 +58,7 @@ function unlayeredRules(stylesheet: string): { body: string; prelude: string }[]
 
 describe("shadcn/ui parts", () => {
   it.each([false, true])("keeps sidebar actions below the rows and the trailing control last with stacked=%s", (stacked) => {
-    const footer = mount(() => h(SidebarFooter, { stacked }, {
+    const footer = mountTest(() => h(SidebarFooter, { stacked }, {
       default: () => h("button", "Working"),
       actions: () => h("a", { href: "/" }, "Visit site"),
       trailing: () => h("button", "Add"),
@@ -71,13 +70,13 @@ describe("shadcn/ui parts", () => {
   });
 
   it("leaves out the action row when the sidebar only has footer content", () => {
-    const footer = mount(SidebarFooter, { slots: { default: "Settings" } });
+    const footer = mountTest(SidebarFooter, { slots: { default: "Settings" } });
     expect(footer.text()).toBe("Settings");
     expect(footer.find('[data-slot="sidebar-footer-actions"]').exists()).toBe(false);
   });
 
   it("renders a conversation turn with the shadcn/ui slots and variants", () => {
-    const wrapper = mount(() =>
+    const wrapper = mountTest(() =>
       h(Message, { align: "end", class: "max-w-sm" }, () =>
         h(MessageContent, () => [
           h(Bubble, { variant: "soft" }, () => [
@@ -103,7 +102,7 @@ describe("shadcn/ui parts", () => {
   });
 
   it("renders markers as separators or links and hides their icons", () => {
-    const wrapper = mount(() => [
+    const wrapper = mountTest(() => [
       h(MarkerSeparator, () => h(MarkerContent, () => "Today")),
       h(Marker, { variant: "outline" }, () => h(MarkerContent, () => "Explored 4 files")),
       h(Marker, { href: "#latest" }, {
@@ -122,7 +121,7 @@ describe("shadcn/ui parts", () => {
   });
 
   it("renders trace lines with status, icon, title, and description", () => {
-    const wrapper = mount(() =>
+    const wrapper = mountTest(() =>
       h(Trace, () => [
         h(TraceLine, { status: "running" }, () => [
           h(TraceIcon, () => "⟳"),
@@ -143,7 +142,7 @@ describe("shadcn/ui parts", () => {
 
   it("expands a trace line with a native button and supports v-model:open", async () => {
     const open = ref(false);
-    const wrapper = mount(
+    const wrapper = mountTest(
       () =>
         h(Trace, () =>
           h(
@@ -171,11 +170,10 @@ describe("shadcn/ui parts", () => {
     expect(inner.attributes("class")).toBe("font-mono");
     expect(inner.text()).toBe("v24.18.0");
     expect(trigger.attributes("aria-controls")).toBe(wrapper.get("[data-slot=trace-collapsible-content]").attributes("id"));
-    wrapper.unmount();
   });
 
   it("renders an attachment with its state and a full-size native trigger", () => {
-    const wrapper = mount(
+    const wrapper = mountTest(
       () =>
         h(Attachment, { orientation: "vertical", size: "sm", status: "uploading" }, () => [
           h(AttachmentTrigger, { "aria-label": "Open report.pdf" }),
@@ -198,14 +196,12 @@ describe("shadcn/ui parts", () => {
   });
 
   it("renders on the server", async () => {
-    const html = await renderToString(
-      createSSRApp(() =>
-        h(Trace, () =>
-          h(TraceCollapsible, { defaultOpen: true }, () => [
-            h(TraceCollapsibleTrigger, () => h(TraceLine, { status: "error" }, () => h(TraceTitle, () => "Failed to run pnpm lint"))),
-            h(TraceCollapsibleContent, () => "2 errors"),
-          ]),
-        ),
+    const html = await renderSSR(() =>
+      h(Trace, () =>
+        h(TraceCollapsible, { defaultOpen: true }, () => [
+          h(TraceCollapsibleTrigger, () => h(TraceLine, { status: "error" }, () => h(TraceTitle, () => "Failed to run pnpm lint"))),
+          h(TraceCollapsibleContent, () => "2 errors"),
+        ]),
       ),
     );
     expect(html).toContain('data-slot="trace-line" data-status="error"');

@@ -12,7 +12,7 @@ import { containerBrokerAddon, containerBrokerCaPath, containerBrokerEntrypoint 
 import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
-import { collectProcessWithInput, failureMessage, type RuntimeProcess, type RuntimeSession } from "./session.ts";
+import { collectProcessWithInput, failureMessage, resolveRealPathWithShell, type RuntimeProcess, type RuntimeSession } from "./session.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
@@ -658,6 +658,9 @@ function createContainerSession(state: {
     },
     async readBinaryFile({ abortSignal, path }) {
       return await readFile(sandboxPath(path), abortSignal);
+    },
+    async resolveRealPath({ abortSignal, path }) {
+      return await resolveRealPathWithShell(run, sandboxPath(path), { abortSignal });
     },
     async removeFile({ abortSignal, path: input, recursive }) {
       const path = sandboxPath(input);

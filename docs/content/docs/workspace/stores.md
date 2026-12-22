@@ -123,14 +123,21 @@ Keep work that must survive a restart, such as editor drafts, on its own ref. Co
 
 #### Open a Workspace under a partition
 
-A partition splits one Workspace into separate parts, such as one per tenant. Pass `partition` to `useWorkspace()`:
+A partition splits one Workspace into separate parts, such as one per tenant. Pass `partition` to `useWorkspace()` and check each returned error:
 
 ```ts [server/api/posts.post.ts]
+import { defineEventHandler } from 'vite-hub/server'
 import { useWorkspace } from 'vite-hub/workspace'
 
-const workspace = useWorkspace('content', { mode: 'write', partition: 'acme' })
-await workspace.fs.writeFile('posts/hello.md', '# Hello')
-await workspace.snapshot()
+export default defineEventHandler(async () => {
+  const workspace = useWorkspace('content', { mode: 'write', partition: 'acme' })
+  const [writeError] = await workspace.fs.writeFile('posts/hello.md', '# Hello')
+  if (writeError) throw writeError
+
+  const [snapshotError, snapshot] = await workspace.snapshot()
+  if (snapshotError) throw snapshotError
+  return snapshot
+})
 ```
 
 - Each partition has its own files, refs, revisions, metadata, and Blob objects. The Workspace name and the partition together make the Store identity, and each is hashed on its own, so `('content', 'a/b')` and `('content/a', 'b')` never share data.
@@ -141,12 +148,22 @@ await workspace.snapshot()
 - A server keeps the Stores of the 64 most recently used partitions of each Workspace in memory. The Database stays the source of truth, so a Workspace handle keeps working after its Store leaves memory.
 - Only this Store has partitions. On other Stores, `capabilities.partitions` is `false` and a call with `partition` fails with `WORKSPACE_PARTITION_UNSUPPORTED`.
 
-`listPartitions()` on a writable Workspace returns the partitions that are not deleted, sorted. Pass `ref` to keep only the partitions where that ref has a head:
+`listPartitions()` on a writable Workspace returns `[error, partitions]` with sorted, non-deleted partition names. Pass `ref` to list only partitions where that ref has a head:
 
-```ts fragment
-const workspace = openWorkspaceFiles('content', { mode: 'write' })
-const all = await workspace.listPartitions()
-const scheduled = await workspace.listPartitions({ ref: 'schedules' })
+```ts [server/api/partitions.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useWorkspace } from 'vite-hub/workspace'
+
+export default defineEventHandler(async () => {
+  const workspace = useWorkspace('content', { mode: 'write' })
+  const [allError, all] = await workspace.listPartitions()
+  if (allError) throw allError
+
+  const [scheduledError, scheduled] = await workspace.listPartitions({ ref: 'schedules' })
+  if (scheduledError) throw scheduledError
+
+  return { all, scheduled }
+})
 ```
 
 `deletePartition(partition)` removes the files, history, metadata, and Blob objects of one partition. Deleting a partition that was never written does nothing. The delete waits for the writes that an open Workspace of that partition is running. `delete()` on the Store without a partition also deletes all its partitions, and a later commit to any partition of it fails with `WORKSPACE_NOT_FOUND`.

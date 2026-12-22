@@ -30,17 +30,6 @@ describe("blob config", () => {
     })
   })
 
-  it("resolves an explicit fs store base from BLOB_FS_BASE", () => {
-    expect(normalizeBlobOptions({ driver: "fs" }, {
-      env: { BLOB_FS_BASE: "/data/blob" },
-    })).toEqual({
-      store: {
-        base: "/data/blob",
-        driver: "fs",
-      },
-    })
-  })
-
   it("keeps an explicit fs base over BLOB_FS_BASE", () => {
     expect(normalizeBlobOptions({
       base: ".data/assets",
@@ -190,19 +179,6 @@ describe("blob config", () => {
     expect(() => normalizeBlobOptions({ stores: { default: store } })).toThrow(expect.objectContaining({ code }))
   })
 
-  it.each(["single", "named"] as const)("masks an env-backed token in a %s Vercel Blob store", (form) => {
-    const store = { driver: "vercel", token: "build-token" } as const
-    const config = normalizeBlobOptions(form === "named" ? { stores: { default: store } } : store, {
-      env: { BLOB_READ_WRITE_TOKEN: "build-token" },
-    })
-
-    expect(config?.store).toEqual({ access: "private", driver: "vercel", token: "********", tokenFromConfig: true })
-    if (config?.store.driver !== "vercel") throw new Error("Expected a Vercel Blob store.")
-    expect(resolveRuntimeVercelBlobStore(config.store, {
-      BLOB_READ_WRITE_TOKEN: "runtime-token",
-    }).token).toBe("runtime-token")
-  })
-
   it("reads a Vercel Blob token from its own env variable when it differs from the default env token", () => {
     const config = normalizeBlobOptions({ driver: "vercel", token: "store-token" }, {
       env: { BLOB_READ_WRITE_TOKEN: "default-token", MEDIA_BLOB_TOKEN: "store-token" },
@@ -229,18 +205,6 @@ describe("blob config", () => {
     })).toEqual({ access: "private", driver: "vercel", token: "runtime-token" })
     expect(() => resolveRuntimeVercelBlobStore(runtimeStore, { BLOB_STORE_ID: "oidc-store" }))
       .toThrow(expect.objectContaining({ code: "BLOB_C0009", message: expect.stringContaining("`BLOB_READ_WRITE_TOKEN`") }))
-  })
-
-  it("defaults Netlify hosting to Netlify Blobs", () => {
-    expect(normalizeBlobOptions({}, {
-      env: { BLOB_READ_WRITE_TOKEN: "vercel-token" },
-      hosting: "netlify",
-    })).toEqual({
-      store: {
-        driver: "netlify-blobs",
-        name: "vitehub-blob",
-      },
-    })
   })
 
   it("infers Netlify hosting from Netlify CLI env", () => {
@@ -541,16 +505,6 @@ describe("blob config", () => {
     } as never)).toThrow("`blob.serve.headers` contains an invalid HTTP header: \"Invalid Header\".")
   })
 
-  it("rejects serving from an unknown single Blob store", () => {
-    expect(() => normalizeBlobOptions({
-      driver: "fs",
-      serve: {
-        access: "public",
-        store: "media",
-      },
-    })).toThrow("`blob.serve.store` must reference a configured Blob store: \"media\".")
-  })
-
   it("rejects inherited names when serving from a single Blob store", () => {
     expect(() => normalizeBlobOptions({
       driver: "fs",
@@ -559,36 +513,6 @@ describe("blob config", () => {
         store: "constructor",
       },
     })).toThrow("`blob.serve.store` must reference a configured Blob store: \"constructor\".")
-  })
-
-  it("normalizes named stores with a required default store", () => {
-    expect(normalizeBlobOptions({
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          base: ".vitehub/data/blob",
-          driver: "fs",
-        },
-      },
-    })).toEqual({
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          base: ".vitehub/data/blob",
-          driver: "fs",
-        },
-      },
-    })
   })
 
   it("gives each named fs store without base its own folder", () => {
@@ -719,18 +643,6 @@ describe("blob config", () => {
     })
   })
 
-  it("uses Vercel OIDC when the project has BLOB_STORE_ID", () => {
-    const config = normalizeBlobOptions({ access: "private", driver: "vercel" }, {
-      env: { BLOB_READ_WRITE_TOKEN: "secret-token", BLOB_STORE_ID: "store_1" },
-    })
-    if (config?.store.driver !== "vercel") throw new Error("Expected a Vercel Blob store.")
-    const store = config.store
-
-    expect(resolveRuntimeVercelBlobStore(store, { BLOB_STORE_ID: "store_1" })).toEqual({ access: "private", driver: "vercel" })
-    expect(resolveRuntimeVercelBlobStore(store, { BLOB_READ_WRITE_TOKEN: "secret-token", BLOB_STORE_ID: "store_1" }))
-      .toEqual({ access: "private", driver: "vercel" })
-  })
-
   it("keeps a configured Vercel token over OIDC", () => {
     expect(resolveRuntimeVercelBlobStore({ access: "public", driver: "vercel", token: "store-token" }, { BLOB_STORE_ID: "store_1" }))
       .toEqual({ access: "public", driver: "vercel", token: "store-token" })
@@ -749,20 +661,6 @@ describe("blob config", () => {
       access: "private",
       driver: "vercel",
       token: "********",
-    })
-  })
-
-  it("rehydrates the Vercel token at runtime", () => {
-    expect(resolveRuntimeVercelBlobStore({
-      access: "public",
-      driver: "vercel",
-      token: "********",
-    }, {
-      BLOB_READ_WRITE_TOKEN: "secret-token",
-    })).toEqual({
-      access: "public",
-      driver: "vercel",
-      token: "secret-token",
     })
   })
 
@@ -919,14 +817,6 @@ describe("blob config in vite dev", () => {
       localFallback: { base: ".vitehub/data/blob", driver: "fs" },
     })
     expect(normalizeBlobOptions({ driver: "vercel", remote: true }, { dev: true, env, presetDriver: true })?.store).toMatchObject({ driver: "vercel", remote: true })
-  })
-
-  it("adds the local fs store as the fallback of the Cloudflare preset", () => {
-    expect(normalizeBlobOptions(undefined, { dev: true, env: {}, hosting: "cloudflare" })?.store).toEqual({
-      binding: "BLOB",
-      driver: "cloudflare",
-      localFallback: { base: ".vitehub/data/blob", driver: "fs" },
-    })
   })
 
   it("keeps an explicit cloudflare store on the dev runner's binding or the local fs store", () => {

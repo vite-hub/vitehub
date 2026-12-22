@@ -1,5 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { H3Event } from "h3"
+import { H3Event, HTTPError } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
@@ -755,6 +755,30 @@ describe("identity and authorization", () => {
 
     const editor = await server.connect("page", { headers: { "x-user": "ana" } })
     expect(paragraphs(editor.doc)).toEqual(["Start"])
+  })
+
+  it("joins the room that room() returns, and gives that room to authorize()", async () => {
+    const memory = createMemoryAdapter({ "a/page": { body: "In a" }, "b/page": { body: "In b" } })
+    const authorize = vi.fn(() => true)
+    const server = createTestServer({ ...secured(memory, { authorize }), room: ({ documentId, request }) => `${request.headers.get("x-site")}/${documentId}` })
+    const ana = await server.connect("page", { headers: { "x-site": "a", "x-user": "ana" } })
+    const ben = await server.connect("page", { headers: { "x-site": "a", "x-user": "ben" } })
+    const cy = await server.connect("page", { headers: { "x-site": "b", "x-user": "cy" } })
+    await settle()
+    await pace()
+    appendParagraph(ana.doc, "Ana")
+    await pace()
+    expect(paragraphs(ben.doc)).toEqual(["In a", "Ana"])
+    expect(paragraphs(cy.doc)).toEqual(["In b"])
+    expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ documentId: "a/page" }))
+    expect(authorize).not.toHaveBeenCalledWith(expect.objectContaining({ documentId: "page" }))
+
+    const refusing = createTestServer({ ...secured(memory), room: () => {
+      throw new HTTPError({ status: 403 })
+    } })
+    expect((await refusing.connect("page", { headers: { "x-user": "ana" } })).closed).toEqual({ code: 403, reason: "rejected" })
+    expect((await refusing.post("page", "refresh", { headers: { "x-user": "ana" } })).status).toBe(403)
+    for (const client of [ana, ben, cy]) client.close()
   })
 
   it("denies when authorize() returns undefined", async () => {
