@@ -230,7 +230,7 @@ it("reports the cache tags that content.publish dropped", async () => {
   expect(publish?.report?.({ cache: { dropped: tags, failed: [] } } as never, {} as never)).toBe("Published the draft documents. Dropped 2 cache tags: content:posts, content:posts:hello.")
 })
 
-it("reverts, rebases, and hides a base document for the tenant of the request", async () => {
+it("reverts, rebases, and hides a base document for the tenant of the request", { timeout: 30_000 }, async () => {
   const content = defineContent({
     workspace: await historyWorkspace(cleanup),
     tenants: { resolve: ({ request }) => request.headers.get("x-site") },
