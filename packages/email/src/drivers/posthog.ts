@@ -38,6 +38,7 @@ interface Connection {
 const provider = { driver: "posthog", label: "PostHog" }
 const templateKeyPattern = /^[\w-]{1,256}$/
 const MAX_DELAY_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_COPIES = 10
 const UPLOAD_BYTES_PER_SECOND = 64 * 1024
 
 function responseError(response: Response, body: Record<string, unknown>, retryable: boolean, cause: unknown = body): EmailProviderError {
@@ -139,8 +140,14 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   const from = addresses(message.from)[0]
   if (!from) throw emailProviderError("posthog", "INVALID_OPTIONS", "from is required.")
   const to = addresses(message.to)
-  if (to.length !== 1 || [message.cc, message.bcc].some(list => list !== undefined && addresses(list).length > 0)) {
-    throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog sends a message to one `to` recipient, without `cc` or `bcc`. Send one message for each recipient.")
+  if (to.length !== 1) {
+    throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog sends a message to one `to` recipient. Put the other recipients in `cc` or `bcc`, or send one message for each recipient.")
+  }
+  const copies = (list: EmailMessage["cc"]) => list === undefined ? [] : addresses(list).map(address => addressValue(address).email)
+  const cc = copies(message.cc)
+  const bcc = copies(message.bcc)
+  if (cc.length > MAX_COPIES || bcc.length > MAX_COPIES) {
+    throw emailProviderError("posthog", "INVALID_OPTIONS", `PostHog accepts ${MAX_COPIES} addresses in \`cc\` and ${MAX_COPIES} in \`bcc\`. Send the message to fewer addresses.`)
   }
   const delay = message.delay === undefined ? undefined : parseDelay(message.delay, { option: "delay" })
   if (delay !== undefined && delay > MAX_DELAY_MS) {
@@ -148,6 +155,8 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   }
   const replyTo = message.replyTo === undefined ? [] : addresses(message.replyTo).map(formatAddress)
   return {
+    ...(bcc.length > 0 ? { bcc } : {}),
+    ...(cc.length > 0 ? { cc } : {}),
     from: formatAddress(from),
     ...(message.headers && Object.keys(message.headers).length > 0 ? { headers: message.headers } : {}),
     ...(message.html !== undefined ? { html: message.html } : {}),
