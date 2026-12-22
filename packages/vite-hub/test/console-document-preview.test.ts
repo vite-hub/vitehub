@@ -265,7 +265,7 @@ describe("Console document preview renders", () => {
 })
 
 interface PageElement { textContent: string | null, click(): void, dispatchEvent(event: unknown): boolean, scrollIntoView(options?: object): void }
-interface PageDocument { querySelector(selector: string): PageElement | null, defaultView: unknown }
+interface PageDocument { querySelector(selector: string): PageElement | null, querySelectorAll(selector: string): ArrayLike<PageElement>, defaultView: unknown }
 
 async function openPage(wrapper: ReturnType<typeof setup>["wrapper"], html: string): Promise<PageDocument> {
   const element = wrapper.get("iframe").element
