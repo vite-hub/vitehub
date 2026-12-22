@@ -228,7 +228,7 @@ defineChannelTrigger({
 })
 ```
 
-`serialize: key` equals `concurrencyKey: key` with `concurrencyLimit: 1`, so it needs a state provider (the storage for the queue). The limit counts deliveries of one `concurrencyGroup`, so other keys in the same group also wait. ViteHub throws a `TypeError` when a result sets `serialize` with either of the others.
+`serialize: key` equals `concurrencyKey: key` with `concurrencyLimit: 1`, so it needs a [state provider with a webhook queue](/docs/agents/chat-history-sessions#partition-transcripts): SQLite, libSQL, or Postgres. With the default State on Cloudflare, the webhook answers `503`. The limit counts deliveries of one `concurrencyGroup`, so other keys in the same group also wait. ViteHub throws a `TypeError` when a result sets `serialize` with either of the others.
 
 ### Identify a webhook delivery
 
@@ -352,7 +352,7 @@ if (cancelError) throw cancelError
 
 A later enqueue with the same `key` replaces a queued task of that Trigger that has not started. `cancelChannelTask()` drops queued tasks with the `key` and returns the count. Started tasks keep running, so check live state in `prepare` and return `ignored()` when work is no longer needed.
 
-Tasks with the same name run one at a time. The Channel needs a declared webhook and a queue-capable state provider, such as SQLite or libSQL. When more than one trigger of the Channel declares the task, pass `trigger`. Both functions return a `Result` from `vite-hub/runtime`: `[error, undefined]` or `[undefined, result]`. The receipt has the queue `deliveryId`, the Invocation `runId` and the `notBefore` time. `error.code` is one of these:
+Tasks with the same name run one at a time. The Channel needs a declared webhook and a state provider with a webhook queue: SQLite, libSQL, or Postgres. When more than one trigger of the Channel declares the task, pass `trigger`. Both functions return a `Result` from `vite-hub/runtime`: `[error, undefined]` or `[undefined, result]`. The receipt has the queue `deliveryId`, the Invocation `runId` and the `notBefore` time. `error.code` is one of these:
 
 #### CHANNEL_TASK_FAILED
 
