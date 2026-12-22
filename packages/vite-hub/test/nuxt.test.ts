@@ -363,6 +363,16 @@ async function tempDirectory(prefix: string): Promise<string> {
   return directory
 }
 
+async function appWithKit() {
+  const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
+  const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
+  await mkdir(resolve(kit, "dist/styles"), { recursive: true })
+  const files = ["tokens.css", "default.css", "default.scoped.css"]
+  await writeFile(resolve(kit, "package.json"), JSON.stringify({ name: "@vite-hub/kit", exports: Object.fromEntries(files.map(name => [`./styles/${name}`, `./dist/styles/${name}`])) }))
+  for (const name of files) await writeFile(resolve(kit, "dist/styles", name), "")
+  return { kit, rootDir }
+}
+
 async function writeNuxtAgentDefinition() {
   const directory = `${tmp}/vitehub-nuxt/custom-server/agents`
   await writeSource(`${directory}/support.ts`, "export default defineAgent({ driver: { run: () => \"done\" } })\n")
@@ -970,12 +980,7 @@ describe("ViteHub Nuxt integration", () => {
     ["without Nuxt UI", [], "default.css"],
     ["next to Nuxt UI", [{ meta: { name: "@nuxt/ui" } }], "default.scoped.css"],
   ])("loads the kit styles and the ViteHub UI core styles of an app with @vite-hub/kit %s", async (_, installedModules, family) => {
-    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
-    const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
-    await mkdir(resolve(kit, "dist/styles"), { recursive: true })
-    const files = ["tokens.css", "default.css", "default.scoped.css"]
-    await writeFile(resolve(kit, "package.json"), JSON.stringify({ name: "@vite-hub/kit", exports: Object.fromEntries(files.map(name => [`./styles/${name}`, `./dist/styles/${name}`])) }))
-    for (const name of files) await writeFile(resolve(kit, "dist/styles", name), "")
+    const { kit, rootDir } = await appWithKit()
     const { nuxt, runModulesDoneHook } = createNuxt()
     Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt"), css: ["~/assets/main.css"], _installedModules: installedModules })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
@@ -987,6 +992,33 @@ describe("ViteHub Nuxt integration", () => {
       `@import ${JSON.stringify(resolve(kit, "dist/styles/tokens.css"))} layer(theme);`,
       `@import ${JSON.stringify(resolve(kit, "dist/styles", family))} layer(kit);`,
       expect.stringMatching(/^@import ".+\/ui\/dist\/styles\/core\.css";$/),
+      "",
+    ])
+  })
+
+  it("loads the kit styles of an app with @vite-hub/kit and without @vite-hub/ui", async () => {
+    const hooks = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === "@vite-hub/ui" || specifier.startsWith("@vite-hub/ui/")) throw new Error(`Cannot find package '${specifier}'`)
+        return nextResolve(specifier, context)
+      },
+    })
+    forgetPackageChecks()
+    onTestFinished(() => {
+      hooks.deregister()
+      forgetPackageChecks()
+    })
+    const { kit, rootDir } = await appWithKit()
+    const { nuxt, runModulesDoneHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt") })
+    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    runModulesDoneHook()
+    const styles = resolve(rootDir, ".nuxt/vitehub/ui.css")
+    expect(Reflect.get(nuxt.options, "css")).toEqual([styles])
+    expect((await readFile(styles, "utf8")).split("\n")).toEqual([
+      "@layer theme, base, kit, comark, components, utilities;",
+      `@import ${JSON.stringify(resolve(kit, "dist/styles/tokens.css"))} layer(theme);`,
+      `@import ${JSON.stringify(resolve(kit, "dist/styles/default.css"))} layer(kit);`,
       "",
     ])
   })
@@ -3106,11 +3138,34 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await expect(runNitroConfigHook(nitroOptions(nuxt))).rejects.toMatchObject({ code: "RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED" })
   })
 
+  it("keeps the dev server installers intact when tests load Nuxt in build mode", async () => {
+    const root = resolve(tmp, "vitehub-nuxt/.vitehub")
+    const load = async (dev: boolean) => {
+      const rateLimit = hubRateLimit()
+      mocks.vitehub.mockReturnValue([rateLimit, hubBlob({ driver: "fs" })])
+      const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: false, env: false, host: "cloudflare" }, dev)
+      const config = nitroOptions(nuxt)
+      await runNitroConfigHook(config)
+      if (dev) await resolveConfig({ ...nuxt.options.vite, configFile: false, plugins: [rateLimit], root: nuxt.options.rootDir }, "serve")
+      return config
+    }
+    await load(true)
+    const paths = ["rate-limit/plugin.ts", "blob/plugin.ts", "blob/middleware.ts", "blob/runtime.mjs"]
+    const readDev = () => Promise.all(paths.map(file => readFile(resolve(root, "nitro", file), "utf8")))
+    const before = await readDev()
+    expect(before[0]).toContain('"driver":"memory"')
+    const build = await load(false)
+    const installer = resolve(root, "nuxt-build/nitro/rate-limit/plugin.ts")
+    expect(build).toHaveProperty("plugins", expect.arrayContaining([installer, resolve(root, "nuxt-build/nitro/blob/plugin.ts")]))
+    await expect(readFile(installer, "utf8")).resolves.toContain('"driver":"durable-object"')
+    expect(await readDev()).toEqual(before)
+  })
+
   it("refreshes the Rate Limit installer and manifest on a Cloudflare Nitro-only rebuild", async () => {
     const root = `${tmp}/vitehub-nuxt`
     const definition = resolve(root, "custom-server/rate-limit.ts")
     const extra = resolve(root, "extra-server/api/uploads.post.ts")
-    const installer = resolve(root, ".vitehub/nitro/rate-limit/plugin.ts")
+    const installer = resolve(root, ".vitehub/nuxt-build/nitro/rate-limit/plugin.ts")
     const manifest = resolve(root, ".vitehub/rate-limit/manifest.json")
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })

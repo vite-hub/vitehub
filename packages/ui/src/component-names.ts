@@ -102,6 +102,7 @@ export const componentNames = [
   "RelativeTime",
   "SidebarFooter",
   "MotionList",
+  "PagePill",
   "Progress",
   "DropField",
   "HoldToDelete",

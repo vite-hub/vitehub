@@ -5984,6 +5984,37 @@
       ]
     },
     {
+      "name": "PagePill",
+      "entries": [
+        "."
+      ],
+      "source": "src/components/page-pill.ts",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "tab"
+      ],
+      "dataSlots": [
+        "page-pill",
+        "page-pill-tab"
+      ],
+      "rootDataSlots": [
+        "page-pill"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PagePillProps",
+        "PagePillSlots"
+      ]
+    },
+    {
       "name": "PatchDiff",
       "entries": [
         "."
