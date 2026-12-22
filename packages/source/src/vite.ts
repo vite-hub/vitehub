@@ -22,7 +22,7 @@ import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import { installContentTypesWriter } from "./internal/content-types-writer.ts"
 import { renderContentTypesPlugin } from "./internal/content-types-plugin.injected.ts"
 import { inspectCollectionDefinitions } from "./inspect.ts"
-import { BUNDLED_GLOB_ID_PATTERN, findGlobCalls, loadBundledGlob, rewriteGlobCalls } from "./internal/bundle-glob.ts"
+import { BUNDLED_GLOB_ID_PATTERN, createDevGlobReload, findGlobCalls, loadBundledGlob, rewriteGlobCalls } from "./internal/bundle-glob.ts"
 import { collectCollectionFiles, discoverCollections, inspectCollectionSource } from "./internal/collection-discovery.ts"
 import type { DiscoveredCollection } from "./internal/collection-discovery.ts"
 import { discoverSources } from "./internal/source-discovery.ts"
@@ -897,6 +897,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   }>()
   const sourcePreparationByRoot = new Map<string, Promise<unknown>>()
   const contentDefinitionByRoot = new Map<string, ContentDefinitionFile>()
+  const devGlobReload = createDevGlobReload()
   const getContentDefinition = (projectRoot?: string) => {
     const root = projectRoot ? resolve(projectRoot) : latestProjectRoot
     return root ? contentDefinitionByRoot.get(root) : undefined
@@ -1020,12 +1021,13 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         const server = environment
           ? environment.consumer === "server"
           : options?.ssr === true && (legacyServerBuild || nitroBuild)
-        if (!server || (environment && environment.command !== "build")) return
+        if (!server) return
         const file = id.split(/[?#]/, 1)[0] ?? id
         const lang = /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js"
         const ast = this.parse(code, nitroBuild ? { lang } : undefined)
         // SAFETY: Rolldown's ESTree program is a plain node with type, start, end and a body of child nodes.
         const calls = findGlobCalls(ast as unknown as Parameters<typeof findGlobCalls>[0])
+        if (environment && environment.command !== "build") return devGlobReload.track(this.environment.name, file, calls)
         for (const call of calls.filter(call => call.input === undefined)) {
           const hint = sourceErrorDiagnostics.SOURCE_GLOB_OPTIONS_NOT_LITERAL()
           const config = environment ?? nitroBuild ?? resolvedConfig
@@ -1369,6 +1371,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       server.watcher.on("add", refreshHost)
       server.watcher.on("change", refreshHost)
       server.watcher.on("unlink", refreshHost)
+      devGlobReload.watch(server, root)
     },
     buildStart() {
       // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to the hook config.

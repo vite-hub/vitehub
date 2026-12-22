@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -125,6 +126,23 @@ describe("glob() bundled by the build", () => {
 })
 
 describe("glob() calls in a module", () => {
+  it("reloads the module of a glob() call in dev when a file in its folder changes", async () => {
+    const root = await tempRoot("vitehub-source-glob-dev-", tmpdir())
+    const plugin = hubSource()
+    const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string) => unknown }).handler
+    const configureServer = plugin.configureServer as (server: unknown) => void
+    const watcher = new EventEmitter()
+    const send = vi.fn()
+    configureServer({ config: { root, logger: { error: vi.fn() } }, watcher: Object.assign(watcher, { add: vi.fn() }), environments: { nitro: { hot: { send } } } })
+    const module = join(root, "server/content.ts")
+    const code = `import { glob } from "vite-hub/source"\nexport const docs = glob({ cwd: "docs", include: "**/*.md" })`
+    const environment = { name: "nitro", config: { consumer: "server", command: "serve", root } }
+    expect(transform.call({ parse, environment }, code, module)).toBeUndefined()
+    for (const event of ["change", "add", "unlink"]) watcher.emit(event, join(root, "docs/guide/intro.md"))
+    watcher.emit("change", join(root, "docs-old/intro.md"))
+    expect(send.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ type: "full-reload", triggeredBy: module }]))
+  })
+
   it("rewrites literal calls in a legacy SSR build hook without an environment", async () => {
     const plugin = hubSource()
     const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string, options?: { ssr?: boolean }) => unknown }).handler

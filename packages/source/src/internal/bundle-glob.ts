@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises"
+import { resolve, sep } from "node:path"
 import { gzipSync } from "node:zlib"
 import * as v from "valibot"
 
 import { collectGlobFiles, globFilePath, resolveGlobInput } from "../sources/glob.ts"
 
+import type { ViteDevServer } from "vite"
 import type { GlobInput } from "../sources/glob.ts"
 
 /** Prefix of the generated modules' ids. `\0` keeps other plugins from resolving or transforming them. */
@@ -93,6 +95,28 @@ export function findGlobCalls(program: Node): GlobCall[] {
     calls.push({ start: node.start, end: node.end, input: args.length === 1 ? globInput(args[0]) : undefined, filesModule })
   })
   return calls
+}
+
+/** In dev the files of a `glob()` stay on disk and are not modules, so reload the module with the call when one of them changes. */
+export function createDevGlobReload() {
+  const tracked = new Map<string, { environment: string, module: string, cwd: string }>()
+  return {
+    track(environment: string, module: string, calls: GlobCall[]) {
+      for (const call of calls) {
+        if (call.input === undefined) continue
+        const cwd = resolveGlobInput(call.input).cwd ?? "."
+        tracked.set(`${environment}\0${module}\0${cwd}`, { environment, module, cwd })
+      }
+    },
+    watch(server: Pick<ViteDevServer, "environments" | "watcher">, root: string) {
+      const reload = (file: string) => {
+        for (const { environment, module, cwd } of tracked.values()) {
+          if (file.startsWith(resolve(root, cwd) + sep)) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
+        }
+      }
+      for (const event of ["add", "change", "unlink"]) server.watcher.on(event, reload)
+    },
+  }
 }
 
 /** The id of the module that holds what one call matches. */
