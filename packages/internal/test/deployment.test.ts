@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
@@ -103,6 +103,26 @@ describe("built-in deployment plans", () => {
     const { outputDir, plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-custom-output-", "custom-output")
     await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir })
     expect((await readManifest()).output).toEqual({ ...plan.output, directory: "custom-output" })
+  })
+  it("reads the host entry from the resolved Nitro server directory", async () => {
+    for (const host of ["cloudflare", "vercel", "deno", "node"] as const) {
+      const rootDir = await tempDir("vitehub-plan-server-dir-")
+      const plan = resolveDeploymentPlan(host)
+      const outputDir = resolve(rootDir, "dist")
+      const serverDir = resolve(outputDir, "_worker.js")
+      await writeText(resolve(serverDir, "index.mjs"), "export {}\n")
+      await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir, serverDir })
+      expect((await readJson(resolve(outputDir, "deployment.json"))).output).toEqual({ ...plan.output, directory: "dist", entry: "_worker.js/index.mjs" })
+    }
+  })
+  it("keeps the recorded entry when Nitro uses the default server directory", async () => {
+    for (const host of ["cloudflare", "netlify", "vercel", "deno", "node"] as const) {
+      const { outputDir, plan, readManifest, rootDir } = await stagePlan(host, "vitehub-plan-default-server-dir-")
+      const nitroOutputDir = host === "netlify" ? resolve(outputDir, "v1/functions") : outputDir
+      const serverDir = host === "netlify" ? resolve(nitroOutputDir, "server") : dirname(resolve(outputDir, plan.output.entry!))
+      await finalizeDeploymentPlanOutput({ outputDir: nitroOutputDir, plan, rootDir, serverDir })
+      expect((await readManifest()).output).toEqual(plan.output)
+    }
   })
   it("records caller-resolved identity and service metadata", async () => {
     const { plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-services-")
