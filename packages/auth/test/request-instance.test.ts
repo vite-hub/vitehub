@@ -142,6 +142,21 @@ describe("Auth request instances", () => {
     }
   })
 
+  it("disables proxy trust when the forwarded origin rejects it after a direct cache hit", async () => {
+    const definition = defineAuth(({ requestOrigin }) => ({
+      appName: "ViteHub",
+      advanced: { trustedProxyHeaders: requestOrigin === "https://app.example" },
+    }), { cacheByInput: true })
+    const direct = authForRequest(request("https://app.example/"), undefined, definition)
+    await direct.$context
+    const forwarded = new Request("https://app.example/", { headers: { "x-forwarded-host": "other.example" } })
+    const fallback = authForRequest(forwarded, undefined, definition)
+    expect(fallback).not.toBe(direct)
+    expect(provider.betterAuth).toHaveBeenLastCalledWith(expect.objectContaining({
+      advanced: expect.objectContaining({ trustedProxyHeaders: false }),
+    }))
+  })
+
   it("isolates per-request bindings wrapped in adapter closures and Cloudflare event bindings", async () => {
     class D1Binding {}
     const definition = defineAuth(({ env }) => ({

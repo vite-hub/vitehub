@@ -316,7 +316,8 @@ export function resolveAuthOptions(
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
-  let resolved = resolveAt(clientUrlOrigin)
+  const direct = resolveAt(clientUrlOrigin)
+  let resolved = direct
   if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
     resolved = forwarded.trusted ? forwarded : {
@@ -353,6 +354,7 @@ export function resolveAuthOptions(
     },
     get providerKey() {
       if (callback && definition.cacheByInput && request) {
+        if (direct.trusted && !trusted) return undefined
         return authRequestInputKey({ env, event: input.event, request, trusted })
       }
       const snapshot = resolveSnapshot()
