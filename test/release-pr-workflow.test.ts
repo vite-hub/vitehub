@@ -33,6 +33,7 @@ describe("release PR workflow", () => {
     expect(workflow).toContain("gh pr close \"$pr\" --repo \"$GITHUB_REPOSITORY\" --delete-branch")
     expect(workflow).toContain("steps.pending-release.outputs.pending != 'true'")
     expect(workflow).toContain('checkout: "false"')
+    expect(workflow).toContain('title: "chore(release): prepare v{version} ${{ steps.pending-release.outputs.notes }}"')
     expect(workflow).toContain("packages/*")
     expect(workflow).toContain("for workflow in ci.yml; do")
     expect(workflow).toContain('gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$release_branch"')
@@ -85,11 +86,12 @@ describe("release PR workflow", () => {
   })
 
   it.each([
-    { scenario: "main at a tagged version", tagged: true, openPrs: "", pending: false, closed: [] },
-    { scenario: "main at a tagged version with a newer release PR", tagged: true, openPrs: "7|new-head", pending: false, closed: [] },
-    { scenario: "main at an untagged version", tagged: false, openPrs: "", pending: true, closed: [] },
-    { scenario: "main at an untagged version with a release PR", tagged: false, openPrs: "7|new-head", pending: true, closed: ["7"] },
-  ])("reconciles the release from main's version with $scenario", ({ tagged, openPrs, pending, closed }) => {
+    { scenario: "main at a tagged version", tagged: true, openPrs: "", notes: "", pending: false, closed: [] },
+    { scenario: "main at a tagged version with a newer release PR", tagged: true, openPrs: "7|new-head", notes: "", pending: false, closed: [] },
+    { scenario: "new notes for an open release PR", tagged: true, openPrs: "7|new-head", notes: "abc1234", pending: false, closed: [] },
+    { scenario: "main at an untagged version", tagged: false, openPrs: "", notes: "", pending: true, closed: [] },
+    { scenario: "main at an untagged version with a release PR", tagged: false, openPrs: "7|new-head", notes: "", pending: true, closed: ["7"] },
+  ])("reconciles the release from main's version with $scenario", ({ tagged, openPrs, notes, pending, closed }) => {
     const steps = parseDocument(workflow).getIn(["jobs", "proposal", "steps"], true)
     if (!isSeq(steps)) throw new Error("Missing release proposal steps")
     const step = steps.items.find(item => isMap(item) && item.get("name") === "Reconcile the latest release merge")
@@ -105,10 +107,14 @@ describe("release PR workflow", () => {
           [[ "$1" == .github/scripts/lookup-release-tag.sh ]] || return 1
           if [[ "$2" == v0.5.0 && -n "$TAGGED" ]]; then echo tag-sha; fi
         }
-        git() { [[ "$1:$2:$3:$4" == merge-base:--is-ancestor:new-parent:tag-sha ]] && return 1; return 0; }
+        git() {
+          if [[ "$1" == log && "$*" == *"tag-sha..HEAD -- docs/releases/v*.md" ]]; then echo "$NOTES"; fi
+          [[ "$1:$2:$3:$4" == merge-base:--is-ancestor:new-parent:tag-sha ]] && return 1
+          return 0
+        }
         gh() {
           case "$1:$2" in
-            api:*/pulls?state=open*) [[ -n "$OPEN_PRS" ]] && echo "$OPEN_PRS"; return 0 ;;
+            api:*/pulls?state=open*) [[ "$*" == *--paginate* && -n "$OPEN_PRS" ]] && echo "$OPEN_PRS"; return 0 ;;
             api:*/commits/new-head) echo new-parent ;;
             pr:close) printf 'close %s\\n' "$3" ;;
             *) return 1 ;;
@@ -122,10 +128,12 @@ describe("release PR workflow", () => {
         GITHUB_OUTPUT: output,
         GITHUB_REPOSITORY: "vite-hub/vitehub",
         OPEN_PRS: openPrs,
+        NOTES: notes,
         TAGGED: tagged ? "1" : "",
       },
     })
-    expect(readFileSync(output, "utf8")).toBe(pending ? "pending=true\n" : "")
+    const notesOutput = notes ? `notes=with notes from ${notes}\n` : ""
+    expect(readFileSync(output, "utf8")).toBe(pending ? "pending=true\n" : notesOutput)
     expect(log.split("\n").filter(line => line.startsWith("close ")).map(line => line.slice(6))).toEqual(closed)
     if (pending) expect(log).toContain("::notice::main is at 0.5.0 and v0.5.0 is not tagged.")
     else expect(log).not.toContain("::notice::")
@@ -155,7 +163,7 @@ describe("release PR workflow", () => {
         node() { :; }
         gh() {
           case "$1:$2" in
-            api:*/pulls*) echo release/v0.5.0 ;;
+            api:*/pulls*) [[ "$*" == *--paginate* ]] && echo release/v0.5.0 ;;
             api:*/git/ref/heads/*) echo candidate-sha ;;
             api:*/actions/workflows/ci.yml/runs*)
               jq --arg query "\${2#*\\?}" '
