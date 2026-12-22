@@ -24,7 +24,10 @@ export function promptLabel(label: unknown): string {
   return typeof label === "string" ? label : "Message";
 }
 
-const submitLabels = { error: "Retry prompt", ready: "Send prompt", streaming: "Stop response", submitted: "Stop response" } as const;
+function submitLabelOf(status: ChatStatus): string {
+  if (status === "ready") return "Send prompt";
+  return status === "error" ? "Retry prompt" : "Stop response";
+}
 
 export interface SubmitState {
   status: ChatStatus;
@@ -45,7 +48,7 @@ export interface SubmitView {
 export function submitView({ status, canSubmit, preparing, readonly, disabled, submitLabel }: SubmitState): SubmitView {
   const idle = status === "ready" && !canSubmit;
   return {
-    label: (status === "ready" && submitLabel) || submitLabels[status],
+    label: (status === "ready" && submitLabel) || submitLabelOf(status),
     loading: status === "ready" && (preparing || readonly),
     inactive: idle || (status === "error" && disabled),
     variant: idle ? "soft" : "solid",
