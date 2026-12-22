@@ -1,4 +1,5 @@
 import { isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { normalizeKey } from "unstorage"
 
@@ -12,7 +13,7 @@ import { kvDriverCapabilities } from "./driver-capabilities.ts"
 import type { RuntimeStorage } from "./runtime/hosted-storage.ts"
 import type { KVDriver, KVDriverPage, KVErrorCode, KVExpiry, KVGetOptions, KVIncrementOptions, KVListItem, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSchema, KVWriteOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
-import { mapWithLimit } from "./runtime/batch.ts"
+import { kvBatchConcurrency } from "./runtime/batch.ts"
 import { requireTtlSeconds } from "./runtime/ttl.ts"
 
 export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_CLEAR_OPTIONS"> | undefined {
@@ -174,7 +175,7 @@ export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany" | "ha
   const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
   const schema = options?.schema
   if (schema === undefined) return values
-  return mapWithLimit(values, async (value, index) => {
+  return mapWithLimit(values, kvBatchConcurrency, async (value, index) => {
     const stored = value === null && await storage.hasItem(keys[index]!)
     return kvCheckedValue(value, schema, "getMany", stored)
   })
