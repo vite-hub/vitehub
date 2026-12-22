@@ -41,7 +41,11 @@ it("returns KV_INVALID_VALUE for a value that KV cannot store", async () => {
   const circular: Record<string, unknown> = Object.create(null)
   circular.self = circular
 
-  for (const value of [new Map([["a", 1]]), circular]) {
+  class Broken {
+    toJSON() { throw new Error("no JSON") }
+  }
+
+  for (const value of [new Map([["a", 1]]), circular, new Broken()]) {
     const [error] = await kvResult("set", "default", () => storage.setItem("note", value), kvSetCodes)
     expect(error).toMatchObject({ code: "KV_INVALID_VALUE", fix: expect.not.stringContaining("Retry") })
   }

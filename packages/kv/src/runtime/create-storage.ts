@@ -43,7 +43,14 @@ export function serializeKVValue(value: unknown, operation: "deleteIfEquals" | "
     }
   }
   else if (typeof value === "object" && "toJSON" in value && typeof value.toJSON === "function") {
-    return serializeKVValue(value.toJSON(), operation)
+    let json: unknown
+    try {
+      json = value.toJSON()
+    }
+    catch (cause) {
+      throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable", cause })
+    }
+    return serializeKVValue(json, operation)
   }
   throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
 }
