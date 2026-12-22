@@ -5,7 +5,7 @@ import "../inline-edit.css";
 import { shake } from "@vite-hub/ui/motion";
 import { LoaderCircle, RotateCw } from "lucide-react";
 import { useEffect, useId, useImperativeHandle, useReducer, useRef, useState } from "react";
-import type { ChangeEvent, HTMLAttributes, KeyboardEvent, Ref } from "react";
+import type { ChangeEvent, CompositionEvent, HTMLAttributes, KeyboardEvent, Ref } from "react";
 import { announce, prepareAnnouncer } from "../../core/announce.ts";
 import { renderSlot } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
@@ -18,7 +18,7 @@ export type InlineEditProps = ReactProps<InlineEditContract, InlineEditEmits, In
 
 export function InlineEdit({ value, defaultValue = "", label, multiline, submitOnEnter, placeholder, disabled, readonly, maxlength, save, validate, autosave = false, keepSpaces, required, selectOnFocus, savingLabel = "Saving…", savedLabel = "Saved", errorLabel = "Couldn't save", retryLabel = "Retry", status: statusSlot, onValueChange, onSave, onCancel, onError, ref, ...rest }: InlineEditProps) {
   const [, render] = useReducer((turn: number) => turn + 1, 0);
-  const [composing, setComposing] = useState(false);
+  const [composed, setComposed] = useState<string>();
   const field = useRef<Field>(null);
   const messageId = useId();
   const latest = useRef({ value, save, validate, autosave, keepSpaces, required, errorLabel, savedLabel, onValueChange, onSave, onError });
@@ -62,9 +62,9 @@ export function InlineEdit({ value, defaultValue = "", label, multiline, submitO
     const request = ++memory.current.request;
     if ((await commit()) && request === memory.current.request && !edit.dirty() && !memory.current.composing) field.current?.blur();
   };
-  const compose = (next: boolean) => {
-    memory.current.composing = next;
-    setComposing(next);
+  const compose = (text?: string) => {
+    memory.current.composing = text !== undefined;
+    setComposed(text);
     edit.schedule();
   };
   const blur = () => {
@@ -76,7 +76,7 @@ export function InlineEdit({ value, defaultValue = "", label, multiline, submitO
   };
   const endComposition = () => {
     if (!memory.current.composing || !field.current) return;
-    compose(false);
+    compose();
     edit.setDraft(field.current.value);
     if (!memory.current.blurred) return;
     memory.current.blurred = false;
@@ -114,7 +114,7 @@ export function InlineEdit({ value, defaultValue = "", label, multiline, submitO
     "ref": (next: Field | null) => {
       field.current = next;
     },
-    "value": composing && field.current ? field.current.value : state.draft,
+    "value": composed ?? state.draft,
     "data-slot": "inline-edit-field",
     "aria-label": label,
     placeholder,
@@ -125,9 +125,10 @@ export function InlineEdit({ value, defaultValue = "", label, multiline, submitO
     "aria-describedby": state.error ? messageId : undefined,
     "aria-busy": state.status === "saving" ? true : undefined,
     "onChange": (event: ChangeEvent<Field>) => {
-      if (!memory.current.composing && !("isComposing" in event.nativeEvent && event.nativeEvent.isComposing)) edit.setDraft(event.target.value);
+      if (memory.current.composing) setComposed(event.target.value);
+      else if (!("isComposing" in event.nativeEvent && event.nativeEvent.isComposing)) edit.setDraft(event.target.value);
     },
-    "onCompositionStart": () => compose(true),
+    "onCompositionStart": (event: CompositionEvent<Field>) => compose(event.currentTarget.value),
     "onCompositionEnd": endComposition,
     "onKeyDown": (event: KeyboardEvent<Field>) => {
       if (event.nativeEvent.isComposing || memory.current.composing) return;
