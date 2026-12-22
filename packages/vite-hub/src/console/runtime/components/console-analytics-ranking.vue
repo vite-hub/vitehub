@@ -66,14 +66,14 @@ onBeforeUnmount(() => request?.abort());
       <span v-else class="flex h-7 items-center text-xs text-dimmed">{{ valueLabel }}</span>
     </template>
     <ConsoleState v-if="error" compact :error="error" :title="`Could not load ${title.toLowerCase()}`" :retry="load" />
-    <div v-else class="min-h-71 content-start transition-opacity" :class="{ 'opacity-60': loading && rows }">
+    <div v-else class="vh-ranking min-h-71 content-start transition-opacity" :class="{ 'opacity-60': loading && rows }">
       <div v-if="!rows" role="status" :aria-label="`Loading ${title.toLowerCase()}`" class="grid gap-1">
         <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-8" />
       </div>
-      <p v-else-if="!items.length" class="text-[13px] text-muted">Nothing in this period.</p>
+      <p v-else-if="!items.length" class="text-muted">Nothing in this period.</p>
       <ol v-else class="grid max-h-120 gap-1 overflow-y-auto">
-        <li v-for="item in items" :key="item.group ?? ''" class="relative flex h-8 items-center text-[13px]">
-          <span aria-hidden="true" class="absolute inset-y-0 start-0 rounded-md bg-elevated" :style="{ width: `${item.value / peak * 100}%` }" />
+        <li v-for="item in items" :key="item.group ?? ''" class="relative flex h-8 items-center">
+          <span aria-hidden="true" class="vh-ranking-bar absolute inset-y-0 start-0 rounded-md bg-elevated" :style="{ '--vh-ranking-share': `${item.value / peak * 100}%` }" />
           <component
             :is="item.group === null ? 'div' : 'button'"
             :type="item.group === null ? undefined : 'button'"
@@ -91,3 +91,13 @@ onBeforeUnmount(() => request?.abort());
     </div>
   </ConsoleSection>
 </template>
+
+<style scoped>
+.vh-ranking {
+  font-size: 0.8125rem;
+}
+
+.vh-ranking-bar {
+  width: var(--vh-ranking-share);
+}
+</style>
