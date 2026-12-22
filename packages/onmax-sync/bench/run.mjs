@@ -72,7 +72,7 @@ async function bundleSize(opts) {
   return { minB: raw.byteLength, gzipB: gzipSync(raw, { level: 9 }).byteLength }
 }
 
-function runTrace(create, trace) {
+function runTrace(create, trace, read = false) {
   const w = create("writer"), r = create("reader"), q = []
   let remoteEmits = 0
   w.onUpdate((u) => q.push(u))
@@ -83,11 +83,14 @@ function runTrace(create, trace) {
     q.length = 0
     const t0 = process.hrtime.bigint()
     applyOp(w, trace.ops[i])
+    const localText = read && w.text()
     const t1 = process.hrtime.bigint()
     assert.ok(q.length > 0 && q[0].byteLength > 0)
     const t2 = process.hrtime.bigint()
     for (const u of q) r.apply(u)
+    const remoteText = read && r.text()
     const t3 = process.hrtime.bigint()
+    if (read) assert.equal(localText, remoteText)
     if (i >= trace.warmup) {
       localUs.push(Number(t1 - t0) / 1e3)
       remoteUs.push(Number(t3 - t2) / 1e3)
@@ -105,14 +108,14 @@ function runSyncAndUndo(create, coldTrace, incTrace) {
   for (const op of coldTrace.ops) applyOp(src, op)
   const coldEnc = [], coldApply = [], incEnc = [], incApply = []
   let snapB = 0, diffB = 0, incSnapB = 0
-  for (let i = 0; i < 6; i++) {
+  for (let i = -10; i < 100; i++) {
     const peer = create(`cold-${i}`)
     peer.onUpdate(() => {})
     const t0 = process.hrtime.bigint(), snapBytes = src.encode(), t1 = process.hrtime.bigint()
     peer.apply(snapBytes)
     const t2 = process.hrtime.bigint()
     assert.equal(peer.text(), coldTrace.expected); snapB = snapBytes.byteLength
-    if (i > 0) { coldEnc.push(Number(t1 - t0) / 1e3); coldApply.push(Number(t2 - t1) / 1e3) }
+    if (i >= 0) { coldEnc.push(Number(t1 - t0) / 1e3); coldApply.push(Number(t2 - t1) / 1e3) }
 
     const a = create(`inc-a-${i}`), b = create(`inc-b-${i}`)
     a.onUpdate(() => {}); b.onUpdate(() => {}); a.insert(0, incTrace.initial); b.apply(a.encode())
@@ -121,7 +124,7 @@ function runSyncAndUndo(create, coldTrace, incTrace) {
     b.apply(diff)
     const s2 = process.hrtime.bigint()
     assert.equal(b.text(), incTrace.expected); diffB = diff.byteLength; incSnapB = a.encode().byteLength
-    if (i > 0) { incEnc.push(Number(s1 - s0) / 1e3); incApply.push(Number(s2 - s1) / 1e3) }
+    if (i >= 0) { incEnc.push(Number(s1 - s0) / 1e3); incApply.push(Number(s2 - s1) / 1e3) }
   }
   const initial = seedText(10_000), a = create("alice"), b = create("bob"), qa = [], qb = []
   a.onUpdate((u, source) => { if (source === undefined) qa.push(u) })
@@ -178,3 +181,33 @@ for (const [engine, create] of engines) {
 }
 if (texts["@onmax/sync"]) for (const k of Object.keys(texts.yjs)) assert.equal(texts["@onmax/sync"][k], texts.yjs[k], `parity mismatch: ${k}`)
 console.table(rows)
+
+const retries = []
+for (const delivered of [0, 100, 200]) {
+  const samples = new Map(engines.map(([name]) => [name, []]))
+  for (let i = -30; i < 200; i++) {
+    const trace = makeTrace(10_000, 0, 200, false, 606 + i)
+    for (const [engine, create] of i % 2 ? engines.toReversed() : engines) {
+      const writer = create("writer"), reader = create("reader")
+      writer.insert(0, trace.initial)
+      const acknowledged = writer.stateVector()
+      for (let j = 0; j < delivered; j++) applyOp(writer, trace.ops[j])
+      reader.apply(writer.encode())
+      for (let j = delivered; j < trace.ops.length; j++) applyOp(writer, trace.ops[j])
+      const delta = writer.encode(acknowledged)
+      const start = process.hrtime.bigint()
+      reader.apply(delta)
+      const elapsed = process.hrtime.bigint() - start
+      assert.equal(reader.text(), trace.expected)
+      if (i >= 0) samples.get(engine).push(Number(elapsed) / 1e3)
+    }
+  }
+  for (const [engine, times] of samples) retries.push({ engine, alreadyDelivered: delivered, applyP95us: p95(times) })
+}
+console.table(retries)
+
+const typing = makeTrace(10_000, 200, 2_000, true, 707)
+console.table(engines.map(([engine, create]) => {
+  const { localP95us, remoteP95us } = runTrace(create, typing, true)
+  return { engine, editAndReadP95us: localP95us, applyAndReadP95us: remoteP95us }
+}))

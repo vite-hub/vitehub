@@ -19,7 +19,7 @@ export type SyncDocument = ReturnType<typeof createDocument>
 type UpdateListener = (update: Uint8Array, source?: unknown) => void
 type Vector = Record<string, number>
 type History = { edits: Edit[], runs: Run[][], pending: Map<number, Edit>, undo: Edit[], depth: number }
-type Block = { first?: Run, count: number, size: number, next?: Block }
+type Block = { first?: Run, count: number, size: number, text?: string, next?: Block }
 type Run = { edit: Edit, start: number, end: number, hidden: number, block: Block, next?: Run }
 
 const BLOCK_RUNS = 64
@@ -34,6 +34,20 @@ function writer(value: unknown): value is string {
 
 function validReference(ref: Point | Span, edit: Edit) {
   return !!ref[0] && ref[1] > 0 && ref[1] < (ref[0] === edit[0] ? edit[1] : edit[2])
+}
+
+function sameEdit(a: Edit, b: Edit) {
+  if (a[2] !== b[2]) return false
+  const x = a[3]
+  const y = b[3]
+  if (x === y) return a[4]?.[0] === b[4]?.[0] && a[4]?.[1] === b[4]?.[1] && a[4]?.[2] === b[4]?.[2]
+  if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false
+  for (let i = 0; i < x.length; i++) {
+    const left = x[i]
+    const right = y[i]
+    if (left[0] !== right[0] || left[1] !== right[1] || left[2] !== right[2] || left[3] !== right[3]) return false
+  }
+  return true
 }
 
 function validEdit(edit: Edit) {
@@ -54,7 +68,7 @@ function validEdit(edit: Edit) {
 export function createDocument(actor: string = crypto.randomUUID()) {
   if (!writer(actor)) raise("DOCUMENT_ACTOR_INVALID")
   const histories = new Map<string, History>()
-  const head: Block = { first: undefined, count: 0, size: 0, next: undefined }
+  const head: Block = { first: undefined, count: 0, size: 0, text: undefined, next: undefined }
   let tail = head
   const listeners = new Set<UpdateListener>()
   let clock = 0
@@ -72,13 +86,14 @@ export function createDocument(actor: string = crypto.randomUUID()) {
 
   function place(run: Run, left?: Run) {
     const block = run.block
+    block.text = undefined
     if (left) left.next = run
     else block.first = run
     if (!run.hidden) block.size += run.end - run.start
     if (++block.count <= BLOCK_RUNS) return
     let first = block.first!
     for (let i = 0; i < BLOCK_RUNS / 2; i++) first = first.next!
-    const next: Block = { first, count: block.count - BLOCK_RUNS / 2, size: 0, next: block.next }
+    const next: Block = { first, count: block.count - BLOCK_RUNS / 2, size: 0, text: undefined, next: block.next }
     for (let moved: Run | undefined = first; moved && moved.block === block; moved = moved.next) {
       moved.block = next
       if (!moved.hidden) next.size += moved.end - moved.start
@@ -131,6 +146,7 @@ export function createDocument(actor: string = crypto.randomUUID()) {
         if (visible === (run.hidden === 0)) continue
         const change = delta * (run.end - run.start)
         size -= change
+        run.block.text = undefined
         run.block.size -= change
       }
     }
@@ -233,7 +249,7 @@ export function createDocument(actor: string = crypto.randomUUID()) {
         const log = history(edit[0])
         const existing = known(log, edit[1])
         if (existing) {
-          if (JSON.stringify(existing) !== JSON.stringify(edit)) raise("DOCUMENT_EDIT_CONFLICT")
+          if (!sameEdit(existing, edit)) raise("DOCUMENT_EDIT_CONFLICT")
           continue
         }
         const state = edit[1] === log.edits.length + 1 ? editState(edit, log) : "waiting"
@@ -341,9 +357,16 @@ export function createDocument(actor: string = crypto.randomUUID()) {
     },
     text() {
       let text = ""
-      for (let run = head.first; run; run = run.next) {
-        const value = run.edit[3]
-        if (!run.hidden && typeof value === "string") text += value.slice(run.start, run.end)
+      for (let block: Block | undefined = head; block; block = block.next) {
+        if (block.text === undefined) {
+          let part = ""
+          for (let run: Run | undefined = block.first; run && run.block === block; run = run.next) {
+            const value = run.edit[3]
+            if (!run.hidden && typeof value === "string") part += value.slice(run.start, run.end)
+          }
+          block.text = part
+        }
+        text += block.text
       }
       return text
     },

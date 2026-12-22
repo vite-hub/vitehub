@@ -100,7 +100,7 @@ function writeUtf8(pos: number, value: string): number {
 
 function writeString(pos: number, value: string): number {
   const len = value.length
-  if (len <= 21) {
+  if (len <= 63) {
     const end = pos + 1 + len * 3
     const buf = end > scratch.length ? grow(end) : scratch
     let p = pos + 1
@@ -126,10 +126,27 @@ function writeString(pos: number, value: string): number {
         buf[p++] = 0x80 | (c & 0x3F)
       }
     }
+    if (p - pos > 64) return writeUtf8(pos, value)
     buf[pos] = (p - pos - 1) << 1
     return p
   }
   return value.isWellFormed() ? writeUtf8(pos, value) : writeUtf16(pos, value)
+}
+
+function writeChain(pos: number, edits: Edit[], from: number, to: number) {
+  const count = to - from
+  let p = writeUint(pos, count * 2)
+  const buf = p + count > scratch.length ? grow(p + count) : scratch
+  for (let k = from; k < to; k++) {
+    const code = (edits[k][3] as string).charCodeAt(0)
+    if (code >= 0x80) {
+      let run = ""
+      for (let j = from; j < to; j++) run += edits[j][3]
+      return writeString(pos, run)
+    }
+    buf[p++] = code
+  }
+  return p
 }
 
 function canChain(edit: Edit, actor: string, seq: number, clock: number, prevLen: number): boolean {
@@ -229,11 +246,9 @@ export function bytes(edits: Edit[], singleActorStart?: number) {
         prevSeq++
         prevClock++
       }
-      let run = ""
-      for (let k = i; k < endIdx; k++) run += edits[k][3]
       if (pos >= scratch.length) grow(pos + 1)
       scratch[pos++] = CHAIN
-      pos = writeString(pos, run)
+      pos = writeChain(pos, edits, i, endIdx)
       i = endIdx - 1
       continue
     }
@@ -244,9 +259,9 @@ export function bytes(edits: Edit[], singleActorStart?: number) {
     const clock = edit[2]
     const value = edit[3]
     const after = edit[4]
-    const idx = actorIndex !== undefined ? actorIndex.get(actor)! : 0
+    const sameActor = prevIdx >= 0 && (!actorIndex || actor === prevActor)
+    const idx = sameActor ? prevIdx : actorIndex !== undefined ? actorIndex.get(actor)! : 0
     const kind = typeof value === "string" ? (after !== undefined ? 1 : 0) : value === null ? 3 : 2
-    const sameActor = prevIdx >= 0 && idx === prevIdx
     const seqNext = prevSeq > 0 && seq === prevSeq + 1
     const implicitClock = prevClock > 0 ? clock === prevClock + 1 : clock === seq
     const afterPrev = kind === 1 && after !== undefined && (
@@ -271,7 +286,7 @@ export function bytes(edits: Edit[], singleActorStart?: number) {
     if (typeof value === "string") {
       pos = writeString(pos, value)
       if (after !== undefined && !afterPrev) {
-        const refIdx = actorIndex !== undefined ? actorIndex.get(after[0])! : 0
+        const refIdx = actorIndex && after[0] !== actor ? actorIndex.get(after[0])! : idx
         pos = writeUint(writeUint(writeUint(pos, refIdx), after[1]), after[2])
       }
       prevLen = value.length
@@ -281,7 +296,7 @@ export function bytes(edits: Edit[], singleActorStart?: number) {
         pos = writeUint(pos, value.length)
         for (let j = 0; j < value.length; j++) {
           const span = value[j]
-          const refIdx = actorIndex !== undefined ? actorIndex.get(span[0])! : 0
+          const refIdx = actorIndex && span[0] !== actor ? actorIndex.get(span[0])! : idx
           pos = writeUint(writeUint(writeUint(writeUint(pos, refIdx), span[1]), span[2]), span[3] - span[2])
         }
       }
@@ -380,6 +395,7 @@ function decodeUtf8(input: Uint8Array, start: number, len: number): string {
 
 function decodeText(input: Uint8Array, end: number): string {
   const tag = readUint(input, end)
+  if (tag === 2 && rpos < end && input[rpos] < 0x80) return ASCII[input[rpos++]]
   if (tag === 1) fail()
   const len = (tag - (tag & 1)) / 2
   if (len === 0) return ""

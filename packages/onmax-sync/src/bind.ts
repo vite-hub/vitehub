@@ -5,6 +5,8 @@ import type { SyncConnection, SyncStatus } from "./index.ts"
 const incomingFrames = new WeakMap<Uint8Array, string>()
 
 function encode(bytes: Uint8Array) {
+  if (bytes.toBase64) return bytes.toBase64()
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
   let binary = ""
   for (let i = 0; i < bytes.length; i += 8192) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -13,6 +15,7 @@ function encode(bytes: Uint8Array) {
 }
 
 function decode(update: string) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(update)
   const binary = atob(update)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)

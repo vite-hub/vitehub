@@ -17,6 +17,30 @@ it("gives concurrent tabs independent writers and encodes a web response body", 
   expect(first.text()).toBe("b")
 })
 
+it("checks clocks, insertion points and all deletion spans when replaying edits", () => {
+  const doc = createDocument("reader")
+  const edits: Edit[] = [
+    ["a", 1, 1, "abc"],
+    ["a", 2, 2, "!", ["a", 1, 2]],
+    ["a", 3, 3, [["a", 1, 0, 1], ["a", 1, 2, 3]]],
+    ["a", 4, 4, null],
+  ]
+  doc.apply(bytes(edits))
+  expect(doc.apply(bytes(edits))).toBe(false)
+  const conflicts: Edit[] = [
+    ["a", 1, 2, "abc"],
+    ["a", 2, 2, "!"],
+    ["a", 2, 2, "!", ["a", 1, 1]],
+    ["a", 3, 3, [["a", 1, 0, 1]]],
+    ["a", 3, 3, [["a", 1, 0, 1], ["a", 1, 1, 3]]],
+    ["a", 4, 4, "!"],
+  ]
+  for (const edit of conflicts) {
+    expect(() => doc.apply(bytes([edit]))).toThrow(expect.objectContaining({ code: "DOCUMENT_EDIT_CONFLICT" }))
+  }
+  expect(doc.text()).toBe("ab!c")
+})
+
 it("rejects whole batches without keeping edits, undo entries or pending conflicts", () => {
   const doc = createDocument("a")
   const vector = doc.stateVector()
@@ -284,4 +308,25 @@ it("retains a pending edit when a rejected batch supplies an invalid dependency"
   expect(doc.apply(pending)).toBe(false)
   doc.apply(bytes([["a", 1, 1, "ok"]]))
   expect(doc.text()).toBe("ok!")
+})
+
+it("refreshes visible text across blocks after overlapping deletes and undo", () => {
+  const a = createDocument("a")
+  const b = createDocument("b")
+  const text = "0123456789".repeat(20)
+  for (let i = 0; i < text.length; i++) a.insert(i, text[i])
+  b.apply(a.encode())
+  expect(a.text()).toBe(text)
+  expect(b.text()).toBe(text)
+  a.delete(5, 120)
+  b.delete(85, 100)
+  expect(a.text()).toBe(text.slice(0, 5) + text.slice(125))
+  expect(b.text()).toBe(text.slice(0, 85) + text.slice(185))
+  a.apply(b.encode(a.stateVector()))
+  expect(a.text()).toBe(text.slice(0, 5) + text.slice(185))
+  a.undo()
+  expect(a.text()).toBe(b.text())
+  b.undo()
+  a.apply(b.encode(a.stateVector()))
+  expect(a.text()).toBe(text)
 })
