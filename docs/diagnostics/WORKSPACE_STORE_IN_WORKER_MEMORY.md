@@ -1,6 +1,6 @@
 ---
 description: "Fix WORKSPACE_STORE_IN_WORKER_MEMORY in ViteHub. A Cloudflare or Vercel build keeps Workspace files in memory, and they are lost when the instance stops."
-seo.title: "WORKSPACE_STORE_IN_WORKER_MEMORY: Workspace files in memory"
+seo.title: "WORKSPACE_STORE_IN_WORKER_MEMORY: Files in memory"
 ---
 
 A production build prints `WORKSPACE_STORE_IN_WORKER_MEMORY`. This is a notice, not an error, and the build continues. At least one Workspace uses the default Memory Store. The Store keeps the files that the app writes in the memory of one server instance. The files are lost when the instance stops, and other instances do not see them. Sources still read from the bundle.
