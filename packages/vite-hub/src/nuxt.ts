@@ -1071,6 +1071,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     if (await writeConsoleAppModule(appModule) && consoleDevServer) reloadGeneratedServerModule(consoleDevServer, file)
   }
   const viteConfig = nuxt.options.vite as UserConfig & {
+    vitehubNuxtBuild?: boolean
     [VITEHUB_GENERATED_ROOT]?: string
     [VITEHUB_NITRO_CONFIG_CONTEXT]?: true
     [VITEHUB_NITRO_SCAN_DIRS]?: string[]
@@ -1339,6 +1340,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const generatedRoot = join(nuxt.options.buildDir, "vitehub")
   viteConfig[VITEHUB_GENERATED_ROOT] = generatedRoot
   viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] = true
+  viteConfig.vitehubNuxtBuild = !nuxt.options.dev
   viteConfig[VITEHUB_NUXT_HINTS] = true
   const hints: ViteHubHintsConfig = { root: projectRoot, [VITEHUB_PROJECT_ROOT]: projectRoot, command: nuxt.options.dev ? "serve" : "build" }
   let replayHints: Parameters<typeof reportViteHubHint>[1][] = []
