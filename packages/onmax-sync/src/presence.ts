@@ -7,6 +7,8 @@ export interface PresenceOptions {
 
 type Channel = Pick<SyncConnection, "send" | "on" | "status" | "onStatus">
 
+const lastSequenceByChannel = new WeakMap<Channel, number>()
+
 export function createPresence<State>(channel: Channel, actor: string, { topic = "presence", timeout = 30_000 }: PresenceOptions = {}) {
   const states = new Map<string, State>()
   const peers = new Map<string, { sequence: number, seen: number }>()
@@ -19,6 +21,12 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
     for (const listener of listeners) listener(states)
   }
 
+  function next() {
+    sequence = (lastSequenceByChannel.get(channel) ?? 0) + 1
+    lastSequenceByChannel.set(channel, sequence)
+    return sequence
+  }
+
   function publish() {
     if (states.has(actor)) channel.send(topic, [actor, sequence, states.get(actor)])
   }
@@ -29,7 +37,7 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
       if (!states.delete(actor)) return
     }
     else states.set(actor, state)
-    channel.send(topic, [actor, ++sequence, state])
+    channel.send(topic, [actor, next(), state])
     changed()
   }
 
@@ -94,7 +102,7 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
       clearInterval(timer)
       off()
       offStatus()
-      if (states.has(actor)) channel.send(topic, [actor, ++sequence, null])
+      if (states.has(actor)) channel.send(topic, [actor, next(), null])
       listeners.clear()
       states.clear()
       peers.clear()

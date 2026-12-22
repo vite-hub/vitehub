@@ -70,3 +70,43 @@ it("refreshes heartbeats without emitting changes, ignores stale states and expi
   expect(send).toHaveBeenLastCalledWith("cursors", ["a", 2, null])
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it("shows a peer that rejoins on the same channel and ignores frames from its previous lifetime", ({ onTestFinished }) => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  let deliver: (message: unknown) => void = () => {}
+  const channel = (send: (topic: string, message: unknown) => boolean, on = (_topic: string, _receive: (message: unknown) => void) => () => {}) => ({
+    send,
+    on,
+    status: () => "connected" as const,
+    onStatus: () => () => {},
+  })
+  const alice = createPresence<string>(channel(() => true, (_topic, receive) => {
+    deliver = receive
+    return () => {}
+  }), "alice", { timeout: 300 })
+  const frames: unknown[] = []
+  const shared = channel((_topic, message) => {
+    frames.push(message)
+    deliver(message)
+    return true
+  })
+
+  const first = createPresence<string>(shared, "bob", { timeout: 300 })
+  first.set("first")
+  first.destroy()
+  expect(alice.states().has("bob")).toBe(false)
+  const delayed = frames.slice()
+
+  const second = createPresence<string>(shared, "bob", { timeout: 300 })
+  second.set("second")
+  expect(alice.states().get("bob")).toBe("second")
+  vi.advanceTimersByTime(900)
+  expect(alice.states().get("bob")).toBe("second")
+  for (const frame of delayed) deliver(frame)
+  expect(alice.states().get("bob")).toBe("second")
+
+  second.destroy()
+  expect(alice.states().has("bob")).toBe(false)
+  alice.destroy()
+})
