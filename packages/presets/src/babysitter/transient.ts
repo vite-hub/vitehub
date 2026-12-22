@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { forgeErrorStatus } from "@vite-hub/forge";
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type";
 
 const transientStatuses = new Set([502, 503, 504]);
 const transientMessage = /fetch failed|socket hang up|socket disconnected|other side closed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_/i;
@@ -47,5 +48,5 @@ export async function retryTransient<T>(read: () => Promise<T>, signal?: AbortSi
 }
 
 export function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+  return isNativeError(error) && error.name === "AbortError";
 }
