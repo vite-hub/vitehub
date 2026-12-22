@@ -73,6 +73,8 @@ describe("checkWorkflowSource", () => {
 describe("checkWorkflowSource step use", () => {
   it.each([
     ["passes step to a function", workflowWith("    return await notify(step)", "declare function notify(step: unknown): Promise<void>")],
+    ["passes step to a function in an enum initializer", workflowWith("    enum Status { Ready = Number(Boolean(step)) }")],
+    ["saves step in a constructor parameter property", workflowWith("    class Holder { constructor(public saved = step) {} }")],
     ["saves step in a variable", workflowWith("    const s = step\n    return await s.do(\"charge\", async () => 1)")],
     ["reads a method without a call", workflowWith("    const run = step.do\n    return await run(\"charge\", async () => 1)")],
     ["calls a method by a computed key", workflowWith("    return await step[\"do\"](\"charge\", async () => 1)")],
