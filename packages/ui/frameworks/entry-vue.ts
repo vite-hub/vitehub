@@ -4,7 +4,8 @@ import type { Component } from "vue";
 import { examples } from "./.generated/vue.ts";
 import type { FrameworkEntry } from "./entries.ts";
 
-const load = async (example: string): Promise<Component> => (await (examples as Record<string, () => Promise<{ default: Component }>>)[example]!()).default;
+const loaders = new Map(Object.entries(examples));
+const load = async (example: string): Promise<Component> => (await loaders.get(example)!()).default;
 
 export const entry: FrameworkEntry = {
   async render(example) {
