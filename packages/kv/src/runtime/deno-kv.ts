@@ -1,7 +1,9 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariant } from "@vite-hub/internal/invariant"
 import type { KVPageOptions, ResolvedDenoKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
+import { kvBatchConcurrency } from "./batch.ts"
 import { createCursorHistory, recordCursor } from "./cursor-history.ts"
 import { ttlMilliseconds } from "./ttl.ts"
 
@@ -118,9 +120,7 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     options,
     async clear(base = "") {
       const kv = await open()
-      for (const key of await matchingKeys(base)) {
-        await kv.delete(key)
-      }
+      await mapWithLimit(await matchingKeys(base), kvBatchConcurrency, key => kv.delete(key))
     },
     dispose() {
       return disposal ??= (async () => {
