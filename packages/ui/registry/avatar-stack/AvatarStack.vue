@@ -39,7 +39,6 @@ const label = computed(() => `${unique.value.length} ${unique.value.length === 1
         :src="person.image"
         :user="person.user"
         :size="size === 'lg' ? 40 : size === 'sm' ? 24 : 32"
-        style="width: 100%; height: 100%"
       />
       <span v-else data-slot="avatar-stack-fallback">{{ initials(person.name) }}</span>
     </span>

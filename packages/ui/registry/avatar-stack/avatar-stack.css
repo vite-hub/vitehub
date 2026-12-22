@@ -52,7 +52,11 @@
   }
 
   [data-slot="avatar-stack-image"] {
-    height: 100%;
-    width: 100%;
+    /* Constrain the pixel size set by unlogo to the size of the stack item. */
+    grid-template: 100% / 100%;
+    max-height: 100%;
+    max-width: 100%;
+    min-height: 100%;
+    min-width: 100%;
   }
 }
