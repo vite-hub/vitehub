@@ -63,7 +63,7 @@ export function resolveConsoleSectionDetails(
   if (isConsoleBuiltinSectionId(section)) return consoleSectionDetails[section]
   const contributed = navigation && Object.hasOwn(navigation.contributions, section) ? navigation.contributions[section] : undefined
   return contributed
-    ? { description: contributed.description, icon: contributed.icon, label: contributed.label, routeName: consoleSectionRouteName(section) }
+    ? { description: contributed.description, icon: contributed.icon, label: contributed.label, routeName: consoleSectionRouteName(section), ...contributed.view.kind === "console-app" ? { letter: contributed.label.charAt(0) } : {} }
     : undefined
 }
 

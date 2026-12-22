@@ -58,8 +58,8 @@ const groups = computed(() => {
   for (const section of sections.value) {
     if (section.id === "setup") continue;
     const current = section.id === props.active;
-    if (navigation.value?.contributions[section.id]?.view.kind === "console-app") apps.push({ ...section, current, letter: section.label.charAt(0) });
-    else standard.push({ ...section, current, letter: undefined });
+    if (navigation.value?.contributions[section.id]?.view.kind === "console-app") apps.push({ ...section, current });
+    else standard.push({ ...section, current });
   }
   return [
     ...(apps.length ? [{ key: "apps", label: "Apps", items: apps }] : []),
