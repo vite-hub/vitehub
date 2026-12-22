@@ -198,7 +198,7 @@ export function PromptInputAttachments({ disabled = false }: PromptInputAttachme
   );
 }
 
-export function PromptInputSubmit({ onClick, children, ...rest }: PromptInputSubmitProps) {
+export function PromptInputSubmit({ disabled = false, onClick, children, ...rest }: PromptInputSubmitProps) {
   const context = useContext(Context);
   if (!context) return null;
   const { status, canSubmit, preparing } = context;
@@ -215,7 +215,7 @@ export function PromptInputSubmit({ onClick, children, ...rest }: PromptInputSub
         data-variant={view.variant}
         data-loading={view.loading ? "" : undefined}
         aria-label={view.label}
-        disabled={view.inactive || view.loading}
+        disabled={disabled || view.inactive || view.loading}
         onClick={(event) => {
           onClick?.(event);
           context.press();

@@ -169,7 +169,7 @@ function packageVersions(read: RegistrySource["read"], path: string): Record<str
 function portItem(item: RegistryItem, port: Port): Record<string, unknown> {
   const { extends: _extends, config, ...rest } = item;
   const { registries, ...settings } = config ?? {};
-  const description = item.type === "registry:base" ? frameworks[port].base : item.description;
+  const description = item.type !== "registry:base" ? item.description : port === "react" ? frameworks.react.base : frameworks.svelte.base;
   if (port === "react") {
     return { ...item, description, ...(registries ? { config: { ...settings, registries: Object.fromEntries(Object.entries(registries).map(([name, url]) => [name, url.replace("/r/", "/r/react/")])) } } : {}) };
   }
@@ -244,6 +244,6 @@ export function buildRegistry(source: RegistrySource, framework: Framework = "vu
   const out: Record<string, string> = {};
   for (const item of items) out[`${prefix}${item.name}.json`] = json({ $schema: frameworks[framework].schema, ...shape(item) });
   const index = items.map((item) => shape({ ...item, ...(item.files ? { files: item.files.map(({ content: _content, ...file }) => file) } : {}) }));
-  out[`${prefix}registry.json`] = json({ ...registry, ...(port ? { $schema: frameworks[port].schema.replace("registry-item", "registry") } : {}), items: index });
+  out[`${prefix}registry.json`] = json({ ...registry, ...(port ? { $schema: frameworks[framework].schema.replace("registry-item", "registry") } : {}), items: index });
   return out;
 }
