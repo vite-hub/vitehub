@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { appendFile, readdir, readFile } from "node:fs/promises"
 import { constants } from "node:os"
 import { join, resolve } from "node:path"
@@ -137,17 +137,31 @@ function changedFiles(workspaceRoot, base) {
   return output.split("\0").filter(Boolean)
 }
 
-export function affectedPackageNames(packages, files) {
+function filesReadingTestFolder(workspaceRoot, directory) {
+  const args = ["grep", "-lE", `(\\.\\./|packages/)${directory}/test/`, "--", "packages", "playground", "fixtures", ":(exclude)*.md"]
+  const { status, stdout, stderr } = spawnSync("git", args, { cwd: workspaceRoot, encoding: "utf8" })
+  if (status === 0) return stdout.split("\n").filter(Boolean)
+  if (status === 1) return []
+  throw new Error(`Cannot search for readers of packages/${directory}/test: ${stderr}`)
+}
+
+export function affectedPackageNames(packages, files, filesReadingTestsOf) {
   const packageByName = new Map(packages.map(pkg => [pkg.name, pkg]))
   const packageByPath = new Map(packages.map(pkg => [pkg.path, pkg]))
   const allNames = packages.map(pkg => pkg.name)
   const changed = new Set()
-  for (const file of files) {
+  const testsChanged = new Set()
+  const queue = [...files]
+  for (const file of queue) {
     const owner = /^packages\/[^/]+(?=\/)/.exec(file)?.[0]
     if (owner) {
       const pkg = packageByPath.get(owner)
       if (!pkg) return allNames
-      changed.add(pkg.name)
+      if (!file.startsWith(`${owner}/test/`)) changed.add(pkg.name)
+      else if (!testsChanged.has(pkg.name)) {
+        testsChanged.add(pkg.name)
+        queue.push(...filesReadingTestsOf(owner.slice("packages/".length)))
+      }
       continue
     }
     const outside = OUTSIDE_TEST_INPUTS.find(([prefix]) => file.startsWith(prefix))
@@ -171,7 +185,7 @@ export function affectedPackageNames(packages, files) {
     affected.add(name)
     pending.push(...dependents.get(name))
   }
-  return [...affected].sort((left, right) => left.localeCompare(right))
+  return [...affected.union(testsChanged)].sort((left, right) => left.localeCompare(right))
 }
 
 function leadingBuildTargets(script) {
@@ -358,7 +372,7 @@ export async function runPackageTask(options) {
   const { packageByName } = selection
   let selected = selection.selected
   if (options.affectedBase) {
-    const affected = new Set(affectedPackageNames(packages, changedFiles(workspaceRoot, options.affectedBase)))
+    const affected = new Set(affectedPackageNames(packages, changedFiles(workspaceRoot, options.affectedBase), directory => filesReadingTestFolder(workspaceRoot, directory)))
     selected = selected.filter(pkg => affected.has(pkg.name))
   }
   if (options.list) {
