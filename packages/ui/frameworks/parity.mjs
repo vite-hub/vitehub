@@ -196,12 +196,21 @@ for (const example of examples) {
           const actual = actuals[position]
           if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
-          const accepted = (difference) => {
-            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
-            if (entry) used.add(entry)
-            return entry
-          }
-          const unexpected = differences(expected.steps, actual.steps).filter(difference => !accepted(difference))
+          const normalized = actual.steps.map(step => ({
+            ...step,
+            tree: step.tree.map(line => {
+              if (!line.trimStart().startsWith("<svg ")) return line
+              return line.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => {
+                  const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "tree" && (!item.step || item.step === step.step) && item.match === token)
+                  if (entry) used.add(entry)
+                  return !entry
+                })
+                return classes.length ? ` class="${classes.join(" ")}"` : ""
+              })
+            }),
+          }))
+          const unexpected = differences(expected.steps, normalized)
           if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
         }
       } finally {
