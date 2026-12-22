@@ -95,7 +95,7 @@ await attempt("prerender", async () => {
   await new Promise(resolve => setTimeout(resolve, 20))
   const second = await ask("/stats")
   const fixed = stamp(first) !== undefined && stamp(first) === stamp(second)
-  const onRequest = mode !== "node"
+  const onRequest = mode === "dev"
   note(onRequest ? `page that reads KV, rendered on request in ${mode}` : "page that reads KV was prerendered at build", first.status === 200 && /stats-visits:\d+/.test(first.text) && fixed !== onRequest, `HTTP ${first.status} ${/stats-visits:\d*/.exec(first.text)?.[0]} same render stamp twice=${fixed}`)
 })
 

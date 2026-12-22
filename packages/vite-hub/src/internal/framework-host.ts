@@ -11,6 +11,9 @@
  *   the config that phase one resolved.
  * - Phase two has only the Vite plugins that the caller passes as the app's own. They build `server/` as they do in
  *   dev. They stay out of the `ssr` environment, because phase one already ran them on the framework's code.
+ * - The framework prerenders in phase one, in plain Node, where the external ViteHub runtime has no generated config.
+ *   Phase one sets `VITEHUB_PRERENDER=1` in the process environment for that time. A runtime that reads it resolves
+ *   its store as Nitro's prerender does, so a Cloudflare KV store reads the local folder and not a binding.
  * - Phase two keeps each prerendered page as `about.html` and as `about/index.html`. Nitro's Node server serves
  *   `/about` only from the second. Cloudflare serves it from the first and redirects to `/about/` without it.
  *
@@ -73,7 +76,8 @@ export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
   const phaseOne: Plugin = {
     name: "vite-hub/framework-build",
     enforce: "pre",
-    async config(config) {
+    async config(config, env) {
+      if (env.command === "build") process.env.VITEHUB_PRERENDER = "1"
       const entries = config.plugins ?? []
       const groups = await Promise.all(entries.map(entry => flattenPlugins([entry])))
       beside = entries.filter((_, index) => !groups[index]!.includes(phaseOne))
@@ -95,6 +99,7 @@ export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
     pluginsBeside: () => beside,
     async buildServer(input) {
       if (!resolved) throw new Error("[vite-hub] The framework build did not resolve a Vite config before it called the ViteHub adapter.")
+      delete process.env.VITEHUB_PRERENDER
       writeBothPageFiles(input.publicDir)
       const own = await flattenPlugins(input.plugins ?? [])
       for (const plugin of own) {

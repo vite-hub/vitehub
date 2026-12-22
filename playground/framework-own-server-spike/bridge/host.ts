@@ -46,6 +46,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
 
   /** Dev only. */
   function framework(dev: boolean, service: boolean): Plugin {
+    // SAFETY: the `nitro` key in the `config` hook's return is Nitro's augmentation of the Vite config, which this file does not load.
     return {
       name: frameworkPluginName,
       enforce: "pre",
@@ -83,6 +84,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
           `export default defineHandler(event => event.runtime?.node?.req?.[key]?.(event.req) ?? new Response(null, { status: 404 }))`,
           ``,
         ]).join("\n"))
+        // SAFETY: `nitro` is Nitro's own key in the Vite config, declared by a module augmentation this file does not load.
         return { nitro: { devServer: { runner: "self" }, handlers: [{ route: "/**", handler }] } } as UserConfig
       },
       async configureServer(server) {
@@ -97,6 +99,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
         const answer: Continuation = (request) => {
           const { method, headers, body } = request
           // A request without Node objects: srvx then gives the framework a Node pair of its own and returns its answer as a `Response`.
+          // SAFETY: `duplex` is a field of the Fetch standard that the DOM type of `RequestInit` does not list.
           return fetchNodeHandler(rest, new Request(request.url, { method, headers, body, duplex: "half" } as RequestInit))
         }
         server.middlewares.use((req, _res, next) => {

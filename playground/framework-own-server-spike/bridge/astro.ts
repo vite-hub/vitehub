@@ -1,8 +1,13 @@
-/** Astro part: the adapter is ViteHub. It brings the ViteHub Vite plugins and hands Nitro a `{ fetch }` entry. */
-import { fileURLToPath } from "node:url"
+/**
+ * Astro part. The adapter is in the `vite-hub` package (`src/internal/framework-astro.ts`) and has no public entry
+ * yet, so this file loads the built module by path. It adds the dev half to it: `host.ts` and the plugin below. An app
+ * that only builds can import the package file itself.
+ */
 import { frameworkHost } from "./host.ts"
-import type { AstroIntegration } from "astro"
-import type { Plugin, PluginOption } from "vite"
+import type { Plugin } from "vite"
+import type * as Adapter from "../../../packages/vite-hub/src/internal/framework-astro.ts"
+
+const { vitehub: adapter }: typeof Adapter = await import(new URL("../node_modules/vite-hub/dist/internal/framework-astro.js", import.meta.url).href)
 
 /**
  * Astro's `astro:vite-plugin-file-url` resolves every `file://` id again as a plain path. Nitro's dev environment
@@ -26,32 +31,8 @@ function keepNitroExternals(): Plugin {
   }
 }
 
-export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}): AstroIntegration {
+export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}) {
   const host = frameworkHost(options)
-  let entry = ""
-  let publicDir = ""
-  let appPlugins: PluginOption[] = []
-  return {
-    name: "vitehub",
-    hooks: {
-      "astro:config:setup": ({ command, config, updateConfig }) => {
-        // `vite.plugins` of the Astro config, before ViteHub adds its own. Astro's core plugins are not in this list.
-        appPlugins = config.vite.plugins ?? []
-        // `astro build` starts a short Vite dev server to sync types. Nitro's dev server must not start in it.
-        updateConfig({ vite: { plugins: [host.plugins({ dev: command === "dev", service: true }), keepNitroExternals()] } })
-      },
-      "astro:config:done": ({ config, setAdapter }) => {
-        entry = fileURLToPath(new URL("entry.mjs", config.build.server))
-        publicDir = fileURLToPath(config.build.client)
-        setAdapter({
-          name: "vitehub",
-          entrypointResolution: "auto",
-          serverEntrypoint: fileURLToPath(new URL("./astro-entry.ts", import.meta.url)),
-          adapterFeatures: { buildOutput: "server", middlewareMode: "classic" },
-          supportedAstroFeatures: { hybridOutput: "stable", staticOutput: "stable", serverOutput: "stable", sharpImageService: "stable" },
-        })
-      },
-      "astro:build:done": () => host.buildServer({ entry, publicDir, plugins: appPlugins }),
-    },
-  }
+  // `service: true`: Nitro serves Astro's `ssr` entry in dev, as it does in production.
+  return adapter(options, { ...host, plugins: input => [host.plugins({ ...input, service: true }), keepNitroExternals()] })
 }

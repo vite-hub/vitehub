@@ -2,7 +2,10 @@
 import { number } from "valibot"
 import { kv } from "vite-hub/kv"
 
-// Reads KV while the page is prerendered. astro.config.mjs decides whether this page is prerendered.
+// Reads KV while the page is prerendered. Astro prerenders in plain Node. On the Cloudflare host the read goes to the
+// local KV folder, as it does in a Nitro prerender.
+export const prerender = true
+
 const [error, visits] = await kv.get("visits", { schema: number() })
 if (error) throw error
 ---

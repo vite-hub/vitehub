@@ -59,6 +59,7 @@ describe("the build half of the framework host", () => {
 
     expect(Object.keys(phaseOne.environments), "The ViteHub plugins are off in the framework's build.").not.toContain("nitro")
     expect(host.pluginsBeside()).toEqual([userPlugin])
+    expect(process.env.VITEHUB_PRERENDER, "The framework prerenders now, in plain Node.").toBe("1")
     expect(seen).toEqual(["ssr:framework/entry.ts"])
     const entry = join(root, "framework-out/entry.js")
     const built = await readFile(entry, "utf8")
@@ -70,6 +71,7 @@ describe("the build half of the framework host", () => {
     await host.buildServer({ entry, publicDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
     expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
+    expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
     expect([...environments], "Phase one already ran the app's plugins on the framework's code.").toEqual(["nitro"])
     const server = await outputText(join(root, ".output/server"))
     expect(server).not.toContain("__USER_PLUGIN__")

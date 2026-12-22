@@ -1,36 +1,11 @@
-/** SvelteKit part: the adapter is ViteHub. It brings the ViteHub Vite plugins and hands Nitro a `{ fetch }` entry. */
-import { rmSync, writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+/**
+ * SvelteKit part. The adapter is in the `vite-hub` package (`src/internal/framework-sveltekit.ts`) and has no public
+ * entry yet, so this file loads the built module by path. It adds the dev half of `host.ts` to it. An app that only
+ * builds can import the package file itself.
+ */
 import { frameworkHost } from "./host.ts"
-import type { Adapter } from "@sveltejs/kit"
+import type * as Adapter from "../../../packages/vite-hub/src/internal/framework-sveltekit.ts"
 
-export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}): Adapter {
-  const host = frameworkHost(options)
-  return {
-    name: "vitehub",
-    vite: { plugins: { post: [host.plugins()] } },
-    async adapt(builder) {
-      const out = resolve(host.root(), ".vitehub/framework/sveltekit")
-      rmSync(out, { force: true, recursive: true })
-      builder.writeClient(`${out}/client${builder.config.paths.base}`)
-      builder.writePrerendered(`${out}/client${builder.config.paths.base}`)
-      builder.writeServer(`${out}/server`)
-      builder.generateServerInstance(`${out}/server.js`, { serverDirectory: `${out}/server` })
-      writeFileSync(`${out}/entry.js`, [
-        `import { server } from "./server.js"`,
-        ``,
-        `const ready = server.init({ env: globalThis.process?.env ?? {} })`,
-        ``,
-        `export default {`,
-        `  async fetch(request) {`,
-        `    await ready`,
-        `    return server.respond(request, { getClientAddress: () => request.ip ?? "" })`,
-        `  },`,
-        `}`,
-        ``,
-      ].join("\n"))
-      // SvelteKit brings ViteHub through its own plugin, so every other entry of `plugins` is the app's own.
-      await host.buildServer({ entry: `${out}/entry.js`, publicDir: `${out}/client`, plugins: host.pluginsBeside() })
-    },
-  }
-}
+const { vitehub: adapter }: typeof Adapter = await import(new URL("../node_modules/vite-hub/dist/internal/framework-sveltekit.js", import.meta.url).href)
+
+export const vitehub = (options: Parameters<typeof frameworkHost>[0] = {}) => adapter(options, frameworkHost(options))

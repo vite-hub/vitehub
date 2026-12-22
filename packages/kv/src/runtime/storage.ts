@@ -71,7 +71,7 @@ function hostedConfig(): HostedConfig {
     return { kv: generatedConfig.kv, ...(loadDatabases ? { loadDatabases } : {}) }
   }
   const env = typeof process !== "undefined" ? process.env : {}
-  return { kv: normalizeKVOptions(undefined, { env, hosting: inferHosting(env) }) || false }
+  return { kv: normalizeKVOptions(undefined, { env, hosting: inferHosting(env), prerender: readEnv(env, "VITEHUB_PRERENDER") === "1" }) || false }
 }
 
 function hostedCapabilities(name: string): KVCapabilities {
