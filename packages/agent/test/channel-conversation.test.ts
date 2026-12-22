@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { Chat, Message } from "chat"
@@ -24,6 +22,7 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentCapabilityDefinition, AgentChatOptions } from "../src/types.ts"
 import type { OperationApp } from "@vite-hub/internal/operations"
@@ -112,7 +111,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
   })
 }
 
-
 interface Fixture {
   adapter: ReturnType<typeof telegramAdapter>
   invocationStore: ReturnType<typeof createMemoryAgentInvocationStore>
@@ -122,10 +120,8 @@ interface Fixture {
   say: (id: number, text: string, extra?: Partial<TelegramMessage>, chat?: number, webhook?: string) => Promise<void>
 }
 
-const cleanups: Array<() => Promise<void>> = []
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
-  for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
 let memoryFixtures = 0
@@ -156,8 +152,7 @@ interface FixtureOptions {
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   vi.useFakeTimers({ toFake: ["Date"] })
   const idOffset = (options.state === "memory" ? ++memoryFixtures : 0) * 10_000
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-conversation-"))
-  cleanups.push(() => rm(directory, { force: true, recursive: true }))
+  const directory = await tempDir("vitehub-conversation-")
   const kind = options.state ?? "libsql"
   const libsql = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
   const state = kind === "cloudflare" ? createCloudflareAgentState({ namespace: createFakeCloudflareStateNamespace() }) : kind === "libsql" ? libsql : undefined

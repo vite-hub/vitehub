@@ -3563,10 +3563,11 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       if (registration.durableState && (!isDurableAgentState(deliveryState.state) || !isDurableAgentState(channelState.state))) {
         return createJsonErrorResponse(503, "This Channel requires durable State. Configure persistent SQLite/libSQL storage or Cloudflare Durable Objects.")
       }
-      await deliveryState.state.connect()
-      const webhookPayload = parseWebhookPayload(rawBody)
-      const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-      const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
+      const untracked = isUntrackedChannelWebhook(registration)
+      if (!untracked) await deliveryState.state.connect()
+      const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
+      const messageIdentity = untracked ? undefined : agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
+      const payloadFingerprints = untracked ? [] : await agentChannelDeliveryPayloadFingerprints(webhookPayload)
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
@@ -3575,9 +3576,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             channelId: registration.channelId,
             provider: registration.provider,
             scope: deliveryState.keyPrefix || `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(registration)}`,
-            sourceId: await webhookDeliverySourceId(request, registration.provider, webhookPayload),
+            sourceId: webhookDeliverySourceId(request, registration.provider, webhookPayload),
           }
-          if (isUntrackedChannelWebhook(registration)) return untrackedAgentChannelDelivery(input)
+          if (untracked) return untrackedAgentChannelDelivery(input)
           const delivery = await openAgentChannelDelivery(deliveryState.state, input)
           if (messageIdentity) {
             await bindAgentChannelDeliveryMessage(
@@ -3689,7 +3690,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             if (!hasWebhookQueue(webhookState.state)) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
-                createJsonErrorResponse(503, "Persistent webhook concurrency requires a queue-capable Agent state provider."),
+                createJsonErrorResponse(503, "Persistent webhook concurrency requires an Agent State with a webhook queue: SQLite, libSQL, or Postgres."),
               )
             }
             const backendId = await resolveWebhookStateBackendId(webhookState.state)
