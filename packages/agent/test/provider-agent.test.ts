@@ -4859,6 +4859,25 @@ cli_auth_credentials_store = "keyring"
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
   })
 
+  it("sends a PDF to Claude Code and rejects it for Codex", async () => {
+    const threadId = "thread-attachment-pdf"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const run = () => context(threadId, {
+      input: {},
+      messages: [{ parts: [{ data: new Uint8Array([1, 2]), mediaType: "application/pdf", name: "report", type: "file" }], role: "user" }],
+      prompt: undefined,
+    }) as never
+
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(run())
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ mimeType: "application/pdf", name: "report", sizeBytes: 2, type: "file" })],
+      text: "Inspect the attached file.",
+    }))
+    expect(await readdir(provider.attachmentsDirectory)).toEqual([expect.stringMatching(/\.pdf$/)])
+    runtime(threadId, [])
+    await expect(createProviderAgentAdapter({ provider: "codex" }).generate(run())).rejects.toMatchObject({ code: "AGENT_R0708" })
+  })
+
   it("does not replay historical approval and input responses on a resumed turn", async () => {
     const threadId = "thread-input-history"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "resume-input" })
