@@ -148,6 +148,7 @@ it("reads a finished day of any size from KV, and refuses a running day of more 
   expect(await driver.query!(query({ since: now, until: now + 1 }))).toEqual([{ value: 2001 }])
   list.mockRestore()
   await kv.delete("vitehub:analytics:day:2026-12-22")
+  vi.spyOn(kv, "set").mockResolvedValue([new Error("the store refuses the joined key"), undefined])
   expect(await driver.query!(query({ until: now + 1 }))).toEqual([{ value: 2001 }])
   vi.useRealTimers()
 })

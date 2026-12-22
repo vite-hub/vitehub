@@ -75,8 +75,9 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 - Setting `driver: 'kv'` turns on `kv` automatically when `kv` is unset.
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
 - Each write stores its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
-- The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. The individual event keys stay until they expire.
+- The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. The individual event keys stay until they expire. When the store refuses the joined key, reads keep using the event keys. Deno KV does this for a day over 64 KiB, which is a few hundred events.
 - Best suited for low-traffic sites: every query loads the events in its time range. Until a UTC day ends, each event is one key, and a read of more than 2,000 keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). Use `database` above about 2,000 events a day.
+- Deleting a user reads every kept event key and rewrites each write that holds that user's events. Cloudflare allows 1,000 KV operations per request, so use `database` there when signed-in visitors send many events.
 
 ### Cloudflare
 
