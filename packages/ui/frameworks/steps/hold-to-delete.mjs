@@ -15,5 +15,6 @@ export default quiet([
   { name: "Undo brings the item back", run: async (page) => { await page.click(button); await status(page, "idle"); await page.waitForSelector(item, { state: "visible" }) } },
   { name: "a short key press does not delete", run: async (page) => { await page.focus(button); await page.keyboard.down("Enter"); await status(page, "holding"); await page.keyboard.up("Enter"); await status(page, "idle") } },
   { name: "a held key deletes", run: async (page) => { await page.keyboard.down(" "); await status(page, "undo"); await page.keyboard.up(" "); await page.waitForSelector(item, { state: "hidden" }) } },
-  { name: "the delete commits when Undo ends", run: async (page) => { await status(page, "idle"); await page.waitForFunction(selector => document.querySelector(selector).textContent === "Deleted", item) } },
+  { name: "the record changes while Undo shows", run: async (page) => { await page.click('button:has-text("Next file")'); await status(page, "undo") } },
+  { name: "the delete commits the record it started with", run: async (page) => { await status(page, "idle"); await page.waitForFunction(selector => document.querySelector(selector).textContent.startsWith("Deleted"), item); const text = await page.textContent(item); if (text !== "Deleted draft.md") throw new Error(`the commit ran for "${text}", not for "Deleted draft.md"`) } },
 ])
