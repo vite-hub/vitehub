@@ -16,7 +16,7 @@ const Page = () => h("main", [h("span", { id: "vitehub-console-content", tabinde
 function mountPage(rail: () => ReturnType<typeof h>) {
   const empty = { render: () => null }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", name: "vitehub-console", component: empty }, { path: "/settings", name: "vitehub-console-app-settings", component: empty }] })
-  autoUnmount(mount(defineComponent(() => () => h("div", [rail(), h(Page)])), { attachTo: document.body, global: { plugins: [router] } }))
+  autoUnmount(mount(defineComponent(() => () => [h("a", { class: "vitehub-console__skip-link", href: "#vitehub-console-content" }, "Skip to content"), h("div", [rail(), h(Page)])]), { attachTo: document.body, global: { plugins: [router] } }))
   return router
 }
 
@@ -27,6 +27,7 @@ async function openDrawer(): Promise<HTMLElement> {
   await nextTick()
   expect(consoleSidebarOpen.value).toBe(true)
   expect(document.querySelector("main")!.inert).toBe(true)
+  expect(document.querySelector<HTMLElement>(".vitehub-console__skip-link")!.inert).toBe(true)
   expect(document.querySelector(".vitehub-sidebar__surface")!.contains(document.activeElement)).toBe(true)
   return trigger
 }
@@ -36,6 +37,7 @@ async function expectClosed(focused: Element | null): Promise<void> {
   await nextTick()
   expect(consoleSidebarOpen.value).toBe(false)
   expect(document.querySelector("main")!.inert).toBe(false)
+  expect(document.querySelector<HTMLElement>(".vitehub-console__skip-link")!.inert).toBe(false)
   expect(document.activeElement).toBe(focused)
 }
 

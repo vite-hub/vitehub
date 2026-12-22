@@ -46,7 +46,8 @@ function uncover(): void {
 watch(modal, (open) => {
   uncover();
   if (open) {
-    covered = [...root.value?.parentElement?.children ?? []].filter(element => element !== root.value && !element.hasAttribute("inert"));
+    const outside = document.querySelectorAll(".vitehub-console__skip-link");
+    covered = [...root.value?.parentElement?.children ?? [], ...outside].filter(element => element !== root.value && !element.hasAttribute("inert"));
     for (const element of covered) element.setAttribute("inert", "");
     void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());
     return;
