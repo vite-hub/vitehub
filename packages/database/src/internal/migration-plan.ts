@@ -9,8 +9,9 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
-import { postgresPrepareOptions, readPostgresEnvKey, runsOnPglite } from "../runtime/postgres-env.ts"
+import { readPostgresEnvKey, runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
+import { supabaseSessionUrl } from "@vite-hub/internal/supabase"
 
 import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
 import { readStartMigrations } from "./migrate-on-start.ts"
@@ -261,12 +262,12 @@ function readPostgresServerOptions(env: NodeJS.ProcessEnv) {
   }
 }
 
-/** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. */
+/** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. The CLI needs sessions, so it skips Supabase's transaction pooler. */
 export function connectPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv): postgres.Sql {
   const commonJsOrEsmNamespace = requireProjectDriver("postgres", projectRoot) as typeof postgres | { default: typeof postgres }
   const connect = typeof commonJsOrEsmNamespace === "function" ? commonJsOrEsmNamespace : commonJsOrEsmNamespace.default
-  const options = { ...postgresPrepareOptions(target.url), connect_timeout: 10, max: 1, onnotice: () => {} }
-  return target.url ? connect(target.url, options) : connect({ ...readPostgresServerOptions(env), ...options })
+  const options = { connect_timeout: 10, max: 1, onnotice: () => {} }
+  return target.url ? connect(supabaseSessionUrl(target.url), options) : connect({ ...readPostgresServerOptions(env), ...options })
 }
 
 function connectMigrationPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv, driver?: string): CliPostgresClient {
@@ -567,7 +568,7 @@ export async function migratePostgresDatabases(
         ? connectMigrationPglite(target.path, options.projectRoot, database)
         : connectMigrationPostgres(target, options.projectRoot, options.env, database.driver)
       clients.push(client)
-      return { client, database: { migrations, migrationsSchema: database.migrationsSchema, name: database.name }, ...target.kind === "pglite" && { createSchema: true, key: `pglite:${target.path}` } }
+      return { client, database: { migrations, migrationsSchema: database.migrationsSchema, name: database.name, ...database.driver === "supabase" && { supabase: true } }, ...target.kind === "pglite" && { createSchema: true, key: `pglite:${target.path}` } }
     })
     await migratePostgres(targets, { allowDataLoss: options.allowDataLoss, log })
   }

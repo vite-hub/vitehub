@@ -8,6 +8,8 @@ import { blobDeploymentEnv } from "../src/deployment-env.ts"
 import { createDriver } from "../src/drivers/s3.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
+import type { AddressInfo } from "node:net"
+
 const store = { driver: "supabase", bucket: "uploads" } as const
 const env = { SUPABASE_URL: "https://myproject.supabase.co", SUPABASE_S3_REGION: "eu-west-1" }
 const credentials = { SUPABASE_S3_ACCESS_KEY_ID: "test-key", SUPABASE_S3_SECRET_ACCESS_KEY: "test-secret" }
@@ -75,6 +77,42 @@ describe("Supabase Storage", () => {
       expect(await file?.text()).toBe("hello")
       expect(requests).toContain("PUT /storage/v1/s3/uploads/notes/one.txt")
       expect(requests).toContain("GET /storage/v1/s3/uploads/notes/one.txt")
+    }
+    finally {
+      server.close()
+    }
+  })
+
+  it("binds the size and create-only of a signed PUT, and refuses what Supabase Storage ignores", async () => {
+    const resolved = resolveRuntimeBlobSecrets(normalizeBlobOptions(store, { env })!.store, credentials)
+    if (resolved.driver !== "s3") throw new Error("Expected an S3 store")
+    const storage = createBlobStorage(createDriver(resolved))
+    const [error, signed] = await storage.sign("images/avatar.png", { contentLength: 5, contentType: "image/png", createOnly: true, expiresIn: 60, method: "PUT" })
+    expect(error).toBeUndefined()
+    expect(signed!.headers).toEqual({ "Content-Type": "image/png", "If-None-Match": "*" })
+    expect(new URL(signed!.url).searchParams.get("X-Amz-SignedHeaders")).toBe("content-length;content-type;host;if-none-match")
+    const [sizeError] = await storage.sign("images/avatar.png", { expiresIn: 60, maxSize: "1MB", method: "PUT" })
+    expect(sizeError?.message).toContain("contentLength")
+    const [matchError] = await storage.put("images/avatar.png", "new", { ifMatch: "etag" })
+    expect(matchError?.message).toContain("If-Match")
+  })
+
+  it("creates an object once", async () => {
+    let condition: string | undefined
+    const server = createServer(async (request, response) => {
+      await text(request)
+      condition = request.headers["if-none-match"]
+      response.statusCode = 412
+      response.end("<Error><Code>PreconditionFailed</Code></Error>")
+    }).listen(0, "127.0.0.1")
+    try {
+      await once(server, "listening")
+      const { port } = server.address() as AddressInfo
+      const resolved = resolveRuntimeBlobSecrets(normalizeBlobOptions({ ...store, endpoint: `http://127.0.0.1:${port}/storage/v1/s3` }, { env })!.store, credentials)
+      if (resolved.driver !== "s3") throw new Error("Expected an S3 store")
+      const [error] = await createBlobStorage(createDriver(resolved)).put("once.txt", "hello", { overwrite: false })
+      expect(condition).toBe("*")
+      expect(error?.code).toBe("BLOB_CONFLICT")
     }
     finally {
       server.close()

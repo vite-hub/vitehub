@@ -35,10 +35,11 @@ export interface PostgresDriverClient<TRelations extends AnyRelations> {
 
 /**
  * Opens a client of one Postgres driver: postgres.js or node-postgres. Without `url`, the driver reads the PG*
- * environment variables. Without `max`, the driver opens at most 10 connections.
+ * environment variables. Without `max`, the driver opens at most 10 connections. `supabase` marks the primary of a
+ * `driver: "supabase"` Definition.
  */
 export type PostgresDriverConnect = <TRelations extends AnyRelations>(
-  options: { max?: number, relations: TRelations, url?: string },
+  options: { max?: number, relations: TRelations, supabase?: boolean, url?: string },
 ) => PostgresDriverClient<TRelations>
 
 interface PostgresInstance<TRelations extends AnyRelations> {
@@ -156,7 +157,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   function createInstance(connection: PostgresConnection, requestScoped: boolean): PostgresInstance<TRelations> {
     const max = requestScoped ? 5 : definition.connection?.max
     const options = { relations, ...max === undefined ? {} : { max } }
-    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
+    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {}, ...definition.driver === "supabase" && { supabase: true } })
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
     for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
     const [first, ...rest] = replicas.map(replica => replica.db)

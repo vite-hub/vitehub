@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
 
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
+
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
 import {
   beginTrackedRealtimeBus,
@@ -375,8 +377,11 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   // SAFETY: postgres.js accepts its own parsed options through their internal `shared` field, preserving resolved
   // hosts, credentials and socket hooks. Its constructor types describe only unparsed options.
   const locks = postgres({ ...sql.options, max: postgresLockedSaves, onnotice: () => {} } as unknown as import("postgres").Options<{}>)
+  const sessionListener = isSupabaseTransactionPooler(`postgres://${sql.options.host[0]}:${sql.options.port[0]}`)
+    ? postgres({ ...sql.options, max: 1, onnotice: () => {}, port: [5432] } as unknown as import("postgres").Options<{}>)
+    : undefined
   const end = async () => {
-    await locks.end({ timeout: 5 })
+    await Promise.all([locks.end({ timeout: 5 }), sessionListener?.end({ timeout: 5 })])
     if (owned) await sql.end({ timeout: 5 })
   }
   try {
@@ -387,7 +392,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     })
   }
   catch (error) {
-    await locks.end({ timeout: 1 }).catch(() => {})
+    await Promise.all([locks.end({ timeout: 1 }), sessionListener?.end({ timeout: 1 })]).catch(() => {})
     if (owned) await sql.end({ timeout: 1 }).catch(() => {})
     throw error
   }
@@ -404,7 +409,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     return bytes(row?.payload)
   }, async (resubscribed) => {
     let started = false
-    listening = await sql.listen(channel, payload => delivery.push(payload), () => {
+    listening = await (sessionListener ?? sql).listen(channel, payload => delivery.push(payload), () => {
       if (started) resubscribed()
       started = true
     })

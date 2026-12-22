@@ -57,6 +57,7 @@ export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabili
 })
 
 export const s3CompatibleCapabilities: BlobCapabilities = filesSdkCapabilities("s3", false)
+export const supabaseCapabilities: BlobCapabilities = filesSdkCapabilities("supabase", false)
 export const azureUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false, "This Azure store has no credential that can sign new URLs.")
 export const gcsUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", false, "This GCS store has no Google Cloud signing identity.")
 

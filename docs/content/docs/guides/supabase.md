@@ -1,6 +1,6 @@
 ---
-title: Use Supabase with ViteHub Database, Auth and Blob
-description: Connect to Supabase Postgres and Storage, keep Better Auth sessions in Postgres, and use the Supabase SDK for native features.
+title: Use Supabase with ViteHub
+description: Run Database, Auth, KV, Queue, Workflow and Realtime on Supabase Postgres, and store files in Supabase Storage.
 navigation.title: Supabase
 icon: i-simple-icons-supabase
 navigation.kind: Guide
@@ -21,8 +21,22 @@ pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter
 pnpm add @vite-hub/blob @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
 ```
 
-Set the drivers in your existing plugin. You can omit either option.
+Set the drivers in your existing config. You can omit either option.
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    database: { dialect: 'postgresql', driver: 'supabase' },
+    blob: { driver: 'supabase', bucket: 'uploads' },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
@@ -34,8 +48,10 @@ export default defineConfig({
   })],
 })
 ```
+:::
+::
 
-If you already have a [Postgres Definition](/docs/database/postgres), put `driver: 'supabase'` next to `dialect: 'postgresql'` in that file and keep `database: true` in the plugin. A Definition's `connection.url` overrides `SUPABASE_DB_URL`. Existing Drizzle queries and `useDatabase()` calls stay the same.
+If you already have a [Postgres Definition](/docs/database/postgres), put `driver: 'supabase'` next to `dialect: 'postgresql'` in that file and keep `database: true` in the config. A Definition's `connection.url` overrides `SUPABASE_DB_URL`. Existing Drizzle queries and `useDatabase()` calls stay the same.
 
 ## Store Better Auth sessions in Postgres
 
@@ -53,11 +69,7 @@ export default defineAuth({
 })
 ```
 
-::warning
-Protect the Auth tables **before migrating**. Supabase can expose tables in the public schema through its Data API. Disable the Data API if you do not use it, or [restrict access](https://supabase.com/docs/guides/database/secure-data) so `anon` and `authenticated` cannot read or change these tables. A privileged Postgres connection can bypass row-level security. Check access in your server handlers.
-::
-
-Run migrations with a direct or session pooler URL on port 5432. For the app server you can use the transaction pooler on port 6543. ViteHub turns off prepared statements for known Supabase transaction pooler URLs. Use a session connection for operations that need a session lock or `LISTEN`.
+Then create and apply the migrations.
 
 ```bash [Terminal]
 pnpm vitehub inspect definitions --kind database
@@ -65,6 +77,40 @@ pnpm vitehub database generate
 pnpm vitehub database migrate --dry-run
 pnpm vitehub database migrate
 ```
+
+## Choose a connection string
+
+| Use | Connection | Port |
+| --- | --- | --- |
+| App server or serverless function | Transaction pooler | 6543 |
+| Long-running server with few connections | Session pooler | 5432 |
+
+Start with the transaction pooler. The session pooler gives each connection its own database session, and a small project allows 15. A server that runs Database and Workflow can pass that limit under load, and Postgres then returns `EMAXCONNSESSION`. The direct host `db.<project>.supabase.co` needs IPv6 unless you buy the IPv4 add-on.
+
+You need one URL for everything. ViteHub turns off prepared statements on the transaction pooler. It uses port 5432 of the same host for work that needs a session: `vitehub database migrate`, the Workflow tables, and the Realtime listener. If you set `migrateOnStart` and a migration starts with `-- vitehub:no-transaction`, connect the server on port 5432 or run `vitehub database migrate` instead.
+
+## Keep tables out of the Data API
+
+Supabase serves the `public` schema through its Data API. A table without row level security is readable and writable by anyone with the publishable key.
+
+With `driver: 'supabase'`, ViteHub turns on row level security for the tables that its migrations create, including the Better Auth tables, and for its own `vitehub_*` tables. It installs an event trigger called `vitehub_protect_tables` for this. Your server connects as `postgres`, which skips row level security, so your queries do not change.
+
+`supabase-js` sees no rows in these tables until you add a [policy](https://supabase.com/docs/guides/database/postgres/row-level-security) for the ones you want to share. ViteHub does not change tables that existed before, such as tables from another driver or from the Supabase dashboard. Check those in **Advisors** in Supabase.
+
+Row level security does not protect your own server handlers. Check access there.
+
+## Use the other primitives
+
+On a Node server, KV, Queue, Workflow and Realtime use the default Database, so they need no other service.
+
+| Primitive | On Supabase |
+| --- | --- |
+| [KV](/docs/kv) | Set `kv: true`. Keys live in Postgres. |
+| [Queue](/docs/queue) | Jobs live in Postgres, and the app server runs them. |
+| [Workflow](/docs/workflow) | OpenWorkflow keeps runs in the `openworkflow` schema, which the Data API does not serve. |
+| [Realtime](/docs/realtime) | Servers share rooms through Postgres `LISTEN` and `NOTIFY`. |
+
+Cloudflare and Vercel have their own services for some of these. Read the Hosts page of each primitive before you deploy there.
 
 ## Store private files
 
@@ -93,9 +139,16 @@ export async function checkStorage() {
 }
 ```
 
+Two options differ from other providers:
+
+- `put()` rejects `ifMatch`, because Supabase Storage ignores it and would replace a newer file. `overwrite: false` works.
+- `sign()` rejects `maxSize` for uploads. Pass the exact size as `contentLength`.
+
+Supabase Storage also rejects some characters in file names, such as `ñ`, `%`, `#`, `[`, `]` and `~`. Clean the name of an uploaded file before you use it as a path.
+
 ## Use the native SDK
 
-For Realtime, RPC, or Supabase Auth MFA, install `@supabase/supabase-js` and use the [Supabase client](https://supabase.com/docs/reference/javascript/initializing) directly. For this browser example, set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_PUBLISHABLE_KEY` to the publishable key. Never prefix a server secret with `VITE_`.
+For Supabase Realtime, RPC, or Supabase Auth MFA, install `@supabase/supabase-js` and use the [Supabase client](https://supabase.com/docs/reference/javascript/initializing) directly. For this browser example, set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_PUBLISHABLE_KEY` to the publishable key. Never prefix a server secret with `VITE_`.
 
 ```js
 import { createClient } from '@supabase/supabase-js'

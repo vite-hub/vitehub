@@ -133,6 +133,11 @@
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",

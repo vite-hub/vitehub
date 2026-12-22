@@ -1,3 +1,4 @@
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -6,6 +7,7 @@ import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, 
 import { quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { protectSupabaseTables } from "../internal/supabase-tables.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
@@ -48,6 +50,8 @@ export interface StartMigrationDatabase {
   migrationsSchema?: string
   name: string
   sqliteHistory?: { files: NamedMigration[], table?: string }
+  /** Set for `driver: "supabase"`: the Data API must not serve the tables that the migrations create. */
+  supabase?: boolean
 }
 
 /** `migrateOnStart.backup` as the build resolves it. */
@@ -290,9 +294,14 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   })
 }
 
+function lacksReservableSession(client: PostgresMigrationClient): boolean {
+  const { host, port } = (Reflect.get(client, "options") ?? {}) as { host?: string[], port?: number[] }
+  return isSupabaseTransactionPooler(`postgres://${host?.[0]}:${port?.[0]}`)
+}
+
 export function postgresTarget(database: StartMigrationDatabase): PostgresTarget {
   const value: unknown = Reflect.get(Object(database.db), "$client")
-  if (isPostgresClient(value)) return { client: value, database }
+  if (isPostgresClient(value)) return { client: lacksReservableSession(value) ? { begin: value.begin, unsafe: value.unsafe } : value, database }
   if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
   if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
   if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
@@ -360,7 +369,7 @@ export interface ShippedMigrations {
   allowDataLoss: DataLossApproval
   backup?: MigrationBackup
   /** A Database without migrations is not listed. `problem` says why the build could not read its migrations. */
-  databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory"> | { fix?: string, problem: string }>
+  databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory" | "supabase"> | { fix?: string, problem: string }>
   /** Why this build cannot apply migrations in the server process. */
   unsupported?: string
 }
@@ -786,7 +795,7 @@ export async function findMisplacedMigrations(sql: PostgresMigrationSql, { migra
 export interface PostgresTarget {
   client: PostgresMigrationClient
   createSchema?: boolean
-  database: Pick<StartMigrationDatabase, "migrations" | "migrationsSchema" | "name">
+  database: Pick<StartMigrationDatabase, "migrations" | "migrationsSchema" | "name" | "supabase">
   /**
    * Names the database without asking the server. Each PGlite client is its own database, and two of them can report
    * the same name and start time, so PGlite targets set it.
@@ -946,6 +955,10 @@ async function pollPostgresLock(group: PostgresTarget[], log: (message: string) 
   }
 }
 
+function isSupabaseGroup(group: PostgresTarget[]): boolean {
+  return group.some(({ database }) => database.supabase)
+}
+
 async function withPostgresLock(group: PostgresTarget[], log: (message: string) => void, run: (sql: PostgresMigrationSql) => Promise<void>) {
   await pollPostgresLock(group, log, async () => {
     let locked = false
@@ -955,6 +968,10 @@ async function withPostgresLock(group: PostgresTarget[], log: (message: string) 
       if (!locked) return
       await sql.unsafe("set local lock_timeout = '5s'")
       await sql.unsafe("set local client_min_messages = warning")
+      if (isSupabaseGroup(group)) {
+        await sql.unsafe(protectSupabaseTables)
+        await sql.unsafe("set local vitehub.protect = 'on'")
+      }
       await run(sql)
     })
     return locked
@@ -967,31 +984,33 @@ async function withPostgresLocks(groups: PostgresTarget[][], log: (message: stri
 }
 
 async function withPostgresSessionLocks(groups: PostgresTarget[][], log: (message: string) => void, run: (sessions: PostgresMigrationSession[]) => Promise<void>) {
-  const sessions: Array<{ locked: boolean, session: PostgresMigrationSession }> = []
+  const sessions: Array<{ locked: boolean, session: PostgresMigrationSession, supabase: boolean }> = []
   try {
     for (const group of groups) {
       const { client, database } = group[0]!
       if (!client.reserve) {
-        throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "A pending migration runs outside a transaction (`-- vitehub:no-transaction`), and its client cannot keep one connection for the run. Use postgres.js, node-postgres, or PGlite." })
+        throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "A pending migration runs outside a transaction (`-- vitehub:no-transaction`), and its client cannot keep one connection for the run. Use postgres.js, node-postgres, or PGlite. On Supabase, use a session connection (port 5432) or run `vitehub database migrate`." })
       }
-      const held = { locked: false, session: await client.reserve() }
+      const held = { locked: false, session: await client.reserve(), supabase: isSupabaseGroup(group) }
       sessions.push(held)
       await pollPostgresLock(group, log, async () => {
         const [lock] = Array.from(await held.session.unsafe("select pg_try_advisory_lock(hashtext($1)) as locked", [postgresMigrationLock]))
         return held.locked = lock?.locked === true
       })
       await held.session.unsafe("set client_min_messages = warning")
+      if (held.supabase) await held.session.unsafe("set vitehub.protect = 'on'")
     }
     await run(sessions.map(({ session }) => session))
   }
   finally {
-    for (const { locked, session } of sessions.reverse()) {
+    for (const { locked, session, supabase } of sessions.reverse()) {
       let failure: Error | undefined
       try {
         if (locked) {
           await rollbackOpenTransaction(session)
           try {
             await session.unsafe("reset client_min_messages")
+            if (supabase) await session.unsafe("reset vitehub.protect")
           }
           finally {
             await session.unsafe("select pg_advisory_unlock(hashtext($1))", [postgresMigrationLock])

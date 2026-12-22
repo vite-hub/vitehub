@@ -13,6 +13,8 @@ const filesSdkMultipart = "ViteHub uploads each part through the multipart API o
 const gcsMultipart = "A GCS resumable upload takes its chunks in order, so ViteHub cannot upload parts in any order or in separate requests. Upload the file with one `put()`."
 const filesSdkSignedPut = "ViteHub signs a plain `PUT` URL on this provider, and that URL cannot bind this option."
 const awsOnlyConditionalWrite = "Only on AWS. An S3-compatible endpoint has no conditional write that ViteHub relies on."
+const supabaseIfMatch = "Supabase Storage ignores `If-Match`, so the write could replace a newer object. Use `overwrite: false` to create an object once."
+const supabaseSignMaxSize = "A Supabase signed `PUT` URL cannot bind a largest size. Bind the exact size with `contentLength`."
 const noConditionalWrite = "This provider has no conditional write."
 
 export function filesSdkCapabilities(driver: string, conditional: boolean, signNote?: string): BlobCapabilities {
@@ -32,6 +34,9 @@ export function filesSdkCapabilities(driver: string, conditional: boolean, signN
     signCreateOnly: filesSdkSignedPut,
     signMaxSize: filesSdkSignedPut,
   }
+  if (driver === "supabase") return defineDriverCapabilities("s3", {
+    ...flags, createOnly: true, ifMatch: false, signContentLength: true, signCreateOnly: true, signGet: true, signPut: true,
+  }, { ...reasons, ifMatch: supabaseIfMatch, signMaxSize: supabaseSignMaxSize })
   if (signNote) return defineDriverCapabilities(driver, {
     ...flags, createOnly: false, ifMatch: false, signGet: false, signPut: false,
   }, { ...reasons, createOnly: noConditionalWrite, ifMatch: noConditionalWrite, signGet: signNote, signPut: signNote })

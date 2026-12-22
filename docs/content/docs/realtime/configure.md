@@ -24,7 +24,7 @@ in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`, as in
 On Node and Vercel, `auto` uses `REDIS_URL` first, then `KV_URL` if it starts
 with `redis://` or `rediss://`. Next it uses `REALTIME_POSTGRES_URL` or borrows
 the postgres.js client of a Default Database with `dialect: 'postgresql'` and
-no `driver` override. To use a Postgres bus with `driver: 'node-postgres'` on
+no `driver` override, or with `driver: 'supabase'`. To use a Postgres bus with `driver: 'node-postgres'` on
 the Default Database, set `REALTIME_POSTGRES_URL` separately. Realtime does not
 read `DATABASE_URL` itself. The server prints its choice when it starts:
 

@@ -225,5 +225,5 @@ function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
     files: listD1Migrations(migrationsDir).map(({ name, tag }) => ({ name, tag })),
     table: database.cloudflare?.migrationsTable,
   } : undefined
-  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory } }
+  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory }, ...database.driver === "supabase" && { supabase: true } }
 }

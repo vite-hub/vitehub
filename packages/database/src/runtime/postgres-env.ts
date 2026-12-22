@@ -1,3 +1,5 @@
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
+
 import type { PostgresDatabaseDriver } from "../types.ts"
 
 export function isPostgresDriver(driver: unknown): driver is PostgresDatabaseDriver {
@@ -6,11 +8,7 @@ export function isPostgresDriver(driver: unknown): driver is PostgresDatabaseDri
 
 /** Supabase transaction poolers cannot keep prepared statements across transactions. */
 export function postgresPrepareOptions(url: string | undefined) {
-  if (!url || !URL.canParse(url)) return {}
-  const { hostname, port } = new URL(url)
-  return port === "6543" && (hostname.endsWith(".pooler.supabase.com") || /^db\.[a-z0-9-]+\.supabase\.co$/.test(hostname))
-    ? { prepare: false }
-    : {}
+  return isSupabaseTransactionPooler(url) ? { prepare: false } : {}
 }
 
 export const postgresEnvNames = [

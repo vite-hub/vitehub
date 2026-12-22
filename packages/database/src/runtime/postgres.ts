@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { createDriverPostgresDatabase, printPostgresWarning } from "./postgres-database.ts"
 import { postgresPrepareOptions } from "./postgres-env.ts"
 import { keepOwnClient, trackPostgresClient } from "./request-stats.ts"
+import { supabasePassword } from "./supabase.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { PostgresDatabaseDefinition, RuntimePostgresDatabase } from "../types.ts"
@@ -11,9 +12,9 @@ import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDriverCon
 
 export type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDrizzle } from "./postgres-database.ts"
 
-const connectPostgresJs: PostgresDriverConnect = ({ max, relations, url }) => {
+const connectPostgresJs: PostgresDriverConnect = ({ max, relations, supabase, url }) => {
   const options = { ...postgresPrepareOptions(url), onnotice: printPostgresWarning, ...max === undefined ? {} : { max } }
-  const client = url ? postgres(url, options) : postgres(options)
+  const client = url ? postgres(url, { ...options, ...supabase && { password: supabasePassword(url, options) } }) : postgres(options)
   return { db: keepOwnClient(drizzle({ client: trackPostgresClient(client), relations }), client), end: () => client.end() }
 }
 
