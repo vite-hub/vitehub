@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { defineErrors, isRuntimeDiagnostic, isViteHubError, normalizeRuntimeDiagnosticError, toResponse, ViteHubError } from "@vite-hub/runtime"
+import { defineErrors, formatRuntimeDiagnosticError, isRuntimeDiagnostic, isViteHubError, normalizeRuntimeDiagnosticError, toResponse, ViteHubError } from "@vite-hub/runtime"
 import evlog from "evlog/nitro/v3"
 import { build, createNitro } from "nitro/builder"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
@@ -15,10 +15,10 @@ type ErrorHook = (error: unknown, context?: { event?: { req: { url: string, meth
 
 function errorHook(): ErrorHook {
   const source = renderErrorLogNitroPlugin()
-    .replace(`import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`, "")
+    .replace(`import { formatRuntimeDiagnosticError, normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`, "")
     .replace("export default function", "return function")
   // eslint-disable-next-line no-new-func -- evaluates the generated module body without a loader.
-  const plugin = new Function("normalizeRuntimeDiagnosticError", source)(normalizeRuntimeDiagnosticError) as (app: unknown) => void
+  const plugin = new Function("formatRuntimeDiagnosticError", "normalizeRuntimeDiagnosticError", source)(formatRuntimeDiagnosticError, normalizeRuntimeDiagnosticError) as (app: unknown) => void
   let hook: ErrorHook | undefined
   plugin({ hooks: { hook: (name: string, handler: ErrorHook) => { if (name === "error") hook = handler } } })
   if (!hook) throw new Error("The plugin did not register an error hook.")
@@ -44,20 +44,38 @@ describe("generated error log Nitro plugin", () => {
     errorHook()(unhandled(thrown), { event: { req: new Request("https://app.test/api/sync?x=1", { method: "POST" }) } })
 
     expect(log).toHaveBeenCalledOnce()
-    expect(log.mock.calls[0]?.[0]).toBe("[vitehub] Unhandled error in POST /api/sync")
-    expect(log.mock.calls[0]?.[1]).toMatchObject({
-      message: "sync failed",
-      stack: expect.stringContaining("sync failed"),
-      cause: { message: "Gmail token refresh failed", status: 502 },
+    expect(log.mock.calls[0]).toHaveLength(1)
+    const lines = String(log.mock.calls[0]?.[0]).split("\n")
+    expect(lines.slice(0, 2)).toEqual(["[vitehub] Unhandled error in POST /api/sync", "sync failed"])
+    expect(lines[2]).toMatch(/^\s+at /)
+    expect(lines.slice(-2)).toEqual(["Caused by: Gmail token refresh failed", "status: 502"])
+  })
+
+  it("logs a ViteHub error as its code, why, fix, and docs, without a field dump", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const kvErrors = defineErrors({
+      docs: "https://vitehub.dev/docs/kv/diagnostics",
+      codes: { KV_MISSING_ENV: { why: "Redis KV needs the runtime environment variable `REDIS_URL`.", fix: "Set the variable in the server environment." } },
     })
+
+    errorHook()(unhandled(kvErrors.KV_MISSING_ENV()), { event: { req: new Request("https://app.test/api/visits") } })
+
+    expect(log.mock.calls[0]).toHaveLength(1)
+    const lines = String(log.mock.calls[0]?.[0]).split("\n")
+    expect(lines.slice(0, 4)).toEqual([
+      "[vitehub] Unhandled error in GET /api/visits",
+      "[KV_MISSING_ENV] Redis KV needs the runtime environment variable `REDIS_URL`.",
+      "├▶ fix: Set the variable in the server environment.",
+      "╰▶ see: https://vitehub.dev/docs/kv/diagnostics/kv_missing_env",
+    ])
+    expect(lines.slice(4).every(line => /^\s+at /.test(line))).toBe(true)
   })
 
   it("logs requests with a relative URL", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const thrown = new Error("request failed")
     errorHook()(unhandled(thrown), { event: { req: { url: "/api/post?draft=true", method: "GET" } } })
-    expect(log.mock.calls[0]?.[0]).toBe("[vitehub] Unhandled error in GET /api/post")
-    expect(log.mock.calls[0]?.[1]).toMatchObject({ message: "request failed" })
+    expect(String(log.mock.calls[0]?.[0])).toMatch(/^\[vitehub\] Unhandled error in GET \/api\/post\nrequest failed\n/)
   })
 
   it("does not log errors that a route throws on purpose", () => {
@@ -100,8 +118,7 @@ describe("generated error log Nitro plugin", () => {
   it("names the Nitro phase for errors outside a request", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     errorHook()(new Error("plugin failed"), { tags: ["plugin"] })
-    expect(log.mock.calls[0]?.[0]).toBe("[vitehub] Unhandled error in plugin")
-    expect(log.mock.calls[0]?.[1]).toMatchObject({ message: "plugin failed" })
+    expect(String(log.mock.calls[0]?.[0])).toMatch(/^\[vitehub\] Unhandled error in plugin\nplugin failed\n/)
   })
 })
 
@@ -470,7 +487,7 @@ describe("generated error log Nitro error handler", () => {
     expect(fallback.status).toBe(500)
     expect(fallback.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect(await fallback.json()).toMatchObject({ status: 500 })
-    expect(log).toHaveBeenCalledWith("[vitehub] Unhandled error in GET /fallback", expect.objectContaining({ message: "ordinary error" }))
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[vitehub\] Unhandled error in GET \/fallback\nordinary error\n/))
     expect(log.mock.calls.some(([message]) => typeof message === "string" && message.startsWith("[request error]"))).toBe(false)
   }, 30_000)
 })
