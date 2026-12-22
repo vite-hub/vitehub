@@ -3,7 +3,7 @@ import type { IFileSystem } from "just-bash"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
 import { justBashCapabilitiesFor } from "../internal/capabilities.ts"
-import { raceTimeout, truncateText } from "../runtime/session.ts"
+import { normalizeLimit, raceTimeout, truncateText } from "../runtime/session.ts"
 
 import type {
   ShellBoundary,
@@ -318,7 +318,7 @@ async function withDriverTimeout(
   run: (options: ShellDriverExecOptions) => Promise<ShellObservation>,
 ): Promise<ShellObservation> {
   return await raceTimeout({
-    timeout: options.timeout,
+    timeout: normalizeLimit(options.timeout),
     signal: options.signal,
     rejectOnCallerAbort: true,
     timeoutReason: new Error("Shell command timed out."),

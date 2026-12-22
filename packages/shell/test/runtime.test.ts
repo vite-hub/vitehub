@@ -456,6 +456,12 @@ describe("@vite-hub/shell just-bash runtime", () => {
       expected: { event: "command_timed_out", exitCode: null, timedOut: true, stdout: "" },
     },
     {
+      name: "with an expired Shell deadline",
+      executionLimits: {},
+      execOptions: { timeout: -1 },
+      expected: { event: "command_timed_out", exitCode: null, timedOut: true, stdout: "" },
+    },
+    {
       name: "with an interpreter byte limit",
       executionLimits: { maxOutputSize: 1 },
       execOptions: {},
@@ -486,7 +492,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
       await expect(pending).resolves.toMatchObject(expected)
       expect(executeSourceRequest).toHaveBeenCalledOnce()
-      if (execOptions.timeout === 5 || executionLimits.maxExecutionTimeMs !== undefined) {
+      if (execOptions.timeout === 5 || execOptions.timeout === -1 || executionLimits.maxExecutionTimeMs !== undefined) {
         expect(executeSourceRequest.mock.calls[0]![0].signal?.aborted).toBe(true)
       }
     }
