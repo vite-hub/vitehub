@@ -400,7 +400,7 @@ function addContributedRoutes(navigation) {
           name: route.name,
           path: route.path,
           meta: { consolePage: route.page, consoleSection: section, title: `${page ? `${page.label} · ` : ""}${details.label} · ViteHub Console` },
-          props: app ? { section, entry: page?.id ?? section, title: page?.label ?? details.label, sectionsBase } : props,
+          props: app ? { details, entry: page?.id ?? section, title: page?.label ?? details.label, sectionsBase } : props,
         });
       }
       continue;

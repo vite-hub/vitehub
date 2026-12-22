@@ -1,8 +1,9 @@
 /*
  * Each console/<name>.vue or console/<name>/ directory owns one section. Grouped pages share
- * the section grant. Their viewer ids are route segments, never filesystem paths.
+ * the section grant. Their viewer ids are route segments, never filesystem paths. The logo is
+ * console/<name>/icon.svg, or console/<name>.svg next to a single page.
  */
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -26,6 +27,15 @@ function invalid(file: string, reason: string) {
   return viteHubErrorDiagnostics.VITE_HUB_CONSOLE_APP_INVALID({ file, reason })
 }
 
+const maxLogoLength = 32_768
+
+function logo(file: string) {
+  if (!existsSync(file)) return "i-lucide-panels-top-left"
+  const icon = `data:image/svg+xml,${encodeURIComponent(readFileSync(file, "utf8").trim())}`
+  if (icon.length > maxLogoLength) throw invalid(file, "Use a logo smaller than 32 KB.")
+  return icon
+}
+
 export async function buildConsoleApps(root: string, taken: readonly string[]) {
   const directory = join(root, "console")
   const sections: ConsoleContributedSection[] = []
@@ -44,7 +54,7 @@ export async function buildConsoleApps(root: string, taken: readonly string[]) {
     }
     const index = pages.find(page => page.name === "index.vue") ?? pages[0]
     const section: ConsoleContributedSection = {
-      id, label: label(id), description: label(id), icon: "i-lucide-panels-top-left", view: { kind: "console-app", notice: "" },
+      id, label: label(id), description: label(id), icon: logo(grouped ? join(file, "icon.svg") : join(directory, `${id}.svg`)), view: { kind: "console-app", notice: "" },
     }
     const links = []
     for (const page of pages) {

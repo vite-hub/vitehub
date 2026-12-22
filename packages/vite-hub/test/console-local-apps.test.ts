@@ -59,6 +59,17 @@ it("prefers index.vue, skips nested components and updates the catalog after a p
   expect(updated.viewers.map(viewer => viewer.entry)).toEqual(["activity"])
 })
 
+it("uses the logo next to the pages and rejects one that is too large", async () => {
+  const root = await app("shop/index", "customers", "partners")
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path fill="currentColor"/></svg>'
+  await writeFiles(root, { "console/shop/icon.svg": svg, "console/customers.svg": svg })
+  const { sections } = await buildConsoleApps(root, [])
+  const logo = `data:image/svg+xml,${encodeURIComponent(svg)}`
+  expect(Object.fromEntries(sections.map(section => [section.id, section.icon]))).toEqual({ customers: logo, shop: logo, partners: "i-lucide-panels-top-left" })
+  await writeFile(join(root, "console/customers.svg"), "x".repeat(40_000))
+  await expect(buildConsoleApps(root, [])).rejects.toThrow("smaller than 32 KB")
+})
+
 it.each([
   { pages: ["api"], reason: "already in use" },
   { pages: ["orders/index", "orders"], reason: "already in use" },
