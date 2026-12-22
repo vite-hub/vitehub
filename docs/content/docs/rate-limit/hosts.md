@@ -194,4 +194,8 @@ Inspect the generated `wrangler.json` entries and test the deployed Worker. A No
 
 ## Deploy to Netlify and Deno
 
-Netlify and Deno have no built-in distributed Rate Limit driver, so `rateLimit: true` and `driver: 'auto'` fail the build. In `vitehub()` they fail with `INTERNAL_R0002`, and in standalone `hubRateLimit()` Netlify fails with `RATE_LIMIT_B0002` and Deno fails with `RATE_LIMIT_B0003`. Set `rateLimit: { driver: 'kv' }` with an `upstash`, `redis`, or Postgres `database` KV store so every instance shares counters. On Deno, the default `deno-kv` store lacks an atomic `increment` and fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`. Explicit `rateLimit: { driver: 'memory' }` builds only for best-effort limits and counts in one process.
+Netlify and Deno have no default Rate Limit driver. With `rateLimit: true` or `driver: 'auto'`, the production build fails with `INTERNAL_R0002` in `vitehub()`. The standalone Rate Limit plugin reports `RATE_LIMIT_B0002` on Netlify and `RATE_LIMIT_B0003` on Deno.
+
+To share counters across instances, set `rateLimit: { driver: 'kv' }` and use `upstash`, `redis`, or a Postgres `database` as the default KV store. On Deno, the default `deno-kv` store lacks an atomic `increment`, so the build fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
+
+For best-effort limits in one process, set `rateLimit: { driver: 'memory' }`. Each process keeps its own count.
