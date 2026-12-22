@@ -43,8 +43,12 @@ it("stops a reconcile whose GitHub read never answers, names the step, and lets 
     reason: "test", step: "bootstrap", subject: repository, active_owners: [], ready: 0,
   })));
 
+  expect(events).not.toHaveBeenCalledWith("babysitter.reconcile.heartbeat", expect.anything());
   const stalledCalls = calls.length;
   await reconcile();
+  expect(events).toHaveBeenCalledWith("babysitter.reconcile.heartbeat", { reason: "test" });
+  await reconcile();
+  expect(events.mock.calls.filter(([name]) => name === "babysitter.reconcile.heartbeat")).toHaveLength(1);
   expect(calls.slice(stalledCalls).some(call => call.path === "/graphql")).toBe(true);
   expect(runtime.scheduler()).toMatchObject({ status: "ok", lastFinishedAt: expect.any(String), lastStall: { step: "bootstrap", count: 1 } });
 
