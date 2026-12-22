@@ -196,13 +196,23 @@ for (const example of examples) {
           const actual = actuals[position]
           if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
-          const normalized = actual.steps.map(step => ({
+          const entries = field => allowed.filter(item => (!item.example || item.example === example) && item.framework === framework && item.field === field)
+          const moved = (step, field, line, wanted) => {
+            if (wanted === undefined || line === wanted) return line
+            const entry = entries(field).find(item => item.port !== undefined && (!item.step || item.step === step) && wanted.replace(item.reference, item.port) === line)
+            if (!entry) return line
+            used.add(entry)
+            return wanted
+          }
+          const normalized = actual.steps.map((step, index) => ({
             ...step,
-            tree: step.tree.map(line => {
-              if (!line.trimStart().startsWith("<svg ")) return line
+            accessibility: step.accessibility.map((line, row) => moved(step.step, "accessibility", line, expected.steps[index].accessibility[row])),
+            focus: moved(step.step, "focus", step.focus, expected.steps[index].focus),
+            tree: step.tree.map((line, row) => {
+              if (!line.trimStart().startsWith("<svg ")) return moved(step.step, "tree", line, expected.steps[index].tree[row])
               return line.replace(/ class="([^"]*)"/, (_, value) => {
                 const classes = value.split(" ").filter(token => {
-                  const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "tree" && (!item.step || item.step === step.step) && item.match === token)
+                  const entry = entries("tree").find(item => (!item.step || item.step === step.step) && item.match === token)
                   if (entry) used.add(entry)
                   return !entry
                 })
