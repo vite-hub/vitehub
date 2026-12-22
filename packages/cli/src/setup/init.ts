@@ -465,7 +465,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     ...planned,
     config: locateViteHubConfig(configFile, finalConfig),
     configSource: finalConfig,
-    packageManager: args.install && (command || scaffold) ? packageManager : detected.packageManager,
+    ...(args.pm || (args.install && (command || scaffold)) ? { packageManager, packageManagerSource: "manifest" as const } : {}),
   }
   const plan: InitPlanned["plan"] = {
     changes: [...(workspace ? [changeOf(workspace.path, workspace.before, workspace.after)] : []), ...writes.map(write => changeOf(write.path, write.before, write.after))],
@@ -930,7 +930,7 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
       planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context, true)
     }
     await applyInit(planned, args.install, context, !!plan.scaffold)
-    const project = await readSetupProject(root, context.env)
+    const project: SetupProject = { ...await readSetupProject(root, context.env), ...(args.pm ? { packageManager: args.pm, packageManagerSource: "manifest" } : {}) }
     const applied: SetupInitPlan = {
       ...planned.plan,
       mode: plan.mode,
