@@ -48,7 +48,7 @@ describe("LineChart", () => {
   it("breaks the line at an unknown value and shows a lone point as a dot", () => {
     const chart = mount(LineChart, { props: { ...props, series: [{ id: "a", label: "A", points: [{ x: 0, y: 50 }, { x: 1, y: null }, { x: 2, y: 100 }, { x: 4, y: 0 }] }] } });
     expect(chart.find(slot("line")).attributes("d")).toBe("M0.000,50.000M50.000,0.000L100.000,100.000");
-    expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([expect.stringContaining("left: 0%; top: 50%")]);
+    expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([expect.stringContaining("--line-chart-x: 0%; --line-chart-y: 50%")]);
   });
 
   it("moves the tooltip with the pointer and hides it when the pointer leaves", async () => {
@@ -89,10 +89,10 @@ describe("LineChart", () => {
     const chart = mount(LineChart, {
       props: { ...props, bands: [{ from: 30, to: 40, tone: "error" }], markers: [{ x: 20, label: "Now" }, { x: 30, dashed: true }, { x: 30, y: 0, tone: "error" }], ticks: [{ x: 0, label: "Mon" }, { x: 20, label: "Tue" }] },
     });
-    expect(chart.find(slot("band")).attributes()).toMatchObject({ "data-tone": "error", "style": "left: 75%; right: 0%;" });
+    expect(chart.find(slot("band")).attributes()).toMatchObject({ "data-tone": "error", "style": "--line-chart-x: 75%; --line-chart-end: 100%;" });
     expect(chart.findAll(slot("rule"))).toHaveLength(2);
     expect(chart.find(slot("label")).text()).toBe("Now");
-    expect(chart.find(`${slot("dot")}[data-tone="error"]`).attributes("style")).toContain("left: 75%; top: 100%");
+    expect(chart.find(`${slot("dot")}[data-tone="error"]`).attributes("style")).toContain("--line-chart-x: 75%; --line-chart-y: 100%");
     expect(chart.findAll(slot("tick")).map(tick => tick.attributes("data-side"))).toEqual(["end", undefined]);
   });
 

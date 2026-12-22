@@ -107,7 +107,7 @@ function step(event: Event) {
           data-slot="line-chart-label"
           :data-side="marker.side ?? (left(marker.x) > 50 ? 'start' : 'end')"
           :data-tone="marker.tone"
-          :style="{ left: `${left(marker.x)}%`, '--line-chart-color': marker.color }"
+          :style="{ '--line-chart-x': `${left(marker.x)}%`, '--line-chart-color': marker.color }"
         >{{ marker.label }}</span>
       </template>
     </div>
@@ -120,7 +120,7 @@ function step(event: Event) {
         :key="`band-${index}`"
         data-slot="line-chart-band"
         :data-tone="band.tone"
-        :style="{ left: `${left(band.from)}%`, right: `${100 - left(band.to)}%` }"
+        :style="{ '--line-chart-x': `${left(band.from)}%`, '--line-chart-end': `${left(band.to)}%` }"
       />
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <line v-for="value in steps" :key="value" data-slot="line-chart-grid" x1="0" x2="100" :y1="top(value)" :y2="top(value)" />
@@ -137,7 +137,7 @@ function step(event: Event) {
         </g>
       </svg>
       <template v-for="line in lines" :key="line.series.id">
-        <span v-for="dot in line.dots" :key="dot.x" data-slot="line-chart-dot" :style="{ left: `${dot.x}%`, top: `${dot.y}%`, '--line-chart-color': color(line.series) }" />
+        <span v-for="dot in line.dots" :key="dot.x" data-slot="line-chart-dot" :style="{ '--line-chart-x': `${dot.x}%`, '--line-chart-y': `${dot.y}%`, '--line-chart-color': color(line.series) }" />
       </template>
       <span
         v-for="(marker, index) in markers"
@@ -145,7 +145,7 @@ function step(event: Event) {
         :data-slot="marker.y === undefined ? 'line-chart-rule' : 'line-chart-dot'"
         :data-tone="marker.tone"
         :data-dashed="marker.dashed ? '' : undefined"
-        :style="{ left: `${left(marker.x)}%`, top: marker.y === undefined ? undefined : `${top(marker.y)}%`, '--line-chart-color': marker.color }"
+        :style="{ '--line-chart-x': `${left(marker.x)}%`, '--line-chart-y': marker.y === undefined ? undefined : `${top(marker.y)}%`, '--line-chart-color': marker.color }"
       />
       <input
         v-if="current"
@@ -161,8 +161,8 @@ function step(event: Event) {
         @blur="active = undefined"
         @input="step"
       >
-      <div v-if="current && active !== undefined" data-slot="line-chart-crosshair" :style="{ left: `${left(current.x)}%` }" aria-hidden="true">
-        <span v-for="{ series: item, value } in current.values" :key="item.id" data-slot="line-chart-dot" :style="{ top: `${top(value)}%`, '--line-chart-color': color(item) }" />
+      <div v-if="current && active !== undefined" data-slot="line-chart-crosshair" :style="{ '--line-chart-x': `${left(current.x)}%` }" aria-hidden="true">
+        <span v-for="{ series: item, value } in current.values" :key="item.id" data-slot="line-chart-dot" :style="{ '--line-chart-y': `${top(value)}%`, '--line-chart-color': color(item) }" />
         <div data-slot="line-chart-tooltip" :data-side="left(current.x) > 50 ? 'start' : 'end'">
           <slot name="tooltip" :x="current.x" :values="current.values">
             <span data-slot="line-chart-tooltip-title">{{ formatX(current.x) }}</span>
@@ -180,7 +180,7 @@ function step(event: Event) {
         :key="tick.x"
         data-slot="line-chart-tick"
         :data-side="left(tick.x) <= 0 ? 'end' : left(tick.x) >= 100 ? 'start' : undefined"
-        :style="{ left: `${left(tick.x)}%` }"
+        :style="{ '--line-chart-x': `${left(tick.x)}%` }"
       >{{ tick.label }}</span>
     </div>
     <p v-if="description" :id="`${id}-description`" data-slot="line-chart-description">{{ description }}</p>
