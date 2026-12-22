@@ -1,19 +1,15 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { build, type Plugin } from "vite"
-import { afterAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import type { AgentOptions } from "../src/types.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
 const dist = resolve(import.meta.dirname, "../dist")
-const roots: string[] = []
-
-afterAll(async () => {
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
-})
 
 const chatgptAgent = [
   `import { defineAgent } from ${JSON.stringify(pathToFileURL(join(dist, "index.js")).href)}`,
@@ -24,8 +20,7 @@ const chatgptAgent = [
 async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: AgentOptions): Promise<string> {
   const cache = resolve(import.meta.dirname, "../node_modules/.cache")
   await mkdir(cache, { recursive: true })
-  const root = await mkdtemp(join(cache, "chatgpt-model-bundle-"))
-  roots.push(root)
+  const root = await tempDir("chatgpt-model-bundle-", cache)
   const entry = join(root, "agent.js")
   await writeFile(entry, source.join("\n"))
   const outDir = join(root, "dist")
