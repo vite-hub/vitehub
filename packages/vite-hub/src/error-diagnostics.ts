@@ -84,6 +84,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ agent }: { agent: string }) => `Queue is off, so the Vercel build has no Agent turn queue. A turn of the Agent "${agent}" runs in the function that accepted it, and it stops when that function stops.`,
       fix: "Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share. An Agent with `runtime: false` always runs in the function that accepted it.",
     },
+    VITE_HUB_ANALYTICS_STORE_OFF: {
+      why: (p: { driver: string }) => `[vitehub] Analytics keeps its events in \`${p.driver}\`, but \`${p.driver}\` is false.`,
+      fix: (p: { driver: string }) => `Remove \`${p.driver}: false\` from \`vitehub()\`, or choose another \`analytics.driver\`.`,
+    },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
       why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
       fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",

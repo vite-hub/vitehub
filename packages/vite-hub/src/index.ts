@@ -17,6 +17,7 @@ export type {
   AgentOptions,
   AuthOptions,
   BlobOptions,
+  AnalyticsOptions,
   BrowserOptions,
   CacheOptions,
   ChannelsOptions,

@@ -1,0 +1,131 @@
+{
+  "name": "@vite-hub/analytics",
+  "version": "0.17.0",
+  "description": "Record events from the server and the browser and query them back, in the Database, KV, or PostHog of the app.",
+  "keywords": [
+    "analytics",
+    "events",
+    "page-views",
+    "posthog",
+    "vitehub"
+  ],
+  "homepage": "https://vitehub.dev",
+  "bugs": "https://github.com/vite-hub/vitehub/issues",
+  "license": "Apache-2.0",
+  "author": "onmax <maximogarciamtnez@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vite-hub/vitehub.git",
+    "directory": "packages/analytics"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "import": "./dist/database.js",
+      "default": "./dist/database.js"
+    },
+    "./drivers/database": {
+      "types": "./dist/drivers/database.d.ts",
+      "import": "./dist/drivers/database.js",
+      "default": "./dist/drivers/database.js"
+    },
+    "./drivers/kv": {
+      "types": "./dist/drivers/kv.d.ts",
+      "import": "./dist/drivers/kv.js",
+      "default": "./dist/drivers/kv.js"
+    },
+    "./drivers/memory": {
+      "types": "./dist/drivers/memory.d.ts",
+      "import": "./dist/drivers/memory.js",
+      "default": "./dist/drivers/memory.js"
+    },
+    "./drivers/posthog": {
+      "types": "./dist/drivers/posthog.d.ts",
+      "import": "./dist/drivers/posthog.js",
+      "default": "./dist/drivers/posthog.js"
+    },
+    "./operations": {
+      "types": "./dist/operations.d.ts",
+      "import": "./dist/operations.js",
+      "default": "./dist/operations.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js",
+      "default": "./dist/runtime.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "typecheck": "vp run --cache -t @vite-hub/analytics#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/analytics#build && vp test"
+  },
+  "dependencies": {
+    "@vite-hub/runtime": "workspace:*",
+    "nostics": "catalog:runtime",
+    "valibot": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "catalog:database",
+    "@libsql/client": "catalog:database",
+    "@types/node": "catalog:tooling",
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/internal": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
+    "drizzle-orm": "catalog:database",
+    "fast-check": "catalog:tooling",
+    "happy-dom": "21.0.4",
+    "publint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite": "catalog:vite",
+    "vite-plus": "catalog:tooling",
+    "vitest": "catalog:tooling"
+  },
+  "peerDependencies": {
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
+    "vite": "catalog:vite-compat"
+  },
+  "peerDependenciesMeta": {
+    "@vite-hub/database": {
+      "optional": true
+    },
+    "@vite-hub/kv": {
+      "optional": true
+    },
+    "drizzle-orm": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

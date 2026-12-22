@@ -1,0 +1,138 @@
+import { PGlite } from "@electric-sql/pglite"
+import { createClient } from "@libsql/client"
+import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
+import * as fc from "fast-check"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { analyticsPostgresTables, analyticsTables } from "../src/database.ts"
+import { createDatabaseAnalyticsDriver } from "../src/drivers/database.ts"
+import { createKVAnalyticsDriver } from "../src/drivers/kv.ts"
+import { createMemoryAnalyticsDriver } from "../src/drivers/memory.ts"
+import { memoryKV } from "./memory-kv.ts"
+
+import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsInterval, AnalyticsMetric, ResolvedAnalyticsQuery } from "../src/types.ts"
+
+const now = Date.parse("2026-12-22T12:00:00Z")
+const day = 86_400_000
+const since = Date.parse("2026-12-01T00:00:00Z")
+const range = { since, until: now }
+
+let id = 0
+function event(fields: Partial<AnalyticsEvent> & { time: number }): AnalyticsEvent {
+  return { id: String(id++).padStart(8, "0"), name: "pageview", visitor: null, user: null, path: null, referrer: null, country: null, device: null, browser: null, os: null, source: null, medium: null, campaign: null, props: {}, ...fields }
+}
+
+function query(fields: Partial<ResolvedAnalyticsQuery> = {}): ResolvedAnalyticsQuery {
+  return { ...range, metric: "events", where: [], limit: 10, ...fields }
+}
+
+const drivers: Record<string, () => Promise<{ driver: AnalyticsDriver, clear: () => Promise<void>, close?: () => Promise<void> }>> = {
+  async libsql() {
+    const client = createClient({ url: ":memory:" })
+    await client.executeMultiple(analyticsTables.join(";\n"))
+    return { driver: createDatabaseAnalyticsDriver(drizzle({ client })), clear: async () => { await client.execute("delete from vitehub_analytics_events") }, close: async () => client.close() }
+  },
+  async postgres() {
+    const client = new PGlite()
+    await client.exec(analyticsPostgresTables.join(";\n"))
+    return { driver: createDatabaseAnalyticsDriver(drizzlePostgres({ client })), clear: async () => { await client.exec("delete from vitehub_analytics_events") }, close: () => client.close() }
+  },
+  async kv() {
+    const kv = memoryKV()
+    return { driver: createKVAnalyticsDriver(kv), clear: async () => kv.values.clear() }
+  },
+  async memory() {
+    let driver = createMemoryAnalyticsDriver()
+    const forward: AnalyticsDriver = { ...driver, write: events => driver.write(events), query: value => driver.query!(value), funnel: value => driver.funnel!(value), names: value => driver.names!(value), deleteUser: user => driver.deleteUser!(user) }
+    return { driver: forward, clear: async () => { driver = createMemoryAnalyticsDriver() } }
+  },
+}
+
+const arbitraryEvent = fc.record({
+  name: fc.constantFrom("pageview", "signup", "order_paid"),
+  time: fc.integer({ min: since - day, max: now + day }),
+  visitor: fc.option(fc.constantFrom("a", "b", "c"), { nil: null }),
+  user: fc.option(fc.constantFrom("u1", "u2"), { nil: null }),
+  path: fc.option(fc.constantFrom("/", "/pricing", "/docs/it's"), { nil: null }),
+  props: fc.constantFrom<AnalyticsEvent["props"][]>({}, { plan: "pro" }, { plan: "free", total: 42 }, { total: 1.5, paid: true }, { "a.b": false, plan: null }),
+})
+
+const arbitraryQuery = fc.record({
+  metric: fc.constantFrom<AnalyticsMetric[]>("events", "visitors", "sessions", "users"),
+  event: fc.option(fc.constantFrom("pageview", "signup"), { nil: undefined }),
+  every: fc.option(fc.constantFrom<AnalyticsInterval[]>("hour", "day", "week", "month"), { nil: undefined }),
+  by: fc.option(fc.constantFrom<AnalyticsField[]>("path", "name", "user", "props.plan", "props.total", "props.paid", "props.a.b"), { nil: undefined }),
+  where: fc.constantFrom<ResolvedAnalyticsQuery["where"][]>([], [["path", "/docs/it's"]], [["props.plan", "pro"]], [["props.paid", true]], [["path", null]]),
+  limit: fc.constantFrom(1, 2, 10),
+})
+
+function sorted(rows: Awaited<ReturnType<NonNullable<AnalyticsDriver["query"]>>>, keepOrder: boolean) {
+  const text = rows.map(row => JSON.stringify([row.group, row.time, row.value]))
+  return keepOrder ? text : text.sort()
+}
+
+describe.each(Object.keys(drivers))("%s driver", (name) => {
+  let target: Awaited<ReturnType<(typeof drivers)[string]>>
+  beforeAll(async () => {
+    vi.useFakeTimers({ now, toFake: ["Date"] })
+    target = await drivers[name]!()
+  })
+  beforeEach(() => target.clear())
+  afterAll(async () => {
+    await target.close?.()
+    vi.useRealTimers()
+  })
+
+  it("counts events, visitors, users, and sessions that end after 30 minutes", async () => {
+    const at = now - 5 * 3_600_000
+    await target.driver.write([
+      event({ time: at, visitor: "a", user: "u1" }),
+      event({ time: at + 29 * 60_000, visitor: "a" }),
+      event({ time: at + 59 * 60_000, visitor: "a" }),
+      event({ time: at, visitor: "b" }),
+      event({ time: at }),
+      event({ time: since - 1, visitor: "c" }),
+    ])
+    const values = await Promise.all((["events", "visitors", "users", "sessions"] as const).map(metric => target.driver.query!(query({ metric }))))
+    expect(values).toEqual([[{ value: 5 }], [{ value: 2 }], [{ value: 1 }], [{ value: 3 }]])
+  })
+
+  it("starts weeks on Monday in UTC", async () => {
+    await target.driver.write([event({ time: Date.parse("2026-12-20T23:59:59Z") }), event({ time: Date.parse("2026-12-21T00:00:00Z") })])
+    const rows = await target.driver.query!(query({ every: "week" }))
+    expect(rows.map(row => row.time).sort()).toEqual(["2026-12-14T00:00:00.000Z", "2026-12-21T00:00:00.000Z"])
+  })
+
+  it("answers every query as the reference does", async () => {
+    await fc.assert(fc.asyncProperty(fc.array(arbitraryEvent, { maxLength: 25 }), fc.array(arbitraryQuery, { minLength: 1, maxLength: 6 }), async (list, queries) => {
+      await target.clear()
+      const reference = createMemoryAnalyticsDriver()
+      const events = list.map(event)
+      if (events.length) await target.driver.write(events)
+      await reference.write(events)
+      for (const fields of queries) {
+        const input = query(fields)
+        const keepOrder = !input.every
+        expect(sorted(await target.driver.query!(input), keepOrder)).toEqual(sorted(await reference.query!(input), keepOrder))
+      }
+      const steps = ["pageview", "signup", "order_paid"]
+      expect(await target.driver.funnel!({ ...range, steps })).toEqual(await reference.funnel!({ ...range, steps }))
+      expect(await target.driver.names!(range)).toEqual(await reference.names!(range))
+    }), { numRuns: name === "memory" ? 1 : 40 })
+  })
+
+  it("removes a deleted user and keeps the counts", async () => {
+    await target.driver.write([event({ time: now - day, user: "u1" }), event({ time: now - day, user: "u2" })])
+    await target.driver.deleteUser!("u1")
+    expect(await target.driver.query!(query({ metric: "users" }))).toEqual([{ value: 1 }])
+    expect(await target.driver.query!(query())).toEqual([{ value: 2 }])
+  })
+
+  it("keeps one salt for a day and changes it the next day", async () => {
+    const today = await target.driver.salt("2026-12-22")
+    expect(today.length).toBeGreaterThan(20)
+    expect(await target.driver.salt("2026-12-22")).toBe(today)
+    expect(await target.driver.salt("2026-12-23")).not.toBe(today)
+  })
+})

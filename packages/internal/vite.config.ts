@@ -102,6 +102,7 @@ export default defineConfig({
       "src/hosting.ts",
       "src/integrations/hex.ts",
       "src/runtime/app.ts",
+      "src/runtime/bounded-body.ts",
       "src/runtime/cache-bypass.ts",
       "src/runtime/client-request.ts",
       "src/runtime/client-request-plugin.ts",

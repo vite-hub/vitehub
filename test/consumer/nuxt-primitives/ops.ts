@@ -460,4 +460,27 @@ export const ops: PrimitiveRow[] = [
       expectEqual("compress 304 body", await notModified.text(), "")
     },
   },
+  {
+    id: "analytics",
+    packages: ["@vite-hub/analytics", "@vite-hub/kv"],
+    vitehub: () => ({ analytics: { driver: "kv" } }),
+    files: {
+      "server/api/primitives/analytics.post.ts": `
+        import { defineEventHandler, getQuery } from "nitro/h3"
+        import { analytics } from "vite-hub/analytics"
+
+        export default defineEventHandler(async (event) => {
+          const key = String(getQuery(event).key)
+          const [failed] = await analytics.track("primitive_checked", { key }, { event })
+          if (failed) throw failed
+          const [error, rows] = await analytics.query({ event: "primitive_checked", metric: "visitors", where: { "props.key": key } })
+          if (error) throw error
+          return rows
+        })
+      `,
+    },
+    async probe({ fetch, mode }) {
+      await expectJson(await fetch(`/api/primitives/analytics?key=${mode}-${crypto.randomUUID()}`, { method: "POST" }), [{ value: 1 }])
+    },
+  },
 ]

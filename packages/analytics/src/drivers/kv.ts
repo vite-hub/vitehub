@@ -1,0 +1,125 @@
+import { parseDuration } from "@vite-hub/runtime"
+
+import { aggregate, aggregateFunnel, aggregateNames } from "../aggregate.ts"
+import { analyticsErrors } from "../errors.ts"
+
+import type { AnalyticsDriver, AnalyticsEvent, AnalyticsRange } from "../types.ts"
+import type { KVStorage } from "@vite-hub/kv"
+import type { Duration, Result } from "@vite-hub/runtime"
+
+export interface KVAnalyticsOptions {
+  /** How long to keep events. Default `"90d"`. */
+  retention?: Duration
+}
+
+/** The keys that one read may load. Past it, a read fails instead of counting a part of the events. */
+export const maxKeys = 2_000
+
+const prefix = "vitehub:analytics:"
+const dayMs = 86_400_000
+const settledMs = 3_600_000
+
+async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
+  const [error, data] = await result
+  if (error) throw error
+  return data
+}
+
+function toEvents(value: unknown): AnalyticsEvent[] {
+  // SAFETY: Only this driver writes the keys below its prefix, and an expired key reads as null.
+  return (value ?? []) as AnalyticsEvent[]
+}
+
+function dayOf(time: number): string {
+  return new Date(time).toISOString().slice(0, 10)
+}
+
+function daysOf(range: AnalyticsRange): string[] {
+  const days: string[] = []
+  for (let start = Math.floor(range.since / dayMs) * dayMs; start < range.until; start += dayMs) days.push(dayOf(start))
+  return days
+}
+
+/**
+ * Keeps events in a KV store: each write adds one key, so two servers never overwrite each other. The first read after
+ * a day ends joins the keys of that day into one. A read loads the events of its range, so it suits a small site.
+ */
+export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "delete" | "get" | "list" | "set" | "setIfAbsent">, options: KVAnalyticsOptions = {}): AnalyticsDriver {
+  const retention = parseDuration(options.retention ?? "90d", "retention")
+  const expiry = (day: string) => ({ expiresAt: new Date(Date.parse(day) + dayMs + retention) })
+  const dayKey = (day: string) => `${prefix}day:${day}`
+  const readKey = async (key: string) => toEvents(await unwrap(kv.get(key)))
+
+  const listParts = async (day: string, budget: { left: number }) => {
+    const parts: { key: string, events: AnalyticsEvent[] }[] = []
+    let cursor: string | undefined
+    do {
+      const page = await unwrap(kv.list({ prefix: `${prefix}event:${day}:`, limit: 1000, values: true, ...cursor ? { cursor } : {} }))
+      budget.left -= page.items.length
+      if (budget.left < 0) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ keys: maxKeys })
+      parts.push(...page.items.map(item => ({ key: item.key, events: toEvents(item.value) })))
+      cursor = page.cursor ?? undefined
+    } while (cursor)
+    return parts
+  }
+
+  const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
+    const joined = await readKey(dayKey(day))
+    const parts = await listParts(day, budget)
+    if (!parts.length) return joined
+    const events = [...new Map([...joined, ...parts.flatMap(part => part.events)].map(event => [event.id, event])).values()]
+    if (Date.now() > Date.parse(day) + dayMs + settledMs) {
+      await unwrap(kv.set(dayKey(day), events, expiry(day)))
+      await Promise.all(parts.map(part => unwrap(kv.delete(part.key))))
+    }
+    return events
+  }
+
+  const load = async (range: AnalyticsRange): Promise<AnalyticsEvent[]> => {
+    const oldest = Date.now() - retention - dayMs
+    const budget = { left: maxKeys }
+    const events: AnalyticsEvent[] = []
+    const days = daysOf({ since: Math.max(range.since, oldest), until: Math.min(range.until, Date.now() + dayMs) })
+    for (let index = 0; index < days.length; index += 16) {
+      events.push(...(await Promise.all(days.slice(index, index + 16).map(day => readDay(day, budget)))).flat())
+    }
+    return events
+  }
+
+  return {
+    name: "kv",
+    async write(events) {
+      for (const day of new Set(events.map(event => dayOf(event.time)))) {
+        await unwrap(kv.set(`${prefix}event:${day}:${crypto.randomUUID()}`, events.filter(event => dayOf(event.time) === day), expiry(day)))
+      }
+    },
+    async salt(day) {
+      const key = `${prefix}salt:${day}`
+      const stored = await unwrap(kv.get(key))
+      if (typeof stored === "string") return stored
+      const salt = crypto.randomUUID()
+      if (!kv.capabilities.setIfAbsent) {
+        await unwrap(kv.set(key, salt, { ttl: "2d" }))
+        return salt
+      }
+      if (await unwrap(kv.setIfAbsent(key, salt, { ttl: "2d" }))) return salt
+      return String(await unwrap(kv.get(key)))
+    },
+    query: async query => aggregate(await load(query), query),
+    funnel: async query => aggregateFunnel(await load(query), query),
+    names: async range => aggregateNames(await load(range), range),
+    async deleteUser(user) {
+      const now = Date.now()
+      for (const day of daysOf({ since: now - retention, until: now + 1 })) {
+        const forget = (events: AnalyticsEvent[]) => events.map(event => event.user === user ? { ...event, user: null } : event)
+        const joined = await readKey(dayKey(day))
+        if (joined.some(event => event.user === user)) await unwrap(kv.set(dayKey(day), forget(joined), expiry(day)))
+        for (const part of await listParts(day, { left: Number.POSITIVE_INFINITY })) {
+          if (part.events.some(event => event.user === user)) await unwrap(kv.set(part.key, forget(part.events), expiry(day)))
+        }
+      }
+    },
+  }
+}
+
+export default createKVAnalyticsDriver
