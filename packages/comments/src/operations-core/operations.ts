@@ -403,7 +403,7 @@ export const commentActions = {
 
   async edit(input: CommentEditInput, who: CommentsCaller): Promise<CommentThread> {
     const found = await load(who, input.threadId)
-    if (who.actor) await allow(who, "write", { thread: found })
+    await allow(who, "write", { thread: found })
     const target = found.messages.find(entry => entry.id === input.messageId)
     if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId: input.messageId }), 404)
     if (!who.user || who.user.guest === true || target.author.guest || target.author.id !== who.user.id) throw fail(commentsErrorDiagnostics.COMMENTS_R0004(), 403)
@@ -681,7 +681,7 @@ const session = defineOperation({
         capabilities: {
           delete: found.messages.filter((message, index) => index === 0 ? deleteThread : signedIn && deletes && (owns(message) ? write : remove)).map(message => message.id),
           deleteThread,
-          edit: signedIn && writes && (!who.actor || write) ? found.messages.filter(message => !message.author.guest && message.author.id === userId).map(message => message.id) : [],
+          edit: signedIn && writes && write ? found.messages.filter(message => !message.author.guest && message.author.id === userId).map(message => message.id) : [],
           reply: writes && write,
           resolve: writes && resolve,
         },
