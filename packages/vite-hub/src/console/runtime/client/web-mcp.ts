@@ -9,7 +9,7 @@ export interface WebMcpContext {
     description: string
     inputSchema: Record<string, unknown>
     annotations: { readOnlyHint: boolean, untrustedContentHint: boolean }
-    execute: (input: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown>
+    execute: (input: Record<string, unknown> | undefined, options?: { signal?: AbortSignal }) => Promise<unknown>
   }, options: { signal: AbortSignal }) => unknown
 }
 
@@ -35,6 +35,6 @@ export async function registerConsoleWebMcp(context: WebMcpContext, signal: Abor
     description: operation.description,
     inputSchema: operation.input,
     annotations: { readOnlyHint: true, untrustedContentHint: true },
-    execute: (input, options) => requestConsoleOperation(operation.name, input, options?.signal ? { signal: options.signal } : {}),
+    execute: (input, options) => requestConsoleOperation(operation.name, input ?? {}, options?.signal ? { signal: options.signal } : {}),
   }, { signal })))
 }

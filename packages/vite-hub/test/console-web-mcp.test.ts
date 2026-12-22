@@ -33,6 +33,7 @@ describe("Console WebMCP tools", () => {
     expect(tool).toMatchObject({ name: "kv.get", description: "Read one key.", inputSchema: input, annotations: { readOnlyHint: true } })
     expect(options.signal).toBe(tools.signal)
     await expect(tool.execute({ key: "theme" })).resolves.toEqual({ value: "dark" })
+    await expect(tool.execute(undefined)).resolves.toEqual({ value: "dark" })
   })
 
   it.each([
