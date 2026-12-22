@@ -23,7 +23,7 @@ it("records one event in Analytics for a client that reached a limit in a window
   expect(track).not.toHaveBeenCalled()
   await check("user-1")
   await check("user-1")
-  expect(track.mock.calls).toEqual([["rate_limited", { name: "analytics-search" }, { event }]])
+  expect(track.mock.calls).toEqual([["vitehub.rate_limited", { name: "analytics-search" }, { event }]])
   await check("user-2")
   await check("user-2")
   expect(track).toHaveBeenCalledTimes(2)

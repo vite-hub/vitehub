@@ -2,7 +2,7 @@
 import { LineChart } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
-import { analyticsPeriods, readAnalytics } from "../client/analytics";
+import { analyticsPeriods, isAnalyticsUnsupported, readAnalytics } from "../client/analytics";
 import type { ConsoleAnalyticsRow } from "../client/analytics";
 import { consoleNumber } from "../client/format";
 import ConsoleSection from "./console-section.vue";
@@ -23,7 +23,7 @@ async function load(): Promise<void> {
   error.value = undefined;
   const { every, since, until } = analyticsPeriods("30d", Date.now()).current;
   try {
-    const read = await readAnalytics({ event: "rate_limited", every, since, until, where: { "props.name": props.name } }, controller.signal);
+    const read = await readAnalytics({ event: "vitehub.rate_limited", every, since, until, where: { "props.name": props.name } }, controller.signal);
     if (!controller.signal.aborted) rows.value = read;
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause;
@@ -47,7 +47,8 @@ const ticks = computed(() => {
 
 <template>
   <ConsoleSection :level="3" title="Reached the limit" :count="total">
-    <ConsoleState v-if="error" compact :error="error" title="Could not load the refused clients" :retry="load" />
+    <p v-if="isAnalyticsUnsupported(error)" class="text-sm text-muted">The Analytics driver of this app cannot show these events.</p>
+    <ConsoleState v-else-if="error" compact :error="error" title="Could not load the refused clients" :retry="load" />
     <div v-else-if="!rows" data-slot="skeleton" aria-hidden="true" class="h-28" />
     <p v-else-if="!total" class="text-sm text-muted">No client reached this limit in the last 30 days.</p>
     <LineChart

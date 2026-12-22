@@ -259,13 +259,13 @@ A request with only successful limiter checks gets no `rateLimit` field. Without
 
 ## Count the clients that reach a limit
 
-With [Analytics](/docs/analytics) on, `requireRateLimit()` and `checkRateLimit()` record a `rate_limited` event when they refuse a client. The property `name` is the ID of the Rate Limit. In the Console, each Rate Limit shows these events for the last 30 days. You can read them in the app too:
+With [Analytics](/docs/analytics) on, `requireRateLimit()` and `checkRateLimit()` record a `vitehub.rate_limited` event when they refuse a client. The property `name` is the ID of the Rate Limit. In the Console, each Rate Limit shows these events for the last 30 days. You can read them in the app too:
 
 ```ts
 import { analytics } from "vite-hub/analytics"
 
 const [error, days] = await analytics.query({
-  event: "rate_limited",
+  event: "vitehub.rate_limited",
   where: { "props.name": "image-upload" },
   every: "day",
   since: "7d",
