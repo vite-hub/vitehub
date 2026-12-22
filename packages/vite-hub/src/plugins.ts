@@ -1039,7 +1039,7 @@ function deploymentNitroModule(
       }
       if (plan.output.packaging === "deno-node-modules") {
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
-        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
+        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverDir: nitro.options.output.serverDir, serverPackages, ...resolvedBuildConfig() })
       }
       const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()

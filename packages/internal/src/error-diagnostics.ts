@@ -116,6 +116,10 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, problem, section }: { plugin: string, problem: string, section: string }) => `[vitehub] The Console section ${JSON.stringify(section)} of the plugin ${JSON.stringify(plugin)} is invalid: ${problem}`,
       fix: "Give `vitehub.consoleSections` a new lowercase id, a `columns` list, an optional `component` package entry, and `read` operations of the same plugin named `<id>.<verb>` with `section: \"<id>\"` and no `invoke`. A detail is `{ kind: \"spec\", version: 1, operation, spec }` with only Stack, Section, Text, and KeyValue.",
     },
+    INTERNAL_DENO_SERVER_DIR_UNSUPPORTED: {
+      why: ({ expected, serverDir }: { expected: string, serverDir: string }) => `[vitehub] The "deno" host starts the server from ${expected}, and the Nitro \`output.serverDir\` of this build is ${serverDir}.`,
+      fix: "Remove the `output.serverDir` option from the Nitro config, so that Nitro writes the server to the `server` folder of its output folder.",
+    },
     INTERNAL_DEV_SERVER_NOT_FOUND: {
       why: ({ command }: { command: string }) => `[vitehub] No dev server of this project is running, and --url is not set, so \`vitehub ${command}\` has no app to call.`,
       fix: "Start the dev server of this project, such as with `pnpm dev`, or pass --url with the app URL, such as --url http://localhost:3000.",

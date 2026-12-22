@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { finalizeDenoDeploymentOutput } from "../src/build/deno-runtime-packages.ts"
 import { collectDeploymentEnv, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "../src/build/deployment-plan-output.ts"
 import {
   assertDeploymentService,
@@ -105,7 +106,7 @@ describe("built-in deployment plans", () => {
     expect((await readManifest()).output).toEqual({ ...plan.output, directory: "custom-output" })
   })
   it("reads the host entry from the resolved Nitro server directory", async () => {
-    for (const host of ["cloudflare", "vercel", "deno", "node"] as const) {
+    for (const host of ["cloudflare", "vercel", "node"] as const) {
       const rootDir = await tempDir("vitehub-plan-server-dir-")
       const plan = resolveDeploymentPlan(host)
       const outputDir = resolve(rootDir, "dist")
@@ -115,6 +116,20 @@ describe("built-in deployment plans", () => {
       expect((await readJson(resolve(outputDir, "deployment.json"))).output).toEqual({ ...plan.output, directory: "dist", entry: "_worker.js/index.mjs" })
     }
   })
+  it("rejects a custom Nitro server directory in the Deno packaging that runs before the manifest check", async () => {
+    const rootDir = await tempDir("vitehub-plan-deno-server-dir-")
+    const outputDir = resolve(rootDir, "dist")
+    const serverDir = resolve(outputDir, "_worker.js")
+    await writeText(resolve(serverDir, "index.mjs"), "export {}\n")
+
+    await expect(finalizeDenoDeploymentOutput({ outputDir, rootDir, serverDir, serverPackages: { bundledPackageDirs: [], externalImports: [] } })).rejects.toMatchObject({
+      code: "INTERNAL_DENO_SERVER_DIR_UNSUPPORTED",
+      message: expect.stringContaining(resolve(outputDir, "server")),
+    })
+    expect(existsSync(resolve(outputDir, "server"))).toBe(false)
+    expect(existsSync(resolve(outputDir, "deployment.json"))).toBe(false)
+  })
+
   it("keeps the recorded entry when Nitro uses the default server directory", async () => {
     for (const host of ["cloudflare", "netlify", "vercel", "deno", "node"] as const) {
       const { outputDir, plan, readManifest, rootDir } = await stagePlan(host, "vitehub-plan-default-server-dir-")
