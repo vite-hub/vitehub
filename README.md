@@ -110,7 +110,7 @@ This route does not change between hosts. The host selects the provider:
 | Deno       | Deno KV                                                                     | S3-compatible         | libSQL                      |
 | Node       | Postgres table, `fs-lite`, Upstash, or Redis with `kv: { driver: 'redis' }` | `fs` or S3-compatible | SQLite, libSQL, or Postgres |
 
-Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/hosts/support-matrix) before you select a host.
+Netlify and Deno are experimental. Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/hosts/support-matrix) before you select a host.
 
 ## Get started
 
