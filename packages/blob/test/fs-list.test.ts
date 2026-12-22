@@ -222,6 +222,7 @@ it("streams a range through blob.stream", async () => {
   await storage.put("video.bin", payload)
   const [error, result] = await storage.stream("video.bin", { range: { offset: 18, length: 10 } })
   expect(error).toBeUndefined()
+  expect(result?.body).toBeInstanceOf(ReadableStream)
   expect(result?.object.size).toBe(20)
   expect(Buffer.from(await new Response(result?.body).arrayBuffer()).toString()).toBe("ij")
   expect(vi.mocked(readFile).mock.calls.some(([path]) => String(path).endsWith("video.bin"))).toBe(false)
