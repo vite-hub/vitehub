@@ -27,7 +27,7 @@ export function generate(): Record<Port, string[]> {
     ...ported.map((name) => `  ${JSON.stringify(name)}: () => import("../../registry/example-${name}/${componentName(name)}.vue"),\n`),
     ...fixtures.map((name) => `  ${JSON.stringify(name)}: () => import("../fixtures/${name}/${componentName(name)}.vue"),\n`),
   ];
-  writeFileSync(`${out}vue.ts`, `export const examples = {\n${imports.join("")}};\n`);
+  writeFileSync(`${out}vue.ts`, `import type { Component } from "vue";\n\nexport const examples: Record<string, () => Promise<{ default: Component }>> = {\n${imports.join("")}};\n`);
   return examples;
 }
 
