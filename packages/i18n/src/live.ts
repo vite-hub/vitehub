@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parseRecordFile, serialiseRecord } from "@diglot/store/runtime"
 import { generateMessageId } from "@lingui/message-utils/generateMessageId"
 
@@ -67,31 +68,11 @@ export async function readRevisionRecord(workspace: TranslationsWorkspace, revis
 
 const readRecordConcurrency = 16
 
-async function runBounded<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
-  if (!items.length) return
-  let cursor = 0
-  let firstError: { value: unknown } | undefined
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (!firstError && cursor < items.length) {
-      const item = items[cursor++]!
-      try {
-        await run(item)
-      }
-      catch (error) {
-        firstError ??= { value: error }
-        return
-      }
-    }
-  })
-  await Promise.all(workers)
-  if (firstError) throw firstError.value
-}
-
 /** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
 export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
   const buckets = new Map<string, TranslationRecords>()
   const tasks: Array<{ bucket: TranslationRecords, hash: string, path: string }> = []
-  await runBounded(locales, readRecordConcurrency, async (locale) => {
+  await mapWithLimit(locales, readRecordConcurrency, async (locale) => {
     const bucket: TranslationRecords = {}
     buckets.set(locale, bucket)
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
@@ -101,7 +82,7 @@ export async function readRevisionRecords(view: RevisionView, locales: readonly 
       tasks.push({ bucket, hash: path.hash, path: entry.path })
     }
   })
-  await runBounded(tasks, readRecordConcurrency, async (task) => {
+  await mapWithLimit(tasks, readRecordConcurrency, async (task) => {
     const record = await readRecord(view, task.path, task.hash)
     if (record) task.bucket[generateMessageId(record.source, record.salt)] = record
   })
