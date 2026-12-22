@@ -33,6 +33,21 @@ describe("Console package assets", () => {
     expect(globSync("assets/chunks/emacs-lisp-*.js", { cwd: root })).toEqual([])
   })
 
+  it.each([
+    ["console-app", ["agent-invocation", "console-agent-session", "console-session-inspector", "console-usage"]],
+    ["console-agent-session", ["console-session-inspector", "console-page-changes"]],
+  ] as const)("keeps heavy views out of the static imports of %s", (parent, views) => {
+    const root = fileURLToPath(new URL("../dist/console-local/assets/chunks", import.meta.url))
+    const chunks = globSync(`${parent}-????????.js`, { cwd: root })
+    expect(chunks).toHaveLength(1)
+    const code = readFileSync(resolve(root, chunks[0]!), "utf8")
+    const imports = Array.from(code.matchAll(/(import\(|from|import)\s*["'`]\.\/([\w-]+)-[\w-]{8}\.js/g))
+    for (const view of views) {
+      const kinds = imports.filter(match => match[2] === view).map(match => match[1])
+      expect(kinds, view).toEqual(["import("])
+    }
+  })
+
   it("ships the relative imports used by copied Vue components and TypeScript helpers", () => {
     const runtime = fileURLToPath(new URL("../dist/console/runtime", import.meta.url))
     const files = globSync("**/*.{vue,ts}", { cwd: runtime })
