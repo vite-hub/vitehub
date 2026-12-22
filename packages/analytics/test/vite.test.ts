@@ -11,7 +11,7 @@ import type { HubAnalyticsOptions } from "../src/vite.ts"
 async function configure(options: HubAnalyticsOptions, command: "build" | "serve") {
   const root = await mkdtemp(join(tmpdir(), "vitehub-analytics-"))
   const plugin = hubAnalytics(options)
-  const config = { root }
+  const config = { base: "/docs/", root }
   const hook = Object(plugin.config)
   await hook.handler.call({}, config, { command, mode: "test" })
   const read = (name: string) => readFile(join(root, ".vitehub/nitro/analytics", name), "utf8")
@@ -23,6 +23,7 @@ it("records in the Database by default", async () => {
   expect(nitroPlugin).toContain('createDriver(() => useDatabase().db, {"retention":"30d"})')
   expect(handler).not.toContain("auth")
   expect(JSON.stringify(config)).toContain("/_vitehub/analytics")
+  expect(config).toMatchObject({ define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/docs/") } })
 })
 
 it("keeps the events of vite dev in memory for a hosted platform, unless remote is on", async () => {
