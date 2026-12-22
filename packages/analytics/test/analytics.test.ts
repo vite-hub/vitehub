@@ -133,6 +133,13 @@ it("returns a coded error for a bad event, a failing driver, and a driver that c
   expect((await failing.query())[0]?.code).toBe("ANALYTICS_OPERATION_UNSUPPORTED")
 })
 
+it("counts the steps of a range that starts in the middle of one", async () => {
+  const instance = createAnalytics(createMemoryAnalyticsDriver())
+  const hours = (count: number, minutes: string) => ({ every: "hour", since: new Date(`2026-01-01T00:${minutes}:00Z`), until: new Date(Date.parse(`2026-01-01T00:${minutes}:00Z`) + count * 3_600_000) }) as const
+  expect((await instance.query(hours(1000, "00")))[1]).toHaveLength(1000)
+  expect((await instance.query(hours(1000, "30")))[0]).toMatchObject({ code: "ANALYTICS_QUERY_INVALID" })
+})
+
 it("says that Analytics is off before the server starts", async () => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.analytics.installed"))
   expect((await analytics.track("a"))[0]?.code).toBe("ANALYTICS_NOT_INSTALLED")
