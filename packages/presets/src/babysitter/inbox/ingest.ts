@@ -11,6 +11,7 @@ import type { GitHubPullRequestFilter } from '@vite-hub/agent/channels'
 import { isRuntimeString } from '../../internal/runtime-type.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
+import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
 import type { PullRequestInboxExecutor } from './storage.ts'
 import type { GitHubInboxDeliveryResult, Snapshot } from './store.ts'
@@ -298,6 +299,14 @@ export async function executeIngestBatch(batch: PendingIngest[], context: Ingest
               else s.sourcePushOverflow = true
             }
           }
+        } else if (pushedRef === s.pr?.base?.ref && s.status === 'waiting' && s.wait?.kind === 'checks'
+          && s.wait.defer !== 'checks' && s.wait.headSha === s.pr.head?.sha && checksStillRunning(s, now)) {
+          if (!s.refresh) {
+            s.refresh = true
+            s.revision = (s.revision ?? 0) + 1
+            dirtyKeys.add(key)
+          }
+          continue
         }
         s.refresh = true; s.feedbackRefresh = true; changed = true
       }
