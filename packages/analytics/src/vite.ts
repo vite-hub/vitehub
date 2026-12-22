@@ -75,14 +75,14 @@ const defaultImports: AnalyticsImports = {
   runtime: "@vite-hub/analytics/runtime",
 }
 
-const serverEnv: Partial<Record<string, PackageServerEnvFields>> = {
-  posthog: {
+const serverEnv = new Map<string, PackageServerEnvFields>([
+  ["posthog", {
     apiKey: { names: ["POSTHOG_API_KEY"], secret: true, description: "The PostHog project API key that records the events of this app." },
     personalApiKey: { names: ["POSTHOG_PERSONAL_API_KEY"], secret: true, description: "The PostHog personal API key, with the scope Query Read, that reads the events." },
     projectId: { names: ["POSTHOG_PROJECT_ID"], secret: false, description: "The number of the PostHog project." },
     endpoint: { names: ["POSTHOG_HOST"], secret: false, description: "The PostHog host where you log in, such as https://eu.posthog.com." },
-  },
-}
+  }],
+])
 
 const drivers = ["database", "kv", "posthog"]
 
@@ -178,7 +178,7 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const local = env?.command === "serve" && !remote && driver in serverEnv
+        const local = env?.command === "serve" && !remote && serverEnv.has(driver)
         const directory = resolve(projectRoot, ".vitehub/nitro/analytics")
         await rm(directory, { force: true, recursive: true })
         await mkdir(directory, { recursive: true })
@@ -192,7 +192,7 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         addViteHubRouteBaseModule(kit, config)
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
-        const fields = local ? undefined : serverEnv[driver]
+        const fields = local ? undefined : serverEnv.get(driver)
         if (fields) contributeServerEnv(config, "analytics", fields)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)
       },

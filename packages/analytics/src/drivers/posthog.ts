@@ -18,21 +18,21 @@ export interface PostHogAnalyticsOptions {
   fetch?: typeof fetch
 }
 
-const columns: Record<string, string> = {
-  name: "event",
-  path: "$pathname",
-  referrer: "$referring_domain",
-  country: "$geoip_country_code",
-  device: "$device_type",
-  browser: "$browser",
-  os: "$os",
-  source: "utm_source",
-  medium: "utm_medium",
-  campaign: "utm_campaign",
-  user: "$vitehub_user",
-}
+const columns = new Map<AnalyticsField, string>([
+  ["name", "event"],
+  ["path", "$pathname"],
+  ["referrer", "$referring_domain"],
+  ["country", "$geoip_country_code"],
+  ["device", "$device_type"],
+  ["browser", "$browser"],
+  ["os", "$os"],
+  ["source", "utm_source"],
+  ["medium", "utm_medium"],
+  ["campaign", "utm_campaign"],
+  ["user", "$vitehub_user"],
+])
 
-const devices = { desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
+const devices = { __proto__: null, desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
 
 function toPostHog(event: AnalyticsEvent) {
   const { device, id, name, props, time, user, visitor } = event
@@ -68,7 +68,7 @@ function quote(text: string): string {
 function field(name: AnalyticsField): string {
   if (name === "name") return "if(event = '$pageview', 'pageview', event)"
   if (name === "device") return "lower(properties.$device_type)"
-  return `properties.\`${name.startsWith("props.") ? name.slice(6) : columns[name]}\``
+  return `properties.\`${name.startsWith("props.") ? name.slice(6) : columns.get(name)}\``
 }
 
 const milliseconds = "toUnixTimestamp(timestamp) * 1000"
@@ -90,7 +90,7 @@ function equals([name, value]: readonly [AnalyticsField, AnalyticsProperty]): st
   return value === null ? `${field(name)} is null` : `toString(${field(name)}) = ${quote(String(value))}`
 }
 
-const measures = { events: "count()", visitors: `count(distinct ${visitor})`, users: "count(distinct properties.$vitehub_user)", sessions: "count(distinct session)" } as const
+const measures = { __proto__: null, events: "count()", visitors: `count(distinct ${visitor})`, users: "count(distinct properties.$vitehub_user)", sessions: "count(distinct session)" } as const
 
 function sessions(query: ResolvedAnalyticsQuery): string {
   const order = `over (partition by ${visitor} order by timestamp, uuid rows between unbounded preceding and current row)`
