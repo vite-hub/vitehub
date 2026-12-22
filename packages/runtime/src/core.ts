@@ -1021,7 +1021,7 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
   const entriesByRun = new Map<string, {
     count: number
     first: Array<{ entry: TraceEventLogEntry, index: number }>
-    tail: Array<{ entry: TraceEventLogEntry, index: number } | undefined>
+    tail: Array<{ entry: TraceEventLogEntry, index: number }>
     failure?: { entry: TraceEventLogEntry, index: number }
     terminal?: { entry: TraceEventLogEntry, index: number }
   }>()
@@ -1029,7 +1029,7 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     const id = runId(entry)
     let run = entriesByRun.get(id)
     if (!run) {
-      run = { count: 0, first: [], tail: Array.from({ length: tailEntries }) }
+      run = { count: 0, first: [], tail: [] }
       entriesByRun.set(id, run)
     }
     const indexed = { entry, index: run.count }
@@ -1040,15 +1040,13 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     run.count += 1
   }
   const boundedEntries = [...entriesByRun.values()].flatMap((run) => {
-    const tail = run.tail.filter(entry => entry !== undefined).sort((left, right) => left.index - right.index)
+    if (run.count <= maxEntries) return run.first.concat(run.tail).map(value => value.entry)
+    const tail = run.tail.sort((left, right) => left.index - right.index)
     const evidence = [run.failure, run.terminal].filter(entry => entry !== undefined)
-    const indexed = run.count <= maxEntries
-      ? [...run.first, ...tail]
-      : [...run.first, ...tail.slice(evidence.length), ...evidence]
+    const indexed = [...run.first, ...tail.slice(evidence.length), ...evidence]
     const entries = [...new Map(indexed.map(value => [value.index, value])).values()]
       .sort((left, right) => left.index - right.index)
       .map(value => value.entry)
-    if (run.count <= maxEntries) return entries
     return entries.map((entry, index) => index === 0
       ? { ...entry, attributes: { ...entry.attributes, "vitehub.trace.originalEventCount": run.count, "vitehub.trace.truncated": true } }
       : entry)
