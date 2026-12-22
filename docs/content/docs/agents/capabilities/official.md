@@ -72,8 +72,4 @@ Import factories from `vite-hub/agent/capabilities`. [Attach a Capability](/docs
 | Progress summary | [`progressSummary()`](/docs/agents/capabilities/progress-summary) | Summarize reasoning and tool activity while streaming. |
 | Usage | [`usage()`](/docs/agents/capabilities/usage) | Normalized provider tokens and cost. |
 
-## Next steps
-
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Capabilities API](/docs/agents/capabilities)
-- [Agent definitions](/docs/agents/agent-definitions)
+See [Custom capabilities](/docs/agents/capabilities/custom) to write your own, or [Agent definitions](/docs/agents/agent-definitions).

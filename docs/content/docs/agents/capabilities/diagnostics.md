@@ -16,29 +16,11 @@ icon: i-lucide-gauge
 
 ## Configure diagnostics
 
-The Node adapter watches process, host, and Linux cgroup resources:
+The Node adapter watches process, host, and Linux cgroup resources. The default reporter logs to the console; pass `reporter` for your own sink:
 
 ```ts [server/agents/worker.ts]
 import { defineAgent } from 'vite-hub/agent'
 import { diagnostics, nodeRuntimeResources } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  name: 'worker',
-  capabilities: [
-    diagnostics({
-      resources: nodeRuntimeResources(),
-    }),
-  ],
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-The default reporter logs to the console. Pass `reporter` for your own sink:
-
-```ts [server/agents/worker.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { diagnostics } from 'vite-hub/agent/capabilities'
-import { nodeRuntimeResources } from 'vite-hub/agent/capabilities'
 
 export default defineAgent({
   name: 'worker',
@@ -121,9 +103,4 @@ Run once with the default reporter and find an `agent.invocation.terminal` objec
 | `peakStepBytes` | `number` | `67108864` | Minimum peak increase before a peak event. |
 | `timeout` | `number` | `1000` | Maximum milliseconds per inspection or delivery. |
 
-## Related pages
-
-- [OTLP](/docs/agents/capabilities/otlp)
-- [Invocations](/docs/agents/invocations)
-- [Runtime context](/docs/reference/context)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [OTLP](/docs/agents/capabilities/otlp), [Invocations](/docs/agents/invocations), [Runtime context](/docs/reference/context), and [Official capabilities](/docs/agents/capabilities/official).

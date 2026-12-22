@@ -39,20 +39,7 @@ export default defineAgent({
 })
 ```
 
-Model strings call AI Gateway with `AI_GATEWAY_API_KEY` from the host process or Cloudflare Server Env. Pass `{ id, apiKey }` to give one Agent its own key.
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-const apiKey = process.env.SUPPORT_AI_GATEWAY_API_KEY
-if (!apiKey) throw new Error('SUPPORT_AI_GATEWAY_API_KEY is required')
-
-export default defineAgent({
-  driver: {
-    model: { id: 'zai/glm-5v-turbo', apiKey },
-  },
-})
-```
+Model strings call AI Gateway with `AI_GATEWAY_API_KEY` from the host process or Cloudflare Server Env. Pass `{ id, apiKey }` (for example, `model: { id: 'zai/glm-5v-turbo', apiKey }`) to give one Agent its own key.
 
 `model` also accepts an AI SDK model instance or a callback that selects the model per Invocation. Use callbacks and instrumentation for routing and call settings, and put authorization in Access or a Capability policy.
 
@@ -71,66 +58,9 @@ export default defineAgent({
 
 ### Run on the AI emulator
 
-Model-backed Agents can run with no AI key in development and tests. ViteHub routes each model request to the [AI emulator](/docs/gateways/configure#ai-emulator), which replies from rules that you define, without changing Agent files.
+Model-backed Agents can run with no AI key in development and tests. ViteHub routes each model request to the [AI emulator](/docs/gateways/configure#ai-emulator), which replies from rules that you define, without changing Agent files. See [Turn it on in dev](/docs/agents/no-ai-key#turn-it-on-in-dev) to install `@emulators/core` and `@emulators/ai` and configure `agent.models.emulate`.
 
-Install the two optional packages first.
-
-```bash pm
-pnpm add -D @emulators/core@0.14.0 @emulators/ai@0.14.0
-```
-
-Set `agent.models.emulate` to start the emulator automatically with `vite dev`.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: {
-      models: {
-        emulate: {
-          rules: [{ id: 'greet', match: { textContains: 'hello' }, reply: [{ type: 'text', text: 'Hello from the seeded rule.' }] }],
-        },
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    agent: {
-      models: {
-        emulate: {
-          rules: [{ id: 'greet', match: { textContains: 'hello' }, reply: [{ type: 'text', text: 'Hello from the seeded rule.' }] }],
-        },
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-`vite dev` prints the emulator URL once, and a model Agent such as `driver: { model: 'openai/gpt-5.1' }` in `server/agents/greeter.ts` replies from the matching rule.
-
-```sh
-[vitehub] AI emulator: http://127.0.0.1:35207. Agent models answer from its rules with no AI key (VITEHUB_MODELS=emulate). Open the URL to see the calls.
-```
-
-```sh
-pnpm vitehub agent dev --agent greeter --prompt 'hello there'
-Hello from the seeded rule.
-```
-
-To run the emulator manually instead, start it and set `VITEHUB_MODELS=emulate`.
+To run the emulator manually instead, start it and set `VITEHUB_MODELS=emulate`:
 
 ```sh
 npx emulate@0.14.0 start --service ai --port 4014
@@ -139,23 +69,7 @@ VITEHUB_MODELS=emulate vite dev
 
 `VITEHUB_EMULATE_URL` overrides the default URL (`http://localhost:4014`). `emulate: true` uses the emulator's default replies, and a seed object accepts `rules`, `strict`, `timing`, `random`, and `models` (see the [rule reference](https://emulate.dev/docs/ai)).
 
-Run `vitehub agent emulator` to inspect active rules, remaining budgets, and recent calls. Add `--json` to print the raw `/_ai/rules` and `/_ai/calls` responses with the URL.
-
-```txt [Output]
-AI emulator: http://127.0.0.1:45155
-Strict: no, a request that no rule matches gets a default reply
-
-Rules: 2
-  ID       Left       Answer
-  greet    2 of 3     reply
-  weather  unlimited  reply
-
-Calls: 3
-  #  Time      Model           Format            Status  Rule
-  1  11:45:04  openai/gpt-5.1  openai-responses  200     greet
-  2  11:45:05  openai/gpt-5.1  openai-responses  200     weather
-  3  11:45:06  openai/gpt-5.1  openai-responses  200     default (echo)
-```
+Run `vitehub agent emulator` (`--json` for raw `/_ai/rules` and `/_ai/calls` responses) to inspect active rules, remaining budgets, and recent calls. See [Inspect the AI emulator](/docs/cli/agents#inspect-the-ai-emulator).
 
 ::details{summary="Emulator lifecycle, Driver support, tool limits, and error codes"}
 - The plugin starts the emulator on a free loopback port, sets `VITEHUB_MODELS=emulate` and `VITEHUB_EMULATE_URL` in Server Env (and as Wrangler vars on the Cloudflare `miniflare` dev runner), and validates the seed at startup.
@@ -199,27 +113,7 @@ Read [Instructions](/docs/agents/instructions) for model-facing behavior and [Wo
 
 Use `driver.ask` when an Agent only needs to answer a fixed set of typed questions, such as a label, boolean check, or score. It runs no chat model, tools, or instructions. It sends questions to [TypeSafe Jev](https://typesafe.ai) through the `advocaat` client in fixed-order sequential batches when a single request is too large. For each question, the shared state, the question, and request overhead must fit under 30,000 bytes or the Invocation fails. An empty question map skips Jev.
 
-Install the optional peer dependency first.
-
-```sh
-pnpm add advocaat
-```
-
-By default, `driver.ask` calls the [`typesafe()` AI gateway](/docs/gateways) with `TYPESAFE_API_KEY`. Set `gateway` to route through Vercel or Cloudflare AI Gateway instead.
-
-```ts [server/agents/labeller.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { ask } from 'vite-hub/gateways'
-import { cloudflare } from 'vite-hub/gateways'
-
-export default defineAgent({
-  driver: {
-    ask: { spam: ask.if('Is it spam?') },
-    // Reads TYPESAFE_API_KEY, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_AI_GATEWAY_ID.
-    gateway: cloudflare(),
-  },
-})
-```
+Install the optional peer dependency with `pnpm add advocaat`. By default, `driver.ask` calls the [`typesafe()` AI gateway](/docs/gateways) with `TYPESAFE_API_KEY`. Set `gateway` (for example, `cloudflare()`) to route through Vercel or Cloudflare AI Gateway instead; see [Answer ask Drivers](/docs/gateways/agents#answer-ask-drivers).
 
 Define questions with `ask` builders so `result.output` is inferred automatically with no extra schema or parsing.
 
@@ -257,46 +151,9 @@ export async function labelInvoice() {
 }
 ```
 
-Jev reads Invocation `data` when set, else `prompt`, else the latest user message. Pass a function to `driver.ask` to build questions per Invocation using the same context as `driver.run`. This example loads labels from Server Env.
+Jev reads Invocation `data` when set, else `prompt`, else the latest user message. Pass a function to `driver.ask` to build questions per Invocation using the same context as `driver.run`. With `labeller: { labels: env({ default: 'invoice,receipt,none' }) }` declared in [Server Env](/docs/env/configure):
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        labeller: { labels: env({ default: 'invoice,receipt,none' }) },
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        labeller: { labels: env({ default: 'invoice,receipt,none' }) },
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/agents/labeller.ts]
+```ts [server/agents/labeller.ts] fragment
 import { useServerEnv } from 'vite-hub/env'
 import { defineAgent } from 'vite-hub/agent'
 import { ask } from 'vite-hub/gateways'
@@ -375,46 +232,9 @@ This section covers Codex and Claude Code, which support every provider option b
 
 To use a signed-in user's ChatGPT Plus or Pro plan, configure a [ChatGPT Connection](/docs/connections/chatgpt) and set `driver: codexDriver({ gateway: chatgpt() })` with `chatgpt` from `vite-hub/gateways`. The CLI handles sign-in and Connections manages registration and refresh without falling back to an API key. Codex requires a POSIX Node.js host, while `driver: { model: 'gpt-5.5', gateway: chatgpt() }` uses the same grant on any host including Cloudflare Workers.
 
-To pass a Codex `auth.json` secret from Server Env, declare the variable in your framework config and read it from `driver.credentials`.
+To pass a Codex `auth.json` secret from [Server Env](/docs/env/configure), declare `codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') })` in `env.server` and read it from `driver.credentials`:
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') }),
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/agents/review/agent.ts]
+```ts [server/agents/review/agent.ts] fragment
 import { codexDriver, defineAgent } from 'vite-hub/agent'
 import { loadServerEnv } from 'vite-hub/env'
 
@@ -514,18 +334,7 @@ export default defineAgent({
 })
 ```
 
-Read the retained path from `result.sessionLog` after the Invocation ends. This log is a provider runtime log, not a native Codex or Claude Code session file.
-
-```ts [server/lib/review.ts]
-import { runAgent } from 'vite-hub/agent'
-import review from '../agents/review/agent'
-
-export async function reviewSessionLog() {
-  const [error, result] = await runAgent(review, { prompt: 'Write hello.txt' })
-  if (error) throw error
-  return result.sessionLog
-}
-```
+Read the retained path from `result.sessionLog` after `runAgent()` completes. This log is a provider runtime log, not a native Codex or Claude Code session file.
 
 - Relative paths resolve from the process working directory.
 - Retained logs include Channel follow-up turns, and exclude title and progress summary runs.
@@ -577,33 +386,11 @@ Set `requirements` to the shell commands the provider needs, such as `['git', 'g
 
 With `launch`, `requirements` needs a resolver. Status inspection calls it once with `command: 'sh'` and probes the commands inside that shell before starting the provider. A probe can invoke the launcher more than once, and readiness stays unknown if the launcher does not report check results.
 
-Route by `providerCommand` in your resolver because `command` is `sh` during the readiness probe.
-
-```ts fragment
-launch: ({ command, providerCommand }) => ({
-  args: ['exec', '--', command],
-  command: selectRunnerForProvider(providerCommand),
-})
-```
+Route by `providerCommand` in your resolver (for example, `command: selectRunnerForProvider(providerCommand)`) because `command` is `sh` during the readiness probe.
 
 ### Route model requests through a gateway
 
-Set `gateway` to route provider model requests through an LLM proxy. Presets from `vite-hub/gateways` read their URL and key from Server Env.
-
-```ts [server/agents/review/agent.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-import { cliproxy } from 'vite-hub/gateways'
-
-export default defineAgent({
-  driver: codexDriver({
-    model: 'gpt-5.5',
-    // Reads CLIPROXY_URL and CLIPROXY_API_KEY.
-    gateway: cliproxy(),
-  }),
-})
-```
-
-See [AI gateways](/docs/gateways) for every preset, its variables, and `defineAiGateway()`, and [routes for each harness](/docs/gateways/agents#routes-for-each-harness) for route mappings. A gateway missing a base URL for the selected Driver fails at definition time with `AGENT_R0976`.
+Set `gateway` to route provider model requests through an LLM proxy. Presets from `vite-hub/gateways` read their URL and key from Server Env; see [Route provider Drivers](/docs/gateways/agents#route-provider-drivers) for an example, [AI gateways](/docs/gateways) for every preset and `defineAiGateway()`, and [routes for each harness](/docs/gateways/agents#routes-for-each-harness) for route mappings. A gateway missing a base URL for the selected Driver fails at definition time with `AGENT_R0976`.
 
 A gateway changes the destination, not the wire protocol. `model` must be an ID the gateway accepts, and OpenCode, Pi, and Kimi Code require `model` with a gateway or fail with `AGENT_R0976`.
 
@@ -789,27 +576,11 @@ Without a gateway, ViteHub forwards the harness's host Home variable (`CODEX_HOM
 
 ### Codex
 
-`codexDriver()` supports every provider option on this page. See [Use a provider-backed Driver](#use-a-provider-backed-driver).
-
-```ts [server/agents/review/agent.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: codexDriver({ model: 'gpt-5.5' }),
-})
-```
+`codexDriver()` supports every provider option on this page. See [Use a provider-backed Driver](#use-a-provider-backed-driver) and [Run the Codex SDK in production](/docs/agents/codex-sdk).
 
 ### Claude Code
 
-`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`.
-
-```ts [server/agents/review/agent.ts]
-import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: claudeCodeDriver({ permissions: 'allow-edits' }),
-})
-```
+`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`. See [Run the Claude Agent SDK in production](/docs/agents/claude-agent-sdk).
 
 ### Gemini CLI
 
@@ -829,9 +600,7 @@ export default defineAgent({
 })
 ```
 
-`google()` reads `GEMINI_API_KEY` and calls the Gemini API directly. With `driver.gateway`, ViteHub runs the CLI in a private `GEMINI_CLI_HOME` configured for API-key auth (saved Google sign-ins cannot authenticate to a proxy). The settings file stores no key, and the key stays in the provider environment as explained in [Route model requests through a gateway](#route-model-requests-through-a-gateway).
-
-Without a gateway, pass `GEMINI_API_KEY` in `driver.env` or use the host sign-in inside `GEMINI_CLI_HOME`.
+`google()` reads `GEMINI_API_KEY` and calls the Gemini API directly. With `driver.gateway`, ViteHub uses API-key auth inside a private `GEMINI_CLI_HOME` (saved Google sign-ins cannot authenticate to a proxy), keeping the key in the environment rather than the settings file. Without a gateway, pass `GEMINI_API_KEY` in `driver.env` or use the host sign-in inside `GEMINI_CLI_HOME`.
 
 ### Antigravity
 
@@ -854,22 +623,7 @@ export default defineAgent({
 
 ### OpenCode
 
-`opencodeDriver()` runs OpenCode. With a gateway, set `model` to an ID served by the gateway. ViteHub writes the provider configuration as shown in [Route model requests through a gateway](#route-model-requests-through-a-gateway).
-
-```ts [server/agents/review/agent.ts]
-import { defineAgent, opencodeDriver } from 'vite-hub/agent'
-import { openrouter } from 'vite-hub/gateways'
-
-export default defineAgent({
-  driver: opencodeDriver({
-    gateway: openrouter(),
-    model: 'moonshotai/kimi-k3.1-pro',
-    permissions: 'allow-all',
-  }),
-})
-```
-
-Without a gateway, OpenCode uses its own config with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENROUTER_API_KEY` from `driver.env`.
+`opencodeDriver()` runs OpenCode. With a gateway, set `model` to an ID served by the gateway; see [Keep the session log](#keep-the-session-log) and [Model IDs for each provider](/docs/gateways/agents#model-ids-for-each-provider) for examples. Without a gateway, OpenCode uses its own config with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENROUTER_API_KEY` from `driver.env`.
 
 ### Cursor
 
@@ -921,7 +675,7 @@ export default defineAgent({
 })
 ```
 
-`cliproxy()` and other presets with an `openai-compatible` route and bearer auth work the same way. ViteHub runs Kimi Code in a private `KIMI_CODE_HOME` whose `config.toml` lists only the gateway provider and model (reading the key from the environment) so host sign-ins are never used. Without a gateway, run `kimi login` on the host and ViteHub forwards `KIMI_CODE_HOME`.
+`cliproxy()` and other presets with an `openai-compatible` route and bearer auth work the same way (see [Route model requests through a gateway](#route-model-requests-through-a-gateway)). Without a gateway, run `kimi login` on the host and ViteHub forwards `KIMI_CODE_HOME`.
 
 ### Kiro
 
@@ -979,19 +733,7 @@ export default defineAgent({
 
 ## Run a provider Driver in a Sandbox
 
-Set `sandbox` to run a provider command inside an isolated [Sandbox](/docs/agents/sandboxes) that provides the checkout, private Home, environment, and boot checks per Invocation.
-
-```ts [server/agents/review/agent.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  sandbox: {
-    runtime: 'trusted-host',
-    requires: ['git'],
-  },
-  driver: codexDriver({ permissions: 'allow-all' }),
-})
-```
+Set `sandbox` to run a provider command inside an isolated [Sandbox](/docs/agents/sandboxes#start-on-a-trusted-host) that provides the checkout, private Home, environment, and boot checks per Invocation.
 
 ViteHub's runtime stays in the host process, and only the provider command runs in the Sandbox. ViteHub adds the provider command to Sandbox requirements, writes instructions and Skills to the Sandbox Home, and passes `driver.env`. The Driver rejects `launch`, `credentials`, and `credentialProfile`, and the Agent rejects `workspace`, so provide credentials inside the Sandbox. Each Sandbox lasts one Invocation, so threads do not resume.
 

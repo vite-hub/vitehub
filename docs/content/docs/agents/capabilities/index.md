@@ -96,17 +96,7 @@ For data read after a run by evals, finish hooks, or Channel delivery, use `defi
 
 ## Finish without the Driver
 
-A Capability `input` phase can finish an Invocation only with a `Response`. When app code decides the result for some inputs, such as mail rules that label an email before a model runs, use `defineAgent({ data, intercept })` instead. `intercept` returns a typed value that becomes the Invocation output, and `runAgent()` types `result.output` as the union of that value and the Driver output.
-
-```ts [server/agents/labeller.ts] fragment
-export default defineAgent({
-  data: email,
-  intercept: ({ data }) => data.from.endsWith('@github.com') ? { source: 'rule' as const, label: 'GitHub' } : undefined,
-  driver: { model, output: { schema: modelLabel } },
-})
-```
-
-Read [Finish before the Driver](/docs/agents/agent-definitions#finish-before-the-driver) for hooks, traces, and layer rules.
+A Capability `input` phase can finish an Invocation only with a `Response`. When app code decides the result for some inputs before the model runs, use `defineAgent({ data, intercept })` instead; see [Finish before the Driver](/docs/agents/agent-definitions#finish-before-the-driver) for examples, hooks, traces, and layer rules.
 
 ## Driver support
 
@@ -121,11 +111,3 @@ Put guidance on when to use a Capability in the Driver Instructions or determini
 ViteHub applies Capabilities in list order. It checks duplicate ids and runtime requirements, applies trigger contributions, then runs configure, prepare, bind, input, resolve, and output for each run.
 
 Only `access()` has a fixed position: first, so later Capabilities get the restricted Workspace and tools.
-
-## Next steps
-
-- [Official capabilities](/docs/agents/capabilities/official)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Instructions](/docs/agents/instructions)
-- [Chat History and sessions](/docs/agents/chat-history-sessions)
-- [Workspace context](/docs/agents/workspace-context)

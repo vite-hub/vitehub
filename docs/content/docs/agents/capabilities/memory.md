@@ -69,11 +69,7 @@ At start, `memory()` creates each store adapter and resolves its scope. Every op
 
 ## Security and approval
 
-Read tools never need approval. Write tools exist only with `write.mode: 'tool'`. `write.policy` controls them:
-
-- `"allow"` (default): no approval.
-- `"require-approval"`: runs after a user approves.
-- `"deny"`: rejects writes.
+Read tools never need approval. Write tools exist only with `write.mode: 'tool'`, controlled by `write.policy`: `"allow"` (default), `"require-approval"`, or `"deny"`.
 
 The scope comes from configuration or a scope function that gets the Capability context. The model cannot change it, but it can set `kind`, `tags`, `metadata`, and `provenance`.
 
@@ -113,10 +109,4 @@ The scope comes from configuration or a scope function that gets the Capability 
 | --- | --- | --- | --- |
 | `path` | `string` | `"memory/memory.jsonl"` | Workspace-relative JSONL file path. |
 
-## Related pages
-
-- [Workspace primitive](/docs/workspace)
-- [Chat History and sessions](/docs/agents/chat-history-sessions)
-- [chat()](/docs/agents/capabilities/chat)
-- [Agent instructions](/docs/agents/instructions)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Chat History and sessions](/docs/agents/chat-history-sessions), [`chat()`](/docs/agents/capabilities/chat), [Agent instructions](/docs/agents/instructions), and [Official Capabilities](/docs/agents/capabilities/official).

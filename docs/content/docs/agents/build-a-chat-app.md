@@ -55,13 +55,7 @@ pnpm pkg set scripts.setup="node scripts/setup.mjs" scripts.dev="nuxt dev --host
 
 Paths start from the app root. The code panel shows each full file.
 
-The ViteHub Nuxt module discovers Agent Definitions in `server/agents`. Register Nuxt UI before ViteHub so Nuxt installs its Icon and color-mode dependencies. ViteHub then gives the chat components their Nuxt runtime, and `main.css` loads their styles. Disable font downloads so the offline app does not need a font service.
-
-- The ViteHub module finds Agent Definitions (one file per Agent) in `server/agents`.
-- Each short reply (an Invocation) runs inline by default.
-- Nuxt UI comes before the ViteHub UI module, so its Icon and color-mode dependencies install. The ViteHub UI module adds the chat components.
-- `ui: { fonts: false }` skips font downloads, so offline mode needs no font service.
-- `buildDir: ".nuxt"` keeps generated TypeScript in the project.
+The ViteHub Nuxt module discovers Agent Definitions (one file per Agent) in `server/agents`, and each short reply (an Invocation) runs inline by default. Register Nuxt UI before ViteHub so Nuxt installs its Icon and color-mode dependencies, and ViteHub adds the chat components while `main.css` loads their styles. `ui: { fonts: false }` skips font downloads so offline mode needs no font service, and `buildDir: ".nuxt"` keeps generated TypeScript in the project.
 
 ```ts [nuxt.config.ts]
 import viteHub from "vite-hub/nuxt";

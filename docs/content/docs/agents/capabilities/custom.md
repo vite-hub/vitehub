@@ -59,25 +59,7 @@ Optional `replay` tells the retry of an interrupted turn what to do with a call 
 
 The catalog saves `title` as `label`. Metadata-only journals keep `label` and `icon` but drop per-call `tool.title` (trace content), so the Console reads the catalog label.
 
-Attach it like an official Capability. Keep instructions in the Agent Driver, not hidden in Capability config.
-
-```ts [server/agents/support.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { tickets } from '../capabilities/tickets'
-
-export default defineAgent({
-  driver: {
-    model,
-    instructions: [
-      'Triage support requests.',
-      'Use ticket tools only for support ticket lookup and triage.',
-    ].join('\n\n'),
-  },
-  capabilities: [
-    tickets(),
-  ],
-})
-```
+[Attach it](/docs/agents/capabilities#attach-a-capability) like an official Capability, and keep instructions in the Agent Driver rather than in Capability config.
 
 ## Extend an inherited Capability
 
@@ -175,31 +157,11 @@ export const inventoryRuntime = defineCapability({
 
 `input` and `output.schema` accept any Standard Schema library. The command metadata goes into a generated tool named after the CLI. Keep `instructions.md` about policy, and mark guidance with `::capability{key="inventoryRuntime"}`.
 
-Return `undefined` from the resolver to hide the CLI for this run; the Capability stays attached and inspectable. To drop the whole Capability, use a `capabilities` callback, which decides before any tools, commands, requirements, hooks, or cleanup are added.
-
-```ts [server/capabilities/inventory-runtime.ts] fragment
-export const inventoryRuntime = defineCapability({
-  id: 'inventory-runtime',
-  cli: ({ invoker }) => invoker.kind === 'support'
-    ? {
-        name: 'inventory',
-        commands: {
-          list: {
-            run: () => listInventoryItems(),
-          },
-        },
-      }
-    : undefined,
-})
-```
+Pass a resolver such as `cli: ({ invoker }) => invoker.kind === 'support' ? commandTree : undefined` to return `undefined` and hide the CLI for this run; the Capability stays attached and inspectable. To drop the whole Capability, use a `capabilities` callback, which decides before any tools, commands, requirements, hooks, or cleanup are added.
 
 Built-in adapters generate the same shape. `openapi({ cli: { name: 'billing' }, ... })` makes one subcommand per allowed operation and keeps each summary or description. Use a resolver for per-run availability, not to change command ownership mid-run.
 
-Attached Capability CLIs reach compatible Drivers and the Agent Dev Loop (`vitehub agent dev`) by default; run them there in development. `defineAgent({ cli: { capabilities: false } })` hides them.
-
-```bash [Terminal]
-pnpm vitehub agent dev --url http://localhost:3000 --agent support --cli inventory -- items list --json
-```
+Attached Capability CLIs reach compatible Drivers and the Agent Dev Loop by default (run them with `pnpm vitehub agent dev --url http://localhost:3000 --agent support --cli inventory -- items list --json`). `defineAgent({ cli: { capabilities: false } })` hides them.
 
 ## Driver support
 
@@ -233,7 +195,7 @@ export function tickets() {
 }
 ```
 
-```ts [server/agents/support.eval.ts]
+```ts [server/agents/support.eval.ts] fragment
 import { defineEval, hasCapabilityExtension } from 'vite-hub/agent/eval'
 import support from './support'
 
@@ -248,11 +210,6 @@ export default defineEval({
   }],
 })
 ```
-
-## Related APIs
-
-- [Capabilities overview](/docs/agents/capabilities)
-- [Official capabilities](/docs/agents/capabilities/official)
 
 ## Contribute an inspection view
 

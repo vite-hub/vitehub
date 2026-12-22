@@ -15,7 +15,7 @@ Use it for commands that change the prompt, not for host UI state or shell comma
 
 ## Configure input commands
 
-Give each command a lowercase name and an optional description for CLI and inspection. The default trigger character is `/`.
+Give each command a lowercase stable identifier (a letter first, then letters, digits, `_`, or `-`) and an optional non-empty description for CLI and inspection. The default trigger character is `/` (must be non-empty without whitespace).
 
 ```ts [server/agents/support.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -107,30 +107,13 @@ const history = inputCommands({
 
 ### Link the previous invocation with `/debug`
 
-Set `debug: true` so a user can send `/debug` after a wrong answer. No other commands are needed.
-
-```ts [server/agents/support.ts]
-import { inputCommands } from 'vite-hub/agent/capabilities'
-
-const commands = inputCommands({ debug: true })
-```
+Set `debug: true` (`inputCommands({ debug: true })`) so a user can send `/debug` after a wrong answer. No other commands are needed.
 
 It replies with the Console URL of the latest earlier run of the same Agent, in the same Channel thread when there is one, and the Driver does not run.
 
 - With no earlier run: `No previous invocation was found in the ViteHub Console.`
 - Without `vitehub({ console })`: `The ViteHub Console is not enabled for this Agent.`
 - The link follows `invocationUrl()` rules. A `debug` entry in `commands` replaces it.
-
-## Requirements
-
-- Command names must be lowercase stable identifiers: a letter first, then letters, digits, `_`, or `-`.
-- A command `description`, when set, must be a non-empty string.
-- `channels`, when set, must contain non-empty Channel IDs.
-- The trigger must be a non-empty string without whitespace.
-- Console helpers require `vitehub({ console })`.
-- `debug`, when set, must be `true` or `false`. `commands` is required unless `debug` is `true`.
-
-Input Commands only change Agent input. Host Commands that change chat, session, UI, or product state do not belong here.
 
 ## Security and approval
 
@@ -170,8 +153,4 @@ Returned text becomes model input. Treat `args` as untrusted.
 | `id` | `string` | `"inputCommands"` | Capability id. |
 | `trigger` | `string` | `"/"` | Non-whitespace command prefix. |
 
-## Related pages
-
-- [Agent Invocations](/docs/agents/invocations)
-- [Channels](/docs/channels/agent-channels)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Agent Invocations](/docs/agents/invocations), [Channels](/docs/channels/agent-channels), and [Official Capabilities](/docs/agents/capabilities/official).

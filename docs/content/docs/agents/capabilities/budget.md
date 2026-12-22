@@ -58,11 +58,7 @@ Most Agents use the top-level option. With `tokens` or `usd`, ViteHub turns it i
 
 ## Inspect the policy
 
-With the Vite development server running, inspect the Agent:
-
-```bash
-vitehub agent get support --json
-```
+With the Vite development server running, inspect the Agent with `vitehub agent get support --json`.
 
 For a token or USD policy, the JSON `capabilities` list has an `id: "budget"` entry whose `metadata` shows the configuration, including policy kind and mode. It shows no usage from earlier runs.
 
@@ -75,19 +71,7 @@ For a `capacity`-only policy, inspect `config.driver.capacity`. The text output 
 
 ## Observe or enforce
 
-In the default `observe` mode, the run completes and the `budget` finish extension reports each exceeded limit. Set `mode: 'enforce'` to fail the run once usage is known:
-
-```ts
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: { model: 'gpt-5.6-sol' },
-  budget: {
-    tokens: 40_000,
-    mode: 'enforce',
-  },
-})
-```
+In the default `observe` mode, the run completes and the `budget` finish extension reports each exceeded limit. Set `mode: 'enforce'` in `budget` to fail the run once usage is known.
 
 > [!WARNING]
 > `enforce` checks at the end. It cannot undo a provider request that already ran.
