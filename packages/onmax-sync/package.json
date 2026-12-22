@@ -25,8 +25,8 @@
   },
   "scripts": {
     "build": "vp pack",
-    "typecheck": "node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
-    "test": "vp test",
+    "typecheck": "vp run --cache -t @onmax/sync#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @onmax/sync#build && vp test",
     "bench": "node bench/run.mjs"
   },
   "devDependencies": {

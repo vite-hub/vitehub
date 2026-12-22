@@ -134,15 +134,15 @@ export function connect(target: string | SyncSocket, { timeout = 10_000, reconne
         if (listeners.delete(listener) && !listeners.size) events.delete(topic)
       }
     },
-    request<T = unknown>(method: string, value: unknown) {
-      return new Promise<T>((resolve, reject) => {
+    request(method: string, value: unknown) {
+      return new Promise<unknown>((resolve, reject) => {
         const id = ++nextId
         if (!send([1, id, method, value])) return reject(new Error("Disconnected"))
         const timer = setTimeout(() => settle(false, "Request timed out"), timeout)
         function settle(ok: boolean, body: unknown) {
           clearTimeout(timer)
           pending.delete(id)
-          if (ok) resolve(body as T)
+          if (ok) resolve(body)
           else reject(new Error(typeof body === "string" ? body : "Request failed"))
         }
         pending.set(id, settle)
