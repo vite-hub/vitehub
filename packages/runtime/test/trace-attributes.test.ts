@@ -4,6 +4,20 @@ import { createTraceEventLog } from "../src/index.ts"
 import { traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
 describe("trace attribute projection", () => {
+  it.each([512, 513, 1024])("keeps all %i event attributes in order without marking the run as truncated", (count) => {
+    const events = Array.from({ length: count }, (_, index) => ({
+      attributes: { index },
+      name: "agent.message",
+      sequence: index + 1,
+      timestamp: new Date(index).toISOString(),
+      type: "run" as const,
+    }))
+
+    const [span] = traceEventsToOpenTelemetrySpans(events)
+    expect(span?.attributes?.["vitehub.trace.truncated"]).toBeUndefined()
+    expect(span?.events?.map(event => event.attributes?.index)).toEqual(events.map(event => event.attributes.index))
+  })
+
   it.each(["metadata", "content"] as const)("does not execute nested accessors when exporting a %s log as metadata", async (content) => {
     const getter = vi.fn(() => { throw new Error("must not be read") })
     const details = Object.defineProperties({ safe: true }, {
