@@ -24,7 +24,7 @@ import manifest from "./package.json" with { type: "json" }
 import { playgroundSkillFiles } from "./skills.ts"
 import { contentConsoleSection } from "../../packages/content/src/vite.ts"
 import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
-import { playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
+import { playgroundAnalyticsSection, playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
 
 // SAFETY: console.fixture.json holds Agent Invocation records in the shape that the journal store creates.
 const fixture = fixtureDocument as { invocations: AgentInvocationStoreCreateInput[] }
@@ -62,6 +62,7 @@ const sections = [
   "queues",
   "schedules",
   "webhooks",
+  "analytics",
   "comments",
   "site",
 ] as const;
@@ -491,7 +492,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
   if (path === "/_vitehub/api/sections") {
-    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
+    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, playgroundAnalyticsSection, servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
     return true
   }
 

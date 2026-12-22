@@ -99,6 +99,7 @@ export const consoleSectionGroupIds = ["site", "data", "users", "ai", "runtime",
 export type ConsoleSectionGroupId = (typeof consoleSectionGroupIds)[number]
 
 const consoleSectionGroupBySection: Readonly<Record<string, ConsoleSectionGroupId>> = {
+  analytics: "site",
   comments: "site",
   content: "site",
   forms: "site",
@@ -202,6 +203,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "channels/conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "channels/agent-channels" }),
   primitive("mcp", "MCP", consoleSectionDetails.mcp.icon, "mcp", "Serve your app's tools, prompts, and resources to external Agents over MCP.", { setup: "mcp/get-started" }),
+  primitive("analytics", "Analytics", "i-vitehub-analytics", "analytics", "Record events and page views, and count visitors, in your own database or a hosted platform.", { feature: "analytics" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),

@@ -16,6 +16,8 @@ import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { Duration } from "@vite-hub/runtime"
 import type { HtmlTagDescriptor, Plugin, UserConfig } from "vite"
 
+export { analyticsConsoleSection } from "./console.ts"
+
 export const ANALYTICS_VITE_PLUGIN_NAME = "@vite-hub/analytics/vite"
 
 /** Where Analytics keeps its events. */
