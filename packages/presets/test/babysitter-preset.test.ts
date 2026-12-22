@@ -3027,6 +3027,29 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each(["overlap", "behind"])("holds a refresh (%s) while GitHub Actions has a long queue, and refreshes once it is shorter", async (cause) => {
+    const f = await fixture(false, false, { merge: "direct", ...cause === "behind" && { mergeableState: "behind" } });
+    const command = f.command.getMockImplementation()!;
+    let queued = 20;
+    f.command.mockImplementation(async (args, request) => {
+      if (cause === "overlap" && args.includes("repos/acme/app/pulls/12/files?per_page=100")) return { stdout: JSON.stringify({ filename: "source.ts" }), stderr: "" };
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
+      return await command(args, request);
+    });
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      await f.reconcile();
+      expect(updates()).toHaveLength(0);
+      expect(f.events).toHaveBeenCalledWith("babysitter.branch.update_deferred", expect.objectContaining({ reason: "ci-queue" }));
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt).toBeGreaterThan(Date.now() + 9 * 60_000);
+      queued = 19;
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+      try { await f.reconcile(); } finally { now.mockRestore(); }
+      expect(updates()).toHaveLength(1);
+      expect(f.passes).toHaveLength(0);
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
   it("reopens a fork PR instead of updating it when the base changed its files after its checks ran", async () => {
     const f = await fixture(false, false, { merge: "direct" });
     const command = f.command.getMockImplementation()!;
@@ -3258,6 +3281,13 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  function recoveredBase(f: Awaited<ReturnType<typeof fixture>>, name: string) {
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => args.some(arg => arg.includes("BabysitterBaseChecks"))
+      ? { stdout: JSON.stringify({ data: { repository: { object: { history: { nodes: ["SUCCESS", "FAILURE"].map(conclusion => ({ statusCheckRollup: { contexts: { nodes: [{ name, conclusion }] } } })) } } } } }), stderr: "" }
+      : await command(args, request));
+  }
+
   function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string; app?: { id: number; slug: string } }[], routes: Record<string, unknown> = {}) {
     const command = f.command.getMockImplementation()!;
     const startedAt = new Date().toISOString();
@@ -3322,6 +3352,7 @@ describe("Babysitter preset runtime", () => {
       "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
       [`repos/acme/app/compare/${testedBase}...main`]: comparison,
     });
+    recoveredBase(f, "fast checks");
     const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
     try {
       if (alreadyDeferred) {

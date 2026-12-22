@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import type { ReadGraphql } from "./inbox/snapshot-sync.ts";
 import type { Snapshot } from "./inbox/store.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { isBabysitterCheckRun } from "./check-run.ts";
@@ -9,6 +11,7 @@ export interface BaseFreshnessReader {
   rest(path: string, signal: AbortSignal, key?: string): Promise<unknown[]>;
   /** The first page only. */
   page(path: string, signal: AbortSignal): Promise<unknown>;
+  graphql(repository: string, signal: AbortSignal): ReadGraphql;
 }
 
 const pushMarginMs = 2 * 60_000;
@@ -97,12 +100,17 @@ export async function staleBaseOverlap(reader: BaseFreshnessReader, snapshot: Sn
   return [...new Set(baseFiles.filter((file): file is string => hasRuntimeType(file, "string") && changed.has(file)))];
 }
 
+const baseHistoryQuery = `query BabysitterBaseChecks($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{history(first:50){nodes{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}}}}`;
+const baseHistorySchema = v.object({ data: v.object({ repository: v.object({ object: v.object({ history: v.object({ nodes: v.array(v.object({
+  statusCheckRollup: v.nullable(v.object({ contexts: v.object({ nodes: v.array(v.object({ name: v.string(), conclusion: v.nullable(v.string()) })) }) })),
+})) }) }) }) }) });
+
 /**
- * Commits the base gained after failed checks ran, when the base tip does not fail the same checks.
- * A broken base fails every PR that tests against it; after the base is fixed, an update makes most
- * of them pass without a model pass. Checks compare by name: a base whose release proposal and docs
- * deploy fail on most pushes blocked every retest while it had to be fully green. Undefined when the
- * failures ran on the current base.
+ * Commits the base gained after failed checks ran, when the base shows that it recovered from one of
+ * them: the check failed on an earlier base commit, and its newest result, on a commit the PR has not
+ * tested, passes. A check that is unfinished, cancelled or missing on the base proves nothing. While
+ * it counted as a pass, PRs with their own failures were retested whenever the base moved. Undefined
+ * without that evidence, or when any of the failed checks still fails on the base.
  */
 export async function baseFixedSinceFailure(reader: BaseFreshnessReader, snapshot: Snapshot, failed: ReadonlySet<string>, signal: AbortSignal): Promise<number | undefined> {
   const pr = snapshot.pr;
@@ -113,21 +121,25 @@ export async function baseFixedSinceFailure(reader: BaseFreshnessReader, snapsho
   if (!testedBase) return undefined;
   const compare = await reader.page(`repos/${snapshot.repository}/compare/${testedBase}...${encodeURIComponent(baseRef)}?per_page=1&page=2`, signal);
   if (!isRuntimeRecord(compare) || !hasRuntimeType(compare.ahead_by, "number") || !compare.ahead_by) return undefined;
-  const failedSet = new Set([...failed].map(value => value.toLowerCase()));
+  const ahead = compare.ahead_by;
   const failing = new Set([
-    ...Object.values(snapshot.checks).filter(check => !check.deleted && check.head_sha === head && failedSet.has(String(check.conclusion).toLowerCase())).map(check => String(check.name)),
-    ...Object.values(snapshot.statuses).filter(status => !status.deleted && status.sha === head && failedSet.has(String(status.state).toLowerCase())).map(status => String(status.context)),
+    ...Object.values(snapshot.checks).filter(check => !check.deleted && check.head_sha === head && !isBabysitterCheckRun(check) && failed.has(String(check.conclusion).toLowerCase())).map(check => String(check.name)),
+    ...Object.values(snapshot.statuses).filter(status => !status.deleted && status.sha === head && failed.has(String(status.state).toLowerCase())).map(status => String(status.context)),
   ]);
-  const [baseChecks, baseStatuses] = await Promise.all([
-    reader.rest(`repos/${snapshot.repository}/commits/${encodeURIComponent(baseRef)}/check-runs?per_page=100`, signal, "check_runs"),
-    reader.rest(`repos/${snapshot.repository}/commits/${encodeURIComponent(baseRef)}/statuses?per_page=100`, signal),
-  ]);
-  const latestStatuses = new Map<string, string>();
-  for (const value of baseStatuses) {
-    if (isRuntimeRecord(value) && hasRuntimeType(value.context, "string") && hasRuntimeType(value.state, "string") && !latestStatuses.has(value.context)) latestStatuses.set(value.context, value.state);
+  const [owner, name] = snapshot.repository.split("/");
+  const response = await reader.graphql(snapshot.repository, signal)(baseHistoryQuery, { owner: owner!, name: name!, ref: `refs/heads/${baseRef}` });
+  const commits = v.parse(baseHistorySchema, response).data.repository.object.history.nodes.map(commit => commit.statusCheckRollup?.contexts.nodes ?? []);
+  let recovered = false;
+  for (const check of failing) {
+    /** Newest first. Undefined where the commit has no conclusive result for the check. */
+    const passed = commits.map((contexts) => {
+      const conclusions = contexts.filter(context => context.name === check).map(context => String(context.conclusion).toLowerCase());
+      if (conclusions.some(conclusion => failed.has(conclusion))) return false;
+      return conclusions.includes("success") || undefined;
+    });
+    const newest = passed.findIndex(result => result !== undefined);
+    if (passed[newest] === false) return undefined;
+    recovered ||= newest >= 0 && newest < ahead && passed.includes(false);
   }
-  return baseChecks.some(check => isRuntimeRecord(check) && !isBabysitterCheckRun(check) && failing.has(String(check.name)) && hasRuntimeType(check.conclusion, "string") && failedSet.has(check.conclusion.toLowerCase()))
-    || [...latestStatuses].some(([context, value]) => failing.has(context) && failedSet.has(value.toLowerCase()))
-    ? undefined
-    : compare.ahead_by;
+  return recovered ? ahead : undefined;
 }
