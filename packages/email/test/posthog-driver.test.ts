@@ -124,7 +124,8 @@ describe("PostHog Email driver", () => {
     [401, "authentication_failed", "AUTH", false, undefined],
     [403, "permission_denied", "AUTH", false, undefined],
     [409, "idempotency_key_in_flight", "PROVIDER", true, undefined],
-    [422, "recipient_suppressed", "PROVIDER", false, undefined],
+    [400, "sender_not_verified", "INVALID_OPTIONS", false, undefined],
+    [422, "recipient_suppressed", "INVALID_OPTIONS", false, undefined],
     [429, "throttled", "RATE_LIMIT", true, undefined],
     [429, "quota_limited", "RATE_LIMIT", false, "monthly"],
     [429, "upload_quota_exceeded", "RATE_LIMIT", false, "daily"],
@@ -148,12 +149,27 @@ describe("PostHog Email driver", () => {
     expect(withKey).toMatchObject({ code: "NETWORK", retryable: true })
   })
 
+  it("reports a message that PostHog rejects as an invalid message and keeps the reason in the cause", async () => {
+    const fetchFake = async () => Response.json({ attr: "subject", code: "blank", detail: "This field may not be blank.", type: "validation_error" }, { status: 400 })
+
+    const [error] = await createEmail({ driver: posthog({ apiKey: "phs_test", fetch: fetchFake }) }).send(message)
+
+    expect(error).toMatchObject({ cause: { message: "`subject`: This field may not be blank.", status: 400 }, code: "EMAIL_INVALID_MESSAGE", retryable: false })
+    expect(JSON.stringify(error)).not.toContain("may not be blank")
+  })
+
+  it("names the key that PostHog needs when the API key is a project token", async () => {
+    const client = createEmail({ driver: () => posthog({ apiKey: "phc_project_token" }) })
+
+    await expect(client.send(message)).rejects.toMatchObject({ code: "EMAIL_NOT_CONFIGURED", fix: expect.stringContaining("starts with `phs_`, not the project token") })
+  })
+
   it("uses the code of a PostHog error that has an empty detail", async () => {
     const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ code: "recipient_suppressed", detail: " " }, { status: 422 }) })
 
     const [error] = await driver.send(message, context)
 
-    expect(error).toMatchObject({ code: "PROVIDER", message: "recipient_suppressed" })
+    expect(error).toMatchObject({ code: "INVALID_OPTIONS", message: "recipient_suppressed" })
   })
 
   it("rejects an endpoint that is not a string", () => {
