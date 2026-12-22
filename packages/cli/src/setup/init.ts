@@ -214,7 +214,7 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
       name,
       private: true,
       type: "module",
-      scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", start: "node .output/server/index.mjs" },
+      scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", ...(host === "node" ? { start: "node .output/server/index.mjs" } : {}) },
     }, null, 2)}\n`,
     "tsconfig.json": `{
   "extends": ["vite-hub/tsconfig"],

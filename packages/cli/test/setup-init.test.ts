@@ -45,7 +45,9 @@ describe("vitehub init", () => {
     const files = await snapshot(root)
     expect(Object.keys(files).sort()).toEqual([".gitignore", "package.json", ...(host === "cloudflare" ? ["pnpm-workspace.yaml"] : []), "server/api/health.get.ts", "tsconfig.json", "vite.config.ts"])
     if (host === "cloudflare") expect(files["pnpm-workspace.yaml"]).toBe("allowBuilds:\n  esbuild: false\n  workerd: false\n")
-    expect(JSON.parse(files["package.json"]!)).toEqual({ ...await readJson(installation, "package.fixture.json"), name: "my-app" })
+    const manifest = await readJson<{ scripts: Record<string, string> }>(installation, "package.fixture.json")
+    const { start, ...scripts } = manifest.scripts
+    expect(JSON.parse(files["package.json"]!)).toEqual({ ...manifest, name: "my-app", scripts: host === "node" ? { ...scripts, start } : scripts })
     expect(files["tsconfig.json"]).toBe(await readText(installation, "tsconfig.json"))
     expect(files["server/api/health.get.ts"]).toBe('import { defineEventHandler } from "vite-hub/server"\n\nexport default defineEventHandler(() => ({ ok: true }))\n')
     expect(files[".gitignore"]).toBe(`node_modules\n.output\n.vitehub\n${{ cloudflare: ".wrangler\n", netlify: ".netlify\n", vercel: ".vercel\n" }[host as string] ?? ""}.env*\n!.env.example\n`)
