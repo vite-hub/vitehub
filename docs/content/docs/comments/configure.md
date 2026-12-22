@@ -113,8 +113,8 @@ export const comments = defineComments({
 
 | Action | Allows |
 | --- | --- |
-| `read` | See pins and threads, join the page's presence room, and get `@` suggestions. |
-| `write` | Start threads, reply, and attach files. Signed-in authors can also edit and delete their own messages. |
+| `read` | See pins and threads, join the page's presence room, and get `@` suggestions. Signed-in authors can also edit their own messages. |
+| `write` | Start threads, reply, and attach files. Signed-in authors can also delete their own messages. |
 | `resolve` | Resolve and reopen any thread. |
 | `delete` | Signed-in users can delete any thread or message. |
 

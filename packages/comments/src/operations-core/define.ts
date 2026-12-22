@@ -3,8 +3,8 @@ import { commentsErrorDiagnostics } from "./errors.ts"
 import type { CommentActor, CommentMessage, CommentMetadata, CommentSubject, CommentThread, CommentUser } from "./types.ts"
 
 /**
- * - `read`: see threads, join the presence room of a page, and get `@` suggestions.
- * - `write`: start threads and reply. Signed-in authors also edit and delete their own messages.
+ * - `read`: see threads, join the presence room of a page, and get `@` suggestions. Signed-in authors also edit their own messages.
+ * - `write`: start threads and reply. Signed-in authors also delete their own messages.
  * - `resolve`: resolve and reopen.
  * - `delete`: delete the messages and threads of other people.
  */
