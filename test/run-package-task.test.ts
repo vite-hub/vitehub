@@ -57,9 +57,13 @@ async function runFixture(packages: string[], env: NodeJS.ProcessEnv = {}) {
   }
 }
 
-async function runAffected(changedFiles: string[], args: string[] = ["--list"]) {
+async function runAffected(changedFiles: string[], args: string[] = ["--list"], baseFiles: Record<string, string> = {}) {
   const workspace = await tempFile("workspace")
   await cp(fixtureRoot, workspace, { recursive: true })
+  for (const [file, contents] of Object.entries(baseFiles)) {
+    await mkdir(join(workspace, file, ".."), { recursive: true })
+    await writeFile(join(workspace, file), contents)
+  }
   const git = (...gitArgs: string[]) => execFileAsync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.com", ...gitArgs], { cwd: workspace })
   await git("init", "--quiet", "--initial-branch=main")
   await git("add", ".")
@@ -92,6 +96,18 @@ describe("package task runner", { timeout: 60_000 }, () => {
     },
   ])("selects the packages that $files change, with their dependents", async ({ files, packages }) => {
     expect(await runAffected(files)).toBe(packages)
+  })
+
+  it("selects a package whose tests change, without its dependents", async () => {
+    expect(await runAffected(["packages/core/test/index.test.ts"])).toBe("@fixture/core")
+  })
+
+  it("selects a package whose tests read the changed test file, and the dependents of a package whose config does", async () => {
+    const readers = {
+      "packages/other/test/shared.test.ts": 'import "../../core/test/helper.ts"\n',
+      "packages/left/vitest.config.ts": 'export default "../other/test/shared.test.ts"\n',
+    }
+    expect(await runAffected(["packages/core/test/helper.ts"], ["--list"], readers)).toBe("@fixture/app,@fixture/core,@vite-hub/env,@vite-hub/runtime")
   })
 
   it("keeps a shard selection when it selects changed packages", async () => {
