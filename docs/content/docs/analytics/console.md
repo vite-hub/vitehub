@@ -17,7 +17,7 @@ When `analytics` is enabled, the Console adds an **Analytics** section under **S
 It shows:
 
 - **Period selector**: switch between `24h` (hourly steps), `7d`, `30d` (default), and `90d` (daily steps), with a refresh button.
-- **Headline totals**: **Visitors**, **Page views** (or **Events** when filtered to a custom event), and **Sessions**, each with its percent change against the matching period right before it.
+- **Headline totals**: **Visitors**, **Page views** (or **Events** when filtered to a custom event), and **Sessions**, each with its percent change against the matching period right before it. The change stays hidden until the store has events older than that period, because a new site or a short `retention` would show growth that did not happen.
 - **Time series chart**: plots the selected metric over time in UTC, with the current incomplete hour or day drawn as a dashed line.
 - **Four ranking panels**: **Pages** (`path`), **Sources** (`referrer`, `source`, and `campaign`), **Events** (`name`), and **Visitors** (`country`, `device`, `browser`, and `os`). Each panel lists the top 8 rows and expands to 100 with **Show more**.
 

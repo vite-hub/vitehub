@@ -68,7 +68,7 @@ const periods = computed(() => analyticsPeriods(range.value, now.value));
 const rankingInput = computed(() => analyticsQueryInput(metric.value, periods.value.current, filters.value, event.value));
 const eventsInput = computed(() => ({ ...analyticsQueryInput("views", periods.value.current, filters.value, event.value), event: event.value }));
 
-type Totals = Record<ConsoleAnalyticsMetric, { current: number; previous: number }>;
+type Totals = Record<ConsoleAnalyticsMetric, { current: number; previous: number | undefined }>;
 const totals = ref<Totals>();
 const series = ref<{ metric: ConsoleAnalyticsMetric; every: "day" | "hour"; rows: ConsoleAnalyticsRow[] }>();
 const recorded = ref<boolean>();
@@ -83,11 +83,12 @@ async function loadTotals(): Promise<void> {
   totalsRequest = controller;
   loading.value = true;
   try {
-    const { current, previous } = periods.value;
+    const { before, current, previous } = periods.value;
     const count = (name: ConsoleAnalyticsMetric, period: typeof current) => readAnalyticsTotal(analyticsQueryInput(name, period, filters.value, event.value), controller.signal);
+    const olderEvents = readAnalyticsTotal({ metric: "events", ...before }, controller.signal);
     const pair = async (name: ConsoleAnalyticsMetric) => {
-      const [now, before] = await Promise.all([count(name, current), count(name, previous)]);
-      return { current: now, previous: before };
+      const [now, earlier, older] = await Promise.all([count(name, current), count(name, previous), olderEvents]);
+      return { current: now, previous: older ? earlier : undefined };
     };
     const [visitors, views, sessions, any] = await Promise.all([pair("visitors"), pair("views"), pair("sessions"), recorded.value || hasAnalyticsEvents(controller.signal)]);
     if (controller.signal.aborted) return;
