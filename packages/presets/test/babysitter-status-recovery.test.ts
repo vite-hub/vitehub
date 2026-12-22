@@ -633,9 +633,10 @@ test('lease replacement corrects a late GitHub write through the real activity c
   }
   const oldPublish = await publisher('old-expiry-token')
   const first = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: oldPublish }).flush()
-  const next = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: await publisher('new-expiry-token') })
+  let next: ReturnType<typeof createBabysitterStatusRecovery>
   try {
     await began
+    next = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: await publisher('new-expiry-token') })
     const entry = (await inbox.metaEntries('status-outbox:v1:'))[0]![1] as { leaseUntil: number }
     setClock(entry.leaseUntil + 1)
     await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
