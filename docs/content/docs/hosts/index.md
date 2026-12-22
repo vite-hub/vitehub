@@ -66,6 +66,7 @@ export default defineConfig({
 | `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs | Agent, Queue, Rate Limit, Realtime, Sandbox |
 | `deno` | [Deno](/docs/hosts/deno) | `.output/main.ts` with static Schedules, otherwise `.output/server/index.mjs` | KV Deno KV, Schedule `Deno.cron` | Blob, Queue, Rate Limit, Realtime, Sandbox |
 
+- ViteHub supports `node`, `cloudflare`, and `vercel` for production. `netlify` and `deno` are experimental: CI tests little on them, so check the [test status](/docs/hosts/support-matrix#test-status) and try your app there first.
 - A rejected feature fails the build instead of falling back to another provider.
 - On `node`, `schedule: true` runs Schedules in the server process. Set
   `schedule: { providerOutput: false }` to wake them yourself.
