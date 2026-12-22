@@ -5047,11 +5047,20 @@ describe("Babysitter preset runtime", () => {
   });
 
 
-  it("pushes the committed remote Sandbox HEAD while the provider and Sandbox remain active", async () => {
-    const f = await fixture(false, false, { sandbox: true, remoteSandbox: true });
+  it("pushes the committed remote Sandbox HEAD and keeps only the host checkout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-remote-"));
+    roots.push(root);
+    const workspaces = createPullRequestWorkspaces({ root, minFreePercent: 0 });
+    const f = await fixture(false, false, { sandbox: true, remoteSandbox: true, workspaces });
     f.choose("pushRepair");
     await f.reconcile();
     expect(f.push).toHaveBeenCalledOnce();
+    expect(await workspaces.sweep(async () => "open")).toMatchObject({ kept: 1, removed: [] });
+    const next = await workspaces.acquire("acme/app", 12);
+    expect(next.existed).toBe(false);
+    expect(next.previous?.ok).toBe(false);
+    await next.release();
+    await f.runtime.inbox.close();
   });
 
   it("commits uncommitted remote Sandbox edits through the protected host repair index", async () => {
