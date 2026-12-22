@@ -726,9 +726,18 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
 const contentWrites = new AsyncLocalStorage<"publish" | "write">()
 
 function isolated<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(isolated) as T
-  if (value instanceof Date) return new Date(value) as T
-  if (isPlainRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, isolated(item)])) as T
+  if (Array.isArray(value)) {
+    // SAFETY: Mapping each item through isolated preserves its type and position.
+    return value.map(isolated) as T
+  }
+  if (value instanceof Date) {
+    // SAFETY: The copy retains the Date value used by collection fields.
+    return new Date(value) as T
+  }
+  if (isPlainRecord(value)) {
+    // SAFETY: Each document field keeps its key and the type of its copied value.
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, isolated(item)])) as T
+  }
   return value
 }
 
