@@ -1,0 +1,8 @@
+[
+  {
+    "framework": "svelte",
+    "field": "tree",
+    "match": "lucide-icon",
+    "reason": "@lucide/svelte adds the class lucide-icon to each icon. @lucide/vue and lucide-react do not. No ViteHub style uses the class."
+  }
+]

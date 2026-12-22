@@ -1,0 +1,33 @@
+{
+  "name": "vitehub-ui-frameworks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Checks the React and Svelte ports of the ViteHub UI registry against the Vue items.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.ts",
+    "typecheck": "node generate.ts && tsc --noEmit -p ./tsconfig.json && svelte-check --tsconfig ./tsconfig.svelte.json",
+    "test": "node parity.mjs"
+  },
+  "devDependencies": {
+    "@lucide/svelte": "1.80.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/react": "0.1.0-beta.25",
+    "@ui-sdk/svelte": "0.1.0-beta.25",
+    "@vitejs/plugin-vue": "6.0.11",
+    "lucide-react": "^1.94.0",
+    "playwright-core": "1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.5"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

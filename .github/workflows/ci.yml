@@ -48,6 +48,7 @@ jobs:
       - package-tests-success
       - typecheck
       - ui-sdk
+      - ui-frameworks
       - registry
       - service-tests
       - agent-codex-emulator
@@ -119,6 +120,7 @@ jobs:
           const stacked = process.env.STACKED === "true" && process.env.GITHUB_EVENT_NAME === "pull_request"
           const stackedSkippedJobs = new Set([
             "ui-sdk",
+            "ui-frameworks",
             "registry",
             "service-tests",
             "agent-codex-emulator",
@@ -495,6 +497,59 @@ jobs:
       - if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --filter @vite-hub/kit test:styles
 
+  # The React and Svelte ports of the @vitehub registry live next to the Vue items. This job writes each port as a
+  # project installs it, runs tsc on the React files and svelte-check on the Svelte files, and compares each ported
+  # example with Vue in Chromium, on the client and after hydration. React and Svelte have their own lockfile in
+  # packages/ui/frameworks, so the job installs them only when the registry, the kit tokens, ui-sdk or the check change.
+  ui-frameworks:
+    name: UI React and Svelte ports
+    if: ${{ !inputs.stacked }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the checks
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if [ "$FULL_SUITE" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE_REF"...HEAD)"
+          if grep -qE '^(packages/ui/registry/|packages/ui/frameworks/|packages/kit/src/styles/tokens\.css$|patches/@ui-sdk__)' <<<"$files" \
+            || git diff "$BASE_REF"...HEAD -- pnpm-lock.yaml pnpm-workspace.yaml | grep -E '^[-+].*@ui-sdk/' > /dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "This change does not touch the @vitehub registry, its ports or their check."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/internal#build
+      - name: Install React and Svelte
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm install --frozen-lockfile
+      - name: Install Chromium
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: ./packages/ui/frameworks/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+      - name: Typecheck the ports
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm run typecheck
+      - name: Compare the ports with Vue
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm test
+
   # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
   registry:
@@ -517,9 +572,10 @@ jobs:
             exit 0
           fi
           files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(packages/ui/registry/|packages/internal/src/payload-text\.ts$|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
+          # A change to a React or Svelte port alone cannot change the Vue items. The comparison below proves it.
+          if grep -vE '^packages/ui/registry/[^/]+/(react|svelte)/' <<<"$files" | grep -qE '^(packages/ui/registry/|packages/internal/src/payload-text\.ts$|test/registry-install/|patches/@ui-sdk__)'; then
             echo "paths=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
+          elif grep -qE '^(packages/ui/registry/|packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
             echo "paths=compare" >> "$GITHUB_OUTPUT"
           else
             echo "This change does not touch the @vitehub registry."

@@ -98,7 +98,7 @@ fi
   const stackedWorkflow = (name: string) => parseYaml(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"))
   const protectedBases = ["main", "release/**"]
   const skippedOnStacked = [
-    "ui-sdk", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7",
+    "ui-sdk", "ui-frameworks", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7",
     "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "schedule-os-select", "schedule-os", "schedule-os-success",
     "formal-select", "formal", "contracts-examples", "node-floor", "prepublish-contracts", "verify-providers", "docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy",
   ]
@@ -112,7 +112,7 @@ fi
     expect(stacked.on.pull_request).toEqual({ "branches-ignore": protectedBases })
     expect(stacked.jobs).toEqual({ stacked: expect.objectContaining({ name: "stacked", uses: "./.github/workflows/ci.yml", with: { stacked: true } }) })
     expect(Object.keys(stacked.jobs.stacked)).not.toContain("secrets")
-    for (const name of ["ui-sdk", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "schedule-os-select", "formal-select"]) {
+    for (const name of ["ui-sdk", "ui-frameworks", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "schedule-os-select", "formal-select"]) {
       expect(workflow.jobs[name]?.if, name).toBe("${{ !inputs.stacked }}")
     }
   })
@@ -361,6 +361,7 @@ exit 7
     "package-tests-success",
     "typecheck",
     "ui-sdk",
+    "ui-frameworks",
     "registry",
     "service-tests",
     "agent-codex-emulator",
