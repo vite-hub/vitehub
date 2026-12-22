@@ -8,7 +8,7 @@ import type { Result } from "@vite-hub/runtime"
 import type { ListMemberEndpointsOptions, ListWebhookDeliveriesOptions, MemberEndpoint, WebhookDelivery } from "./database.ts"
 import type { MemberEndpointWithLastDelivery, SendToMemberEndpointResult } from "./members.ts"
 import type { MemberCaller, SendWebhookResult, WebhookInfo } from "./runtime.ts"
-import type { UserSubscription, UserSubscriptionOptions, UserSubscriptionTest } from "./user-subscriptions.ts"
+import type { UserSubscription, UserSubscriptionOptions } from "./user-subscriptions.ts"
 
 const runtime = () => import("./runtime.ts")
 const members = () => import("./members.ts")
@@ -56,8 +56,8 @@ async function unwrap<T>(run: () => Promise<Result<T, string>>): Promise<T> {
   return result[1]
 }
 
-function defineWebhooksOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">, options: { user?: true } = {}): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, section: "webhooks", ...options.user ? {} : { user: false as const } })
+function defineWebhooksOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user" | "mcp">, options: { user?: true } = {}): OperationDefinition<Input, Output> {
+  return defineOperation({ ...definition, mcp: { catalog: true }, section: "webhooks", ...options.user ? {} : { user: false as const } })
 }
 
 async function memberCaller(context: OperationRunContext): Promise<MemberCaller | undefined> {
@@ -92,13 +92,13 @@ function personLabel(context: OperationRunContext): string {
 const webhookName = v.pipe(v.string(), v.minLength(1), v.description("The webhook name, the file name of server/webhooks/<name>.ts."))
 const deliveryId = v.pipe(v.string(), v.minLength(1), v.description("The delivery id, such as whd_..."))
 const limit = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(500), v.description("At most this many, from 1 to 500. Default: 100.")))
+const deliveryBefore = v.optional(v.pipe(v.strictObject({ createdAt: v.number(), id: v.string() }), v.description("The createdAt and id of the last delivery of the previous page.")))
 
 const list = defineWebhooksOperation<Record<string, never>, WebhookInfo[]>({
   cli: { default: true },
   description: "List the webhooks of the app: the names of their URL and secret variables, whether each is set, the URL host, the signature, and the debounce. Never the URL path, the query, or the secret.",
   input: v.strictObject({}),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.list",
   run: async () => {
     const { listWebhooks } = await runtime()
@@ -118,10 +118,9 @@ const deliveries = defineWebhooksOperation<ListWebhookDeliveriesOptions, Webhook
     owner: v.optional(v.pipe(v.string(), v.minLength(1), v.description("The member who owns the endpoint, such as the Auth user id."))),
     state: v.optional(v.picklist(["pending", "sending", "sent", "dead", "cancelled"])),
     limit,
-    before: v.optional(v.pipe(v.strictObject({ createdAt: v.number(), id: v.string() }), v.description("The createdAt and id of the last delivery of the previous page."))),
+    before: deliveryBefore,
   }),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.deliveries",
   run: async input => unwrap(async () => (await runtime()).listWebhookDeliveries(input)),
 })
@@ -130,7 +129,6 @@ const pending = defineWebhooksOperation<{ webhook?: string, limit?: number }, We
   description: "List the pending webhook deliveries, the soonest due first: the debounce timers that wait now.",
   input: v.strictObject({ webhook: v.optional(webhookName), limit }),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.pending",
   run: async input => unwrap(async () => (await runtime()).listPendingWebhookDeliveries(input)),
 })
@@ -140,7 +138,6 @@ const get = defineWebhooksOperation<{ id: string }, WebhookDelivery>({
   description: "Show one webhook delivery with its body.",
   input: v.strictObject({ id: deliveryId }),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.get",
   run: async input => unwrap(async () => (await runtime()).getWebhookDelivery(input.id)),
 })
@@ -150,7 +147,6 @@ const test = defineWebhooksOperation<{ name: string, body?: unknown }, SendWebho
   description: "Send a test delivery to a webhook now, without its debounce, with the event webhooks.test. The body is a JSON value; the default is { test: true, webhook: <name> }.",
   input: v.strictObject({ name: webhookName, body: v.optional(v.unknown()) }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.test",
   run: async input => unwrap(async () => (await runtime()).testWebhook(input.name, input.body === undefined ? {} : { body: input.body })),
   report: (_output, input) => `Sent a test delivery to the webhook ${input.name}.`,
@@ -161,7 +157,6 @@ const flush = defineWebhooksOperation<{ id: string }, WebhookDelivery>({
   description: "Deliver a pending webhook delivery now, without the rest of its debounce. A member delivery goes out only for the member who owns its endpoint.",
   input: v.strictObject({ id: deliveryId }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.flush",
   report: (_output, input) => `Delivered the webhook delivery ${input.id}.`,
   run: async (input, ctx) => unwrap(async () => (await runtime()).flushWebhookDelivery(input.id, { resolveCaller: () => memberCaller(ctx) })),
@@ -172,7 +167,6 @@ const cancel = defineWebhooksOperation<{ id: string }, WebhookDelivery>({
   description: "Cancel a pending webhook delivery, so it is never sent.",
   input: v.strictObject({ id: deliveryId }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.cancel",
   run: async input => unwrap(async () => (await runtime()).cancelWebhookDelivery(input.id)),
   report: (_output, input) => `Cancelled the webhook delivery ${input.id}.`,
@@ -184,7 +178,6 @@ const redeliver = defineWebhooksOperation<{ id: string, subscriptionId?: string 
   input: v.strictObject({ id: deliveryId, subscriptionId: v.optional(v.pipe(v.string(), v.minLength(1), v.description("For a personal subscription, pass its id as well as the delivery id."))) }),
   scope: input => input.subscriptionId ? "personal" : undefined,
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.redeliver",
   report: (_output, input) => `Sent the webhook delivery ${input.id} again.`,
   run: async (input, ctx) => unwrap(async () => (await runtime()).redeliverWebhookDelivery(input.id, { resolveCaller: () => memberCaller(ctx), subscriptionId: input.subscriptionId })),
@@ -199,7 +192,6 @@ const endpoints = defineWebhooksOperation<ListMemberEndpointsOptions, MemberEndp
     after: v.optional(v.pipe(v.strictObject({ createdAt: v.number(), id: endpointId }), v.description("The createdAt and id of the last endpoint of the previous page."))),
   }),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.endpoints",
   run: async (input, ctx) => {
     const { listMemberEndpoints } = await members()
@@ -215,7 +207,6 @@ const disableEndpoint = defineWebhooksOperation<{ id: string }, MemberEndpointCh
   description: "Disable a member endpoint, so the member's sends stop until an admin enables it or the member connects again.",
   input: v.strictObject({ id: endpointId }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.disable-endpoint",
   report: (_output, input) => `Disabled the member endpoint ${input.id}.`,
   run: async (input, ctx) => endpointChange(await unwrap(async () => (await members()).disableMemberEndpoint(input.id, { by: personLabel(ctx) }))),
@@ -226,20 +217,12 @@ const enableEndpoint = defineWebhooksOperation<{ id: string }, MemberEndpointCha
   description: "Enable a member endpoint that an admin disabled, so the member's sends go out again.",
   input: v.strictObject({ id: endpointId }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.enable-endpoint",
   run: async input => endpointChange(await unwrap(async () => (await members()).enableMemberEndpoint(input.id))),
   report: (_output, input) => `Enabled the member endpoint ${input.id}.`,
 })
 
-async function mine<T>(run: (caller: MemberCaller | undefined, context: OperationRunContext) => Promise<T>, context: OperationRunContext): Promise<T> {
-  try {
-    return await run(await memberCaller(context), context)
-  }
-  catch (error) {
-    throw failure(error)
-  }
-}
+type SubscriptionsModule = Awaited<ReturnType<typeof subscriptions>>
 
 const subscriptionId = v.pipe(v.string(), v.minLength(1), v.description("The subscription id, such as whe_..."))
 const subscriptionEvents = v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(120))), v.minLength(1), v.maxLength(50), v.description("The exported events to send, by exact name. `webhooks.subscriptions` lists them."))
@@ -249,26 +232,51 @@ const subscriptionScope = v.pipe(v.strictObject({
 const subscriptionName = v.pipe(v.string(), v.minLength(1), v.maxLength(120))
 const subscriptionUrl = v.pipe(v.string(), v.minLength(1), v.maxLength(2048), v.description("An https URL on a host that the app trusts. It is never shown again."))
 
-function defineSubscriptionOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user" | "scope">): OperationDefinition<Input, Output> {
-  return defineWebhooksOperation({ ...definition, scope: () => "personal" }, { user: true })
+function defineSubscriptionOperation<Input, Output>(
+  definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user" | "scope" | "mcp" | "run"> & {
+    run: (mod: SubscriptionsModule, caller: MemberCaller | undefined, input: Input, context: OperationRunContext) => Promise<Output>
+  },
+): OperationDefinition<Input, Output> {
+  return defineWebhooksOperation({
+    ...definition,
+    scope: () => "personal",
+    run: async (input, ctx) => {
+      try {
+        const caller = await memberCaller(ctx)
+        return await definition.run(await subscriptions(), caller, input, ctx)
+      }
+      catch (error) {
+        throw failure(error)
+      }
+    },
+  }, { user: true })
+}
+
+function defineSubscriptionByIdOperation<Output>(name: string, kind: "write" | "destructive", report: string, description: string, action: (mod: SubscriptionsModule, caller: MemberCaller | undefined, id: string) => Promise<Output>) {
+  return defineSubscriptionOperation<{ id: string }, Output>({
+    description,
+    input: v.strictObject({ id: subscriptionId }),
+    kind,
+    name,
+    run: (mod, caller, input) => action(mod, caller, input.id),
+    report: (_output, input) => `${report} the subscription ${input.id}.`,
+  })
 }
 
 const subscriptionsList = defineSubscriptionOperation<Record<string, never>, { options: UserSubscriptionOptions, subscriptions: UserSubscription[] }>({
   description: "List your own event subscriptions and what the app lets you choose: the exported events, the trusted hosts, and your limit. Never a URL, a secret, or event data. Only the signed-in app user sees their own.",
   input: v.strictObject({}),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.subscriptions",
-  run: async (_input, ctx) => mine(async caller => (await subscriptions()).listUserSubscriptions(caller), ctx),
+  run: (mod, caller) => mod.listUserSubscriptions(caller),
 })
 
 const subscriptionCreate = defineSubscriptionOperation<{ name: string, url: string, events: string[], scope?: { subject?: { kind: string, id: string } } }, { subscription: UserSubscription, secret: string }>({
   description: "Create your own event subscription, not yet active. It returns the signing secret once. Then run webhooks.subscription-test, and webhooks.subscription-activate. The owner is you, never an input.",
   input: v.strictObject({ name: subscriptionName, url: subscriptionUrl, events: subscriptionEvents, scope: v.optional(subscriptionScope) }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.subscription-create",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).createUserSubscription(caller, input, ctx.app.user?.name ? { name: ctx.app.user.name } : {}), ctx),
+  run: (mod, caller, input, ctx) => mod.createUserSubscription(caller, input, ctx.app.user?.name ? { name: ctx.app.user.name } : {}),
   report: () => "Created the subscription. Copy the signing secret now: it is shown once.",
 })
 
@@ -276,69 +284,23 @@ const subscriptionUpdate = defineSubscriptionOperation<{ id: string, name?: stri
   description: "Change one of your subscriptions. A new URL, or rotateSecret, makes it unverified and stops its events until you test and activate it again. A rotated secret is returned once.",
   input: v.strictObject({ id: subscriptionId, name: v.optional(subscriptionName), url: v.optional(subscriptionUrl), events: v.optional(subscriptionEvents), scope: v.optional(subscriptionScope), rotateSecret: v.optional(v.boolean()) }),
   kind: "write",
-  mcp: { catalog: true },
   name: "webhooks.subscription-update",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).updateUserSubscription(caller, input), ctx),
+  run: (mod, caller, input) => mod.updateUserSubscription(caller, input),
   report: (_output, input) => `Changed the subscription ${input.id}.`,
 })
 
-const subscriptionTest = defineSubscriptionOperation<{ id: string }, UserSubscriptionTest>({
-  description: "Send a short-lived signed challenge to the URL of one of your subscriptions. The receiver answers 2xx with the header x-vitehub-proof: the hex HMAC-SHA256 of the challenge, keyed with the secret. A valid proof verifies it. It does not activate it.",
-  input: v.strictObject({ id: subscriptionId }),
-  kind: "write",
-  mcp: { catalog: true },
-  name: "webhooks.subscription-test",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).testUserSubscription(caller, input.id), ctx),
-  report: (_output, input) => `Sent a test challenge to the subscription ${input.id}.`,
-})
-
-const subscriptionActivate = defineSubscriptionOperation<{ id: string }, UserSubscription>({
-  description: "Activate a verified subscription of yours, so it gets its events. The app checks your access again.",
-  input: v.strictObject({ id: subscriptionId }),
-  kind: "write",
-  mcp: { catalog: true },
-  name: "webhooks.subscription-activate",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).activateUserSubscription(caller, input.id), ctx),
-  report: (_output, input) => `Activated the subscription ${input.id}.`,
-})
-
-const subscriptionPause = defineSubscriptionOperation<{ id: string }, UserSubscription>({
-  description: "Pause an active subscription of yours. It keeps its proof and gets no events.",
-  input: v.strictObject({ id: subscriptionId }),
-  kind: "write",
-  mcp: { catalog: true },
-  name: "webhooks.subscription-pause",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).pauseUserSubscription(caller, input.id), ctx),
-  report: (_output, input) => `Paused the subscription ${input.id}.`,
-})
-
-const subscriptionResume = defineSubscriptionOperation<{ id: string }, UserSubscription>({
-  description: "Resume a paused subscription of yours. The app checks your access again.",
-  input: v.strictObject({ id: subscriptionId }),
-  kind: "write",
-  mcp: { catalog: true },
-  name: "webhooks.subscription-resume",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).resumeUserSubscription(caller, input.id), ctx),
-  report: (_output, input) => `Resumed the subscription ${input.id}.`,
-})
-
-const subscriptionDelete = defineSubscriptionOperation<{ id: string }, { id: string }>({
-  description: "Delete one of your subscriptions. Its waiting deliveries are cancelled.",
-  input: v.strictObject({ id: subscriptionId }),
-  kind: "destructive",
-  mcp: { catalog: true },
-  name: "webhooks.subscription-delete",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).deleteUserSubscription(caller, input.id), ctx),
-  report: (_output, input) => `Deleted the subscription ${input.id}.`,
-})
+const subscriptionTest = defineSubscriptionByIdOperation("webhooks.subscription-test", "write", "Sent a test challenge to", "Send a short-lived signed challenge to the URL of one of your subscriptions. The receiver answers 2xx with the header x-vitehub-proof: the hex HMAC-SHA256 of the challenge, keyed with the secret. A valid proof verifies it. It does not activate it.", (mod, caller, id) => mod.testUserSubscription(caller, id))
+const subscriptionActivate = defineSubscriptionByIdOperation("webhooks.subscription-activate", "write", "Activated", "Activate a verified subscription of yours, so it gets its events. The app checks your access again.", (mod, caller, id) => mod.activateUserSubscription(caller, id))
+const subscriptionPause = defineSubscriptionByIdOperation("webhooks.subscription-pause", "write", "Paused", "Pause an active subscription of yours. It keeps its proof and gets no events.", (mod, caller, id) => mod.pauseUserSubscription(caller, id))
+const subscriptionResume = defineSubscriptionByIdOperation("webhooks.subscription-resume", "write", "Resumed", "Resume a paused subscription of yours. The app checks your access again.", (mod, caller, id) => mod.resumeUserSubscription(caller, id))
+const subscriptionDelete = defineSubscriptionByIdOperation("webhooks.subscription-delete", "destructive", "Deleted", "Delete one of your subscriptions. Its waiting deliveries are cancelled.", (mod, caller, id) => mod.deleteUserSubscription(caller, id))
 
 const subscriptionDeliveries = defineSubscriptionOperation<{ id: string, limit?: number, before?: { createdAt: number, id: string } }, WebhookDelivery[]>({
   description: "List the deliveries to one of your subscriptions, newest first, with state, attempts, and last status, never the body. Redeliver one with webhooks.redeliver using the subscriptionId and delivery id.",
-  input: v.strictObject({ id: subscriptionId, limit, before: v.optional(v.pipe(v.strictObject({ createdAt: v.number(), id: v.string() }), v.description("The createdAt and id of the last delivery of the previous page."))) }),
+  input: v.strictObject({ id: subscriptionId, limit, before: deliveryBefore }),
   kind: "read",
-  mcp: { catalog: true },
   name: "webhooks.subscription-deliveries",
-  run: async (input, ctx) => mine(async caller => (await subscriptions()).listUserSubscriptionDeliveries(caller, input), ctx),
+  run: (mod, caller, input) => mod.listUserSubscriptionDeliveries(caller, input),
 })
 
 /**
