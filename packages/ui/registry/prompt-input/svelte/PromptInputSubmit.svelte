@@ -10,7 +10,7 @@
   import type { PromptInputSubmitSlots } from "../types.ts";
   import { getPromptInput } from "./prompt.ts";
 
-  let { children, ...rest }: SvelteProps<NoEmits, NoEmits, PromptInputSubmitSlots> & Omit<HTMLButtonAttributes, "children"> = $props();
+  let { onclick, children, ...rest }: SvelteProps<NoEmits, NoEmits, PromptInputSubmitSlots> & Omit<HTMLButtonAttributes, "children"> = $props();
 
   const context = getPromptInput();
   const view = $derived(context && submitView(context));
@@ -27,7 +27,10 @@
     data-loading={view.loading ? "" : undefined}
     aria-label={view.label}
     disabled={view.inactive || view.loading}
-    onclick={context.press}
+    onclick={(event) => {
+      onclick?.(event);
+      context.press();
+    }}
   >
     {#if children}
       {@render children({ canSubmit: context.canSubmit, preparing: context.preparing, status: context.status })}

@@ -134,7 +134,7 @@ export function PromptInput({ value, defaultValue = "", files, defaultFiles, sta
   );
 }
 
-export function PromptInputAttach({ variant = "outline", disabled = false, label = "Add attachment", children, ...rest }: PromptInputAttachProps) {
+export function PromptInputAttach({ variant = "outline", disabled = false, label = "Add attachment", onClick, children, ...rest }: PromptInputAttachProps) {
   const context = useContext(Context);
   const input = useRef<HTMLInputElement>(null);
   const addAttach = context?.addAttach;
@@ -166,6 +166,7 @@ export function PromptInputAttach({ variant = "outline", disabled = false, label
         aria-label={label}
         disabled={locked}
         onClick={(event) => {
+          onClick?.(event);
           if (input.current && !locked) openFilePicker(input.current, event.isTrusted);
         }}
       >
@@ -197,7 +198,7 @@ export function PromptInputAttachments({ disabled = false }: PromptInputAttachme
   );
 }
 
-export function PromptInputSubmit({ children, ...rest }: PromptInputSubmitProps) {
+export function PromptInputSubmit({ onClick, children, ...rest }: PromptInputSubmitProps) {
   const context = useContext(Context);
   if (!context) return null;
   const { status, canSubmit, preparing } = context;
@@ -215,7 +216,10 @@ export function PromptInputSubmit({ children, ...rest }: PromptInputSubmitProps)
         data-loading={view.loading ? "" : undefined}
         aria-label={view.label}
         disabled={view.inactive || view.loading}
-        onClick={context.press}
+        onClick={(event) => {
+          onClick?.(event);
+          context.press();
+        }}
       >
         {children === undefined
           ? <Icon className={view.loading ? "vh-prompt-input-spinner" : undefined} data-slot="prompt-input-submit-icon" aria-hidden="true" />

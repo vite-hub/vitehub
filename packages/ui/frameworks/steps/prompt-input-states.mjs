@@ -4,9 +4,19 @@ const textarea = '[data-slot="prompt-input-textarea"]'
 const submit = '[data-slot="prompt-input-submit"]'
 const log = (page, text) => page.waitForFunction(expected => document.querySelector('[data-slot="example-prompt-input-states-log"]')?.textContent === expected, text)
 const toggle = (page, name) => page.getByRole("button", { name }).click()
+const clicks = (page, text) => page.waitForFunction(expected => document.querySelector('[data-slot="example-prompt-input-states-clicks"]')?.textContent === expected, text)
 const requestSubmit = page => page.locator('[data-slot="prompt-input"]').evaluate(form => form.requestSubmit())
 
 export default [
+  {
+    name: "attach: the caller's click handler runs and the file picker opens",
+    run: async (page) => {
+      const chooser = page.waitForEvent("filechooser")
+      await page.locator('[data-slot="prompt-input-attach"]').click()
+      await chooser
+      await clicks(page, "attach 1, send 0")
+    },
+  },
   {
     name: "disabled: the field and send are off, a submit sends nothing",
     run: async (page) => {
@@ -40,9 +50,10 @@ export default [
     },
   },
   {
-    name: "stop while streaming",
+    name: "stop while streaming: the caller's click handler runs first, then stop",
     run: async (page) => {
       await page.getByRole("button", { name: "Stop response" }).click()
+      await clicks(page, "attach 1, send 1")
       await log(page, "Stopped.")
     },
   },

@@ -7,7 +7,7 @@
   import type { PromptInputAttachProps, PromptInputAttachSlots } from "../types.ts";
   import { getPromptInput } from "./prompt.ts";
 
-  let { variant = "outline", disabled = false, label = "Add attachment", children, ...rest }: SvelteProps<PromptInputAttachProps, NoEmits, PromptInputAttachSlots> & Omit<HTMLButtonAttributes, "children" | "disabled"> = $props();
+  let { variant = "outline", disabled = false, label = "Add attachment", onclick, children, ...rest }: SvelteProps<PromptInputAttachProps, NoEmits, PromptInputAttachSlots> & Omit<HTMLButtonAttributes, "children" | "disabled"> = $props();
 
   const context = getPromptInput();
   let input = $state<HTMLInputElement>();
@@ -31,6 +31,7 @@
     aria-label={label}
     disabled={locked}
     onclick={(event) => {
+      onclick?.(event);
       if (input && !locked) openFilePicker(input, event.isTrusted);
     }}
   >
