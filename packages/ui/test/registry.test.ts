@@ -183,6 +183,7 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(paths).toEqual(expect.arrayContaining(["components/vitehub/button/button.css", "components/vitehub/button/types.ts", "components/vitehub/button/index.ts", "components/vitehub/button/link.ts"]));
     for (const entry of ported) {
       const specifiers = entry.files?.flatMap((file) => importsOf(file.content ?? "")) ?? [];
+      if (port === "react") expect(specifiers.filter((specifier) => /^\..*\.tsx?$/.test(specifier)), entry.name).toEqual([]);
       expect((entry.files ?? []).filter((file) => file.path.endsWith(".vue")), entry.name).toEqual([]);
       expect(specifiers.filter((specifier) => (specifier.startsWith(".") && specifier.includes(`/${port}/`)) || /(?:^|[/@])vue(?:$|[/-])|\.vue$/.test(specifier)), entry.name).toEqual([]);
     }

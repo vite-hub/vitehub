@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "generate": "node generate.ts",
-    "typecheck": "node generate.ts && tsc --noEmit -p ./tsconfig.json && svelte-check --tsconfig ./tsconfig.svelte.json",
+    "typecheck": "node generate.ts && tsc --noEmit -p ./tsconfig.json && tsc -p ./tsconfig.react.json && svelte-check --tsconfig ./tsconfig.svelte.json",
     "test": "node --test props.test.ts && node parity.mjs"
   },
   "devDependencies": {
