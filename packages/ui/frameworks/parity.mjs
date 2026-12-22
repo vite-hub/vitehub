@@ -12,9 +12,10 @@ import { generate } from "./generate.ts"
 
 const reference = "vue"
 const modes = ["client", "ssr"]
-const fields = ["tree", "accessibility", "focus", "styles"]
+const fields = ["tree", "accessibility", "focus", "styles", "resources"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
+const mobile = { height: 700, width: 390 }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const ported = generate()
@@ -65,7 +66,37 @@ const base = server.resolvedUrls.local[0]
 
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
-  return existsSync(file) ? (await import(file)).default : tabs
+  const steps = existsSync(file) ? await import(file) : { default: tabs }
+  return [{ steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
+}
+
+function trackResources() {
+  const queries = new Map()
+  const observers = new Set()
+  const { addEventListener, removeEventListener } = EventTarget.prototype
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    if (this instanceof MediaQueryList) queries.set(this, (queries.get(this) ?? new Set()).add(listener))
+    return addEventListener.call(this, type, listener, options)
+  }
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    if (this instanceof MediaQueryList) queries.get(this)?.delete(listener)
+    return removeEventListener.call(this, type, listener, options)
+  }
+  window.ResizeObserver = class extends ResizeObserver {
+    observe(target, options) {
+      observers.add(this)
+      super.observe(target, options)
+    }
+
+    disconnect() {
+      observers.delete(this)
+      super.disconnect()
+    }
+  }
+  window.frameworkResources = () => [
+    `media query listeners: ${[...queries.values()].reduce((sum, listeners) => sum + listeners.size, 0)}`,
+    `resize observers: ${observers.size}`,
+  ]
 }
 
 async function settle(page) {
@@ -126,12 +157,13 @@ function readPage() {
   }
   const active = document.activeElement
   const focus = !active || active === document.body ? "(body)" : `<${[active.localName, ...attributes(active)].join(" ")}>`
-  return { focus, styles, tree: lines }
+  return { focus, resources: window.frameworkResources(), styles, tree: lines }
 }
 
-async function run(framework, example, mode) {
-  const context = await browser.newContext({ reducedMotion: "reduce", viewport: desktop })
+async function run(framework, example, mode, { steps: script, viewport } = { steps: [], viewport: desktop }) {
+  const context = await browser.newContext({ reducedMotion: "reduce", viewport })
   const page = await context.newPage()
+  await page.addInitScript(trackResources)
   const logs = []
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
@@ -153,7 +185,7 @@ async function run(framework, example, mode) {
     return { step, ...reading }
   }
   const steps = [await record("load")]
-  for (const { name, run: act } of await stepsOf(example)) {
+  for (const { name, run: act } of script) {
     await act(page)
     steps.push(await record(name))
   }
@@ -176,28 +208,40 @@ function differences(expected, actual) {
   return expected.flatMap((step, position) => fields.flatMap(field => compare(step[field], actual[position][field]).map(detail => ({ detail, field, step: step.step }))))
 }
 
+const scripts = Object.fromEntries(await Promise.all(examples.map(async example => [example, await stepsOf(example)])))
 const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
 const used = new Set()
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
+const idle = ["media query listeners: 0", "resize observers: 0"]
+
 for (const example of examples) {
   const frameworks = Object.keys(ported).filter(port => ported[port].includes(example))
-  for (const mode of modes) {
-    test(`${example}, ${mode}: ${frameworks.join(" and ")} match ${reference}`, async () => {
-      const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode)))
+  for (const [mode, script] of modes.flatMap(mode => scripts[example].map(script => [mode, script]))) {
+    test(`${example}, ${mode}${script.width}: ${frameworks.join(" and ")} match ${reference}`, async () => {
+      const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode, script)))
       const failures = []
+      const accepted = (framework, difference) => {
+        const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
+        if (entry) used.add(entry)
+        return entry
+      }
       try {
         if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
-          const accepted = (difference) => {
-            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
-            if (entry) used.add(entry)
-            return entry
-          }
-          const unexpected = differences(expected.steps, actual.steps).filter(difference => !accepted(difference))
+          const unexpected = differences(expected.steps, actual.steps).filter(difference => !accepted(framework, difference))
           if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
+        }
+        for (const [position, { page }] of [expected, ...actuals].entries()) {
+          const left = await page.evaluate(() => {
+            window.frameworks.unmount()
+            return window.frameworkResources()
+          })
+          const framework = [reference, ...frameworks][position]
+          const kept = compare(idle, left).filter(detail => !accepted(framework, { detail, field: "unmount", step: "unmount" }))
+          if (kept.length) failures.push(`${framework} did not remove these when it unmounted ${example}: ${left.join(", ")}`)
         }
       } finally {
         await Promise.all([expected, ...actuals].map(({ page }) => page.context().close()))

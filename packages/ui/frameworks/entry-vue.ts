@@ -12,6 +12,8 @@ export const entry: FrameworkEntry = {
     return renderToString(createSSRApp(await load(example)));
   },
   async mount(example, target, hydrate) {
-    (hydrate ? createSSRApp : createApp)(await load(example)).mount(target);
+    const app = (hydrate ? createSSRApp : createApp)(await load(example));
+    app.mount(target);
+    return () => app.unmount();
   },
 };
