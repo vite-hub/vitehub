@@ -73,7 +73,8 @@ describe("seo()", () => {
       issues: [{ path: ["title"] }, { path: ["canonical"] }, { path: ["image"] }],
     })
     const post = { url: "/post", data: { title: "Post", seo: fields } }
-    expect(contentHead(post)).toEqual(contentHead({ url: "/post", data: { title: "Post" } }))
+    const options = { defaults: { image: "/fallback.png" } }
+    expect(contentHead(post, options)).toEqual(contentHead({ url: "/post", data: { title: "Post" } }, options))
   })
 
   it("holds a Blob image() and reports its issues under image", async () => {
