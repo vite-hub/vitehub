@@ -23,7 +23,7 @@ An Agent meets UI in three ways. It builds UI as code, sends UI as a spec, or wo
 | `@vite-hub/kit` | The styles for those parts, and the few parts that ui-sdk does not have. | [Get started](/docs/ui/get-started) |
 | `@vite-hub/ui` | Finished AI components, such as `Chat`, `Markdown`, `Trace`, and `FileDiff`. They render ui-sdk parts, so they need the kit styles. | [Installation](/docs/ui/installation) |
 
-A chat app needs `@vite-hub/ui` and `@vite-hub/kit`. A form or a settings page needs only `@ui-sdk/vue` and `@vite-hub/kit`. ViteHub packages are pre-1.0, so pin their versions.
+A chat app needs `@vite-hub/ui` and `@vite-hub/kit`. A form or a settings page needs only `@ui-sdk/vue`, its peer `@ui-sdk/core`, and `@vite-hub/kit`. ViteHub packages are pre-1.0, so pin their versions.
 
 ## Build UI as code
 
