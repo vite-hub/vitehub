@@ -1,4 +1,5 @@
 import { isPlainObject, isRecord } from "@vite-hub/internal/object"
+import { closestName } from "@vite-hub/internal/strings"
 import type { QueueOptions } from "@vite-hub/queue"
 import type { ViteHubHost } from "./deployment.ts"
 import { type ViteHubOptionValueForm, viteHubErrorDiagnostics } from "./error-diagnostics.ts"
@@ -111,32 +112,11 @@ export function isViteHubOptionKey(key: string): boolean {
   return Object.hasOwn(viteHubOptionForms, key)
 }
 
-function editDistance(left: string, right: string): number {
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
-  for (let row = 1; row <= left.length; row++) {
-    const current = [row]
-    for (let column = 1; column <= right.length; column++) {
-      const cost = left[row - 1] === right[column - 1] ? 0 : 1
-      current.push(Math.min(previous[column]! + 1, current[column - 1]! + 1, previous[column - 1]! + cost))
-    }
-    previous = current
-  }
-  return previous[right.length]!
-}
-
 /** The `vitehub()` option that `key` most likely means, such as `rateLimit` for `rate-limit`, or undefined. */
 export function closestViteHubOptionKey(key: string): string | undefined {
   if (Object.hasOwn(movedOptions, key)) return movedOptions[key]
   const normalize = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "")
-  const keys = Object.keys(viteHubOptionForms)
-  const same = keys.find(candidate => normalize(candidate) === normalize(key))
-  if (same) return same
-  let best: { key: string, distance: number } | undefined
-  for (const candidate of keys) {
-    const distance = editDistance(normalize(key), normalize(candidate))
-    if (distance <= Math.min(2, Math.floor(candidate.length / 2)) && (!best || distance < best.distance)) best = { key: candidate, distance }
-  }
-  return best?.key
+  return closestName(key, Object.keys(viteHubOptionForms), normalize)
 }
 
 /**

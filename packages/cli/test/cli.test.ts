@@ -569,6 +569,16 @@ export default {
   })
 
   it.each([
+    { args: ["deplyo"], hint: "Did you mean `deploy`?\n" },
+    { args: ["kv", "list"], hint: "" },
+  ])("names the closest built-in command when vite is not installed ($args)", async ({ args, hint }) => {
+    const stderr = createStream()
+
+    await expect(runViteHubCli({ args, cwd: "/empty", loadConfig: missingVite().loadConfig, stderr, stdout: createStream() })).rejects.toThrow("Cannot find package 'vite'")
+    expect(stderr.output()).toBe(hint)
+  })
+
+  it.each([
     { args: ["cache", "delete", "--yes", "--", "--help"] },
     { args: ["cache", "list", "--prefix", "-h"] },
   ])("does not treat a literal argument as help without Vite ($args)", async ({ args }) => {
@@ -625,6 +635,44 @@ export default {
     expect(help).toMatch(/^  status +Show the host/m)
     expect(help).toMatch(/^  drain +Drain a running Node server/m)
     expect(help.indexOf("Project:")).toBeLessThan(help.indexOf("Available namespaces:"))
+  })
+
+  it("lists the Console account commands after the project commands and the namespaces", async () => {
+    const { stdout: help } = await runCli({ args: ["--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+    const project = help.slice(help.indexOf("Project:"), help.indexOf("Available namespaces:"))
+    const account = help.slice(help.indexOf("Console account:"))
+
+    expect(help.indexOf("Available namespaces:")).toBeLessThan(help.indexOf("Console account:"))
+    expect(project).toMatch(/^  deploy /m)
+    for (const name of ["login", "whoami", "apps", "teams", "trash", "members", "invitations", "keys", "mcp-connections", "app-env", "access"]) {
+      expect(account).toMatch(new RegExp(`^  ${name} `, "m"))
+      expect(project).not.toMatch(new RegExp(`^  ${name} `, "m"))
+    }
+  })
+
+  it("fits every root help entry of the built-in commands and namespaces on one line", async () => {
+    const { stdout: help } = await runCli({ args: ["--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+    const entries = help.split("\n").filter(line => line.startsWith("  "))
+
+    expect(entries.length).toBeGreaterThan(setupCommands.length)
+    for (const entry of entries) expect(entry.length, entry).toBeLessThanOrEqual(100)
+  })
+
+  it("keeps the whole description in the help of a command", async () => {
+    const { stdout } = await runCli({ args: ["status", "--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+
+    expect(stdout).toContain("--offline skips the host request.")
+  })
+
+  it.each([
+    { args: ["deplyo"], suggestion: "Did you mean `deploy`?" },
+    { args: ["inspcet"], suggestion: "Did you mean `inspect`?" },
+    { args: ["provision", "statsu"], suggestion: "Did you mean `provision status`?" },
+  ])("names the closest command for $args", async ({ args, suggestion }) => {
+    const { exitCode, stderr } = await runCli({ args, cwd: "/app", loadConfig: emptyConfig })
+
+    expect(exitCode).toBe(1)
+    expect(stderr).toContain(suggestion)
   })
 
   it("runs `vitehub drain` without loading the project", async () => {
@@ -689,6 +737,7 @@ export default {
     expect(exitCode).toBe(1)
     expect(stderr).toContain("Unknown ViteHub CLI namespace: kv")
     expect(stderr).toContain("No ViteHub integration contributed the \"kv\" commands")
+    expect(stderr).not.toContain("Did you mean")
   })
 
   it("resolves the provision host like deploy, and names --host when that host has no provision", async () => {

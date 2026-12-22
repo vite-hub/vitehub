@@ -126,7 +126,10 @@ export interface ViteHubCliFeature {
  */
 export interface ViteHubCliCommand {
   name: string
+  /** Root help shows the first sentence. `vitehub <name> --help` shows all of it. */
   description: string
+  /** `console`: root help lists the command with the Console account commands, after the project commands. */
+  group?: "console"
   usage: string
   run: (args: string[], context: ViteHubCliContext) => Promise<number>
 }

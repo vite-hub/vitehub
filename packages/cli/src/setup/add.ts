@@ -779,7 +779,7 @@ async function runAdd(args: string[], context: ViteHubCliContext): Promise<numbe
 }
 
 export const addCommand: ViteHubCliCommand = {
-  description: "Turn on features: edit vitehub() options, install packages, and create starter Definitions. Reads the config without running it.",
+  description: "Turn on features. It edits vitehub() options, installs packages, and creates starter Definitions. Reads the config without running it.",
   name: "add",
   run: runAdd,
   usage,
