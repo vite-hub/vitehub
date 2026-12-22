@@ -87,6 +87,7 @@ export function createDocument(actor: string) {
     if (at === block.runs.length) block.runs.push(run)
     else block.runs.splice(at, 0, run)
     if (!run.hidden) block.size += run.end - run.start
+    return at
   }
 
   function find(parts: Run[], end: number) {
@@ -102,22 +103,24 @@ export function createDocument(actor: string) {
 
   function split(parts: Run[], i: number, at: number) {
     const run = parts[i]
-    if (at === run.end) return
+    const position = run.block.runs.indexOf(run) + 1
+    if (at === run.end) return position
     const { edit, end, hidden, block } = run
     if (!hidden) block.size -= end - at
     run.end = at
     const right = { edit, start: at, end, hidden, block }
     parts.splice(i + 1, 0, right)
-    place(right, block, block.runs.indexOf(run) + 1)
+    return place(right, block, position)
   }
 
-  function runsOf([id, sequence]: Point | Span) {
-    return history(id).runs[sequence - 1]
+  function runsOf(ref: Point | Span) {
+    return history(ref[0]).runs[ref[1] - 1]
   }
 
   function cover(spans: Span[], delta: number) {
     for (const span of spans) {
-      const [, , start, end] = span
+      const start = span[2]
+      const end = span[3]
       const parts = runsOf(span)
       let i = find(parts, start + 1)
       if (parts[i].start < start) split(parts, i++, start)
@@ -161,9 +164,8 @@ export function createDocument(actor: string) {
     if (after) {
       const parts = runsOf(after)
       const at = find(parts, after[2])
-      split(parts, at, after[2])
+      i = split(parts, at, after[2])
       block = parts[at].block
-      i = block.runs.indexOf(parts[at]) + 1
     }
     for (;; i++) {
       if (i === block.runs.length) {
@@ -226,12 +228,12 @@ export function createDocument(actor: string) {
 
   function apply(update: Uint8Array) {
     const edits = readEdits(update)
-    if (!edits.every(validEdit)) raise("DOCUMENT_UPDATE_INVALID")
-    const buffered = new Set<Edit>()
+    let buffered: Set<Edit> | undefined
     const resolved: Edit[] = []
     const invalid: Edit[] = []
     try {
       for (const edit of edits) {
+        if (!validEdit(edit)) raise("DOCUMENT_UPDATE_INVALID")
         const log = history(edit[0])
         const existing = known(log, edit[1])
         if (existing) {
@@ -246,9 +248,10 @@ export function createDocument(actor: string) {
           continue
         }
         log.pending.set(edit[1], edit)
+        buffered ??= new Set()
         buffered.add(edit)
       }
-      if (!buffered.size && !resolved.length) return false
+      if (!buffered && !resolved.length) return false
       let before
       do {
         before = resolved.length
@@ -259,7 +262,7 @@ export function createDocument(actor: string) {
             const state = editState(edit, log)
             if (state === "waiting") break
             if (state === "invalid") {
-              if (buffered.has(edit)) raise("DOCUMENT_EDIT_INVALID")
+              if (buffered?.has(edit)) raise("DOCUMENT_EDIT_INVALID")
               invalid.push(edit)
               break
             }
@@ -275,7 +278,9 @@ export function createDocument(actor: string) {
         log.edits.pop()
         log.depth = log.undo.length
       }
-      for (const [id, sequence] of buffered) history(id).pending.delete(sequence)
+      if (buffered) {
+        for (const [id, sequence] of buffered) history(id).pending.delete(sequence)
+      }
       for (const [id] of edits) {
         const log = histories.get(id)
         if (log && log !== local && !log.edits.length && !log.pending.size) histories.delete(id)
