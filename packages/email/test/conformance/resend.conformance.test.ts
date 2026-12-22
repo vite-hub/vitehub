@@ -53,6 +53,14 @@ it.each([
   }
 })
 
+it.each([400, 422])("reports a message that Resend rejects with HTTP %s as an invalid message", async (status) => {
+  const body = { name: "validation_error", message: "private provider details" }
+  const driver = resend({ apiKey: "re_test", fetch: async () => Response.json(body, { status }) })
+  const [error] = await createEmail({ driver }).send({ from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com" })
+  expect(error).toMatchObject({ cause: { cause: body, status }, code: "EMAIL_INVALID_MESSAGE", retryable: false })
+  expect(JSON.stringify(error)).not.toContain(body.message)
+})
+
 it.each([
   [503, "EMAIL_NETWORK"],
   [408, "EMAIL_TIMEOUT"],
