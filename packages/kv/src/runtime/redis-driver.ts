@@ -36,12 +36,14 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
   const url = resolveRedisUrl(options.url)
   let clientPromise: Promise<Redis> | undefined
   let activeClient: Redis | undefined
+  let connectionError: NodeJS.ErrnoException | undefined
   const getClient = (): Promise<Redis> => {
     if (activeClient) return Promise.resolve(activeClient)
     if (!clientPromise) {
       clientPromise = import("ioredis").then(({ Redis: RedisClient }) => {
         const created = new RedisClient(url, { lazyConnect: true, maxRetriesPerRequest: 3 })
-        created.on("error", () => undefined)
+        created.on("error", (error: NodeJS.ErrnoException) => { connectionError = error })
+        created.on("ready", () => { connectionError = undefined })
         activeClient = created
         return created
       }, (error: unknown) => {
@@ -51,16 +53,27 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
     }
     return clientPromise
   }
+  /** Runs a command. When ioredis gives up on the connection, the error names the server and why it did not answer. */
+  const run = async <T>(command: (client: Redis) => Promise<T>): Promise<T> => {
+    const client = await getClient()
+    try {
+      return await command(client)
+    }
+    catch (error) {
+      if (!connectionError || !(error instanceof Error) || error.name !== "MaxRetriesPerRequestError") throw error
+      const { host, path, port } = client.options
+      throw kvErrorDiagnostics.KV_REDIS_UNREACHABLE({ cause: connectionError, reason: connectionError.message || connectionError.code || "no answer", server: path ?? `${host}:${port}` })
+    }
+  }
   const prefixed = (key: string) => `${base}:${key}`
   const unprefixed = (key: string) => key.startsWith(`${base}:`) ? key.slice(base.length + 1) : key
   const pattern = (match: string) => `${escapeRedisGlob(base)}:${match}`
 
   async function scanAll(prefix: string | undefined): Promise<string[]> {
-    const client = await getClient()
     const keys: string[] = []
     let cursor = "0"
     do {
-      const [next, page] = await client.scan(cursor, "MATCH", pattern(`${escapeRedisGlob(prefix ?? "")}*`), "COUNT", 1000)
+      const [next, page] = await run(client => client.scan(cursor, "MATCH", pattern(`${escapeRedisGlob(prefix ?? "")}*`), "COUNT", 1000))
       cursor = next
       for (const key of page) keys.push(key)
     } while (cursor !== "0")
@@ -68,63 +81,58 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
   }
 
   const listKeys = createPortableRedisKeyLister("Redis KV", async (cursor, match, count) => {
-    const client = await getClient()
-    const [next, keys] = await client.scan(cursor, "MATCH", pattern(match), "COUNT", count)
+    const [next, keys] = await run(client => client.scan(cursor, "MATCH", pattern(match), "COUNT", count))
     return [next, keys.map(unprefixed)]
   })
 
   return {
     name: "vitehub-kv-redis",
     options,
-    hasItem: async key => await (await getClient()).exists(prefixed(key)) > 0,
-    getItem: async key => await (await getClient()).get(prefixed(key)),
+    hasItem: async key => await run(client => client.exists(prefixed(key))) > 0,
+    getItem: async key => await run(client => client.get(prefixed(key))),
     async getItems(items) {
-      const client = await getClient()
       const values: (string | null)[] = []
-      for (const batch of chunks(items, mgetBatchSize)) values.push(...await client.mget(...batch.map(item => prefixed(item.key))))
+      for (const batch of chunks(items, mgetBatchSize)) values.push(...await run(client => client.mget(...batch.map(item => prefixed(item.key)))))
       return items.map((item, index) => ({ key: item.key, value: values[index] ?? null }))
     },
     async setItem(key, value, setOptions?: { ttl?: unknown }) {
       const ttl = writeTTL(setOptions)
-      const client = await getClient()
-      if (ttl === undefined) await client.set(prefixed(key), value)
-      else await client.set(prefixed(key), value, "PX", ttl)
+      await run(client => ttl === undefined ? client.set(prefixed(key), value) : client.set(prefixed(key), value, "PX", ttl))
     },
     async setItems(items, setOptions?: { ttl?: unknown }) {
-      const client = await getClient()
-      const pipeline = client.pipeline()
-      for (const item of items) {
-        const ttl = writeTTL({ ...setOptions, ...item.options })
-        if (ttl === undefined) pipeline.set(prefixed(item.key), item.value)
-        else pipeline.set(prefixed(item.key), item.value, "PX", ttl)
-      }
-      for (const [error] of await pipeline.exec() ?? []) {
-        if (error) throw error
-      }
+      await run(async (client) => {
+        const pipeline = client.pipeline()
+        for (const item of items) {
+          const ttl = writeTTL({ ...setOptions, ...item.options })
+          if (ttl === undefined) pipeline.set(prefixed(item.key), item.value)
+          else pipeline.set(prefixed(item.key), item.value, "PX", ttl)
+        }
+        for (const [error] of await pipeline.exec() ?? []) {
+          if (error) throw error
+        }
+      })
     },
     async removeItem(key) {
-      await (await getClient()).unlink(prefixed(key))
+      await run(client => client.unlink(prefixed(key)))
     },
     getKeys: async base => (await scanAll(base)).map(unprefixed),
     async clear(base) {
       const keys = await scanAll(base)
       if (!keys.length) return
-      const client = await getClient()
       for (let offset = 0; offset < keys.length; offset += 1000) {
-        await client.unlink(...keys.slice(offset, offset + 1000))
+        await run(client => client.unlink(...keys.slice(offset, offset + 1000)))
       }
     },
     async setIfAbsentItem(key, value, ttl) {
-      const client = await getClient()
-      const result = ttl === undefined
-        ? await client.set(prefixed(key), value, "NX")
-        : await client.set(prefixed(key), value, "PX", requireTtlMilliseconds(ttl), "NX")
+      const result = await run(client => ttl === undefined
+        ? client.set(prefixed(key), value, "NX")
+        : client.set(prefixed(key), value, "PX", requireTtlMilliseconds(ttl), "NX"))
       return result === "OK"
     },
-    expiryItem: async key => redisExpiry(await (await getClient()).pttl(prefixed(key))),
-    getAndDeleteItem: async key => await (await getClient()).getdel(prefixed(key)),
-    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await (await getClient()).eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl)))),
-    deleteIfEqualsItem: async (key, expected) => Number(await (await getClient()).eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected)) === 1,
+    expiryItem: async key => redisExpiry(await run(client => client.pttl(prefixed(key)))),
+    getAndDeleteItem: async key => await run(client => client.getdel(prefixed(key))),
+    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await run(client => client.eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))))),
+    deleteIfEqualsItem: async (key, expected) => Number(await run(client => client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected))) === 1,
     listKeys,
     async dispose() {
       if (activeClient) {

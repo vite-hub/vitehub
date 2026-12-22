@@ -1,9 +1,9 @@
 import { once } from "node:events"
 import { createServer, type AddressInfo } from "node:net"
+import { inspect } from "node:util"
 
 import { expect, it, vi } from "vitest"
 
-import { normalizeKVOptions } from "../src/store-options.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import createRedisKVDriver from "../src/runtime/redis-driver.ts"
 
@@ -17,11 +17,16 @@ async function closedPort() {
 }
 
 it("reports a Redis server that is down only through the rejected call", async () => {
-  const url = `redis://127.0.0.1:${await closedPort()}`
-  const storage = createKVStorage(createRedisKVDriver(normalizeKVOptions({ stores: { default: { driver: "redis", url } } })!.stores!.default!))
+  const port = await closedPort()
+  const url = `redis://app:hunter2@127.0.0.1:${port}`
+  const storage = createKVStorage(createRedisKVDriver({ driver: "redis", base: "vitehub:kv:default", url }))
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
 
-  await expect(storage.getItem("visits")).rejects.toThrow("max retries")
+  const error = await storage.getItem("visits").catch((error: unknown) => error)
+  expect(error).toMatchObject({ code: "KV_REDIS_UNREACHABLE", cause: { code: "ECONNREFUSED" } })
+  expect(String(error)).toContain(`127.0.0.1:${port}`)
+  expect(inspect(error)).not.toContain("hunter2")
+  await expect(storage.setItems([{ key: "visits", value: 1 }])).rejects.toMatchObject({ code: "KV_REDIS_UNREACHABLE" })
   await storage.dispose()
 
   expect(consoleError).not.toHaveBeenCalled()
