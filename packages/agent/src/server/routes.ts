@@ -3689,7 +3689,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             if (!hasWebhookQueue(webhookState.state)) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
-                createJsonErrorResponse(503, "Persistent webhook concurrency requires a queue-capable Agent state provider."),
+                createJsonErrorResponse(503, "Persistent webhook concurrency requires an Agent State with a webhook queue: SQLite, libSQL, or Postgres."),
               )
             }
             const backendId = await resolveWebhookStateBackendId(webhookState.state)
