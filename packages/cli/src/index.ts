@@ -322,9 +322,10 @@ function writeRootHelp(namespaces: readonly HelpEntry[], commands: readonly Help
   ].join("\n"))
 }
 
-async function writeUnknown(kind: string, prefix: string, asked: string, names: Iterable<string>, stderr: ViteHubCliContext["stderr"]): Promise<void> {
+async function writeUnknown(kind: string, prefix: string, asked: string, names: Iterable<string>, stderr: ViteHubCliContext["stderr"]): Promise<boolean> {
   const suggestion = (await import("@vite-hub/internal/strings")).closestName(asked, names)
   stderr.write(`Unknown ViteHub CLI ${kind}: ${prefix}${asked}\n${suggestion ? `Did you mean \`${prefix}${suggestion}\`?\n` : ""}`)
+  return suggestion !== undefined
 }
 
 function writeNamespaceHelp(namespace: CachedHelpNamespace, stdout: ViteHubCliContext["stdout"]): void {
@@ -616,7 +617,10 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   if (namespace && args[1] && !isHelpFlag(args[1]) && !ownCommand && (!written || operationCli.matches(cliArgs))) return await operationCli.run(cliArgs)
   if (!namespace) {
     if (await writeRuntimeFeatureHelp()) return 0
-    await writeUnknown("namespace", "", namespaceName, [...listed, ...await loadCommands()].map(item => item.name), stderr)
+    if (await writeUnknown("command", "", namespaceName, [...listed, ...await loadCommands()].map(item => item.name), stderr)) {
+      stderr.write("Run `vitehub --help` to list every command.\n")
+      return 1
+    }
     if (namespaces.every(item => builtinNames.has(item.name) || item === hostEnvFeatures)) {
       stderr.write(`No ViteHub integration contributed the "${namespaceName}" commands. Run this from a configured project and enable the matching integration in vite.config.ts or nuxt.config.ts.\n`)
     }

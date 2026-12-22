@@ -673,6 +673,7 @@ export default {
 
     expect(exitCode).toBe(1)
     expect(stderr).toContain(suggestion)
+    expect(stderr).not.toContain("Available namespaces:")
   })
 
   it("runs `vitehub drain` without loading the project", async () => {
@@ -735,7 +736,7 @@ export default {
     })
 
     expect(exitCode).toBe(1)
-    expect(stderr).toContain("Unknown ViteHub CLI namespace: kv")
+    expect(stderr).toContain("Unknown ViteHub CLI command: kv")
     expect(stderr).toContain("No ViteHub integration contributed the \"kv\" commands")
     expect(stderr).not.toContain("Did you mean")
   })
