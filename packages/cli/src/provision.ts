@@ -35,10 +35,6 @@ interface ParsedProvisionArgs {
 }
 
 const PROVISION_HOSTS = ["cloudflare", "vercel"] as const satisfies readonly ProvisionProvider[]
-const HOST_CREDENTIALS = {
-  cloudflare: "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)",
-  vercel: "VERCEL_TOKEN",
-} as const satisfies Record<ProvisionProvider, string>
 const USAGE = {
   run: "vitehub provision run [--host <cloudflare|vercel>] [--dry-run] [--json]",
   status: "vitehub provision status [--host <cloudflare|vercel>] [--json]",
@@ -185,6 +181,13 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
   return { host, ...(link ? { link } : {}) }
 }
 
+function requiredHostCredentials(host: ProvisionProvider): string {
+  switch (host) {
+    case "cloudflare": return "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)"
+    case "vercel": return "VERCEL_TOKEN"
+  }
+}
+
 function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContext["env"]): boolean {
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
@@ -325,7 +328,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
-    context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
+    context.stderr.write(`Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
     return 1
   }
 
@@ -386,7 +389,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
-    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${HOST_CREDENTIALS[provider]}.`] }
+    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
   const pending = actions.filter(({ action }) => action.pending ?? !action.exists).length
 
   if (parsed.json) {
