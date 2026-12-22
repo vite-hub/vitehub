@@ -26,13 +26,15 @@ icon: i-lucide-circle-alert
 | `database` retention | `365d` default | Configurable with `analytics.retention`. Cleaned on the first event of each UTC day. |
 | `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. Days compact 1 hour after midnight UTC. Exceeding 2,000 keys returns `ANALYTICS_RANGE_TOO_LARGE`. |
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
-| `posthog` requests | 30-second HTTP timeout | Unbounded HogQL queries cap at 50,000 rows. |
+| `cloudflare` properties | 12,000 bytes per event | All properties of one event together may have at most 12,000 bytes, else `ANALYTICS_EVENT_INVALID`. |
+| `cloudflare` retention and reads | 3 months; 50,000 events for `sessions` and `funnel` | Exceeding 50,000 raw events returns `ANALYTICS_RANGE_TOO_LARGE`. New events take up to about 1 minute to appear in reads, and counts are sampled at high traffic. Free plan: 100,000 events a day. |
+| Hosted HTTP requests (`cloudflare`, `plausible`, `posthog`, `umami`) | 30-second HTTP timeout | Unbounded PostHog HogQL queries cap at 50,000 rows. |
 
 ## UTC time and boundaries
 
 All timestamps are stored in UTC milliseconds since the Unix epoch.
 
-- Time series steps (`hour`, `day`, `week`, `month`) align to UTC boundaries.
+- Time series steps (`hour`, `day`, `week`, `month`) align to UTC boundaries. On `plausible`, set the site time zone in Plausible to UTC so its steps match ViteHub.
 - Weeks start on Monday at `00:00:00.000Z`.
 - Query ranges are half-open: `time >= since` and `time < until`.
 - Daily visitor salts rotate at `00:00:00.000Z`. Because the visitor hash changes at midnight UTC:
@@ -53,17 +55,26 @@ HMAC-SHA256(dailySalt, host + "\n" + addressKey + "\n" + userAgent)
 - IPv6 addresses are truncated to their `/64` network prefix before hashing.
 - The `database` driver generates a random UUID salt per UTC day in `vitehub_analytics_salts` and deletes older salts on the first event of the next UTC day.
 - The `kv` driver stores a random UUID salt per UTC day with a 2-day TTL.
+- The `cloudflare` driver derives the daily salt from `CLOUDFLARE_API_TOKEN` and the UTC date (`YYYY-MM-DD`).
+- The `plausible` driver derives the daily salt from `PLAUSIBLE_DOMAIN` and the UTC date (`YYYY-MM-DD`).
 - The `posthog` driver derives the daily salt from `POSTHOG_API_KEY` and the UTC date (`YYYY-MM-DD`).
+- The `umami` driver derives the daily salt from `UMAMI_WEBSITE_ID`, `UMAMI_API_KEY`, and the UTC date (`YYYY-MM-DD`).
 
-Analytics does not store:
+ViteHub Analytics does not store:
 
 - Client IP addresses.
 - Raw `User-Agent` strings (only parsed `browser`, `os`, and `device`).
 - Cookies.
 - URL fragments (`#...`) or query parameters other than `utm_source`, `utm_medium`, and `utm_campaign`.
 
-When Auth deletes a user account, ViteHub calls `deleteUser()` on the driver to set `user` to `null` on that user's events while keeping event counts unchanged. This runs on `database`, `kv`, and `memory`; the `posthog` driver does not implement `deleteUser`.
+What each hosted or custom driver receives:
+
+- `cloudflare` and `posthog` receive only the daily visitor hash, not the visitor's IP address or raw `User-Agent`.
+- `plausible` and `umami` receive the visitor's IP address and `User-Agent` from your server, as they would from their own browser script, because they tell visitors apart themselves.
+- A custom driver receives `{ address, userAgent, host }` as the optional second argument `client` of `write(events, client)` when a request caused the events.
+
+When Auth deletes a user account, ViteHub calls `deleteUser()` on the driver to set `user` to `null` on that user's events while keeping event counts unchanged. This runs on `database`, `kv`, and `memory`. `cloudflare`, `plausible`, `posthog`, and `umami` do not implement `deleteUser` (`plausible` and `umami` do not receive the user ID).
 
 ## Errors
 
-A wrong option fails when the app starts or builds. `analytics.track()`, `query()`, `funnel()`, and `names()` never throw for a failure of the event or the store: they return `[error, undefined]`, and `error.code` names what failed. See [Analytics diagnostics](/docs/analytics/diagnostics) for every code and how to fix it.
+A wrong option fails when the app starts or builds. `analytics.track()`, `query()`, `funnel()`, and `names()` never throw for a failure of the event or the store: they return `[error, undefined]`, and `error.code` names what failed. When Plausible or Umami silently drops an event (for example, an unknown site or a bot), the driver returns `ANALYTICS_OPERATION_FAILED`. See [Analytics diagnostics](/docs/analytics/diagnostics) for every code and how to fix it.

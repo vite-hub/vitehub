@@ -1,5 +1,5 @@
 import { intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
-import { optionalEnv, requestJson, requiredEnv } from "./http.ts"
+import { optionalEnv, postJson, requiredEnv, rowsOf } from "./http.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsProperty, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "../types.ts"
 
@@ -106,9 +106,8 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
   const provider = { label: "PostHog", fetch: options.fetch ?? fetch }
 
   const hogql = async (query: string): Promise<unknown[][]> => {
-    const body = await requestJson(provider, `${app}/api/projects/${projectId}/query/`, { query: { kind: "HogQLQuery", query } }, { authorization: `Bearer ${personalApiKey}` })
-    const results: unknown = Reflect.get(Object(body), "results")
-    return Array.isArray(results) ? results : []
+    const response = await postJson(provider, `${app}/api/projects/${projectId}/query/`, { query: { kind: "HogQLQuery", query } }, { authorization: `Bearer ${personalApiKey}` })
+    return (await rowsOf(response, "results")).filter(row => Array.isArray(row))
   }
 
   const read = async (query: ResolvedAnalyticsQuery, groups?: readonly (string | null)[]): Promise<AnalyticsRow[]> => {
@@ -165,7 +164,7 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
   return {
     name: "posthog",
     async write(events) {
-      await requestJson(provider, `${ingest}/batch/`, { api_key: apiKey, batch: events.map(toPostHog) })
+      await postJson(provider, `${ingest}/batch/`, { api_key: apiKey, batch: events.map(toPostHog) })
     },
     salt: async day => `${apiKey}:${day}`,
     ...personalApiKey && projectId ? reads : {},

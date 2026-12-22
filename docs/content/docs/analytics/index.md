@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-vitehub-analytics
 ---
 
-::product-hero{install="vitehub add analytics" headline="Record page views and events in your app." tagline="Turn on `analytics: true`. Store events in Database or KV, or send them to PostHog, and query them back."}
+::product-hero{install="vitehub add analytics" headline="Record page views and events in your app." tagline="Turn on `analytics: true`. Keep events in Database, KV, or a hosted platform, and query them back."}
   :landing-demo{name="analytics"}
 ::
 
@@ -26,7 +26,7 @@ icon: i-vitehub-analytics
 ::support-matrix{rows="analytics"}
 ::
 
-Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to PostHog. Read [Analytics hosts](/docs/analytics/hosts) to compare drivers and host headers.
+Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to Cloudflare, Plausible, PostHog, or Umami. Read [Analytics hosts](/docs/analytics/hosts) to compare drivers and host headers.
 
 ## Limits
 
@@ -47,7 +47,7 @@ Enable Analytics with `analytics: true` in `vitehub()` or `vitehub: { analytics:
 
 Import server APIs from `vite-hub/analytics` (`analytics`, `createAnalytics`) and browser APIs from `vite-hub/analytics/client` (`track`, `trackPageviews`). Never import from `@vite-hub/analytics`. Every `analytics.*` method returns `[error, data]` (`Result<T, AnalyticsErrorCode>`). Pass `{ event }` to `analytics.track()` inside a server route so ViteHub extracts path, referrer, country, device, UTM fields, and the daily visitor hash, and passes the write to `waitUntil` when the host provides it.
 
-Page views are automatic in Nuxt and in Vite apps with `index.html` unless `pageviews: false`. Other frameworks call `trackPageviews()` once in the client entry. With `driver: "posthog"`, `vite dev` keeps up to 10,000 events in memory unless `remote: true`.
+Page views are automatic in Nuxt and in Vite apps with `index.html` unless `pageviews: false`. Other frameworks call `trackPageviews()` once in the client entry. With a hosted driver (`cloudflare`, `plausible`, `posthog`, or `umami`), `vite dev` keeps up to 10,000 events in memory unless `remote: true`.
 
 Inspect events from the CLI with `vitehub analytics`, `vitehub analytics --by name`, `vitehub analytics names`, and `vitehub analytics funnel pageview signup order_paid`.
 ::
