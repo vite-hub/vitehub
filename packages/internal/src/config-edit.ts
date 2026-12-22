@@ -625,7 +625,6 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
   else {
     appendMember(output, code, root, `${key}: [${item}]`, style)
   }
-  if (nuxt) appendMember(output, code, root, `vitehub: ${serialize(options, style)}`, style)
 
   if (!nuxt && !imported.size) {
     const semicolon = style.semicolons ? ";" : ""
@@ -636,7 +635,17 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
     else output.prepend(`${statement}\n\n`)
   }
 
-  const next = output.toString()
+  let next = output.toString()
+  if (nuxt) {
+    const edited = parse(next)
+    if ("ok" in edited) return edited
+    const config = unwrap(defaultExport(edited)!)
+    const object = config.type === "CallExpression" ? unwrap(config.arguments[0]!) : config
+    if (object.type !== "ObjectExpression") return fail("parse-error")
+    const keyed = new MagicString(next)
+    appendMember(keyed, next, object, `vitehub: ${serialize(options, style)}`, style)
+    next = keyed.toString()
+  }
   const after = locate(file, next)
   if ("ok" in after || !sameKeys(after.site.keys, Object.fromEntries(Object.entries(options).map(([name, value]) => [name, { kind: "literal", value }])))) return fail("parse-error")
   return { ok: true, code: next }
