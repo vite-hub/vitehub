@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { writeViteHubDevServerFile } from "@vite-hub/internal/cli"
@@ -7,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInfoCli } from "../src/internal/agent-info-cli.ts"
 import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 function stream() {
   let output = ""
@@ -31,25 +31,20 @@ describe("agent get CLI", () => {
   })
 
   it("inspects the dev server that runs in the project without --url", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-info-"))
-    try {
-      await writeFile(join(rootDir, "nuxt.config.ts"), "export default {}\n")
-      await mkdir(join(rootDir, "app"))
-      writeViteHubDevServerFile(rootDir, { root: rootDir, url: "http://127.0.0.1:4731/" })
-      const fetchAgentInfo = vi.fn(async () => Response.json({ inspection: { name: "docs" }, root: join(rootDir, "app") }))
-      const exitCode = await runAgentInfoCli(["docs"], {
-        env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" },
-        rootDir: join(rootDir, "app"),
-        stderr: stream(),
-        stdout: stream(),
-      }, { fetch: fetchAgentInfo as never })
+    const rootDir = await tempDir("vitehub-agent-info-")
+    await writeFile(join(rootDir, "nuxt.config.ts"), "export default {}\n")
+    await mkdir(join(rootDir, "app"))
+    writeViteHubDevServerFile(rootDir, { root: rootDir, url: "http://127.0.0.1:4731/" })
+    const fetchAgentInfo = vi.fn(async () => Response.json({ inspection: { name: "docs" }, root: join(rootDir, "app") }))
+    const exitCode = await runAgentInfoCli(["docs"], {
+      env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" },
+      rootDir: join(rootDir, "app"),
+      stderr: stream(),
+      stdout: stream(),
+    }, { fetch: fetchAgentInfo as never })
 
-      expect(exitCode).toBe(0)
-      expect(fetchAgentInfo).toHaveBeenCalledWith("http://127.0.0.1:4731/__vitehub/agent/invocation-stream?inspect=1&agent=docs", expect.anything())
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(fetchAgentInfo).toHaveBeenCalledWith("http://127.0.0.1:4731/__vitehub/agent/invocation-stream?inspect=1&agent=docs", expect.anything())
   })
 
   it("takes the Agent name as an argument and names it for the removed --agent", async () => {
