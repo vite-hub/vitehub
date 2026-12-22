@@ -52,7 +52,7 @@ import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
 import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
-import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
+import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
 import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
 import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
@@ -65,8 +65,9 @@ import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recove
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
 import type { BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
-import { isTransientNetworkError, retryTransient } from "./transient.ts";
-import { babysitterQueueHealth } from "./queue-health.ts";
+import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
+import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
+export type { BabysitterSchedulerHealth } from "./queue-health.ts";
 import { isFailedBaseRun, mainRepairWorkerContext, repairBaseBranch } from "./main-repair.ts";
 import { createGitHubRest } from "./github-rest.ts";
 
@@ -173,20 +174,6 @@ function mergeResultStatus(error: MergeBlockedError): string | undefined {
 }
 
 const providerFailureReleaseMs = 10 * 60_000;
-
-/**
- * Whether the reconcile loop still makes progress, for the health route. `stalled`: the last reconcile
- * waited longer than `stallMs` and was stopped. `silent`: no reconcile finished for `stallMs` plus one
- * minute while the host accepts work.
- */
-export interface BabysitterSchedulerHealth {
-  status: "ok" | "stalled" | "silent";
-  /** The reconcile that runs now and the step it waits on. */
-  running?: { reason: string; step: string; subject?: string; startedAt: string; stepAt: string };
-  lastFinishedAt?: string;
-  /** The last stopped reconcile, and how many reconciles in a row were stopped. */
-  lastStall?: { at: string; step: string; subject?: string; count: number };
-}
 
 /** Own one durable PR inbox and its repair passes inside a process host. */
 export interface BabysitterRuntime {
@@ -901,13 +888,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return readForgePullRequestThreads(provider, repository, number, signal);
   }
 
-  function isAbortError(error: unknown): boolean {
-    return (
-      (error instanceof DOMException && error.name === "AbortError") ||
-      (error instanceof Error && error.name === "AbortError")
-    );
-  }
-
   function cancelWhenPullRequestStops(
     claim: Claim,
     controller: AbortController,
@@ -1373,8 +1353,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /** A GitHub rate limit stops every forge request until it resets. Returns whether the error was one. */
   async function noteForgeQuota(error: unknown, operation: string): Promise<boolean> {
-    if (!(error instanceof RateLimitedError)) return false;
-    const until = await forgeQuota.block(error.resetAt?.getTime());
+    const limit = errorCauses(error).find(candidate => candidate instanceof RateLimitedError);
+    if (!limit) return false;
+    const until = await forgeQuota.block(limit.resetAt?.getTime());
     schedulerEvent("babysitter.forge.quota.blocked", { operation, blocked_until: new Date(until).toISOString(),
       reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
     return true;
@@ -1741,6 +1722,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   let lastFinishedAt: number | undefined;
   let lastStall: { at: number; step: string; subject?: string; count: number } | undefined;
   let stallsInRow = 0;
+  let lastHeartbeat: number | undefined;
 
   function scheduler(accepting = true): BabysitterSchedulerHealth {
     const now = Date.now();
@@ -1816,6 +1798,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     runningTick = tick;
     try {
       await Promise.race([reconcileTick(reason, context, isAccepting, step, signal), stalled]);
+      const now = Date.now();
+      if (lastHeartbeat === undefined || now - lastHeartbeat >= 5 * 60_000) {
+        lastHeartbeat = now;
+        schedulerEvent("babysitter.reconcile.heartbeat", { reason });
+      }
     } finally {
       clearTimeout(timer);
       if (!signal.aborted) {
@@ -2071,7 +2058,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
         let modelDispatch: "preparing" | "launched" | undefined;
-        let providerLimited = false;
         let foldInto: number | undefined;
         const titleNeedsRepair = (title: unknown) => merge.mode === "direct" && merge.conventionalTitles === true
           && foldInto === undefined && !isConventionalTitle(title);
@@ -3111,7 +3097,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               let recordedPass: { at: number; exemption?: string } | undefined;
               const result = await providerQuota.run({
                 owner: `${repository}#${number}`, signal: abortSignal, ownerLimit, cap: modelConcurrency,
-                retries: providerRetries, retryDelayMs: providerRetryDelayMs, onRateLimit: () => { providerLimited = true; },
+                retries: providerRetries, retryDelayMs: providerRetryDelayMs,
               }, async () => {
                 if (!modelDispatch && !placementLease?.sandbox) localPass.check();
                 if (workerSettings.sandbox && await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
@@ -3255,7 +3241,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.placement.waiting", { ...owner, reason: "placement-capacity", retryAt: wait.retryAt });
             return;
           }
-          if (isAbortError(error)) schedulerEvent("babysitter.owner.cancelled", {
+          const aborted = isAbortError(error) || error instanceof AggregateError && isAbortError(error.errors[0]);
+          if (aborted) schedulerEvent("babysitter.owner.cancelled", {
             reason: "pull-request-state-changed-or-aborted",
             cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
             repair_pushed: !!pushedHead,
@@ -3266,10 +3253,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (pushedHead && (await pullRequestInbox.claimState(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
-            await noteForgeQuota(error, "owner-pushed");
-            const expected = isAbortError(error) || (error instanceof Error && error.name === "TimeoutError") || error instanceof RateLimitedError;
+            const limited = await noteForgeQuota(error, "owner-pushed");
+            const expected = aborted || (error instanceof Error && error.name === "TimeoutError") || limited;
             if (!expected) schedulerError("babysitter.owner.failed", error, owner);
-          } else if (isAbortError(error)) {
+          } else if (aborted) {
             outcome = "completed";
             await pullRequestInbox.finish(inboxClaim, {
               text: pushSucceeded
@@ -3277,11 +3264,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 : "Pass interrupted; current webhook state retained.",
               retry: !pushSucceeded,
               terminal: (await pullRequestInbox.claimState(repository, number))?.status === "terminal",
-              ...modelDispatch && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
             });
-          } else if (error instanceof RateLimitedError) {
+          } else if (await noteForgeQuota(error, "owner")) {
             outcome = "deferred";
-            await noteForgeQuota(error, "owner");
             await pullRequestInbox.finish(inboxClaim, {
               text: pushSucceeded
                 ? "Repair pushed; waiting for new webhook evidence."
@@ -3295,6 +3280,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.deferred", { reason: "network", detail: (error instanceof Error ? error.message : String(error)).slice(0, 200), ...owner });
           } else if (!pushSucceeded && isProviderRateLimit(error) && await parkBlockedModelWork()) {
             schedulerEvent("babysitter.owner.deferred", { reason: "provider-rate-limit", ...owner });
+          } else if (!pushSucceeded && isProviderInfrastructureError(error)) {
+            outcome = "deferred";
+            await pullRequestInbox.finish(inboxClaim, { text: "Provider unavailable. Retrying the pass.", retry: true });
+            schedulerEvent("babysitter.owner.deferred", { reason: "provider-infrastructure", detail: String(error).slice(0, 200), ...owner });
           } else {
             outcome = "failed";
             if (/head.*(?:mismatch|changed)|expected.*head/i.test(String(error))) {
