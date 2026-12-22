@@ -17,7 +17,6 @@ const MAX_SCRATCH = 262_144
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i))
-const CODE_BUF = Array.from<number>({ length: 16 })
 
 let scratch = new Uint8Array(INITIAL_SCRATCH)
 let rpos = 0
@@ -76,7 +75,7 @@ function writeUtf16(pos: number, value: string): number {
   return pos
 }
 
-function writeUtf8Long(pos: number, value: string): number {
+function writeUtf8(pos: number, value: string): number {
   const len = value.length
   const tagSize = varintSize(len * 2)
   const cap = len + (len >>> 2) + 16
@@ -103,73 +102,30 @@ function writeUtf8Long(pos: number, value: string): number {
 
 function writeString(pos: number, value: string): number {
   const len = value.length
-  if (len === 0) {
-    const buf = pos >= scratch.length ? grow(pos + 1) : scratch
-    buf[pos] = 0
-    return pos + 1
-  }
-  if (len === 1) {
-    const c = value.charCodeAt(0)
-    if (c < 0x80) {
-      const buf = pos + 2 > scratch.length ? grow(pos + 2) : scratch
-      buf[pos] = 2
-      buf[pos + 1] = c
-      return pos + 2
-    }
-  }
-  if (len <= 48) {
-    const buf = pos + 2 + len * 3 > scratch.length ? grow(pos + 2 + len * 3) : scratch
+  if (len <= 21) {
+    const end = pos + 1 + len * 3
+    const buf = end > scratch.length ? grow(end) : scratch
     let p = pos + 1
-    let i = 0
-    for (; i < len; i++) {
+    for (let i = 0; i < len; i++) {
       const c = value.charCodeAt(i)
-      if (c >= 0x80) break
-      buf[p++] = c
-    }
-    if (i === len) {
-      buf[pos] = len << 1
-      return p
-    }
-    for (; i < len; i++) {
-      const c = value.charCodeAt(i)
-      if (c < 0x80) {
-        buf[p++] = c
-      }
+      if (c < 0x80) buf[p++] = c
       else if (c < 0x800) {
         buf[p++] = 0xC0 | (c >>> 6)
         buf[p++] = 0x80 | (c & 0x3F)
       }
-      else if (c < 0xD800 || c >= 0xE000) {
+      else if (c >= 0xD800 && c <= 0xDFFF) {
+        return value.isWellFormed() ? writeUtf8(pos, value) : writeUtf16(pos, value)
+      }
+      else {
         buf[p++] = 0xE0 | (c >>> 12)
         buf[p++] = 0x80 | ((c >>> 6) & 0x3F)
         buf[p++] = 0x80 | (c & 0x3F)
       }
-      else if (c <= 0xDBFF && i + 1 < len) {
-        const c2 = value.charCodeAt(i + 1)
-        if ((c2 & 0xFC00) !== 0xDC00) return writeUtf16(pos, value)
-        i++
-        const cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00)
-        buf[p++] = 0xF0 | (cp >>> 18)
-        buf[p++] = 0x80 | ((cp >>> 12) & 0x3F)
-        buf[p++] = 0x80 | ((cp >>> 6) & 0x3F)
-        buf[p++] = 0x80 | (cp & 0x3F)
-      }
-      else {
-        return writeUtf16(pos, value)
-      }
     }
-    const byteLen = p - (pos + 1)
-    if (byteLen < 64) {
-      buf[pos] = byteLen << 1
-      return p
-    }
-    buf.copyWithin(pos + 2, pos + 1, p)
-    const tag = byteLen << 1
-    buf[pos] = (tag & 0x7F) | 0x80
-    buf[pos + 1] = tag >>> 7
-    return p + 1
+    buf[pos] = (p - pos - 1) << 1
+    return p
   }
-  return value.isWellFormed() ? writeUtf8Long(pos, value) : writeUtf16(pos, value)
+  return value.isWellFormed() ? writeUtf8(pos, value) : writeUtf16(pos, value)
 }
 
 function canChain(edit: Edit, actor: string, seq: number, clock: number, prevLen: number): boolean {
@@ -178,31 +134,6 @@ function canChain(edit: Edit, actor: string, seq: number, clock: number, prevLen
   if (edit[1] !== seq + 1 || edit[2] !== clock + 1 || edit[0] !== actor) return false
   const after = edit[4]
   return after !== undefined && after[1] === seq && after[2] === prevLen && after[0] === actor
-}
-
-function writeChain(pos: number, edits: Edit[], start: number, end: number): number {
-  const runLen = end - start
-  const tagSize = varintSize(runLen * 2)
-  const buf = pos + 1 + tagSize + runLen > scratch.length ? grow(pos + 1 + tagSize + runLen) : scratch
-  buf[pos++] = CHAIN
-  let p = pos + tagSize
-  for (let k = start; k < end; k++) {
-    const ch = edits[k][3]
-    if (typeof ch !== "string") fail()
-    const c = ch.charCodeAt(0)
-    if (c >= 0x80) {
-      let run = ""
-      for (let j = start; j < end; j++) {
-        const s = edits[j][3]
-        if (typeof s !== "string") fail()
-        run += s
-      }
-      return writeString(pos, run)
-    }
-    buf[p++] = c
-  }
-  writeUint(pos, runLen * 2)
-  return p
 }
 
 function collectActors(edits: Edit[]): { actors: string[], actorIndex: Map<string, number> } {
@@ -294,7 +225,11 @@ export function bytes(edits: Edit[]): Uint8Array {
         prevSeq++
         prevClock++
       }
-      pos = writeChain(pos, edits, i, endIdx)
+      let run = ""
+      for (let k = i; k < endIdx; k++) run += edits[k][3]
+      if (pos >= scratch.length) grow(pos + 1)
+      scratch[pos++] = CHAIN
+      pos = writeString(pos, run)
       i = endIdx - 1
       continue
     }
@@ -410,16 +345,14 @@ function decodeUtf8(input: Uint8Array, start: number, len: number): string {
     fail()
   }
   if (len <= 16) {
-    let mask = 0
-    for (let i = 0; i < len; i++) {
-      const b = input[start + i]
-      mask |= b
-      CODE_BUF[i] = b
+    let text = ""
+    let i = 0
+    for (; i < len; i++) {
+      const byte = input[start + i]
+      if (byte >= 0x80) break
+      text += ASCII[byte]
     }
-    if (mask < 0x80) {
-      CODE_BUF.length = len
-      return String.fromCharCode(...CODE_BUF)
-    }
+    if (i === len) return text
   }
   try {
     return textDecoder.decode(input.subarray(start, start + len))
@@ -467,38 +400,8 @@ export function readEdits(view: Uint8Array): Edit[] {
     const flags = input[rpos++]
     if (flags === CHAIN) {
       if (prevIdx < 0 || prevLen === 0) fail()
-      const tag = readUint(input, end)
-      if (tag === 1) fail()
-      const len = (tag - (tag & 1)) / 2
-      if (len === 0) fail()
       const actor = actors[prevIdx]
-      let run: string | undefined
-      if ((tag & 1) === 0) {
-        if (len > end - rpos) fail()
-        const start = rpos
-        rpos += len
-        let ascii = true
-        for (let k = 0; k < len; k++) {
-          if (input[start + k] >= 0x80) {
-            ascii = false
-            break
-          }
-        }
-        if (ascii) {
-          if (edits.length + len > editCount || len > Number.MAX_SAFE_INTEGER - prevSeq || len > Number.MAX_SAFE_INTEGER - prevClock) fail()
-          for (let k = 0; k < len; k++) {
-            edits.push([actor, prevSeq + 1, prevClock + 1, ASCII[input[start + k]], [actor, prevSeq, prevLen]])
-            prevSeq++
-            prevClock++
-            prevLen = 1
-          }
-          continue
-        }
-        run = decodeUtf8(input, start, len)
-      }
-      else {
-        run = decodeUtf16(input, end, len)
-      }
+      const run = decodeText(input, end)
       if (run.length === 0 || edits.length + run.length > editCount || run.length > Number.MAX_SAFE_INTEGER - prevSeq || run.length > Number.MAX_SAFE_INTEGER - prevClock) fail()
       for (let k = 0; k < run.length; k++) {
         edits.push([actor, prevSeq + 1, prevClock + 1, run[k], [actor, prevSeq, prevLen]])

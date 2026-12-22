@@ -30,14 +30,23 @@ function writer(value: unknown): value is string {
   return typeof value === "string" && value.length > 0
 }
 
-function validEdit([actor, sequence, clock, value, after]: Edit) {
+function validReference(ref: Point | Span, edit: Edit) {
+  return !!ref[0] && ref[1] > 0 && ref[1] < (ref[0] === edit[0] ? edit[1] : edit[2])
+}
+
+function validEdit(edit: Edit) {
+  const actor = edit[0]
+  const sequence = edit[1]
+  const clock = edit[2]
+  const value = edit[3]
+  const after = edit[4]
   if (!actor || !sequence || clock < sequence || clock >= Number.MAX_SAFE_INTEGER) return false
-  function reference([id, seq]: Point | Span) {
-    return !!id && seq > 0 && seq < (id === actor ? sequence : clock)
-  }
-  if (typeof value === "string") return !!value && (!after || (reference(after) && after[2] > 0))
+  if (typeof value === "string") return !!value && (!after || (validReference(after, edit) && after[2] > 0))
   if (value === null) return sequence > 1
-  return value.length > 0 && value.every(span => reference(span) && span[3] > span[2])
+  for (const span of value) {
+    if (!validReference(span, edit) || span[3] <= span[2]) return false
+  }
+  return value.length > 0
 }
 
 export function createDocument(actor: string) {
@@ -75,7 +84,8 @@ export function createDocument(actor: string) {
       }
     }
     run.block = block
-    block.runs.splice(at, 0, run)
+    if (at === block.runs.length) block.runs.push(run)
+    else block.runs.splice(at, 0, run)
     if (!run.hidden) block.size += run.end - run.start
   }
 
@@ -130,9 +140,11 @@ export function createDocument(actor: string) {
   }
 
   function integrate(edit: Edit, log: History) {
-    const [id, , time, value, after] = edit
-    const own: Run[] = []
-    log.runs.push(own)
+    const id = edit[0]
+    const time = edit[2]
+    const value = edit[3]
+    const after = edit[4]
+    if (typeof value !== "string") log.runs.push([])
     clock = Math.max(clock, time)
     if (value === null) {
       const target = log.undo.pop()
@@ -163,7 +175,7 @@ export function createDocument(actor: string) {
       if (other[2] < time || other[2] === time && other[0] < id) break
     }
     const run: Run = { edit, start: 0, end: value.length, hidden: 0, block }
-    own.push(run)
+    log.runs.push([run])
     place(run, block, i)
     size += value.length
   }
@@ -181,20 +193,33 @@ export function createDocument(actor: string) {
   }
 
   function known(log: History, sequence: number) {
-    return log.edits[sequence - 1] ?? log.pending.get(sequence)
+    if (sequence <= log.edits.length) return log.edits[sequence - 1]
+    if (log.pending.size) return log.pending.get(sequence)
+  }
+
+  function referenceState(ref: Point | Span, time: number) {
+    const source = histories.get(ref[0])
+    if (!source) return "waiting"
+    const parent = known(source, ref[1])
+    if (!parent) return "waiting"
+    if (parent[2] >= time || typeof parent[3] !== "string" || (ref[3] ?? ref[2]) > parent[3].length) return "invalid"
+    return source.edits.length < ref[1] ? "waiting" : "ready"
   }
 
   function editState(edit: Edit, log: History) {
-    const [, sequence, time, value, after] = edit
-    const previous = log.edits[sequence - 2]
-    if ((previous && previous[2] >= time) || (value === null && !log.depth)) return "invalid"
+    const sequence = edit[1]
+    const time = edit[2]
+    const value = edit[3]
+    const after = edit[4]
+    if (sequence > 1 && log.edits[sequence - 2][2] >= time) return "invalid"
+    if (after) return referenceState(after, time)
+    if (value === null) return log.depth ? "ready" : "invalid"
+    if (typeof value === "string") return "ready"
     let waiting = false
-    const references = after ? [after] : Array.isArray(value) ? value : []
-    for (const ref of references) {
-      const source = histories.get(ref[0])
-      const parent = source && known(source, ref[1])
-      if (parent && (parent[2] >= time || typeof parent[3] !== "string" || (ref[3] ?? ref[2]) > parent[3].length)) return "invalid"
-      if (!source || source.edits.length < ref[1]) waiting = true
+    for (const span of value) {
+      const state = referenceState(span, time)
+      if (state === "invalid") return state
+      if (state === "waiting") waiting = true
     }
     return waiting ? "waiting" : "ready"
   }
@@ -260,7 +285,7 @@ export function createDocument(actor: string) {
     for (const [id, sequence] of invalid) history(id).pending.delete(sequence)
     for (const edit of resolved) {
       const log = history(edit[0])
-      log.pending.delete(edit[1])
+      if (log.pending.size) log.pending.delete(edit[1])
       integrate(edit, log)
     }
     return true
