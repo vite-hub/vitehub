@@ -210,7 +210,8 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
         else if (companions.includes(source)) throw invariantError(`The registry companion "${source}" has no installed import for "${specifier}".`);
         else if (port) {
           if (resolved.startsWith(directory) && !sources.includes(resolved)) throw invariantError(`The ${port} item "${item.name}" ships "${source}", which imports "${specifier}". That file is for Vue only. Move the shared part to a file that imports no Vue package.`);
-          const target = posix.relative(posix.dirname(flat(source)), flat(resolved));
+          const relative = posix.relative(posix.dirname(flat(source)), flat(resolved));
+          const target = port === "react" ? relative.replace(/\.tsx?$/, "") : relative;
           content = content.replaceAll(`"${specifier}"`, `"${target.startsWith(".") ? target : `./${target}`}"`);
         }
       }
