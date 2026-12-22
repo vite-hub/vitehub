@@ -4,10 +4,10 @@
  * breaks ties. Descendants always have later clocks than their parents.
  * Deletes count independent covers of the original units. Undo removes only
  * the issuing actor's last edit. Only contiguous, resolved edits advance a vector.
- * Blocks chain the runs in document order and total their visible units, so an
- * offset skips whole blocks. A history also lists the runs of each insert by
- * start. An update joins the logs once valid and reaches the runs once the
- * whole batch is, so depth counts the undo entries of the logs, not the runs.
+ * Each run links to its successor. Blocks count visible units so a lookup
+ * skips whole groups of runs. Each insert also indexes its runs by start.
+ * Only mutate the runs after validating the whole batch. Until then, depth
+ * tracks the undo stack size implied by the accepted edits.
  */
 
 import { bytes, type Edit, type Point, readEdits, type Span } from "./codec.ts"
@@ -17,8 +17,8 @@ export { bindDocument } from "./bind.ts"
 
 type Vector = Record<string, number>
 type History = { edits: Edit[], runs: Run[][], pending: Map<number, Edit>, undo: Edit[], depth: number }
-type Block = { runs: Run[], size: number, next?: Block }
-type Run = { edit: Edit, start: number, end: number, hidden: number, block: Block }
+type Block = { first?: Run, count: number, size: number, next?: Block }
+type Run = { edit: Edit, start: number, end: number, hidden: number, block: Block, next?: Run }
 
 const BLOCK_RUNS = 64
 
@@ -52,7 +52,7 @@ function validEdit(edit: Edit) {
 export function createDocument(actor: string) {
   if (!writer(actor)) raise("DOCUMENT_ACTOR_INVALID")
   const histories = new Map<string, History>()
-  const head: Block = { runs: [], size: 0 }
+  const head: Block = { first: undefined, count: 0, size: 0, next: undefined }
   let tail = head
   const listeners = new Set<(update: Uint8Array) => void>()
   let clock = 0
@@ -68,26 +68,23 @@ export function createDocument(actor: string) {
   }
   const local = history(actor)
 
-  function place(run: Run, block: Block, at: number) {
-    if (block.runs.length === BLOCK_RUNS) {
-      const next: Block = { runs: block.runs.splice(BLOCK_RUNS / 2), size: 0, next: block.next }
-      for (const moved of next.runs) {
-        moved.block = next
-        if (!moved.hidden) next.size += moved.end - moved.start
-      }
-      block.size -= next.size
-      block.next = next
-      if (tail === block) tail = next
-      if (at > block.runs.length) {
-        at -= block.runs.length
-        block = next
-      }
-    }
-    run.block = block
-    if (at === block.runs.length) block.runs.push(run)
-    else block.runs.splice(at, 0, run)
+  function place(run: Run, left?: Run) {
+    const block = run.block
+    if (left) left.next = run
+    else block.first = run
     if (!run.hidden) block.size += run.end - run.start
-    return at
+    if (++block.count <= BLOCK_RUNS) return
+    let first = block.first!
+    for (let i = 0; i < BLOCK_RUNS / 2; i++) first = first.next!
+    const next: Block = { first, count: block.count - BLOCK_RUNS / 2, size: 0, next: block.next }
+    for (let moved: Run | undefined = first; moved && moved.block === block; moved = moved.next) {
+      moved.block = next
+      if (!moved.hidden) next.size += moved.end - moved.start
+    }
+    block.count = BLOCK_RUNS / 2
+    block.size -= next.size
+    block.next = next
+    if (tail === block) tail = next
   }
 
   function find(parts: Run[], end: number) {
@@ -103,14 +100,14 @@ export function createDocument(actor: string) {
 
   function split(parts: Run[], i: number, at: number) {
     const run = parts[i]
-    const position = run.block.runs.indexOf(run) + 1
-    if (at === run.end) return position
+    if (at === run.end) return
     const { edit, end, hidden, block } = run
     if (!hidden) block.size -= end - at
     run.end = at
-    const right = { edit, start: at, end, hidden, block }
-    parts.splice(i + 1, 0, right)
-    return place(right, block, position)
+    const right: Run = { edit, start: at, end, hidden, block, next: run.next }
+    if (i + 1 === parts.length) parts.push(right)
+    else parts.splice(i + 1, 0, right)
+    place(right, run)
   }
 
   function runsOf(ref: Point | Span) {
@@ -159,34 +156,31 @@ export function createDocument(actor: string) {
     }
     log.undo.push(edit)
     if (typeof value !== "string") return cover(value, 1)
-    let block = head
-    let i = 0
+    let left: Run | undefined
     if (after) {
       const parts = runsOf(after)
       const at = find(parts, after[2])
-      i = split(parts, at, after[2])
-      block = parts[at].block
+      split(parts, at, after[2])
+      left = parts[at]
     }
-    for (;; i++) {
-      if (i === block.runs.length) {
-        if (!block.next) break
-        block = block.next
-        i = 0
-      }
-      const other = block.runs[i].edit
+    let right = left ? left.next : head.first
+    while (right) {
+      const other = right.edit
       if (other[2] < time || other[2] === time && other[0] < id) break
+      left = right
+      right = right.next
     }
-    const run: Run = { edit, start: 0, end: value.length, hidden: 0, block }
+    const run: Run = { edit, start: 0, end: value.length, hidden: 0, block: left ? left.block : head, next: right }
     log.runs.push([run])
-    place(run, block, i)
+    place(run, left)
     size += value.length
   }
 
   function publish(value: Edit[3], after?: Point) {
     if (clock >= Number.MAX_SAFE_INTEGER - 1) raise("DOCUMENT_CLOCK_EXHAUSTED")
     if (local.pending.size) raise("DOCUMENT_ACTOR_BEHIND")
-    const edit: Edit = [actor, local.edits.length + 1, clock + 1, value]
-    if (after) edit[4] = after
+    const sequence = local.edits.length + 1
+    const edit: Edit = after ? [actor, sequence, clock + 1, value, after] : [actor, sequence, clock + 1, value]
     accept(edit, local)
     integrate(edit, local)
     if (!listeners.size) return
@@ -311,7 +305,7 @@ export function createDocument(actor: string) {
         offset -= block.size
         block = block.next!
       }
-      for (const run of block.runs) {
+      for (let run = block.first; run; run = run.next) {
         if (run.hidden) continue
         if (offset <= run.end - run.start) return publish(text, [run.edit[0], run.edit[1], run.start + offset])
         offset -= run.end - run.start
@@ -321,35 +315,32 @@ export function createDocument(actor: string) {
       if (!natural(offset) || !natural(length) || offset + length > size) raise("DOCUMENT_DELETE_RANGE")
       if (!length) return
       const spans: Span[] = []
-      for (let block = head; length; block = block.next!) {
-        if (offset >= block.size) {
-          offset -= block.size
+      let block = head
+      while (offset >= block.size) {
+        offset -= block.size
+        block = block.next!
+      }
+      for (let run = block.first; run; run = run.next) {
+        if (run.hidden) continue
+        const width = run.end - run.start
+        if (offset >= width) {
+          offset -= width
           continue
         }
-        for (const run of block.runs) {
-          if (run.hidden) continue
-          const width = run.end - run.start
-          if (offset >= width) {
-            offset -= width
-            continue
-          }
-          const start = run.start + offset
-          const end = Math.min(start + length, run.end)
-          spans.push([run.edit[0], run.edit[1], start, end])
-          length -= end - start
-          if (!length) break
-          offset = 0
-        }
+        const start = run.start + offset
+        const end = Math.min(start + length, run.end)
+        spans.push([run.edit[0], run.edit[1], start, end])
+        length -= end - start
+        if (!length) break
+        offset = 0
       }
       publish(spans)
     },
     text() {
       let text = ""
-      for (let block: Block | undefined = head; block; block = block.next) {
-        for (const run of block.runs) {
-          const value = run.edit[3]
-          if (!run.hidden && typeof value === "string") text += value.slice(run.start, run.end)
-        }
+      for (let run = head.first; run; run = run.next) {
+        const value = run.edit[3]
+        if (!run.hidden && typeof value === "string") text += value.slice(run.start, run.end)
       }
       return text
     },
@@ -359,6 +350,9 @@ export function createDocument(actor: string) {
     apply,
     encode(vector: Vector = {}, onPending?: (update: Uint8Array) => void) {
       if (!vector || typeof vector !== "object" || Array.isArray(vector) || !Object.values(vector).every(natural)) raise("DOCUMENT_VECTOR_INVALID")
+      if (histories.size === 1 && !local.pending.size) {
+        return bytes(local.edits, Object.hasOwn(vector, actor) ? vector[actor] : 0)
+      }
       const edits: Edit[] = []
       for (const [id, log] of histories) {
         const since = Object.hasOwn(vector, id) ? vector[id] : 0

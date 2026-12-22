@@ -111,6 +111,32 @@ it("retains unresolved deltas across snapshots without acknowledging gaps or ech
   expect(updates).toHaveLength(3)
 })
 
+it("reconnects across deleted runs and edits the restored text", () => {
+  const writer = createDocument("writer")
+  const peer = createDocument("peer")
+  const seed = "abcdefghijklmnopqrstuvwxyz".repeat(10)
+  writer.insert(0, seed)
+  peer.apply(writer.encode())
+  for (let i = seed.length; i > 0; i--) writer.insert(i, ".")
+  const expanded = [...seed].join(".") + "."
+  writer.delete(3, expanded.length - 6)
+  const delta = writer.encode(peer.stateVector())
+  peer.apply(delta)
+  expect(peer.text()).toBe(expanded.slice(0, 3) + expanded.slice(-3))
+
+  peer.insert(3, "!")
+  writer.undo()
+  peer.apply(writer.encode(peer.stateVector()))
+  writer.apply(peer.encode(writer.stateVector()))
+  const restored = expanded.slice(0, 3) + "!" + expanded.slice(3)
+  expect(peer.text()).toBe(restored)
+  expect(writer.text()).toBe(restored)
+  peer.delete(1, restored.length - 2)
+  expect(peer.text()).toBe("a.")
+  peer.undo()
+  expect(peer.text()).toBe(restored)
+})
+
 it("appends after the last visible character when a deleted suffix is restored", () => {
   const a = createDocument("a")
   const b = createDocument("b")

@@ -39,20 +39,18 @@ function varintSize(value: number): number {
 }
 
 function writeUint(pos: number, value: number): number {
-  if ((value | 0) === value && value >= 0) {
-    if (value < 0x80) {
-      const buf = pos >= scratch.length ? grow(pos + 1) : scratch
-      buf[pos] = value
-      return pos + 1
-    }
-    const buf = pos + 5 > scratch.length ? grow(pos + 5) : scratch
-    while (value >= 0x80) {
-      buf[pos++] = (value & 0x7F) | 0x80
-      value >>>= 7
-    }
-    buf[pos++] = value
-    return pos
+  if (value >= 0x4000 || (value >>> 0) !== value) return writeUintWide(pos, value)
+  const buf = pos + 2 > scratch.length ? grow(pos + 2) : scratch
+  if (value < 0x80) {
+    buf[pos] = value
+    return pos + 1
   }
+  buf[pos] = (value & 0x7F) | 0x80
+  buf[pos + 1] = value >>> 7
+  return pos + 2
+}
+
+function writeUintWide(pos: number, value: number): number {
   if (!Number.isSafeInteger(value) || value < 0) fail()
   const buf = pos + 8 > scratch.length ? grow(pos + 8) : scratch
   while (value >= 0x80) {
@@ -114,7 +112,13 @@ function writeString(pos: number, value: string): number {
         buf[p++] = 0x80 | (c & 0x3F)
       }
       else if (c >= 0xD800 && c <= 0xDFFF) {
-        return value.isWellFormed() ? writeUtf8(pos, value) : writeUtf16(pos, value)
+        const point = value.codePointAt(i)!
+        if (point < 0x10000) return writeUtf16(pos, value)
+        i++
+        buf[p++] = 0xF0 | (point >>> 18)
+        buf[p++] = 0x80 | ((point >>> 12) & 0x3F)
+        buf[p++] = 0x80 | ((point >>> 6) & 0x3F)
+        buf[p++] = 0x80 | (point & 0x3F)
       }
       else {
         buf[p++] = 0xE0 | (c >>> 12)
@@ -182,16 +186,16 @@ function isSingleActor(edits: Edit[], firstActor: string): boolean {
   return true
 }
 
-export function bytes(edits: Edit[]): Uint8Array {
-  const editCount = edits.length
-  if (editCount === 0) return new Uint8Array([MAGIC, 0, 0])
+export function bytes(edits: Edit[], singleActorStart?: number): Uint8Array {
+  const start = singleActorStart ?? 0
+  if (start >= edits.length) return new Uint8Array([MAGIC, 0, 0])
 
-  const firstActor = edits[0][0]
+  const firstActor = edits[start][0]
   let actorIndex: Map<string, number> | undefined
   let pos: number
 
   scratch[0] = MAGIC
-  if (isSingleActor(edits, firstActor)) {
+  if (singleActorStart !== undefined || isSingleActor(edits, firstActor)) {
     scratch[1] = 1
     pos = writeString(2, firstActor)
   }
@@ -202,7 +206,7 @@ export function bytes(edits: Edit[]): Uint8Array {
     pos = writeUint(1, actors.length)
     for (let i = 0; i < actors.length; i++) pos = writeString(pos, actors[i])
   }
-  pos = writeUint(pos, editCount)
+  pos = writeUint(pos, edits.length - start)
 
   let prevIdx = -1
   let prevActor = ""
@@ -210,9 +214,9 @@ export function bytes(edits: Edit[]): Uint8Array {
   let prevClock = 0
   let prevLen = 0
 
-  for (let i = 0; i < editCount; i++) {
+  for (let i = start; i < edits.length; i++) {
     if (
-      prevLen > 0 && i + 1 < editCount
+      prevLen > 0 && i + 1 < edits.length
       && canChain(edits[i], prevActor, prevSeq, prevClock, prevLen)
       && canChain(edits[i + 1], prevActor, prevSeq + 1, prevClock + 1, 1)
     ) {
@@ -220,7 +224,7 @@ export function bytes(edits: Edit[]): Uint8Array {
       prevSeq += 2
       prevClock += 2
       prevLen = 1
-      while (endIdx < editCount && canChain(edits[endIdx], prevActor, prevSeq, prevClock, 1)) {
+      while (endIdx < edits.length && canChain(edits[endIdx], prevActor, prevSeq, prevClock, 1)) {
         endIdx++
         prevSeq++
         prevClock++
@@ -304,6 +308,10 @@ function readUint(input: Uint8Array, end: number): number {
     if (b1 === 0) fail()
     return (b0 & 0x7F) | (b1 << 7)
   }
+  return readUintWide(input, end, b0, b1)
+}
+
+function readUintWide(input: Uint8Array, end: number, b0: number, b1: number): number {
   if (rpos >= end) fail()
   const b2 = input[rpos++]
   if (b2 < 0x80) {
@@ -339,20 +347,28 @@ function decodeUtf16(input: Uint8Array, end: number, len: number): string {
 }
 
 function decodeUtf8(input: Uint8Array, start: number, len: number): string {
-  if (len === 1) {
-    const b0 = input[start]
-    if (b0 < 0x80) return ASCII[b0]
-    fail()
-  }
   if (len <= 16) {
     let text = ""
-    let i = 0
-    for (; i < len; i++) {
-      const byte = input[start + i]
-      if (byte >= 0x80) break
-      text += ASCII[byte]
+    const stop = start + len
+    for (let i = start; i < stop; i++) {
+      const byte = input[i]
+      if (byte < 0x80) {
+        text += ASCII[byte]
+        continue
+      }
+      const extra = byte < 0xE0 ? 1 : byte < 0xF0 ? 2 : 3
+      if (byte < 0xC2 || byte > 0xF4 || i + extra >= stop) fail()
+      let point = byte & (0x3F >>> extra)
+      for (let j = 0; j < extra; j++) {
+        const part = input[++i]
+        if ((part & 0xC0) !== 0x80) fail()
+        point = (point << 6) | (part & 0x3F)
+      }
+      if (extra === 2 && point < 0x800 || extra === 3 && point < 0x10000) fail()
+      if (point >= 0xD800 && point <= 0xDFFF || point > 0x10FFFF) fail()
+      text += String.fromCodePoint(point)
     }
-    if (i === len) return text
+    return text
   }
   try {
     return textDecoder.decode(input.subarray(start, start + len))
@@ -450,7 +466,7 @@ export function readEdits(view: Uint8Array): Edit[] {
     }
     else {
       const count = readUint(input, end)
-      if (count === 0 || count > end - rpos) fail()
+      if (count === 0 || count > (end - rpos) / 4) fail()
       const spans: Span[] = []
       for (let j = 0; j < count; j++) {
         const refIdx = readUint(input, end)
