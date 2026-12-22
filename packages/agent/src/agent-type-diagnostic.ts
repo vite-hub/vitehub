@@ -488,6 +488,7 @@ const agentTypeDiagnosticCodes = new Set([
 /** Preserves input-error HTTP status for application TypeErrors and Agent diagnostics. */
 export function isAgentTypeDiagnostic(error: unknown): boolean {
   try {
+    // doctor-disable-next-line typescript/boundaries/no-cross-realm-builtin-instanceof -- Only local TypeError instances and their subclasses qualify for HTTP 400 by prototype. An error name alone cannot establish that.
     return error instanceof TypeError || isRuntimeDiagnostic(error) && agentTypeDiagnosticCodes.has(error.code)
   }
   catch {
