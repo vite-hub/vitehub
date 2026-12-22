@@ -6,6 +6,8 @@ navigation.group: Deploy and operate
 icon: i-simple-icons-netlify
 ---
 
+Netlify support is experimental. Check the [test status](/docs/hosts/support-matrix#test-status) before you use it in production.
+
 The `netlify` host deploys your app to Netlify. Support depends on the
 package. ViteHub has Netlify output for Blob, Queue, generated Agent HTTP
 routes, and static Schedule wake functions. Other primitives need an explicit remote
