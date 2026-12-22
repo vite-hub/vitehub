@@ -137,7 +137,7 @@ An AI SDK model Driver retries invalid native structured output under three rule
 - Corrections reuse the prepared model and provider route without replaying messages or exposing tools, so past tool effects cannot run twice. Tool results stay available as evidence within a size limit.
 - Usage records include every attempt, with per-call usage, total tokens, and total cost when provider metadata or configured pricing supplies it.
 
-Provider Drivers (`codex`, `claude-code`) and custom-run Drivers validate output once and reject `maxAttempts`, because retrying would repeat their work in a new session or call.
+Provider Drivers (`codex`, `claude-code`) and custom-run Drivers validate output once and reject `maxAttempts`, because retrying would repeat their work in a new session or call. Provider Drivers get the schema in their instructions. When the schema describes a JSON object, Claude Code also asks the model again in the same turn when the answer does not match. It checks the structure, and ViteHub checks the full schema after the turn.
 
 ## Accept structured data
 
