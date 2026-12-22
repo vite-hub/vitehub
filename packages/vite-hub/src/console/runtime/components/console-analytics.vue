@@ -24,17 +24,19 @@ import ConsoleAnalyticsRanking from "./console-analytics-ranking.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
+import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleUsageHeadline from "./console-usage-headline.vue";
 import { formatConsoleUsagePeriod } from "./console-usage-model";
 
-defineProps<{
+const props = defineProps<{
   definitionsBase: string;
   details: ConsoleContributedSection;
   sectionsBase: string;
 }>();
+const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 
 const state = useConsoleQuery({
   range: queryChoice(analyticsRanges, "30d"),
@@ -151,6 +153,7 @@ function pick(field: ConsoleAnalyticsField | "name", value: string): void {
 </script>
 
 <template>
+  <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
   <ConsoleDashboardPanel id="console-analytics">
     <template #header>
       <ConsolePageHeader :title="details.label">
