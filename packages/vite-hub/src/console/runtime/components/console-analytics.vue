@@ -126,7 +126,7 @@ function refresh(): void {
   now.value = Date.now();
 }
 
-const rangeWords = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
+const rangeWords = { __proto__: null, "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const rangeItems = analyticsRanges.map(value => ({ label: value, value }));
 const metricLabels = computed<Record<ConsoleAnalyticsMetric, string>>(() => ({ sessions: "Sessions", views: event.value === undefined || event.value === "pageview" ? "Page views" : "Events", visitors: "Visitors" }));
 const headline = computed(() => totals.value && analyticsMetrics.map((value) => {

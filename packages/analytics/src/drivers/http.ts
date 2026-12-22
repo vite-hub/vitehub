@@ -20,7 +20,7 @@ export async function requestJson(provider: HttpProvider, url: string, body: unk
   if (!response.ok) {
     throw analyticsErrors.ANALYTICS_OPERATION_FAILED({ action: "finish the request", driver: provider.label, reason: `HTTP ${response.status} ${text.slice(0, 300)}` })
   }
-  return text ? JSON.parse(text) as unknown : undefined
+  return text ? JSON.parse(text) : undefined
 }
 
 /** The text of a server variable, or `undefined` when it is empty. */
