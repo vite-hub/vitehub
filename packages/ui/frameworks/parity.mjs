@@ -197,12 +197,32 @@ for (const example of examples) {
           const actual = actuals[position]
           const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
           if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
-          const accepted = (difference) => {
-            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
+          const accepted = (field, step, match) => {
+            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === field && (!item.step || item.step === step) && item.match === match)
             if (entry) used.add(entry)
             return entry
           }
-          const unexpected = differences(expected.steps, actual.steps).filter(difference => !accepted(difference))
+          const normalized = actual.steps.map((step, index) => ({
+            ...step,
+            styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
+              const base = expected.steps[index]?.styles[part]
+              if (!base) return [part, values]
+              return [part, Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value !== base[name] && accepted("styles", step.step, name) ? base[name] : value]))]
+            })),
+            tree: step.tree.map((line, row) => {
+              const base = expected.steps[index]?.tree[row]?.match(/ style="([^"]*)"/)?.[1].split("; ") ?? []
+              const styled = line.replace(/ style="([^"]*)"/, (_, value) => {
+                const declarations = value.split("; ").filter(declaration => base.includes(declaration) || !accepted("tree", step.step, declaration.split(": ")[0]))
+                return declarations.length ? ` style="${declarations.join("; ")}"` : ""
+              })
+              if (!styled.trimStart().startsWith("<svg ")) return styled
+              return styled.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => !accepted("tree", step.step, token))
+                return classes.length ? ` class="${classes.join(" ")}"` : ""
+              })
+            }),
+          }))
+          const unexpected = differences(expected.steps, normalized)
           if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
         }
       } finally {
