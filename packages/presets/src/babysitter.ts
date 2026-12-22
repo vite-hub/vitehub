@@ -3,6 +3,7 @@ import type {
   ConfiguredAgentDefinition,
   AgentDefinition,
   AgentRuntimeConfig,
+  AgentWebhookRegistrationDefinition,
   AgentInvoker,
   AgentInvocationContextValues,
 } from "@vite-hub/agent";
@@ -18,7 +19,7 @@ import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter
 import { validCodeReview, type BabysitterCodeReview, type BabysitterCodeReviewReport } from "./babysitter/code-review.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
-import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
+import { channelAdapter, defineChannelTrigger, untrackedChannelWebhook } from "@vite-hub/agent/channels";
 import { channelEnvValue } from "@vite-hub/channels/server";
 import { agentProcessHostIntake, agentWebhookRouteStartedAt, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
 import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts";
@@ -258,7 +259,7 @@ export interface BabysitterOptions {
    * finished, on a clean tree, keeps node_modules and build caches and skips a current install. Any
    * other pass empties the workspace and checks the head out again. Entries go when the PR closes,
    * after `idleDays` without a pass, and least recently used first above `budgetGb` or below
-   * `minFreePercent` free disk. `resumeThreads` also continues the previous pass's provider thread.
+   * `minFreePercent` or `minFreeGb` free disk. `resumeThreads` also continues the previous pass's provider thread.
    * Passes placed in a Sandbox keep using their own workspace. Defaults to `false`.
    */
   warmWorkspaces: boolean | BabysitterWarmWorkspaces;
@@ -401,7 +402,8 @@ const babysitterIntake = channelAdapter("babysitter-github", {
   messages: false,
   triggers: {
     delivery: defineChannelTrigger({
-      webhooks: [{
+      webhooks: [untrackedChannelWebhook<AgentWebhookRegistrationDefinition<AgentRuntimeConfig>>({
+        ackTimeoutMs: false,
         id: "github",
         provider: "github",
         signature: "github",
@@ -411,7 +413,7 @@ const babysitterIntake = channelAdapter("babysitter-github", {
           if (!secret) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_ENV_MISSING({ variables: ["VITEHUB_GITHUB_WEBHOOK_SECRET"] });
           return secret;
         },
-      }],
+      })],
       invoke: async (context, input: unknown) => {
         const github = isRuntimeRecord(input) && isRuntimeRecord(input.github) ? input.github : undefined;
         const deliveryId = github?.deliveryId, event = github?.event;
@@ -615,7 +617,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ciRecovery", expected: "a boolean" });
     }
     if (!validWarmWorkspaces(warmWorkspaces)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, sweepMinutes } with non-negative numbers" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, minFreeGb, sweepMinutes } with non-negative numbers" });
     }
     if (!isRuntimeRecord(status) || [status.comment, status.checkRun].some(value => value !== undefined && !hasRuntimeType(value, "boolean"))) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_STATUS_INVALID();
