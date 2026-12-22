@@ -1,23 +1,17 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { build } from "vite"
-import { afterAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
+import { tempDir } from "./support/temp.ts"
 
 const dist = resolve(import.meta.dirname, "../dist")
 const channelsDist = resolve(import.meta.dirname, "../../channels/dist")
 const channelsInternal = "@vite-hub/channels/server/internal"
-const roots: string[] = []
-
-afterAll(async () => {
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
-})
 
 async function bundleAgent(imports: string, adapterImports: string, channels: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-channel-bundle-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-agent-channel-bundle-")
   const entry = join(root, "agent.js")
   await writeFile(entry, [
     `import { defineAgent } from ${JSON.stringify(pathToFileURL(join(dist, "index.js")).href)}`,
