@@ -131,6 +131,8 @@ Set these environment variables in `.env` for local runs with `remote: true`, an
   - `metric: 'sessions'` with `every`
   - `metric: 'visitors'` with `every` for an event other than `pageview`
   - Ranking a custom event by a built-in column
+  - Ranking `metric: 'events'` by a built-in column other than `name` without an `event`
+  - `by: 'name'` together with `event`
   - Ranking by a property (`props.<key>`) with a metric other than `events`, without a custom `event` name, or with `where` filters
   - `where` filters on `name`, `user`, properties (`props.<key>`), `null`, or values that contain a comma
 - Rankings leave out events without a value for the grouped field, so there is no `null` row.
