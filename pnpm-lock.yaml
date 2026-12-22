@@ -6046,6 +6046,9 @@ importers:
         specifier: ^5.10.1
         version: 5.10.1(c3d0f6ce1385e6311cb0333e2de0f273)
     devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
