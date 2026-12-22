@@ -1,5 +1,4 @@
-import { memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
-import { recordPrimitiveEvent } from "@vite-hub/internal/runtime/primitive-analytics"
+import { installedAnalyticsKey, recordPrimitiveEvent } from "@vite-hub/internal/runtime/primitive-analytics"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { isObject } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -89,11 +88,23 @@ function validateRateLimitCall(
 }
 
 const maxReportsPerMinute = 120
-const reported = memoryClientRateLimit()
+const maxReportedClients = 10_000
+const reportedWindows = new Map<string, number>()
+let reports = { minute: 0, count: 0 }
 
 function reportLimited(event: RateLimitRequestEvent, name: string, key: string, windowMs: number): void {
-  const firstOfClientInWindow = reported(JSON.stringify([name, key]), { limit: 1, window: `${windowMs}ms` }).allowed
-  if (firstOfClientInWindow && reported("all", { limit: maxReportsPerMinute, window: "1m" }).allowed) recordPrimitiveEvent("rate_limited", { name }, event)
+  if (!Reflect.has(globalThis, installedAnalyticsKey)) return
+  const now = Date.now()
+  const window = Math.floor(now / windowMs)
+  const minute = Math.floor(now / 60_000)
+  if (reports.minute !== minute) reports = { minute, count: 0 }
+  const client = JSON.stringify([name, key])
+  if (reportedWindows.get(client) === window || reports.count >= maxReportsPerMinute) return
+  reports.count++
+  reportedWindows.delete(client)
+  reportedWindows.set(client, window)
+  if (reportedWindows.size > maxReportedClients) reportedWindows.delete(reportedWindows.keys().next().value ?? client)
+  recordPrimitiveEvent("rate_limited", { name }, event)
 }
 
 async function consumeRateLimit(

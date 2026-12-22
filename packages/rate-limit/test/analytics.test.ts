@@ -1,10 +1,15 @@
 import { installedAnalyticsKey } from "@vite-hub/internal/runtime/primitive-analytics"
 import { mockEvent } from "h3"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { checkRateLimit } from "../src/index.ts"
 
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-22T12:00:55Z"), toFake: ["Date"] })
+})
+
 afterEach(() => {
+  vi.useRealTimers()
   Reflect.deleteProperty(globalThis, installedAnalyticsKey)
 })
 
@@ -24,13 +29,26 @@ it("records one event in Analytics for a client that reached a limit in a window
   expect(track).toHaveBeenCalledTimes(2)
 })
 
+it("records a client again after the window resets", async () => {
+  const track = vi.fn()
+  Reflect.set(globalThis, installedAnalyticsKey, { track })
+  const event = mockEvent("https://example.com/search")
+  const refuse = async () => {
+    for (let call = 0; call < 2; call++) await checkRateLimit(event, "analytics-reset", { key: "user-1", limit: 1, window: "1m" })
+  }
+  await refuse()
+  vi.setSystemTime(Date.parse("2026-12-22T12:01:01Z"))
+  await refuse()
+  expect(track).toHaveBeenCalledTimes(2)
+})
+
 it("stops recording at 120 events in a minute", async () => {
+  vi.setSystemTime(Date.parse("2026-12-22T12:10:00Z"))
   const track = vi.fn()
   Reflect.set(globalThis, installedAnalyticsKey, { track })
   const event = mockEvent("https://example.com/search")
   for (let client = 0; client < 130; client++) {
     for (let call = 0; call < 2; call++) await checkRateLimit(event, "analytics-flood", { key: `user-${client}`, limit: 1, window: "1m" })
   }
-  expect(track.mock.calls.length).toBeLessThanOrEqual(120)
-  expect(track.mock.calls.length).toBeGreaterThan(100)
+  expect(track).toHaveBeenCalledTimes(120)
 })
