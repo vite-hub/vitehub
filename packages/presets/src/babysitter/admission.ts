@@ -134,12 +134,16 @@ async function readInvocationInputTokens(invocations: Pick<AgentInvocations, "li
   const seenCursors = new Set<string>();
   do {
     signal?.throwIfAborted();
-    const page = await invocations.list({ cursor, limit: 100, status: ["pending", "running", "completed", "failed", "cancelled"], updatedSince: new Date(since).toISOString() });
+    const page = await invocations.list({ cursor, includeInputTokens: true, limit: 100, status: ["pending", "running", "completed", "failed", "cancelled"], updatedSince: new Date(since).toISOString() });
     invariant(!page.cursor || !seenCursors.has(page.cursor), "the Agent Invocation store returns a new pagination cursor for each page");
     if (page.cursor) seenCursors.add(page.cursor);
     for (const summary of page.invocations) {
       signal?.throwIfAborted();
       if (Date.parse(summary.updatedAt) < since) continue;
+      if (summary.inputTokens !== undefined) {
+        usage.push({ id: summary.id, updatedAt: summary.updatedAt, tokens: summary.inputTokens });
+        continue;
+      }
       const record = await invocations.get(summary.id);
       if (!record) continue;
       let tokens = 0;
