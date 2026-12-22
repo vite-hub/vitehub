@@ -94,8 +94,8 @@ function interruptibleStore(backing: AgentInvocationStore, stopAfterStep?: strin
 
 type Tools = Record<string, Omit<AgentToolDefinition, "name">>
 
-function workflowTurn(options: { instructions?: string, model?: ReturnType<typeof scriptedModel>, steps: ModelStep[], stepLog?: boolean, store: AgentInvocationStore, tools: Tools }) {
-  const invocations = defineAgentInvocations({ store: options.store, stepLog: options.stepLog ?? true })
+function workflowTurn(options: { instructions?: string, model?: ReturnType<typeof scriptedModel>, steps: ModelStep[], stepLog?: boolean, store: AgentInvocationStore, storeTimeoutMs?: number, tools: Tools }) {
+  const invocations = defineAgentInvocations({ store: options.store, stepLog: options.stepLog ?? true, storeTimeoutMs: options.storeTimeoutMs })
   const model = options.model ?? scriptedModel(options.steps)
   const agent = defineAgent({
     capabilities: [defineCapability({
@@ -502,6 +502,21 @@ it("runs the turn without a step log when the store does not confirm its first s
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("runs without a step log"))
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   warn.mockRestore()
+})
+
+it("stops the turn before the model runs when the store does not answer the write of its first step", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  const charge = vi.fn(async () => ({ ok: true }))
+  const { agent, attempt, model } = workflowTurn({
+    steps: [{ id: "call-1", tool: "charge" }, "Done."],
+    store: { ...backing, putStep: (id, claimId, step) => step.key === "begin" ? never : backing.putStep(id, claimId, step) },
+    storeTimeoutMs: 20,
+    tools: { charge: { execute: charge } },
+  })
+
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+  expect(model.prompts).toEqual([])
+  expect(charge).not.toHaveBeenCalled()
 })
 
 it("does not dispatch a completed Workflow turn again", async () => {
