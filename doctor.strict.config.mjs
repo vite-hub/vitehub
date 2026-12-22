@@ -2,6 +2,11 @@ import vitehub from "vite-hub/doctor";
 
 import changedLines from "./doctor.config.json" with { type: "json" };
 
+const portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck = {
+  files: ["packages/ui/registry/*/{react,svelte}/**"],
+  rules: { "design-system/no-inline-styles": "off" },
+};
+
 export default {
   ...changedLines,
   extensions: [vitehub],
@@ -24,6 +29,7 @@ export default {
   ],
   overrides: [
     ...changedLines.overrides,
+    portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck,
     {
       files: ["playground/_shared/**"],
       extends: ["vitehub/recommended"],
