@@ -4230,9 +4230,31 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each([
+    new Error("Codex initialize timed out"),
+    new AggregateError([new Error("Codex thread/start timed out"), new Error("close failed")]),
+    new AggregateError([new RateLimitedError("rate limited", 429, ""), new DOMException("Cleanup cancelled", "AbortError")]),
+    new AggregateError([new DOMException("Host stopped", "AbortError")]),
+    new AggregateError([new Error("close failed")], "[vitehub] Provider Agent Driver cleanup failed."),
+  ])("defers infrastructure failures without charging progress: %s", async error => {
+    const f = await fixture(false, false, { options: { providerRetries: 0 } });
+    openSession.mockImplementation(async () => { throw error });
+    try {
+      await f.reconcile();
+      const current = (await f.runtime.inbox.get("acme/app", 12))!;
+      expect(current.progressBudget?.count ?? 0).toBe(0);
+      expect(current.nextAt).toBeGreaterThan(Date.now());
+      expect(current.nextAt).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
+      if (error instanceof AggregateError && error.errors[0] instanceof RateLimitedError) {
+        expect(f.events).toHaveBeenCalledWith("babysitter.owner.deferred", expect.objectContaining({ reason: "github-rate-limit" }));
+      }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("preserves provider quota provenance through a cause without treating cancellation as quota", () => {
     const quota = agentDiagnostics.AGENT_R0726({ message: "You've hit your usage limit." });
     expect(isProviderRateLimit(new Error("Invocation failed", { cause: quota }))).toBe(true);
+    expect(isProviderRateLimit(new AggregateError([new Error("close failed"), quota]))).toBe(true);
     expect(isProviderRateLimit(Object.assign(new Error("Aborted", { cause: quota }), { name: "AbortError" }))).toBe(false);
     expect(isProviderRateLimit(new Error("usage limit", { cause: agentDiagnostics.AGENT_R0726({ message: "Invalid model." }) }))).toBe(false);
   });
