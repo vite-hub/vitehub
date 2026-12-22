@@ -122,6 +122,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   }
 
   let state: HoldToDeleteState = "idle";
+  let pendingCommit = options.commit;
   let hold = 0;
   let direction = 0;
   let stopHold: (() => void) | undefined;
@@ -197,6 +198,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
 
   function run(next: number): void {
     if (state !== "idle" && state !== "holding") return;
+    if (next > 0 && state === "idle") pendingCommit = options.commit;
     direction = next;
     if (next > 0) setState("holding");
     if (stopHold) return;
@@ -346,7 +348,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     clearTimeout(undoTimer);
     setState("committing");
     try {
-      await options.commit();
+      await pendingCommit();
       if (!destroyed) toIdle(false);
     }
     catch (error) {
@@ -397,8 +399,10 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       return;
     }
     if (started !== undefined || state !== "idle") return;
+    const confirmedCommit = options.commit;
     const ok = await (options.confirm ?? (() => window.confirm(`${label || "Delete"}?`)))();
     if (ok && !destroyed && state === "idle") {
+      pendingCommit = confirmedCommit;
       clear();
       complete();
     }

@@ -463,6 +463,30 @@ describe("createHoldToDelete", () => {
     hold.destroy();
   });
 
+  it("keeps the original commit through confirmation and Undo", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const first = vi.fn();
+    const second = vi.fn();
+    const confirmation = Promise.withResolvers<boolean>();
+    const options = { commit: first, confirm: () => confirmation.promise, undoFor: 100 };
+    const hold = createHoldToDelete(button, options);
+    button.click();
+    options.commit = second;
+    confirmation.resolve(true);
+    await confirmation.promise;
+    expect(hold.state).toBe("undo");
+    options.commit = vi.fn();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    expect(options.commit).not.toHaveBeenCalled();
+    button.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(options.commit).toHaveBeenCalledOnce();
+    hold.destroy();
+  });
+
   it("ignores confirmation that resolves after destroy", async () => {
     const confirmation = Promise.withResolvers<boolean>();
     const { button, events, hold } = setup({ confirm: () => confirmation.promise });

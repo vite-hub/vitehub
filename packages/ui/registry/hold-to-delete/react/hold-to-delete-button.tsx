@@ -24,10 +24,9 @@ export function HoldToDelete({ commit, confirm, item, label = "Hold to delete", 
   useImperativeHandle(ref, () => ({ undo: () => hold.current?.undo() }), []);
   useEffect(() => {
     if (!root.current || !fill.current || !content.current || !can.current || !text.current) return;
-    const asks = latest.current.confirm;
     const made = createHoldToDelete(root.current, {
-      commit: () => latest.current.commit(),
-      confirm: asks ? () => asks() : undefined,
+      get commit() { return latest.current.commit; },
+      get confirm() { return latest.current.confirm; },
       parts: { fill: fill.current, content: content.current, icon: can.current, text: text.current },
       item: () => latest.current.item?.(),
       label: latest.current.label,

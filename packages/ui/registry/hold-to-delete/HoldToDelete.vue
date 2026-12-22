@@ -22,10 +22,9 @@ const status = ref<HoldToDeleteStatus>("idle");
 let hold: HoldToDelete | undefined;
 onMounted(() => {
   if (!root.value || !fill.value || !content.value || !icon.value || !text.value) return;
-  const { confirm } = props;
   hold = createHoldToDelete(root.value, {
-    commit: () => props.commit(),
-    confirm: confirm ? () => confirm() : undefined,
+    get commit() { return props.commit; },
+    get confirm() { return props.confirm; },
     parts: { fill: fill.value, content: content.value, icon: icon.value, text: text.value },
     item: () => props.item?.(),
     label: props.label,

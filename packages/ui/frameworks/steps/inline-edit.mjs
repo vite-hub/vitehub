@@ -15,6 +15,25 @@ export default quiet([
   { name: "a long title is invalid", run: async (page) => { await page.fill(field(1), "x".repeat(61)); await page.keyboard.press("Enter"); await page.waitForSelector(root(1, "invalid")); await page.waitForSelector('[data-slot="inline-edit-error"]'); await still(page) } },
   { name: "a refused save shows the error and Retry", run: async (page) => { await page.fill(field(1), "This will fail"); await page.keyboard.press("Enter"); await page.waitForSelector(root(1, "error")); await page.waitForSelector('[data-slot="inline-edit-retry"]'); await still(page) } },
   { name: "Retry saves the fixed text", run: async (page) => { await page.fill(field(1), "This will work"); await page.focus('[data-slot="inline-edit-field"][aria-label="Owner"]'); await page.waitForSelector(root(1, "saved")); await value(page, 1, "This will work"); await page.waitForSelector(root(1, "idle")); await said(page, "") } },
+  { name: "composition keeps each update until the summary can save", run: async (page) => {
+    const summary = page.locator(field(2))
+    await summary.focus()
+    await summary.dispatchEvent("compositionstart")
+    for (const text of ["に", "日本"]) {
+      await summary.evaluate((element, next) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
+        setter.call(element, next)
+        element.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: next }))
+      }, text)
+      if (await summary.inputValue() !== text) throw new Error("Composition text was lost")
+      if (await page.locator(root(2, "idle") + ":not([data-dirty])").count() !== 1) throw new Error("Composition changed the draft early")
+    }
+    await summary.dispatchEvent("compositionend", { data: "日本" })
+    await page.waitForSelector(root(2, "saved"))
+    await value(page, 2, "日本")
+    await page.waitForSelector(root(2, "idle"))
+    await said(page, "")
+  } },
   { name: "the summary saves itself", run: async (page) => { await page.fill(field(2), "A short summary"); await page.waitForSelector(root(2, "saved")); await page.waitForSelector(root(2, "idle")); await said(page, "") } },
   { name: "a parent that keeps its value", run: async (page) => { await page.fill(field(3), "Mine now"); await page.keyboard.press("Enter"); await page.waitForSelector(root(3, "saved")); await page.waitForSelector(root(3, "idle")); await said(page, "") } },
 ])

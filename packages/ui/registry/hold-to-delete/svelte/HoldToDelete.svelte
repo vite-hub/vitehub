@@ -19,10 +19,9 @@
   let hold: HoldToDelete | undefined;
   onMount(() => {
     if (!root || !fill || !content || !can || !text) return;
-    const asks = confirm;
     hold = createHoldToDelete(root, {
-      commit: () => commit(),
-      confirm: asks ? () => asks() : undefined,
+      get commit() { return commit; },
+      get confirm() { return confirm; },
       parts: { fill, content, icon: can, text },
       item: () => item?.(),
       label,
