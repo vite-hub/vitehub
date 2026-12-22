@@ -326,13 +326,17 @@ export function createDocument(actor: string) {
       if (local.undo.length) publish(null)
     },
     apply,
-    encode(vector: Vector = {}) {
+    encode(vector: Vector = {}, onPending?: (update: Uint8Array) => void) {
       if (!vector || typeof vector !== "object" || Array.isArray(vector) || !Object.values(vector).every(natural)) throw new TypeError("Invalid state vector")
       const edits: Edit[] = []
       for (const [id, log] of histories) {
         const since = Object.hasOwn(vector, id) ? vector[id] : 0
         for (let i = since; i < log.edits.length; i++) edits.push(log.edits[i])
-        for (const edit of log.pending.values()) if (edit[1] > since) edits.push(edit)
+        for (const edit of log.pending.values()) {
+          if (edit[1] <= since) continue
+          if (onPending) onPending(bytes([edit]))
+          else edits.push(edit)
+        }
       }
       return bytes(edits)
     },

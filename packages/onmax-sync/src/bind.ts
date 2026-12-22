@@ -60,12 +60,12 @@ export function bindDocument(connection: SyncConnection, document: SyncDocument,
       }
       if (!Array.isArray(message)) return
       if (message[0] === 0 && message.length === 2) {
-        const delta = document.encode(message[1])
+        const delta = document.encode(message[1], send)
         awaitingVector = false
         connection.send(topic, [1, document.stateVector(), encode(delta)])
       }
       if (message[0] === 1 && message.length === 3 && typeof message[2] === "string") {
-        const delta = awaitingVector && document.encode(message[1])
+        const delta = awaitingVector && document.encode(message[1], send)
         apply(message[2])
         awaitingVector = false
         if (delta) send(delta)

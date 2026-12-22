@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest"
 
 import { bindDocument } from "../src/bind.ts"
+import { bytes } from "../src/codec.ts"
 import { createDocument } from "../src/document.ts"
 import { connect } from "../src/index.ts"
 import { openPair } from "./socket.ts"
@@ -138,4 +139,22 @@ it("relays catch-up and live edits through a shared document exactly once and sk
   await second.request("ready", null)
   expect(room.text()).toBe("offline!?")
   expect(right.text()).toBe("offline!")
+})
+
+it("syncs confirmed text while buffered references await a joining writer", async () => {
+  const { client, socket } = await openPair()
+  const server = connect(socket)
+  const room = createDocument("room")
+  const writer = createDocument("writer")
+  room.insert(0, "hello")
+  room.apply(bytes([
+    ["bad", 1, 9, "?", ["writer", 1, 50]],
+    ["other", 1, 8, "!", ["writer", 1, 1]],
+  ]))
+  writer.insert(0, "x")
+  bindDocument(server, room)
+  bindDocument(client, writer)
+  await expect.poll(() => room.text()).toBe("x!hello")
+  await expect.poll(() => writer.text()).toBe(room.text())
+  expect(writer.stateVector()).toEqual(room.stateVector())
 })
