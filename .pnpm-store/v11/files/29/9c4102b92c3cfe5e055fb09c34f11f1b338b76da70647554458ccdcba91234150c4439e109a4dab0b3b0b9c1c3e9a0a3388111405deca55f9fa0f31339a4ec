@@ -1,9 +1,0 @@
-import type { DialogTriggerProps, DialogTriggerState } from "@ui-sdk/core/dialog";
-import { type PartProps } from "../use-primitive.svelte";
-import type { DrawerContext } from "./context";
-type $$ComponentProps = PartProps<"button", DialogTriggerState> & DialogTriggerProps & {
-    owner: DrawerContext;
-};
-declare const DrawerTriggerBinding: import("svelte").Component<$$ComponentProps, {}, "">;
-type DrawerTriggerBinding = ReturnType<typeof DrawerTriggerBinding>;
-export default DrawerTriggerBinding;

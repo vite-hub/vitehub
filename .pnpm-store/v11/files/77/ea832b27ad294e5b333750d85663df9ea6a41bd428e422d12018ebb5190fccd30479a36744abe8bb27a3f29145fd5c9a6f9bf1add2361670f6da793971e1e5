@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A line between items or groups, hidden from screen readers.
- * @stable
- */
-declare const AutocompleteSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
-type AutocompleteSeparator = ReturnType<typeof AutocompleteSeparator>;
-export default AutocompleteSeparator;

@@ -1,9 +1,0 @@
-import { type ProgressValueState } from "@ui-sdk/core/progress";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The formatted value, like "40%". Content replaces it.
- * @stable
- */
-declare const ProgressValue: import("svelte").Component<PartProps<"span", ProgressValueState>, {}, "">;
-type ProgressValue = ReturnType<typeof ProgressValue>;
-export default ProgressValue;

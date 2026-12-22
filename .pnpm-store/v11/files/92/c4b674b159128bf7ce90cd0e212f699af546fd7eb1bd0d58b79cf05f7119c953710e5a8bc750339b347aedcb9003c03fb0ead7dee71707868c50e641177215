@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * Lays fields out. It has no role: a FieldSet is what names and disables a group.
- * @stable
- */
-declare const FieldGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type FieldGroup = ReturnType<typeof FieldGroup>;
-export default FieldGroup;

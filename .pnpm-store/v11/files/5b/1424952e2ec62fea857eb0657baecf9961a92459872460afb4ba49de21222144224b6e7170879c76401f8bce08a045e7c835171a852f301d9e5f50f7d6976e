@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group of items, named by its `ListboxGroupLabel`.
- * @stable
- */
-declare const ListboxGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type ListboxGroup = ReturnType<typeof ListboxGroup>;
-export default ListboxGroup;

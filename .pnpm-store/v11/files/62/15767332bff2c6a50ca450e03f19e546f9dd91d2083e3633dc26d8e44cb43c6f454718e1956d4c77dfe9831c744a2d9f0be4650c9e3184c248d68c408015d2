@@ -1,9 +1,0 @@
-import { type ProgressState } from "@ui-sdk/core/progress";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The filled part of the track, as wide as the value.
- * @stable
- */
-declare const ProgressIndicator: import("svelte").Component<PartProps<"div", ProgressState>, {}, "">;
-type ProgressIndicator = ReturnType<typeof ProgressIndicator>;
-export default ProgressIndicator;

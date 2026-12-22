@@ -1,9 +1,0 @@
-import { type AutocompleteContentState } from "@ui-sdk/core/autocomplete";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The listbox. Without children, it renders the autocomplete's `items`, filtered.
- * @stable
- */
-declare const AutocompleteList: import("svelte").Component<PartProps<"div", AutocompleteContentState>, {}, "">;
-type AutocompleteList = ReturnType<typeof AutocompleteList>;
-export default AutocompleteList;

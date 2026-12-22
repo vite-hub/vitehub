@@ -1,8 +1,0 @@
-import type { pagination } from "@ui-sdk/core/pagination";
-import type { PrimitiveHandle } from "../use-primitive.svelte";
-type PaginationContext = PrimitiveHandle<typeof pagination> & {
-    tag: () => "a" | "button";
-};
-declare const PaginationKey: unique symbol;
-declare function usePagination(part: string): PaginationContext;
-export { type PaginationContext, PaginationKey, usePagination };

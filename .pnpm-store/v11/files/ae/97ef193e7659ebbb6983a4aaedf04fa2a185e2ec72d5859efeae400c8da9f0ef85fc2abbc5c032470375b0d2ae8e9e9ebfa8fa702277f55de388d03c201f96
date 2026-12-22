@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Where the two scrollbars meet.
- * @stable
- */
-declare const ScrollAreaCorner: import("svelte").Component<PartProps<"div">, {}, "">;
-type ScrollAreaCorner = ReturnType<typeof ScrollAreaCorner>;
-export default ScrollAreaCorner;

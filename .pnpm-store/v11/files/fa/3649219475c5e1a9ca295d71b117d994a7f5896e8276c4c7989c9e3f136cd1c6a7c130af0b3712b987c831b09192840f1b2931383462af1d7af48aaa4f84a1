@@ -1,9 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The suggestion's text, with the part the field's text matched in `<mark>`.
- * Without text content, it shows the suggestion's label.
- * @stable
- */
-declare const AutocompleteItemText: import("svelte").Component<PartProps<"span", import("@ui-sdk/core/renderer").ListItemTextState>, {}, "">;
-type AutocompleteItemText = ReturnType<typeof AutocompleteItemText>;
-export default AutocompleteItemText;

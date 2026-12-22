@@ -1,9 +1,0 @@
-import { type OTPInputState } from "@ui-sdk/core/otp-input";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Lays out a run of slots.
- * @stable
- */
-declare const OtpInputGroup: import("svelte").Component<PartProps<"div", OTPInputState>, {}, "">;
-type OtpInputGroup = ReturnType<typeof OtpInputGroup>;
-export default OtpInputGroup;

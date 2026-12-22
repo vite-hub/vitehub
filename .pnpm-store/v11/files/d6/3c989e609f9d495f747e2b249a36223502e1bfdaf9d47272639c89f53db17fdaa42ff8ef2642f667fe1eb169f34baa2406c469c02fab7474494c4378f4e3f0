@@ -1,7 +1,0 @@
-import type { ConfirmEntry } from "@ui-sdk/core/dialog";
-type $$ComponentProps = {
-    entry: ConfirmEntry;
-};
-declare const HostedConfirm: import("svelte").Component<$$ComponentProps, {}, "">;
-type HostedConfirm = ReturnType<typeof HostedConfirm>;
-export default HostedConfirm;

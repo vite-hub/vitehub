@@ -1,8 +1,0 @@
-declare const RowKey: unique symbol;
-type RowContext = {
-    partProps: () => {
-        value: string;
-    };
-};
-declare function useRow(): RowContext;
-export { type RowContext, RowKey, useRow };

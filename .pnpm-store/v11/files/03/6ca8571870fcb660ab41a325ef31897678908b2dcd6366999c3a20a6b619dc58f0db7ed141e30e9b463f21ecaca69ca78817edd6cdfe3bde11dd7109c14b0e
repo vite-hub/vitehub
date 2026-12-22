@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group's heading, which names it.
- * @stable
- */
-declare const CommandGroupLabel: import("svelte").Component<PartProps<"div">, {}, "">;
-type CommandGroupLabel = ReturnType<typeof CommandGroupLabel>;
-export default CommandGroupLabel;

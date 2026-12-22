@@ -1,9 +1,0 @@
-import type { FileInputState } from "@ui-sdk/core/file-input";
-import { type PartProps } from "../use-primitive.svelte";
-import type { FileInputContext } from "./context";
-type $$ComponentProps = PartProps<"button", FileInputState> & {
-    owner: FileInputContext;
-};
-declare const FileInputTriggerBinding: import("svelte").Component<$$ComponentProps, {}, "">;
-type FileInputTriggerBinding = ReturnType<typeof FileInputTriggerBinding>;
-export default FileInputTriggerBinding;

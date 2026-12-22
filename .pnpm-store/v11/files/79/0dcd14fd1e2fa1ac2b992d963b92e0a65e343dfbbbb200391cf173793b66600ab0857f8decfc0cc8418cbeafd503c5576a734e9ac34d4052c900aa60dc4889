@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A polite live region for loading and result counts. Its content is yours, from its children's state.
- * @stable
- */
-declare const ComboboxStatus: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListStatusState>, {}, "">;
-type ComboboxStatus = ReturnType<typeof ComboboxStatus>;
-export default ComboboxStatus;

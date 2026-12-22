@@ -1,9 +1,0 @@
-import { type TabsListState } from "@ui-sdk/core/tabs";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The row of tabs, a tablist with one tab stop and arrow keys between its tabs.
- * @stable
- */
-declare const TabsList: import("svelte").Component<PartProps<"div", TabsListState>, {}, "">;
-type TabsList = ReturnType<typeof TabsList>;
-export default TabsList;

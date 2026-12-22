@@ -1,9 +1,0 @@
-import type { FieldSetState } from "@ui-sdk/core/field";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * Names the field set. Keep it the set's first child, where a <legend> names it natively.
- * @stable
- */
-declare const FieldLegend: import("svelte").Component<PartProps<"legend", FieldSetState>, {}, "">;
-type FieldLegend = ReturnType<typeof FieldLegend>;
-export default FieldLegend;

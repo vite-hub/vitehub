@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group of items, named by its `MenuGroupLabel`.
- * @stable
- */
-declare const MenuGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type MenuGroup = ReturnType<typeof MenuGroup>;
-export default MenuGroup;

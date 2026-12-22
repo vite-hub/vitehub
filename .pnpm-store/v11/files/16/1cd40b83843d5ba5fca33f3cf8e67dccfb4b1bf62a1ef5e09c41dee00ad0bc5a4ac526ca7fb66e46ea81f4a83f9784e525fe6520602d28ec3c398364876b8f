@@ -1,9 +1,0 @@
-import type { DialogBackdropState } from "@ui-sdk/core/dialog";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A dim behind the dialog. It's optional: without it, style the content's `::backdrop`.
- * @stable
- */
-declare const DialogBackdrop: import("svelte").Component<PartProps<"div", DialogBackdropState>, {}, "">;
-type DialogBackdrop = ReturnType<typeof DialogBackdrop>;
-export default DialogBackdrop;

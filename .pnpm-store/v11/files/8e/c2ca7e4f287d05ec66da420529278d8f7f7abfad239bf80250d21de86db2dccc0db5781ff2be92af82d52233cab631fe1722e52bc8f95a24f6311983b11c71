@@ -1,9 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The line between its event's marker and the next one. Hidden from
- * assistive technology.
- * @experimental
- */
-declare const TimelineConnector: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/timeline").TimelineItemState>, {}, "">;
-type TimelineConnector = ReturnType<typeof TimelineConnector>;
-export default TimelineConnector;

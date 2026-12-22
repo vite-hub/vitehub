@@ -1,9 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The selected item's icon, copied from its `SelectItemIcon`, like before
- * the value in the trigger. Rendered while one item is selected and it has an icon.
- * @stable
- */
-declare const SelectValueIcon: import("svelte").Component<PartProps<"span">, {}, "">;
-type SelectValueIcon = ReturnType<typeof SelectValueIcon>;
-export default SelectValueIcon;

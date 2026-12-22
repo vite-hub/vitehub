@@ -1,9 +1,0 @@
-import type { CalendarSelectState } from "@ui-sdk/core/calendar";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A native select of the years from `min` to `max`, or 10 either side of the year shown.
- * @stable
- */
-declare const CalendarYearSelect: import("svelte").Component<PartProps<"select", CalendarSelectState>, {}, "">;
-type CalendarYearSelect = ReturnType<typeof CalendarYearSelect>;
-export default CalendarYearSelect;

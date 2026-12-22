@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The group's heading, which names the group.
- * @stable
- */
-declare const TriggerMenuGroupLabel: import("svelte").Component<PartProps<"div">, {}, "">;
-type TriggerMenuGroupLabel = ReturnType<typeof TriggerMenuGroupLabel>;
-export default TriggerMenuGroupLabel;

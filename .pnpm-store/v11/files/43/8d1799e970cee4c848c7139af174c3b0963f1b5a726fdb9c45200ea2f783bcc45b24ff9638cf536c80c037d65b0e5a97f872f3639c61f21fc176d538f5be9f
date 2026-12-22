@@ -1,9 +1,0 @@
-import type { PaginationState } from "@ui-sdk/core/pagination";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The list of pages and steps. Its children get the state, whose `items` are the pages to show.
- * @stable
- */
-declare const PaginationList: import("svelte").Component<PartProps<"ul", PaginationState>, {}, "">;
-type PaginationList = ReturnType<typeof PaginationList>;
-export default PaginationList;

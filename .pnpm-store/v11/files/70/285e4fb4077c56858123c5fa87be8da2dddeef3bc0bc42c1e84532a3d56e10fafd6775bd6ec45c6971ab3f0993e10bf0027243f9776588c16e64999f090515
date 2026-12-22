@@ -1,9 +1,0 @@
-import { type CarouselViewportState } from "@ui-sdk/core/carousel";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The scrolling window onto the slides. Touch, wheels and keys scroll it natively.
- * @stable
- */
-declare const CarouselViewport: import("svelte").Component<PartProps<"div", CarouselViewportState>, {}, "">;
-type CarouselViewport = ReturnType<typeof CarouselViewport>;
-export default CarouselViewport;

@@ -1,9 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The item's text, with the part the input's text matched in `<mark>`.
- * Without text content, it shows the item's label.
- * @stable
- */
-declare const ComboboxItemText: import("svelte").Component<PartProps<"span", import("@ui-sdk/core/renderer").ListItemTextState>, {}, "">;
-type ComboboxItemText = ReturnType<typeof ComboboxItemText>;
-export default ComboboxItemText;

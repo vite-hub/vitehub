@@ -1,4 +1,0 @@
-type ScrollAreaOrientation = "vertical" | "horizontal";
-declare const OrientationKey: unique symbol;
-type OrientationContext = () => ScrollAreaOrientation;
-export { type OrientationContext, OrientationKey, type ScrollAreaOrientation };

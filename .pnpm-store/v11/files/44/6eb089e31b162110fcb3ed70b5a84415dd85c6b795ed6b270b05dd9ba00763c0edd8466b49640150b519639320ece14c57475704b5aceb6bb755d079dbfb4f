@@ -1,9 +1,0 @@
-import { type MeterValueState } from "@ui-sdk/core/meter";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The formatted value, like "40%". Content replaces it.
- * @stable
- */
-declare const MeterValue: import("svelte").Component<PartProps<"span", MeterValueState>, {}, "">;
-type MeterValue = ReturnType<typeof MeterValue>;
-export default MeterValue;

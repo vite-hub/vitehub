@@ -1,9 +1,0 @@
-import { type MeterState } from "@ui-sdk/core/meter";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The rail the indicator fills.
- * @stable
- */
-declare const MeterTrack: import("svelte").Component<PartProps<"div", MeterState>, {}, "">;
-type MeterTrack = ReturnType<typeof MeterTrack>;
-export default MeterTrack;

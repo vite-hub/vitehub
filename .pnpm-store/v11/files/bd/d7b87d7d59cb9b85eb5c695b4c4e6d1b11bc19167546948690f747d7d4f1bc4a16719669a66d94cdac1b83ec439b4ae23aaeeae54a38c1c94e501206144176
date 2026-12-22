@@ -1,3 +1,0 @@
-export { mergeProps, renderElement, type RenderProp } from "./render-element.js";
-export { PartAttributesProvider } from "./part-attributes.js";
-export { createParts, type GenericPartComponent, type PartComponent, usePart, usePrimitive, type PartAttributes, type PartProps, type Parts, type PrimitiveHandle, } from "./use-primitive.js";

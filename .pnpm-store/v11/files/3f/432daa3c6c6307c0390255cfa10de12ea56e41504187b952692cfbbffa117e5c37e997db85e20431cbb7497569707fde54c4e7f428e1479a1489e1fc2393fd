@@ -1,6 +1,0 @@
-type $$ComponentProps = {
-    value: string;
-};
-declare const RatingRadio: import("svelte").Component<$$ComponentProps, {}, "">;
-type RatingRadio = ReturnType<typeof RatingRadio>;
-export default RatingRadio;

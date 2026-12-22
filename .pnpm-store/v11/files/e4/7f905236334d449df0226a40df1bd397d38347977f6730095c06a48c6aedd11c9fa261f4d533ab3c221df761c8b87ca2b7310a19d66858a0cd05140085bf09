@@ -1,8 +1,0 @@
-const ContainerKey = Symbol("combobox-container");
-const GroupKey = Symbol("combobox-group");
-const ItemKey = Symbol("combobox-item");
-const ChipKey = Symbol("combobox-chip");
-// Whether a ComboboxContent or a ComboboxList is among the root's children, so
-// a data combobox knows whether to render its own.
-const OwnContentKey = Symbol("combobox-own-content");
-export { ChipKey, ContainerKey, GroupKey, ItemKey, OwnContentKey, };

@@ -1,9 +1,0 @@
-import { type TriggerMenuContentState } from "@ui-sdk/core/trigger-menu";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The listbox. Without children, it renders the current trigger's items, filtered.
- * @stable
- */
-declare const TriggerMenuList: import("svelte").Component<PartProps<"div", TriggerMenuContentState>, {}, "">;
-type TriggerMenuList = ReturnType<typeof TriggerMenuList>;
-export default TriggerMenuList;

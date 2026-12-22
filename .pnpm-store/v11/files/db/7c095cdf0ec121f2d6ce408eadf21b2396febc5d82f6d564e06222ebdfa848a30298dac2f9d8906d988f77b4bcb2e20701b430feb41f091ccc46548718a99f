@@ -1,7 +1,0 @@
-declare const ItemKey: unique symbol;
-type RatingItemContext = {
-    index: number;
-    step: () => number;
-};
-declare function useRatingItem(): RatingItemContext;
-export { ItemKey, type RatingItemContext, useRatingItem };

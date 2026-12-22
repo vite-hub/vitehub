@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group of items, named by its `SelectGroupLabel`, and hidden while none of its items shows.
- * @stable
- */
-declare const SelectGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type SelectGroup = ReturnType<typeof SelectGroup>;
-export default SelectGroup;

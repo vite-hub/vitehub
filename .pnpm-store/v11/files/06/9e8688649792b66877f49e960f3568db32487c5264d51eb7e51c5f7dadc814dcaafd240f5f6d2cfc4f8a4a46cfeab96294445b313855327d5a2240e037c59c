@@ -1,9 +1,0 @@
-import type { DialogShortcutProps, DialogShortcutState } from "@ui-sdk/core/dialog";
-import { type PartProps } from "../use-primitive.svelte";
-import type { DrawerContext } from "./context";
-type $$ComponentProps = PartProps<"span", DialogShortcutState> & DialogShortcutProps & {
-    owner: DrawerContext;
-};
-declare const DrawerShortcutBinding: import("svelte").Component<$$ComponentProps, {}, "">;
-type DrawerShortcutBinding = ReturnType<typeof DrawerShortcutBinding>;
-export default DrawerShortcutBinding;

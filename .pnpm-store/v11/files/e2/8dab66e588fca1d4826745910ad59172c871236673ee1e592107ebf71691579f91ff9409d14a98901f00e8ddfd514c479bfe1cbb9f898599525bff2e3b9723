@@ -1,2 +1,0 @@
-export { default as OverlayHost } from "./overlays/overlay-host.svelte";
-export { createOverlays, overlays } from "@ui-sdk/core/overlays";

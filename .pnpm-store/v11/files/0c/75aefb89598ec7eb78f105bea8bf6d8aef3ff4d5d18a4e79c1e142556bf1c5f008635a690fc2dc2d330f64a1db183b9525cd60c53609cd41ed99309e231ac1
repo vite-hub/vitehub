@@ -1,9 +1,0 @@
-import { type MeterState } from "@ui-sdk/core/meter";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Names the meter.
- * @stable
- */
-declare const MeterLabel: import("svelte").Component<PartProps<"span", MeterState>, {}, "">;
-type MeterLabel = ReturnType<typeof MeterLabel>;
-export default MeterLabel;

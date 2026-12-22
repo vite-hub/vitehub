@@ -1,9 +1,0 @@
-import type { CalendarHeadingState } from "@ui-sdk/core/calendar";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The months shown, like "October 2026". Screen readers hear it change.
- * @stable
- */
-declare const CalendarHeading: import("svelte").Component<PartProps<"h2", CalendarHeadingState>, {}, "">;
-type CalendarHeading = ReturnType<typeof CalendarHeading>;
-export default CalendarHeading;

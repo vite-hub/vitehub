@@ -1,9 +1,0 @@
-import { type TriggerMenuHintState } from "@ui-sdk/core/trigger-menu";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Ghost text at the caret for the arguments still to type. Without children, the hints.
- * @stable
- */
-declare const TriggerMenuHint: import("svelte").Component<PartProps<"span", TriggerMenuHintState>, {}, "">;
-type TriggerMenuHint = ReturnType<typeof TriggerMenuHint>;
-export default TriggerMenuHint;

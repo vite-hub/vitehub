@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * What happened. It names its event.
- * @experimental
- */
-declare const TimelineTitle: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/timeline").TimelineItemState>, {}, "">;
-type TimelineTitle = ReturnType<typeof TimelineTitle>;
-export default TimelineTitle;

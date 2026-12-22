@@ -1,9 +1,0 @@
-import { type CarouselItemState } from "@ui-sdk/core/carousel";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * One slide. It's labelled "1 of 5" unless it has an `aria-label`, and inert while out of view.
- * @stable
- */
-declare const CarouselItem: import("svelte").Component<PartProps<"div", CarouselItemState>, {}, "">;
-type CarouselItem = ReturnType<typeof CarouselItem>;
-export default CarouselItem;

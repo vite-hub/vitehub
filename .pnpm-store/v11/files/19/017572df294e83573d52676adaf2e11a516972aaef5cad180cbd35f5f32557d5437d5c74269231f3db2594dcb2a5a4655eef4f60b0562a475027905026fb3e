@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Shown while no command matches. Its message is announced when it appears. Place it outside the list.
- * @stable
- */
-declare const CommandEmpty: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListEmptyState>, {}, "">;
-type CommandEmpty = ReturnType<typeof CommandEmpty>;
-export default CommandEmpty;

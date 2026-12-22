@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group of commands. It hides while none of its commands matches the search.
- * @stable
- */
-declare const CommandGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type CommandGroup = ReturnType<typeof CommandGroup>;
-export default CommandGroup;

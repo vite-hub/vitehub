@@ -1,9 +1,0 @@
-import { type NavigationMenuListState } from "@ui-sdk/core/navigation-menu";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The list of top-level items.
- * @stable
- */
-declare const NavigationMenuList: import("svelte").Component<PartProps<"ul", NavigationMenuListState>, {}, "">;
-type NavigationMenuList = ReturnType<typeof NavigationMenuList>;
-export default NavigationMenuList;

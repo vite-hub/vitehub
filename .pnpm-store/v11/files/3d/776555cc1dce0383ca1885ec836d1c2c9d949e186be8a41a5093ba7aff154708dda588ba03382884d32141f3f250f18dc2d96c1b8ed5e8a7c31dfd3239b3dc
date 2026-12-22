@@ -1,9 +1,0 @@
-import type { ToastState } from "@ui-sdk/core/toast";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * One toast. Swipe it toward the region's side, or press Escape on it, to dismiss it.
- * @stable
- */
-declare const Toast: import("svelte").Component<PartProps<"li", ToastState>, {}, "">;
-type Toast = ReturnType<typeof Toast>;
-export default Toast;

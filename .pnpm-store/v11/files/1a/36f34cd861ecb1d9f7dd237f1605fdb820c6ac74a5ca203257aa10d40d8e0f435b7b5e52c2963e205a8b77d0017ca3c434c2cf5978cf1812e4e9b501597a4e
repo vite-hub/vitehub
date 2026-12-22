@@ -1,3 +1,0 @@
-export { default as Rating } from "./rating/rating.svelte";
-export { default as RatingItem } from "./rating/rating-item.svelte";
-export { createRatingController } from "@ui-sdk/core/rating";

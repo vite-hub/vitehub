@@ -1,9 +1,0 @@
-import type { DrawerHandleState } from "@ui-sdk/core/drawer";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The grabber. Pressing it moves to the next snap point; arrow keys, Home and End step.
- * @stable
- */
-declare const DrawerHandle: import("svelte").Component<PartProps<"button", DrawerHandleState>, {}, "">;
-type DrawerHandle = ReturnType<typeof DrawerHandle>;
-export default DrawerHandle;

@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A line between groups. Composed separators hide while the list is filtered.
- * @stable
- */
-declare const CommandSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
-type CommandSeparator = ReturnType<typeof CommandSeparator>;
-export default CommandSeparator;

@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Describes the popover while it's rendered. A paragraph by default.
- * @stable
- */
-declare const PopoverDescription: import("svelte").Component<PartProps<"p">, {}, "">;
-type PopoverDescription = ReturnType<typeof PopoverDescription>;
-export default PopoverDescription;

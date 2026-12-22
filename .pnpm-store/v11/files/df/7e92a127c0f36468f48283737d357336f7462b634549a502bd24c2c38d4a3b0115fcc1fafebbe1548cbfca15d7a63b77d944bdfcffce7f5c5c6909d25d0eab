@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The selected values as chips, around the input.
- * @stable
- */
-declare const ComboboxChips: import("svelte").Component<PartProps<"div">, {}, "">;
-type ComboboxChips = ReturnType<typeof ComboboxChips>;
-export default ComboboxChips;

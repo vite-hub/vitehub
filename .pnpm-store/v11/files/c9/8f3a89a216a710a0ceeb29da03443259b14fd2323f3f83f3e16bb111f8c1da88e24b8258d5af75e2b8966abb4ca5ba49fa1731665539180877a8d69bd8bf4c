@@ -1,9 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * An option that selects every item that matches, with `multiple`: in its
- * group inside a `SelectGroup`, or in the whole list.
- * @stable
- */
-declare const SelectSelectAll: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListSelectAllState>, {}, "">;
-type SelectSelectAll = ReturnType<typeof SelectSelectAll>;
-export default SelectSelectAll;

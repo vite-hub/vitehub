@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Shown while no suggestion matches. Its message is announced when it appears.
- * @stable
- */
-declare const AutocompleteEmpty: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListEmptyState>, {}, "">;
-type AutocompleteEmpty = ReturnType<typeof AutocompleteEmpty>;
-export default AutocompleteEmpty;

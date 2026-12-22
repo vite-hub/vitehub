@@ -1,9 +1,0 @@
-import { type MeterState } from "@ui-sdk/core/meter";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The filled part of the track, as wide as the value.
- * @stable
- */
-declare const MeterIndicator: import("svelte").Component<PartProps<"div", MeterState>, {}, "">;
-type MeterIndicator = ReturnType<typeof MeterIndicator>;
-export default MeterIndicator;

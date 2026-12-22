@@ -1,9 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The selected item's icon, copied from its `ComboboxItemIcon`, like next to
- * the input. Rendered while one item is selected and it has an icon.
- * @stable
- */
-declare const ComboboxValueIcon: import("svelte").Component<PartProps<"span">, {}, "">;
-type ComboboxValueIcon = ReturnType<typeof ComboboxValueIcon>;
-export default ComboboxValueIcon;

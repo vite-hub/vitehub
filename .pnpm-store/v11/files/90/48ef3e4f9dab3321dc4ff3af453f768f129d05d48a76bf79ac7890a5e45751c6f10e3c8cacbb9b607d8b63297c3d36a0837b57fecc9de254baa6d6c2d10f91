@@ -1,9 +1,0 @@
-import { type ComboboxClearState } from "@ui-sdk/core/combobox";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A button inside a chip that removes its value. Name it with `aria-label`.
- * @stable
- */
-declare const ComboboxChipRemove: import("svelte").Component<PartProps<"button", ComboboxClearState>, {}, "">;
-type ComboboxChipRemove = ReturnType<typeof ComboboxChipRemove>;
-export default ComboboxChipRemove;

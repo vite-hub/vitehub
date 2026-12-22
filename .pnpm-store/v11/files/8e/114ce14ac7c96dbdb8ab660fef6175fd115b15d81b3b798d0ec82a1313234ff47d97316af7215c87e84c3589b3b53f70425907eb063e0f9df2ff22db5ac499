@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A visible label for the field.
- * @stable
- */
-declare const AutocompleteLabel: import("svelte").Component<PartProps<"label">, {}, "">;
-type AutocompleteLabel = ReturnType<typeof AutocompleteLabel>;
-export default AutocompleteLabel;

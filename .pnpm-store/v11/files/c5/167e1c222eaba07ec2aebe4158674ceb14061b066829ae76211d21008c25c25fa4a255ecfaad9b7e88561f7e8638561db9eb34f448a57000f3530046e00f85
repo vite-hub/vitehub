@@ -1,9 +1,0 @@
-import type { PopoverTriggerProps, PopoverTriggerState } from "@ui-sdk/core/popover";
-import { type PartProps } from "../use-primitive.svelte";
-import type { PopoverContext } from "./context";
-type $$ComponentProps = PartProps<"button", PopoverTriggerState> & PopoverTriggerProps & {
-    owner: PopoverContext;
-};
-declare const PopoverTriggerBinding: import("svelte").Component<$$ComponentProps, {}, "">;
-type PopoverTriggerBinding = ReturnType<typeof PopoverTriggerBinding>;
-export default PopoverTriggerBinding;

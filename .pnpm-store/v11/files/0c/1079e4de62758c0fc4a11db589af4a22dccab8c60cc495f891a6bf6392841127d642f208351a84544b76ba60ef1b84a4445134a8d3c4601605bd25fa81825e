@@ -1,9 +1,0 @@
-import { type TriggerMenuEmptyState } from "@ui-sdk/core/trigger-menu";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * Shown while no item matches. Rendering it keeps the menu open with no matches.
- * @stable
- */
-declare const TriggerMenuEmpty: import("svelte").Component<PartProps<"div", TriggerMenuEmptyState>, {}, "">;
-type TriggerMenuEmpty = ReturnType<typeof TriggerMenuEmpty>;
-export default TriggerMenuEmpty;

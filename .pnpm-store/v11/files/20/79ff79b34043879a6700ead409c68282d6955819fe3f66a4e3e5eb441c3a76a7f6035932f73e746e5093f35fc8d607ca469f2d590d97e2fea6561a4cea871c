@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A group of items, named by its `ComboboxGroupLabel`, and hidden while none of its items shows.
- * @stable
- */
-declare const ComboboxGroup: import("svelte").Component<PartProps<"div">, {}, "">;
-type ComboboxGroup = ReturnType<typeof ComboboxGroup>;
-export default ComboboxGroup;

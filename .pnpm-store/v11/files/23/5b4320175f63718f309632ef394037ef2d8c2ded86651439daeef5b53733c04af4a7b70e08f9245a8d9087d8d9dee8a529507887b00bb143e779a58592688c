@@ -1,9 +1,0 @@
-import { type ImageCropperState } from "@ui-sdk/core/image-cropper";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A range input for the zoom, from 1 to `maxZoom`.
- * @experimental
- */
-declare const ImageCropperZoom: import("svelte").Component<PartProps<"input", ImageCropperState>, {}, "">;
-type ImageCropperZoom = ReturnType<typeof ImageCropperZoom>;
-export default ImageCropperZoom;

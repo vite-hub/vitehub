@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A polite live region for loading and result counts. Its content is yours, from its children's state.
- * @stable
- */
-declare const CommandStatus: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListStatusState>, {}, "">;
-type CommandStatus = ReturnType<typeof CommandStatus>;
-export default CommandStatus;

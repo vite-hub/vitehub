@@ -1,9 +1,0 @@
-import type { numberInput } from "@ui-sdk/core/number-input";
-import type { useJoinField } from "../field/context";
-import type { PrimitiveHandle } from "../use-primitive.svelte";
-type NumberInputContext = PrimitiveHandle<typeof numberInput> & {
-    field: ReturnType<typeof useJoinField>;
-};
-declare const NumberInputKey: unique symbol;
-declare function useNumberInput(part: string): NumberInputContext;
-export { type NumberInputContext, NumberInputKey, useNumberInput };

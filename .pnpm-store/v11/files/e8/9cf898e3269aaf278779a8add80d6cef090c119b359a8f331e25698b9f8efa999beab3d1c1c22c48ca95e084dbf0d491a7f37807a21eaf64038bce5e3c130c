@@ -1,9 +1,0 @@
-import { type ComboboxArrowState } from "@ui-sdk/core/combobox";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * An arrow on the popup's edge that points at the input.
- * @stable
- */
-declare const ComboboxArrow: import("svelte").Component<PartProps<"div", ComboboxArrowState>, {}, "">;
-type ComboboxArrow = ReturnType<typeof ComboboxArrow>;
-export default ComboboxArrow;

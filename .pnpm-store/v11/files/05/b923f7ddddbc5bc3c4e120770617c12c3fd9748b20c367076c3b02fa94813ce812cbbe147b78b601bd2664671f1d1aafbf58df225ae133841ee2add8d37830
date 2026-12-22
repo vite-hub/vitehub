@@ -1,9 +1,0 @@
-import { type ImageCropperState } from "@ui-sdk/core/image-cropper";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A button that turns the image a quarter clockwise.
- * @experimental
- */
-declare const ImageCropperRotate: import("svelte").Component<PartProps<"button", ImageCropperState>, {}, "">;
-type ImageCropperRotate = ReturnType<typeof ImageCropperRotate>;
-export default ImageCropperRotate;

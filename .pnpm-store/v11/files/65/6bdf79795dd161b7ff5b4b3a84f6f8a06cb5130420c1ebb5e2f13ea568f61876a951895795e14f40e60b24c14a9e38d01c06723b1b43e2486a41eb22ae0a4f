@@ -1,3 +1,0 @@
-// The scrollbar a thumb sits in.
-const OrientationKey = Symbol("scroll-area-orientation");
-export { OrientationKey };

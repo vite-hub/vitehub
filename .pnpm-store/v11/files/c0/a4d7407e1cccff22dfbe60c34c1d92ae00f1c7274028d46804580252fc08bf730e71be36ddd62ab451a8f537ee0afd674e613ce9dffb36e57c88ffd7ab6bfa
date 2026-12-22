@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * Removes its token when pressed. Hidden from assistive technology: the keyboard's way is Backspace.
- * @stable
- */
-declare const TokenInputTokenRemove: import("svelte").Component<PartProps<"span">, {}, "">;
-type TokenInputTokenRemove = ReturnType<typeof TokenInputTokenRemove>;
-export default TokenInputTokenRemove;

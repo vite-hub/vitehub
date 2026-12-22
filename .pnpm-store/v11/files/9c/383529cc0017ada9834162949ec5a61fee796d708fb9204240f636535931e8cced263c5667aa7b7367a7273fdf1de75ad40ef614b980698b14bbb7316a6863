@@ -1,6 +1,0 @@
-declare const GroupKey: unique symbol;
-declare const ItemKey: unique symbol;
-type ItemContext = () => {
-    key: string;
-};
-export { GroupKey, type ItemContext, ItemKey };

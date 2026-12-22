@@ -1,9 +1,0 @@
-import { type TriggerMenuStatusState } from "@ui-sdk/core/trigger-menu";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A polite status, outside the popup. Without children, it says the count and the keys once typing pauses.
- * @stable
- */
-declare const TriggerMenuStatus: import("svelte").Component<PartProps<"div", TriggerMenuStatusState>, {}, "">;
-type TriggerMenuStatus = ReturnType<typeof TriggerMenuStatus>;
-export default TriggerMenuStatus;

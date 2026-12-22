@@ -1,2 +1,0 @@
-export { default as Menubar } from "./menubar/menubar.svelte";
-export { createMenubarController } from "@ui-sdk/core/menubar";

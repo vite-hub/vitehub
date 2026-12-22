@@ -1,5 +1,0 @@
-import type { menubar } from "@ui-sdk/core/menubar";
-import type { PrimitiveHandle } from "./use-primitive.svelte";
-declare const MenubarKey: unique symbol;
-type MenubarContext = PrimitiveHandle<typeof menubar> | null;
-export { type MenubarContext, MenubarKey };

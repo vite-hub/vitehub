@@ -1,9 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The toast's description. Renders the toast's `description` when it has no children, and nothing when it has
- * neither.
- * @stable
- */
-declare const ToastDescription: import("svelte").Component<PartProps<"div">, {}, "">;
-type ToastDescription = ReturnType<typeof ToastDescription>;
-export default ToastDescription;

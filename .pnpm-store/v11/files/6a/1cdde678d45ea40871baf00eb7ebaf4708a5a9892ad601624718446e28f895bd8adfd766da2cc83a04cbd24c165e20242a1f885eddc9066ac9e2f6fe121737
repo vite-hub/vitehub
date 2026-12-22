@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A line between items or groups, hidden from screen readers.
- * @stable
- */
-declare const ListboxSeparator: import("svelte").Component<PartProps<"div">, {}, "">;
-type ListboxSeparator = ReturnType<typeof ListboxSeparator>;
-export default ListboxSeparator;

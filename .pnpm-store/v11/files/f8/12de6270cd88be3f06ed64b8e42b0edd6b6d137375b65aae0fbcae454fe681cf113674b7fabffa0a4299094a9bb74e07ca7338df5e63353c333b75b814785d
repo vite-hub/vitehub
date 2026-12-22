@@ -1,7 +1,0 @@
-import type { ToastContent } from "./context";
-type $$ComponentProps = {
-    content: ToastContent;
-};
-declare const Content: import("svelte").Component<$$ComponentProps, {}, "">;
-type Content = ReturnType<typeof Content>;
-export default Content;

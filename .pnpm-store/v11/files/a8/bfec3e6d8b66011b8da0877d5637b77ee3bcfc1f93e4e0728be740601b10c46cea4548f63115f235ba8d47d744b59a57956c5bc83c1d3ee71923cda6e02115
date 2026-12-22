@@ -1,9 +1,0 @@
-import { type CarouselContentState } from "@ui-sdk/core/carousel";
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * The row, or column, of slides inside the viewport.
- * @stable
- */
-declare const CarouselContent: import("svelte").Component<PartProps<"div", CarouselContentState>, {}, "">;
-type CarouselContent = ReturnType<typeof CarouselContent>;
-export default CarouselContent;

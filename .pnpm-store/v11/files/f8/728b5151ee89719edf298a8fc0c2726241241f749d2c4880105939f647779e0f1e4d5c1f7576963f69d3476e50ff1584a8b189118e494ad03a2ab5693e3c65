@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * Describes the dialog while it's rendered. A paragraph by default.
- * @stable
- */
-declare const DialogDescription: import("svelte").Component<PartProps<"p">, {}, "">;
-type DialogDescription = ReturnType<typeof DialogDescription>;
-export default DialogDescription;

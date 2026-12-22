@@ -1,8 +1,0 @@
-import type { PartProps } from "../use-primitive.svelte";
-/**
- * A button that closes the popover.
- * @stable
- */
-declare const PopoverClose: import("svelte").Component<PartProps<"button">, {}, "">;
-type PopoverClose = ReturnType<typeof PopoverClose>;
-export default PopoverClose;

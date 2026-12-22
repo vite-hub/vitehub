@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * Shown while no item matches the search. Its message is announced when it appears.
- * @stable
- */
-declare const SelectEmpty: import("svelte").Component<PartProps<"div", import("@ui-sdk/core/renderer").ListEmptyState>, {}, "">;
-type SelectEmpty = ReturnType<typeof SelectEmpty>;
-export default SelectEmpty;

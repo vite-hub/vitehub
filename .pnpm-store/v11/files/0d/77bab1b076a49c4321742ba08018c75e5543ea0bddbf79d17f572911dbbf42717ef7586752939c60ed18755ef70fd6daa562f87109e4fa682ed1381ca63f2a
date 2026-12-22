@@ -1,8 +1,0 @@
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * The group's heading, which names the group.
- * @stable
- */
-declare const ComboboxGroupLabel: import("svelte").Component<PartProps<"div">, {}, "">;
-type ComboboxGroupLabel = ReturnType<typeof ComboboxGroupLabel>;
-export default ComboboxGroupLabel;

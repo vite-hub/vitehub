@@ -1,9 +1,0 @@
-import { type TokenInputTokenState } from "@ui-sdk/core/token-input";
-import { type PartProps } from "../use-primitive.svelte";
-/**
- * A token's content, inside the `token` snippet, with its state for styling.
- * @stable
- */
-declare const TokenInputToken: import("svelte").Component<PartProps<"span", TokenInputTokenState>, {}, "">;
-type TokenInputToken = ReturnType<typeof TokenInputToken>;
-export default TokenInputToken;

@@ -1,8 +1,0 @@
-import { type PrimitiveHandle } from "./use-primitive.svelte";
-type $$ComponentProps = {
-    owner: PrimitiveHandle<any>;
-    value: string;
-};
-declare const ValueInput: import("svelte").Component<$$ComponentProps, {}, "">;
-type ValueInput = ReturnType<typeof ValueInput>;
-export default ValueInput;
