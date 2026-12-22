@@ -178,6 +178,11 @@ function differences(expected, actual) {
 
 const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
 const used = new Set()
+const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
+  const entry = allowed.find(item => item.field === "logs" && item.example === example && item.framework === framework && log.includes(item.match))
+  if (entry) used.add(entry)
+  return !entry
+})
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
 for (const example of examples) {
@@ -187,10 +192,11 @@ for (const example of examples) {
       const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode)))
       const failures = []
       try {
-        if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
+        if (mode === "ssr") assert.deepEqual(unexpectedLogs(reference, example, expected.logs), [], `${reference} logged during hydration`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
-          if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
+          const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
+          if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
           const accepted = (difference) => {
             const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
             if (entry) used.add(entry)

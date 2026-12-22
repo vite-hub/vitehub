@@ -74,9 +74,9 @@ const vueOnly = /(?:^|[/@])vue(?:$|[/-])|\.vue$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
 
 const companionFiles: Record<string, string[]> = {
-  "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
+  "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
-  "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
+  "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/internal/relative-time-core.ts", "src/error-diagnostics.ts"],
   chat: ["src/headless/message-scroller.ts", "src/error-diagnostics.ts"],
   "tool-list": ["../internal/src/payload-text.ts"],
   "trace-run": ["../internal/src/payload-text.ts"],
@@ -197,7 +197,10 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
     const companions = companionFiles[item.name] ?? [];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];
-    const sources = port ? [...rootFiles.filter((source) => !source.endsWith(".vue") && !importsOf(read(source)).some((specifier) => vueOnly.test(specifier))), ...ported] : rootFiles;
+    const forVue = (source: string) => source.endsWith(".vue") || importsOf(read(source)).some((specifier) => vueOnly.test(specifier));
+    const vueCompanions = companions.filter(forVue);
+    const needsVue = (source: string) => forVue(source) || importsOf(read(source)).some((specifier) => vueCompanions.includes(posix.normalize(posix.join(posix.dirname(source), specifier))));
+    const sources = port ? [...rootFiles.filter((source) => !needsVue(source)), ...ported] : rootFiles;
     const componentFile = (source: string) => {
       let content = read(source);
       for (const specifier of importsOf(content).filter((value) => value.startsWith("."))) {

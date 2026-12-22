@@ -12,13 +12,13 @@ async function save(value: string) {
 </script>
 
 <template>
-  <div data-slot="example-inline-edit" class="example-inline-edit">
+  <div data-slot="example-inline-edit" style="display: grid; gap: 0.75rem; max-width: 32rem">
     <InlineEdit
       v-model="title"
       :save="save"
       required
       label="Title"
-      class="example-inline-edit-title"
+      style="font-size: 1.5rem; font-weight: 600"
       :validate="(value) => value.length > 60 && 'Keep the title under 60 characters'"
     />
     <InlineEdit
@@ -27,24 +27,8 @@ async function save(value: string) {
       autosave
       label="Summary"
       placeholder="Add a summary"
-      class="example-inline-edit-summary"
+      style="color: var(--vh-muted)"
     />
+    <InlineEdit model-value="Owned by the parent" label="Owner" @update:model-value="() => {}" />
   </div>
 </template>
-
-<style scoped>
-.example-inline-edit {
-  display: grid;
-  gap: 0.75rem;
-  max-width: 32rem;
-}
-
-.example-inline-edit-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-}
-
-.example-inline-edit-summary {
-  color: var(--vh-muted);
-}
-</style>
