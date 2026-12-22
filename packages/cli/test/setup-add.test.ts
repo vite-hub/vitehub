@@ -1019,7 +1019,7 @@ describe("vitehub add", () => {
 
     expect(first.exitCode).toBe(2)
     expect(first.json.error?.code).toBe("SETUP_INPUT_NEEDED")
-    expect(first.json.missing).toEqual([{ choices: ["resend", "log"], field: "email.driver" }])
+    expect(first.json.missing).toEqual([{ choices: ["resend", "posthog", "log"], field: "email.driver" }])
     expect(first.json.rerun).toBe("vitehub add email --option email.driver=resend --no-install --yes --json")
 
     const rerun = await runRerun(first.json.rerun, root)
@@ -1146,6 +1146,7 @@ describe("vitehub add", () => {
   it.each([
     ["node-self-hosted", "smtp", true],
     ["node-self-hosted", "resend", false],
+    ["vercel", "posthog", false],
     ["cloudflare", "resend", false],
   ])("plans Email on %s with the %s driver", async (fixture, driver, nodemailer) => {
     const result = await add(["email", "--option", `email.driver=${driver}`, "--dry-run"], await copyFixture(fixture))
