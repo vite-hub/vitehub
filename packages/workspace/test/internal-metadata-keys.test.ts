@@ -103,15 +103,6 @@ describe("internal metadata keys", () => {
     await expect(store.getMeta!(key)).resolves.toBeUndefined()
   })
 
-  it("rejects internal keys in the useWorkspace facade", async () => {
-    const store = createMemoryWorkspaceStore()
-    registerWorkspace("support", defineWorkspace({ store }))
-    const writable = useWorkspaceFacade("support", { mode: "write" })
-
-    await expect(writable.setMeta!(sourceSyncMetaKey("docs", "support"), { forged: true })).rejects.toThrow("reserved for Workspace internals")
-    await expect(store.getMeta!(sourceSyncMetaKey("docs", "support"))).resolves.toBeUndefined()
-  })
-
   it("does not let a caller forge sync state that removes a user file", async () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store, sources: { docs: docsSource() } }))

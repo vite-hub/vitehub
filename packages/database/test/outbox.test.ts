@@ -133,15 +133,22 @@ describe("caught statement error on node-postgres", () => {
   })
 })
 
+async function openOutbox(open: () => Promise<TestDatabase> = async () => sqlite()) {
+  const db = await open()
+  await reset(db)
+  const outbox = createOutbox(db as never)
+  const stage = (input: Parameters<typeof outbox.stage>[1], onCommit: Parameters<typeof outbox.stage>[2] = () => {}) =>
+    db.transaction(tx => outbox.stage(tx, input, onCommit))
+  return { db, outbox, stage }
+}
+
 describe.each(databases)("outbox on %s", (_, open) => {
   it.each([
     ["events:billing:notify", "events", "events:billing"],
     ["📬:notify", "📬", "events"],
   ])("matches the first topic segment of %s", async (topic, namespace, otherNamespace) => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(tx => outbox.stage(tx, { payload: 1, topic }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: 1, topic })
 
     expect(await outbox.claim({ id, namespace: otherNamespace })).toEqual([])
     expect(await outbox.list({ namespace })).toMatchObject([{ id, topic }])
@@ -149,13 +156,10 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("isolates claims, inspection, retries and cleanup by topic namespace", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const stage = (topic: string) => db.transaction(tx => outbox.stage(tx, { idempotencyKey: "same", payload: 1, topic }, () => {}))
-    const queue = await stage("mail")
-    const event = await stage("events:mail")
-    await stage("events-extra:mail")
+    const { outbox, stage } = await openOutbox(open)
+    const queue = await stage({ idempotencyKey: "same", payload: 1, topic: "mail" })
+    const event = await stage({ idempotencyKey: "same", payload: 1, topic: "events:mail" })
+    await stage({ idempotencyKey: "same", payload: 1, topic: "events-extra:mail" })
     const events = { namespace: "events" }
 
     expect(await outbox.list({ id: event.id })).toEqual([])
@@ -178,9 +182,7 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("keeps a staged message only when the transaction commits", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox, stage } = await openOutbox(open)
     const committed: string[] = []
     await expect(db.transaction(async (tx) => {
       await outbox.stage(tx, { payload: { n: 1 }, topic: "jobs" }, id => committed.push(id))
@@ -188,45 +190,41 @@ describe.each(databases)("outbox on %s", (_, open) => {
     })).rejects.toThrow("abort")
     expect(committed).toEqual([])
 
-    const staged = await db.transaction(async tx => await outbox.stage(tx, { options: { delay: 5 }, payload: { n: 2 }, topic: "jobs" }, id => committed.push(id)))
+    const staged = await stage({ options: { delay: 5 }, payload: { n: 2 }, topic: "jobs" }, id => committed.push(id))
     expect(committed).toEqual([staged.id])
     expect(await outbox.list()).toEqual([expect.objectContaining({ attempts: 0, id: staged.id, idempotencyKey: staged.id, options: { delay: 5 }, payload: { n: 2 }, state: "pending", topic: "jobs" })])
   })
 
   it("suppresses a second message with the same key", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { stage } = await openOutbox(open)
     const committed: string[] = []
-    const first = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 1, topic: "jobs" }, id => committed.push(id)))
-    const second = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 2, topic: "jobs" }, id => committed.push(id)))
+    const first = await stage({ idempotencyKey: "k", payload: 1, topic: "jobs" }, id => committed.push(id))
+    const second = await stage({ idempotencyKey: "k", payload: 2, topic: "jobs" }, id => committed.push(id))
     expect(second).toEqual({ duplicate: true, id: first.id })
     expect(committed).toEqual([first.id])
-    const other = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 3, topic: "other" }, () => {}))
+    const other = await stage({ idempotencyKey: "k", payload: 3, topic: "other" })
     expect(other.duplicate).toBe(false)
   })
 
   it("holds a sent key until its dedupeUntil, then lets a new message replace it", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { outbox, stage } = await openOutbox(open)
     const now = Date.now()
-    const stage = async (payload: number, dedupeUntil?: number) => await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", ...(dedupeUntil === undefined ? {} : { options: { dedupeUntil } }), payload, topic: "jobs" }, () => {}))
-    const first = await stage(1, now + 60_000)
+    const stageJob = (payload: number, dedupeUntil?: number) => stage({ idempotencyKey: "k", ...(dedupeUntil === undefined ? {} : { options: { dedupeUntil } }), payload, topic: "jobs" })
+    const first = await stageJob(1, now + 60_000)
     await outbox.settle((await outbox.claim({ id: first.id }))[0]!)
     expect(await outbox.prune(now + 1_000)).toBe(0)
-    expect(await stage(2)).toEqual({ duplicate: true, id: first.id })
+    expect(await stageJob(2)).toEqual({ duplicate: true, id: first.id })
 
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
     try {
       expect(await outbox.prune(now + 1_000)).toBe(1)
-      const second = await stage(3, now + 120_000)
+      const second = await stageJob(3, now + 120_000)
       expect(second.duplicate).toBe(false)
       expect(second.id).not.toBe(first.id)
       expect(await outbox.list()).toEqual([expect.objectContaining({ id: second.id, payload: 3, state: "pending" })])
       await outbox.settle((await outbox.claim({ id: second.id }))[0]!)
       clock.mockReturnValue(now + 121_000)
-      expect((await stage(4)).duplicate).toBe(false)
+      expect((await stageJob(4)).duplicate).toBe(false)
     }
     finally {
       clock.mockRestore()
@@ -234,13 +232,11 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("prunes sent rows without a valid top-level dedupe deadline", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { outbox, stage } = await openOutbox(open)
     const now = Date.now()
     const options = [{ label: "dedupeUntil" }, { nested: { dedupeUntil: now + 60_000 } }, { dedupeUntil: "later" }, { dedupeUntil: now - 1 }, { dedupeUntil: now + 60_000 }]
     for (const value of options) {
-      const { id } = await db.transaction(tx => outbox.stage(tx, { options: value, payload: {}, topic: "jobs" }, () => {}))
+      const { id } = await stage({ options: value, payload: {}, topic: "jobs" })
       await outbox.settle((await outbox.claim({ id }))[0]!, { now })
     }
     expect(await outbox.prune(now + 1)).toBe(4)
@@ -248,10 +244,8 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: "x", topic: "jobs" }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: "x", topic: "jobs" })
     const now = Date.now()
     const [claimed] = await outbox.claim({ id, now })
     expect(claimed).toMatchObject({ attempts: 1, id })
@@ -278,10 +272,8 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("takes a claimed message again after the claim of a dead process expires", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: "x", topic: "jobs" }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: "x", topic: "jobs" })
     const now = Date.now()
     const [expired] = await outbox.claim({ now })
     expect(expired).toBeDefined()
@@ -296,9 +288,7 @@ describe.each(databases)("outbox on %s", (_, open) => {
 
 describe("outbox batch statement", () => {
   it("runs its hook after a libSQL batch commits, as on D1", async () => {
-    const db = sqlite()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox } = await openOutbox()
     const committed: string[] = []
     const { id, statement } = await outbox.statement({ payload: "batched", topic: "jobs" }, id => committed.push(id))
     const insert: unknown = Reflect.apply(Reflect.get(db, "run"), db, [sql`INSERT INTO notes (title) VALUES ('a')`])
@@ -308,9 +298,7 @@ describe("outbox batch statement", () => {
   })
 
   it("keeps the first row when two provisional batch IDs share a key", async () => {
-    const db = sqlite()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox } = await openOutbox()
     const message = { idempotencyKey: "same-job", payload: "first", topic: "jobs" }
     const first = await outbox.statement(message, () => {})
     const second = await outbox.statement({ ...message, payload: "second" }, () => {})
