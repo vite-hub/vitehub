@@ -4,22 +4,34 @@ import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
 import { readWorkspaceFileOwner, recordWorkspaceFileOwner, withWorkspaceFileCheckpoint } from "../src/sources/file-ownership.ts"
 import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { createMemoryStore, failMeta } from "./support/store.ts"
 import { contentStreamToBytes, sha256 } from "../src/core/path.ts"
 import type { WorkspaceDefinition, WorkspaceStore } from "../src/core/types.ts"
 
-it.each(["build", "startup"] as const)("preserves an identical replacement after %s rollback deletes then fails", async (mode) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
-  const setMeta = store.setMeta!.bind(store)
+function failOwnerOnce(store: WorkspaceStore) {
   let fail = true
-  store.setMeta = async (key, value) => {
-    if (fail && key.startsWith("workspace-file-owner:")) {
-      fail = false
-      throw new Error("ownership unavailable")
-    }
-    await setMeta(key, value)
-  }
+  return failMeta(store, (key) => {
+    const failing = fail && key.startsWith("workspace-file-owner:")
+    if (failing) fail = false
+    return failing
+  }, "ownership unavailable")
+}
+
+type Mode = "build" | "startup"
+
+const rollbackFailed = {
+  build: "checkpoint and rollback failed",
+  startup: 'Workspace file checkpoint and rollback failed for "file.md".',
+} as const
+
+async function expectSyncFailure(mode: Mode, definition: WorkspaceDefinition, store: WorkspaceStore, message: string) {
+  if (mode === "build") await expect(syncWorkspaceDefinition(definition, store)).rejects.toThrow(message)
+  else await expect(materializeWorkspaceSources(definition, store)).resolves.toMatchObject({ sources: [{ error: message }] })
+}
+
+it.each(["build", "startup"] as const)("preserves an identical replacement after %s rollback deletes then fails", async (mode) => {
+  const store = createMemoryStore({ dropMetadata: true })
+  failOwnerOnce(store)
   const remove = store.rm.bind(store)
   store.rm = async (path, options) => {
     await remove(path, options)
@@ -29,8 +41,7 @@ it.each(["build", "startup"] as const)("preserves an identical replacement after
     docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "generated" }] }),
   } }
   const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
-  if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("checkpoint and rollback failed")
-  else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: 'Workspace file checkpoint and rollback failed for "file.md".' }] })
+  await expectSyncFailure(mode, definition, store, rollbackFailed[mode])
   await expect(store.readFile("file.md")).resolves.toBeUndefined()
   await store.writeFile("file.md", { path: "file.md", content: "generated" })
   store.rm = remove
@@ -40,24 +51,13 @@ it.each(["build", "startup"] as const)("preserves an identical replacement after
 })
 
 it.each(["build", "startup"] as const)("rolls back a committed %s file when ownership persistence fails", async (mode) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
-  const setMeta = store.setMeta!.bind(store)
-  let fail = true
-  store.setMeta = async (key, value) => {
-    if (fail && key.startsWith("workspace-file-owner:")) {
-      fail = false
-      throw new Error("ownership unavailable")
-    }
-    await setMeta(key, value)
-  }
+  const store = createMemoryStore({ dropMetadata: true })
+  failOwnerOnce(store)
   const definition: WorkspaceDefinition = { name: "checkpoint", sources: {
     docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "generated" }] }),
   } }
   const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
-  if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("ownership unavailable")
-  else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: "ownership unavailable" }] })
+  await expectSyncFailure(mode, definition, store, "ownership unavailable")
   await expect(store.readFile("file.md")).resolves.toBeUndefined()
   await expect(readWorkspaceFileOwner(store, "file.md")).resolves.toBeUndefined()
   await sync({ name: definition.name, sources: {} }, store)
@@ -100,15 +100,7 @@ it.each(["writeFileConditional", "writeFileStream"] as const)("rolls back build 
     await store.writeFile(path, { ...file, content })
     return { path, type: "file", digest: await sha256(content), size: content.byteLength }
   }
-  const setMeta = store.setMeta!.bind(store)
-  let fail = true
-  store.setMeta = async (key, value) => {
-    if (fail && key.startsWith("workspace-file-owner:")) {
-      fail = false
-      throw new Error("ownership unavailable")
-    }
-    await setMeta(key, value)
-  }
+  failOwnerOnce(store)
   const definition: WorkspaceDefinition = { name: "write-forms", sources: {
     docs: custom({ materialize: "build", mount: "", files: [] }),
   }, loaders: [{ name: "output", async load(ctx) {
@@ -128,17 +120,8 @@ it.each(["build", "startup"] as const)("restores existing bytes and ownership af
   } })
   await sync(definition("original", "original content"), store)
   const owner = await readWorkspaceFileOwner(store, "file.md")
-  const setMeta = store.setMeta!.bind(store)
-  let fail = true
-  store.setMeta = async (key, value) => {
-    if (fail && key.startsWith("workspace-file-owner:")) {
-      fail = false
-      throw new Error("ownership unavailable")
-    }
-    await setMeta(key, value)
-  }
-  if (mode === "build") await expect(sync(definition("replacement", "replacement content"), store)).rejects.toThrow("ownership unavailable")
-  else await expect(sync(definition("replacement", "replacement content"), store)).resolves.toMatchObject({ sources: [{ error: "ownership unavailable" }] })
+  failOwnerOnce(store)
+  await expectSyncFailure(mode, definition("replacement", "replacement content"), store, "ownership unavailable")
   await expect(store.readFile("file.md")).resolves.toMatchObject({ content: "original content" })
   await expect(readWorkspaceFileOwner(store, "file.md")).resolves.toEqual(owner)
   await sync({ name: "replacement", sources: {} }, store)
@@ -167,8 +150,7 @@ it.each(["build", "startup"] as const)("preserves unowned identical bytes after 
     docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "original" }] }),
   } }
   const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
-  if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("checkpoint and rollback failed")
-  else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: 'Workspace file checkpoint and rollback failed for "file.md".' }] })
+  await expectSyncFailure(mode, definition, store, rollbackFailed[mode])
   const reopened: WorkspaceStore = {
     readFile: store.readFile.bind(store), writeFile: store.writeFile.bind(store),
     stat: store.stat.bind(store), list: store.list.bind(store), glob: store.glob.bind(store),
@@ -196,18 +178,14 @@ it.each(["build", "startup"] as const)("restores user bytes when the %s checkpoi
   const definition: WorkspaceDefinition = { name: "marker-outage", sources: {
     docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "generated" }] }),
   } }
-  const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
-  if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("checkpoint and rollback failed")
-  else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: 'Workspace file checkpoint and rollback failed for "file.md".' }] })
+  await expectSyncFailure(mode, definition, store, rollbackFailed[mode])
   expect(ownerWrites).toBe(2)
   await expect(store.readFile("file.md")).resolves.toMatchObject({ content: "user content" })
   await expect(readWorkspaceFileOwner(store, "file.md")).resolves.toBeUndefined()
 })
 
 it.each(["build", "startup"] as const)("preserves another Workspace's identical bytes after %s rollback ownership restoration fails and the Store reopens", async (mode) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+  const store = createMemoryStore({ dropMetadata: true })
   const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
   const definition = (name: string): WorkspaceDefinition => ({ name, sources: {
     docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "original" }] }),
@@ -225,8 +203,7 @@ it.each(["build", "startup"] as const)("preserves another Workspace's identical 
     }
     await setMeta(key, value)
   }
-  if (mode === "build") await expect(sync(definition("replacement"), store)).rejects.toThrow("checkpoint and rollback failed")
-  else await expect(sync(definition("replacement"), store)).resolves.toMatchObject({ sources: [{ error: 'Workspace file checkpoint and rollback failed for "file.md".' }] })
+  await expectSyncFailure(mode, definition("replacement"), store, rollbackFailed[mode])
   const reopened: WorkspaceStore = {
     readFile: store.readFile.bind(store), writeFile: store.writeFile.bind(store),
     stat: store.stat.bind(store), list: store.list.bind(store), glob: store.glob.bind(store),
@@ -241,9 +218,7 @@ it.each(["build", "startup"] as const)("preserves another Workspace's identical 
 
 it.each(["build", "startup"] as const)("rejects the failed %s owner after committed checkpoint, marker and retirement outages", async (mode) => {
   for (const revisions of [true, false]) {
-    const store = createMemoryWorkspaceStore()
-    const write = store.writeFile.bind(store)
-    store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+    const store = createMemoryStore({ dropMetadata: true })
     if (!revisions) {
       const stat = store.stat.bind(store)
       store.stat = async (path) => {
@@ -266,8 +241,7 @@ it.each(["build", "startup"] as const)("rejects the failed %s owner after commit
       docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "original" }] }),
     } }
     const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
-    if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("checkpoint and rollback failed")
-    else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: 'Workspace file checkpoint and rollback failed for "file.md".' }] })
+    await expectSyncFailure(mode, definition, store, rollbackFailed[mode])
     expect(ownerWrites).toBe(3)
     const reopened: WorkspaceStore = {
       readFile: store.readFile.bind(store), writeFile: store.writeFile.bind(store),
@@ -287,9 +261,7 @@ it.each(["build", "startup"] as const)("rejects the failed %s owner after commit
 
 it.each(["build", "startup"] as const)("keeps committed %s output when completion publication fails", async (mode) => {
   for (const committed of [true, false]) {
-    const store = createMemoryWorkspaceStore()
-    const write = store.writeFile.bind(store)
-    store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+    const store = createMemoryStore({ dropMetadata: true })
     await store.writeFile("file.md", { path: "file.md", content: "original" })
     const setMeta = store.setMeta!.bind(store)
     let publications = 0
@@ -300,12 +272,10 @@ it.each(["build", "startup"] as const)("keeps committed %s output when completio
       }
       await setMeta(key, value)
     }
-    const sync = mode === "build" ? syncWorkspaceDefinition : materializeWorkspaceSources
     const definition: WorkspaceDefinition = { name: "completion-outage", sources: {
       docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "generated" }] }),
     } }
-    if (mode === "build") await expect(sync(definition, store)).rejects.toThrow("completion unavailable")
-    else await expect(sync(definition, store)).resolves.toMatchObject({ sources: [{ error: "completion unavailable" }] })
+    await expectSyncFailure(mode, definition, store, "completion unavailable")
     await expect(store.readFile("file.md")).resolves.toMatchObject({ content: "generated" })
     const owner = await readWorkspaceFileOwner(store, "file.md")
     if (committed) expect(owner).toMatchObject({ workspace: definition.name, source: "docs" })
@@ -341,8 +311,7 @@ it.each((["build", "startup"] as const).flatMap(mode =>
     const replacement: WorkspaceDefinition = { name: "failed-owner", sources: {
       docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "replacement" }] }),
     } }
-    if (mode === "build") await expect(sync(replacement, store)).rejects.toThrow(`${failure} unavailable`)
-    else await expect(sync(replacement, store)).resolves.toMatchObject({ sources: [{ error: `${failure} unavailable` }] })
+    await expectSyncFailure(mode, replacement, store, `${failure} unavailable`)
     await expect(readWorkspaceFileOwner(store, "file.md")).resolves.toEqual(owner)
     await expect(store.readFile("file.md")).resolves.toMatchObject({ content: "original" })
   }
