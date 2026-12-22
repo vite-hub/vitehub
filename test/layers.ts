@@ -1,7 +1,6 @@
 export const testLayerIncludes = Object.freeze({
   contracts: ["test/*.test.ts"],
   consumer: ["test/consumer/**/*.test.ts"],
-  frameworks: ["packages/ui/frameworks/*.test.ts"],
   output: ["test/output/**/*.test.ts"],
   packages: ["packages/*/test/**/*.test.ts", "packages/*/test/**/*.test-d.ts", "packages/*/fixtures/*/test/**/*.test.ts"],
   templates: ["test/templates/**/*.test.ts"],
@@ -16,9 +15,6 @@ export function testLayersFor(path: string) {
   }
   if (/^test\/consumer\/.+\.test\.ts$/.test(normalized)) {
     layers.push("consumer");
-  }
-  if (/^packages\/ui\/frameworks\/[^/]+\.test\.ts$/.test(normalized)) {
-    layers.push("frameworks");
   }
   if (/^test\/output\/.+\.test\.ts$/.test(normalized)) {
     layers.push("output");
