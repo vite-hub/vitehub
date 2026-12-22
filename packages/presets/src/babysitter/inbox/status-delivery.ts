@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AgentActivityUpdate } from "@vite-hub/agent/channels";
 import * as v from "valibot";
 import { approvalRequirement } from "../approval.ts";
@@ -50,7 +51,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   }),
 });
 
-export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
+export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
 
 /** Project only the current head's scheduler decision and verified repair into the managed comment. */
 export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot): StatusDelivery["activity"] & { notice: NonNullable<AgentActivityUpdate["notice"]> } {
@@ -110,6 +111,16 @@ export function statusProjectionText(snapshot: Snapshot): string {
   return "New pull request evidence is queued.";
 }
 
+export function statusContentKey(snapshot: Snapshot, head: string | undefined = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha): string {
+  return resultKey(snapshot, head);
+}
+
+function resultKey(snapshot: Snapshot, head: string | undefined, legacyGeneration?: number): string {
+  const identity = legacyGeneration === undefined ? [head] : [head, legacyGeneration];
+  const { status, lastResult, wait, mergedHead } = snapshot;
+  return createHash("sha256").update(JSON.stringify([...identity, status, lastResult, wait?.reasonCode, wait?.reason, wait?.wake, mergedHead])).digest("hex");
+}
+
 /** The publisher and acknowledgement transaction use the same snapshot fence. */
 export function isStatusDeliveryCurrent(pending: StatusDelivery, snapshot: Snapshot | undefined): boolean {
   if (!snapshot || snapshot.pr?.head?.sha !== pending.head
@@ -121,6 +132,9 @@ export function isStatusDeliveryCurrent(pending: StatusDelivery, snapshot: Snaps
     && snapshot.generation === pending.generation + 1
     && snapshot.reasons.every(reason => reason === "bootstrap" || reason === "pull_request:synchronize");
   const terminalResult = snapshot.status === "terminal" && pending.activity.status === "completed";
-  return snapshot.lastResult === pending.text
-    && (snapshot.generation === pending.generation || Boolean(repairHeadObserved) || terminalResult);
+  const acknowledgedWait = snapshot.status === "waiting" && snapshot.generation === snapshot.handled;
+  const sameGeneration = snapshot.generation === pending.generation;
+  if (snapshot.lastResult !== pending.text || !(sameGeneration || acknowledgedWait || repairHeadObserved || terminalResult)) return false;
+  return pending.contentKey === statusContentKey(snapshot, pending.head)
+    || sameGeneration && pending.contentKey === resultKey(snapshot, pending.head, pending.generation);
 }
