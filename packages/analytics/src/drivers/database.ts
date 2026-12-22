@@ -56,6 +56,7 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
 
   const field = (name: AnalyticsField): SQL<string | null> => {
     const table = events()
+    // SAFETY: a field without `props.` is a column of the table, and every one of them holds text like `name`.
     if (!name.startsWith("props.")) return sql<string | null>`${table[name as "name"]}`
     const key = name.slice(6)
     if (postgres()) return sql<string | null>`(${table.props}::jsonb ->> ${key}::text)`

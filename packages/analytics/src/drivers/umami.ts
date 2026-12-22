@@ -13,19 +13,19 @@ export interface UmamiAnalyticsOptions {
   fetch?: typeof fetch
 }
 
-const types: Partial<Record<string, string>> = {
-  path: "path",
-  referrer: "referrer",
-  country: "country",
-  device: "device",
-  browser: "browser",
-  os: "os",
-  source: "utmSource",
-  medium: "utmMedium",
-  campaign: "utmCampaign",
-}
+const types = new Map<AnalyticsField, string>([
+  ["path", "path"],
+  ["referrer", "referrer"],
+  ["country", "country"],
+  ["device", "device"],
+  ["browser", "browser"],
+  ["os", "os"],
+  ["source", "utmSource"],
+  ["medium", "utmMedium"],
+  ["campaign", "utmCampaign"],
+])
 
-const measures = { events: "pageviews", visitors: "visitors", sessions: "visits" } as const
+const measures = { __proto__: null, events: "pageviews", visitors: "visitors", sessions: "visits" } as const
 type Measure = Exclude<AnalyticsMetric, "users">
 
 const day = 86_400_000
@@ -84,7 +84,7 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
   }
 
   const filtersOf = (where: ResolvedAnalyticsQuery["where"]): Record<string, string> => Object.fromEntries(where.map(([field, value]) => {
-    const type = types[field]
+    const type = types.get(field)
     if (!type || value === null || String(value).includes(",")) throw unsupported("umami", `filter by \`${field}\` with this value`)
     return [type, `eq.${value}`]
   }))
@@ -125,7 +125,7 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
 
   const ranking = async (field: AnalyticsField, { event, limit, metric, where, ...range }: ResolvedAnalyticsQuery & { metric: Measure }): Promise<AnalyticsRow[]> => {
     const filters = filtersOf(where)
-    const type = field === "name" ? "event" : types[field]
+    const type = field === "name" ? "event" : types.get(field)
     let rows: AnalyticsRow[]
     if (field.startsWith("props.") && event !== undefined && event !== "pageview" && metric === "events" && !where.length) {
       const values = await rowsOf(await get("event-data/values", range, { eventName: event, propertyName: field.slice(6) }))

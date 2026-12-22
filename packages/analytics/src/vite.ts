@@ -78,30 +78,30 @@ const defaultImports: AnalyticsImports = {
   runtime: "@vite-hub/analytics/runtime",
 }
 
-const serverEnv: Partial<Record<string, PackageServerEnvFields>> = {
-  cloudflare: {
+const serverEnv = new Map<string, PackageServerEnvFields>([
+  ["cloudflare", {
     accountId: { names: ["CLOUDFLARE_ACCOUNT_ID"], secret: false, description: "The Cloudflare account whose Analytics Engine keeps the events." },
     apiToken: { names: ["CLOUDFLARE_API_TOKEN"], secret: true, description: "The Cloudflare API token, with the permission Account Analytics: Read, that reads the events." },
-  },
-  plausible: {
+  }],
+  ["plausible", {
     domain: { names: ["PLAUSIBLE_DOMAIN"], secret: false, description: "The site in Plausible, such as shop.example." },
     apiKey: { names: ["PLAUSIBLE_API_KEY"], secret: true, description: "The Plausible Stats API key that reads the events." },
     endpoint: { names: ["PLAUSIBLE_HOST"], secret: false, description: "The URL of your own Plausible server." },
-  },
-  posthog: {
+  }],
+  ["posthog", {
     apiKey: { names: ["POSTHOG_API_KEY"], secret: true, description: "The PostHog project API key that records the events of this app." },
     personalApiKey: { names: ["POSTHOG_PERSONAL_API_KEY"], secret: true, description: "The PostHog personal API key, with the scope Query Read, that reads the events." },
     projectId: { names: ["POSTHOG_PROJECT_ID"], secret: false, description: "The number of the PostHog project." },
     endpoint: { names: ["POSTHOG_HOST"], secret: false, description: "The PostHog host where you log in, such as https://eu.posthog.com." },
-  },
-  umami: {
+  }],
+  ["umami", {
     websiteId: { names: ["UMAMI_WEBSITE_ID"], secret: false, description: "The id of the website in Umami." },
     apiKey: { names: ["UMAMI_API_KEY"], secret: true, description: "The Umami API key that reads the events." },
     endpoint: { names: ["UMAMI_HOST"], secret: false, description: "The URL of your own Umami server." },
-  },
-}
+  }],
+])
 
-const drivers = ["database", "kv", ...Object.keys(serverEnv)]
+const drivers = ["database", "kv", ...serverEnv.keys()]
 
 interface RenderPluginOptions {
   dataset?: string
@@ -218,7 +218,7 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const local = env?.command === "serve" && !remote && driver in serverEnv
+        const local = env?.command === "serve" && !remote && serverEnv.has(driver)
         const directory = resolve(projectRoot, ".vitehub/nitro/analytics")
         await rm(directory, { force: true, recursive: true })
         await mkdir(directory, { recursive: true })
@@ -233,7 +233,7 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         await writeFile(plugin, renderAnalyticsPlugin(local ? "memory" : driver, { imports, projectRoot, ...retention ? { retention } : {}, ...dataset ? { dataset } : {} }))
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
-        const fields = local ? undefined : serverEnv[driver]
+        const fields = local ? undefined : serverEnv.get(driver)
         if (fields) contributeServerEnv(config, "analytics", fields)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)
       },

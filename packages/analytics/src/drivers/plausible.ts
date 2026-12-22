@@ -16,20 +16,20 @@ export interface PlausibleAnalyticsOptions {
   fetch?: typeof fetch
 }
 
-const dimensions: Partial<Record<string, string>> = {
-  name: "event:name",
-  path: "event:page",
-  referrer: "visit:referrer",
-  country: "visit:country",
-  device: "visit:device",
-  browser: "visit:browser",
-  os: "visit:os",
-  source: "visit:utm_source",
-  medium: "visit:utm_medium",
-  campaign: "visit:utm_campaign",
-}
+const dimensions = new Map<AnalyticsField, string>([
+  ["name", "event:name"],
+  ["path", "event:page"],
+  ["referrer", "visit:referrer"],
+  ["country", "visit:country"],
+  ["device", "visit:device"],
+  ["browser", "visit:browser"],
+  ["os", "visit:os"],
+  ["source", "visit:utm_source"],
+  ["medium", "visit:utm_medium"],
+  ["campaign", "visit:utm_campaign"],
+])
 
-const metrics = { events: "events", visitors: "visitors", sessions: "visits" } as const
+const metrics = { __proto__: null, events: "events", visitors: "visitors", sessions: "visits" } as const
 const devices = { desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
 const maxRows = 10_000
 
@@ -40,7 +40,7 @@ function emptyLabel(field: AnalyticsField): string {
 }
 
 function dimension(field: AnalyticsField): string {
-  const name = field.startsWith("props.") ? `event:props:${field.slice(6)}` : dimensions[field]
+  const name = field.startsWith("props.") ? `event:props:${field.slice(6)}` : dimensions.get(field)
   if (!name) throw unsupported("plausible", "read users")
   return name
 }

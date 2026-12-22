@@ -2,7 +2,7 @@ import { aggregate, aggregateFunnel, compareGroups, intervalMs, weekOffset } fro
 import { analyticsErrors } from "../errors.ts"
 import { request, requiredEnv, rowsOf } from "./http.ts"
 
-import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsProperty, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "../types.ts"
+import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsMetric, AnalyticsProperty, AnalyticsRange, AnalyticsRow, ResolvedAnalyticsQuery } from "../types.ts"
 
 /** The part of a Workers Analytics Engine binding that ViteHub calls. */
 export interface AnalyticsEngineBinding {
@@ -92,6 +92,7 @@ function fromRow(row: unknown): AnalyticsEvent {
 }
 
 const measures = {
+  __proto__: null,
   events: { value: "sum(_sample_interval)", only: [] },
   visitors: { value: `count(DISTINCT ${blob("visitor")})`, only: [`${blob("visitor")} != ''`] },
   users: { value: `count(DISTINCT ${blob("user")})`, only: [`${blob("user")} != ''`] },
@@ -115,7 +116,7 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
     return rows.map(fromRow)
   }
 
-  const read = async (query: ResolvedAnalyticsQuery & { metric: keyof typeof measures }, groups?: readonly string[]): Promise<Array<{ group: string, row: AnalyticsRow }>> => {
+  const read = async (query: ResolvedAnalyticsQuery & { metric: Exclude<AnalyticsMetric, "sessions"> }, groups?: readonly string[]): Promise<Array<{ group: string, row: AnalyticsRow }>> => {
     const { by, event, every, limit, metric, where } = query
     const { only, value } = measures[metric]
     const conditions = [
