@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync } from "node:fs"
+import { existsSync, globSync, readFileSync, statSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -51,5 +51,15 @@ describe("Console package assets", () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it("keeps the local Console within its size budget with only the Pierre code themes", () => {
+    const root = fileURLToPath(new URL("../dist/console-local", import.meta.url))
+    const bytes = globSync("**/*", { cwd: root, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .reduce((total, entry) => total + statSync(resolve(entry.parentPath, entry.name)).size, 0)
+    expect(bytes).toBeLessThan(14_200_000)
+    expect(globSync("assets/chunks/pierre-dark-*.js", { cwd: root })).not.toHaveLength(0)
+    expect(globSync("assets/chunks/andromeeda-*.js", { cwd: root })).toEqual([])
   })
 })
