@@ -35,10 +35,12 @@ export function trackPageviews(): void {
   }
   const start = () => {
     view()
-    const { pushState } = history
-    history.pushState = function (...args) {
-      pushState.apply(this, args)
-      view()
+    for (const method of ["pushState", "replaceState"] as const) {
+      const change = history[method]
+      history[method] = function (...args) {
+        change.apply(this, args)
+        view()
+      }
     }
     addEventListener("popstate", view)
   }

@@ -37,14 +37,15 @@ const day = 24 * hour
 /**
  * The period of a range and the same length of time before it. The first step is a whole hour or day in UTC. Both end
  * at the same moment of their last step, so a day that is still running compares with the same part of an earlier day.
+ * `before` is the same length of time right before the previous period.
  */
-export function analyticsPeriods(range: ConsoleAnalyticsRange, now: number): { current: ConsoleAnalyticsPeriod, previous: ConsoleAnalyticsPeriod } {
+export function analyticsPeriods(range: ConsoleAnalyticsRange, now: number): { before: Omit<ConsoleAnalyticsPeriod, "every">, current: ConsoleAnalyticsPeriod, previous: ConsoleAnalyticsPeriod } {
   const every = range === "24h" ? "hour" : "day"
   const step = every === "hour" ? hour : day
   const length = range === "24h" ? day : Number.parseInt(range) * day
   const since = Math.floor(now / step) * step - length + step
   const period = (offset: number): ConsoleAnalyticsPeriod => ({ every, since: new Date(since - offset).toISOString(), until: new Date(now - offset).toISOString() })
-  return { current: period(0), previous: period(length) }
+  return { before: { since: period(length * 2).since, until: period(length).since }, current: period(0), previous: period(length) }
 }
 
 /** The input of `analytics.query` that counts a metric. Page views count `pageview`, or the event that the page filters on. */
@@ -59,8 +60,8 @@ export function analyticsQueryInput(metric: ConsoleAnalyticsMetric, period: Cons
   }
 }
 
-/** The change between two periods, such as `+12%`, or undefined when the earlier one is empty. */
-export function analyticsChange(current: number, previous: number): string | undefined {
+/** The change between two periods, such as `+12%`, or undefined when the earlier one is empty or incomplete. */
+export function analyticsChange(current: number, previous: number | undefined): string | undefined {
   if (!previous) return undefined
   const percent = Math.round((current - previous) / previous * 100)
   return `${percent > 0 ? "+" : percent < 0 ? "−" : ""}${Math.abs(percent)}%`

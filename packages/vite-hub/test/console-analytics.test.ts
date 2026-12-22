@@ -51,14 +51,16 @@ async function mountAnalytics(path = "/analytics") {
   return { router, state }
 }
 
-function answer(names: unknown[], current = 12, previous = 10) {
+function answer(names: unknown[], current = 12, previous = 10, older = 10) {
   const earlier = (input: { until: string }) => Date.parse(input.until) < Date.now() - 3_600_000
-  operation.mockImplementation(async (name, input) => name === "analytics.names" ? names : [{ value: earlier(input) ? previous : current }])
+  const oldest = (input: { until: string }) => Date.parse(input.until) < Date.now() - 31 * 86_400_000
+  operation.mockImplementation(async (name, input) => name === "analytics.names" ? names : [{ value: oldest(input) ? older : earlier(input) ? previous : current }])
 }
 
 it("compares a day that is still running with the same part of an earlier day", () => {
   const now = Date.parse("2026-12-22T15:30:00Z")
   expect(analyticsPeriods("7d", now)).toEqual({
+    before: { since: "2026-12-02T00:00:00.000Z", until: "2026-12-09T00:00:00.000Z" },
     current: { every: "day", since: "2026-12-16T00:00:00.000Z", until: "2026-12-22T15:30:00.000Z" },
     previous: { every: "day", since: "2026-12-09T00:00:00.000Z", until: "2026-12-15T15:30:00.000Z" },
   })
@@ -104,7 +106,13 @@ it("shows each number with its change from the period before", async () => {
   ])
 })
 
-it("filters every read by a picked row, and keeps the filter in the address", async () => {
+it("shows no change when the store holds only a part of the period before", async () => {
+  answer([{ name: "pageview" }], 90, 1, 0)
+  const { state } = await mountAnalytics()
+  expect(state.headline?.map(({ note, text }) => [note, text])).toEqual([["", "90"], ["", "90"], ["", "90"]])
+})
+
+it("filters every read of the page by a picked row, and keeps the filter in the address", async () => {
   answer([{ name: "pageview" }])
   const { router, state } = await mountAnalytics()
   operation.mockClear()
@@ -113,7 +121,7 @@ it("filters every read by a picked row, and keeps the filter in the address", as
   expect(router.currentRoute.value.query).toEqual({ country: "ES" })
   expect(state.chips).toMatchObject([{ label: "Country", value: "Spain" }])
   await vi.waitFor(() => expect(operation).toHaveBeenCalled())
-  const queries = operation.mock.calls.filter(([name]) => name === "analytics.query")
+  const queries = operation.mock.calls.filter(([name, input]) => name === "analytics.query" && Date.parse(input.until) > Date.now() - 31 * 86_400_000)
   expect(queries.length).toBeGreaterThan(0)
   expect(queries.every(([, input]) => input.where.country === "ES")).toBe(true)
   state.chips[0]!.clear()
