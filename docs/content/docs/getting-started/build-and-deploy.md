@@ -44,7 +44,7 @@ pnpm adds `wrangler` to `devDependencies`. The create command already set the `e
 pnpm build
 ```
 
-The build uses the `cloudflare-module` preset. It writes the Worker to `.output/server` and ends with `Generated .output/server/wrangler.json`. You do not write a Wrangler config yourself. See [Do not write a Wrangler config](/docs/hosts/cloudflare#do-not-write-a-wrangler-config).
+The build uses the `cloudflare-module` preset. It writes the Worker and its `wrangler.json` to `.output/server`. The last lines suggest `npx nitro deploy --prebuilt`. Skip that command: `vitehub deploy` below also creates the resources that your features need. You do not write a Wrangler config yourself. See [Do not write a Wrangler config](/docs/hosts/cloudflare#do-not-write-a-wrangler-config).
 
 ## Check the Worker without uploading
 
