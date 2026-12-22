@@ -2,7 +2,7 @@
 
 import "../../core/vitehub.css";
 import "../tags-input.css";
-import { createParts } from "@ui-sdk/react/primitive";
+import { createParts, mergeProps } from "@ui-sdk/react/primitive";
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { ComponentProps } from "react";
@@ -56,7 +56,7 @@ export function TagsInput({ value, defaultValue, onValueChange, placeholder, del
           </parts.ItemDelete>
         </parts.Item>
       ))}
-      <parts.Input {...rest} {...(invalid ? { "aria-invalid": true } : {})} ref={input} placeholder={placeholder} />
+      <parts.Input {...mergeProps(rest, { ref: input })} {...(invalid ? { "aria-invalid": true } : {})} placeholder={placeholder} />
       {name ? tags.map((tag) => <parts.HiddenInput key={tag} value={tag} />) : null}
     </parts.Root>
   );

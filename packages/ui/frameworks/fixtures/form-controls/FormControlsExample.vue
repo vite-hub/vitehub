@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTemplateRef } from "vue";
 import { Checkbox } from "../../../registry/checkbox/index.ts";
 import { Combobox } from "../../../registry/combobox/index.ts";
 import { DateInput } from "../../../registry/date-input/index.ts";
@@ -11,6 +12,8 @@ import { TimeInput } from "../../../registry/time-input/index.ts";
 
 const kinds = ["value", "empty", "disabled"];
 const items = ["alpha", "beta"];
+const tags = useTemplateRef<InstanceType<typeof TagsInput>[]>("tags");
+const focusTags = () => tags.value?.[0]?.$el.querySelector("input:not([type=hidden])").focus();
 </script>
 
 <template>
@@ -25,7 +28,8 @@ const items = ["alpha", "beta"];
       <DateInput name="date" :default-value="kind === 'empty' ? undefined : '2026-11-05'" :disabled="kind === 'disabled'" aria-label="Date" />
       <TimeInput name="time" :default-value="kind === 'empty' ? undefined : '09:30'" :disabled="kind === 'disabled'" aria-label="Time" />
       <NumberInput name="number" :default-value="kind === 'empty' ? undefined : 3" :disabled="kind === 'disabled'" aria-label="Number" />
-      <TagsInput name="tags" :default-value="kind === 'empty' ? undefined : items" :disabled="kind === 'disabled'" aria-label="Tags" />
+      <TagsInput ref="tags" name="tags" :default-value="kind === 'empty' ? undefined : items" :disabled="kind === 'disabled'" aria-label="Tags" />
     </form>
+    <button type="button" @click="focusTags">Focus the tags</button>
   </div>
 </template>

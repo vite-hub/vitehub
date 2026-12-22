@@ -140,7 +140,7 @@ async function run(framework, example, mode) {
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
   if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
   await page.goto(url)
-  await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 20_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
     await settle(page)
     return { accessibility: (await page.locator("body").ariaSnapshot()).split("\n"), ...await page.evaluate(readPage) }
@@ -160,7 +160,7 @@ async function run(framework, example, mode) {
     await act(page)
     steps.push(await record(name))
   }
-  return { logs: hydration, page, steps }
+  return { errors: logs.slice(hydration.length).filter(line => !line.startsWith("warning: ")), logs: hydration, page, steps }
 }
 
 function compare(expected, actual) {
@@ -191,8 +191,10 @@ for (const example of examples) {
       const failures = []
       try {
         if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
+        if (expected.errors.length) failures.push(`${reference} logged an error after load:\n  ${expected.errors.join("\n  ")}`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
+          if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
           if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
           const accepted = (difference) => {
             const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))

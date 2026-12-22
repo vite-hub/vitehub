@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Checkbox } from "../../.generated/react/components/vitehub/checkbox/index.ts";
 import { Combobox } from "../../.generated/react/components/vitehub/combobox/index.ts";
 import { DateInput } from "../../.generated/react/components/vitehub/date-input/index.ts";
@@ -12,6 +13,7 @@ const kinds = ["value", "empty", "disabled"];
 const items = ["alpha", "beta"];
 
 export function FormControlsExample() {
+  const tags = useRef<HTMLInputElement>(null);
   return (
     <div data-slot="example-form-controls" style={{ display: "flex", gap: "1rem" }}>
       {kinds.map((kind) => (
@@ -25,9 +27,10 @@ export function FormControlsExample() {
           <DateInput name="date" defaultValue={kind === "empty" ? undefined : "2026-11-05"} disabled={kind === "disabled"} aria-label="Date" />
           <TimeInput name="time" defaultValue={kind === "empty" ? undefined : "09:30"} disabled={kind === "disabled"} aria-label="Time" />
           <NumberInput name="number" defaultValue={kind === "empty" ? undefined : 3} disabled={kind === "disabled"} aria-label="Number" />
-          <TagsInput name="tags" defaultValue={kind === "empty" ? undefined : items} disabled={kind === "disabled"} aria-label="Tags" />
+          <TagsInput ref={kind === "value" ? tags : undefined} name="tags" defaultValue={kind === "empty" ? undefined : items} disabled={kind === "disabled"} aria-label="Tags" />
         </form>
       ))}
+      <button type="button" onClick={() => tags.current?.focus()}>Focus the tags</button>
     </div>
   );
 }

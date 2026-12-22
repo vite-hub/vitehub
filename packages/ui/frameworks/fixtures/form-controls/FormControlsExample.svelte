@@ -11,6 +11,7 @@
 
   const kinds = ["value", "empty", "disabled"];
   const items = ["alpha", "beta"];
+  let tags: HTMLElement | undefined;
 </script>
 
 <div data-slot="example-form-controls" style="display: flex; gap: 1rem">
@@ -25,7 +26,8 @@
       <DateInput name="date" defaultValue={kind === "empty" ? undefined : "2026-11-05"} disabled={kind === "disabled"} aria-label="Date" />
       <TimeInput name="time" defaultValue={kind === "empty" ? undefined : "09:30"} disabled={kind === "disabled"} aria-label="Time" />
       <NumberInput name="number" defaultValue={kind === "empty" ? undefined : 3} disabled={kind === "disabled"} aria-label="Number" />
-      <TagsInput name="tags" defaultValue={kind === "empty" ? undefined : items} disabled={kind === "disabled"} aria-label="Tags" />
+      <TagsInput {@attach kind === "value" && ((element: HTMLElement) => void (tags = element))} name="tags" defaultValue={kind === "empty" ? undefined : items} disabled={kind === "disabled"} aria-label="Tags" />
     </form>
   {/each}
+  <button type="button" onclick={() => tags?.focus()}>Focus the tags</button>
 </div>
