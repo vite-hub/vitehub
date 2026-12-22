@@ -139,7 +139,7 @@ describe("glob() calls in a module", () => {
     const environment = { name: "nitro", config: { consumer: "server", command: "serve", root } }
     expect(transform.call({ parse, environment }, code, module)).toBeUndefined()
     for (const event of ["change", "add", "unlink"]) watcher.emit(event, join(root, "docs/guide/intro.md"))
-    watcher.emit("change", join(root, "docs-old/intro.md"))
+    for (const path of ["docs-old/intro.md", "docs/logo.svg", "docs/.data/notes.md", "docs/node_modules/pkg/readme.md"]) watcher.emit("change", join(root, path))
     expect(send.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ type: "full-reload", triggeredBy: module }]))
   })
 

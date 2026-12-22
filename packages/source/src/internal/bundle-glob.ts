@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises"
-import { resolve, sep } from "node:path"
+import { relative, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
 import * as v from "valibot"
 
 import { collectGlobFiles, globFilePath, resolveGlobInput } from "../sources/glob.ts"
+import { createPathMatcher } from "../sources/path.ts"
 
 import type { ViteDevServer } from "vite"
 import type { GlobInput } from "../sources/glob.ts"
@@ -99,19 +100,22 @@ export function findGlobCalls(program: Node): GlobCall[] {
 
 /** In dev the files of a `glob()` stay on disk and are not modules, so reload the module with the call when one of them changes. */
 export function createDevGlobReload() {
-  const tracked = new Map<string, { environment: string, module: string, cwd: string }>()
+  const tracked = new Map<string, { environment: string, module: string, cwd: string, matches: (path: string) => boolean }>()
   return {
     track(environment: string, module: string, calls: GlobCall[]) {
       for (const call of calls) {
         if (call.input === undefined) continue
-        const cwd = resolveGlobInput(call.input).cwd ?? "."
-        tracked.set(`${environment}\0${module}\0${cwd}`, { environment, module, cwd })
+        const { cwd = ".", dot = false, ignore = [], include } = resolveGlobInput(call.input)
+        const included = createPathMatcher(include, dot)
+        const ignored = createPathMatcher(["**/.git/**", "**/node_modules/**", ...[ignore].flat()])
+        tracked.set(`${environment}\0${module}\0${JSON.stringify(call.input)}`, { environment, module, cwd, matches: path => included(path) && !ignored(path) })
       }
     },
     watch(server: Pick<ViteDevServer, "environments" | "watcher">, root: string) {
       const reload = (file: string) => {
-        for (const { environment, module, cwd } of tracked.values()) {
-          if (file.startsWith(resolve(root, cwd) + sep)) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
+        for (const { environment, module, cwd, matches } of tracked.values()) {
+          const path = relative(resolve(root, cwd), file).replaceAll("\\", "/")
+          if (!path.startsWith("../") && matches(path)) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
         }
       }
       for (const event of ["add", "change", "unlink"]) server.watcher.on(event, reload)
