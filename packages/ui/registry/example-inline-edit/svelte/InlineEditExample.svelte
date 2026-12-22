@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "../inline-edit-example.css";
   import { InlineEdit } from "../../inline-edit/svelte/index.ts";
 
   let title = $state("Launch plan");
@@ -10,8 +11,8 @@
   }
 </script>
 
-<div data-slot="example-inline-edit" style="display: grid; gap: 0.75rem; max-width: 32rem">
-  <InlineEdit bind:value={title} {save} required label="Title" style="font-size: 1.5rem; font-weight: 600" validate={(value) => value.length > 60 && "Keep the title under 60 characters"} />
-  <InlineEdit bind:value={summary} multiline autosave label="Summary" placeholder="Add a summary" style="color: var(--vh-muted)" />
+<div data-slot="example-inline-edit" class="example-inline-edit">
+  <InlineEdit bind:value={title} {save} required label="Title" class="example-inline-edit-title" validate={(value) => value.length > 60 && "Keep the title under 60 characters"} />
+  <InlineEdit bind:value={summary} multiline autosave label="Summary" placeholder="Add a summary" class="example-inline-edit-summary" />
   <InlineEdit bind:value={() => "Owned by the parent", () => {}} label="Owner" />
 </div>

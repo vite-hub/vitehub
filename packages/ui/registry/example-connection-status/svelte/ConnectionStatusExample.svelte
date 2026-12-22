@@ -1,11 +1,12 @@
 <script lang="ts">
+  import "../connection-status-example.css";
   import { Button } from "../../button/svelte/index.ts";
   import { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } from "../../connection-status/svelte/index.ts";
 
   let online = $state(true);
 </script>
 
-<div data-slot="example-connection-status" style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem">
+<div data-slot="example-connection-status" class="example-connection-status">
   <ConnectionStatus status="connecting" />
   <ConnectionStatus status="connected" />
   <ConnectionStatus status="connected">
@@ -15,5 +16,5 @@
     {/snippet}
   </ConnectionStatus>
   <ConnectionStatus status={online ? "connected" : "disconnected"} />
-  <Button size="sm" label={online ? "Disconnect" : "Connect"} onclick={() => (online = !online)} />
+  <div><Button size="sm" label={online ? "Disconnect" : "Connect"} onclick={() => (online = !online)} /></div>
 </div>

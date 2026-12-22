@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./inline-edit-example.css";
 import { ref } from "vue";
 import { InlineEdit } from "../inline-edit/index.ts";
 
@@ -12,13 +13,13 @@ async function save(value: string) {
 </script>
 
 <template>
-  <div data-slot="example-inline-edit" style="display: grid; gap: 0.75rem; max-width: 32rem">
+  <div data-slot="example-inline-edit" class="example-inline-edit">
     <InlineEdit
       v-model="title"
       :save="save"
       required
       label="Title"
-      style="font-size: 1.5rem; font-weight: 600"
+      class="example-inline-edit-title"
       :validate="(value) => value.length > 60 && 'Keep the title under 60 characters'"
     />
     <InlineEdit
@@ -27,7 +28,7 @@ async function save(value: string) {
       autosave
       label="Summary"
       placeholder="Add a summary"
-      style="color: var(--vh-muted)"
+      class="example-inline-edit-summary"
     />
     <InlineEdit model-value="Owned by the parent" label="Owner" @update:model-value="() => {}" />
   </div>

@@ -1,7 +1,7 @@
 import { quiet } from "./quiet.mjs"
 
 const live = '[data-slot="connection-status"]:nth-of-type(4)'
-const toggle = '[data-slot="example-connection-status"] > [data-slot="button"]'
+const toggle = '[data-slot="example-connection-status"] [data-slot="button"]'
 const shows = (page, state, label) => page.waitForFunction(([selector, expected, text]) => {
   const root = document.querySelector(selector)
   return root.dataset.status === expected && root.querySelector('[data-slot="connection-status-label"]').textContent === text

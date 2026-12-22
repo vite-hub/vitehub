@@ -1,5 +1,6 @@
 "use client";
 
+import "../connection-status-example.css";
 import { useState } from "react";
 import { Button } from "../../button/react/index.ts";
 import { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } from "../../connection-status/react/index.ts";
@@ -7,7 +8,7 @@ import { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } fr
 export function ConnectionStatusExample() {
   const [online, setOnline] = useState(true);
   return (
-    <div data-slot="example-connection-status" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "0.5rem" }}>
+    <div data-slot="example-connection-status" className="example-connection-status">
       <ConnectionStatus status="connecting" />
       <ConnectionStatus status="connected" />
       <ConnectionStatus status="connected">
@@ -19,7 +20,7 @@ export function ConnectionStatusExample() {
         )}
       </ConnectionStatus>
       <ConnectionStatus status={online ? "connected" : "disconnected"} />
-      <Button size="sm" label={online ? "Disconnect" : "Connect"} onClick={() => setOnline(!online)} />
+      <div><Button size="sm" label={online ? "Disconnect" : "Connect"} onClick={() => setOnline(!online)} /></div>
     </div>
   );
 }

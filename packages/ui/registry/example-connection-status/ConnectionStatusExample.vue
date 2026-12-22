@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./connection-status-example.css";
 import { ref } from "vue";
 import { Button } from "../button/index.ts";
 import { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } from "../connection-status/index.ts";
@@ -7,7 +8,7 @@ const online = ref(true);
 </script>
 
 <template>
-  <div data-slot="example-connection-status" style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem">
+  <div data-slot="example-connection-status" class="example-connection-status">
     <ConnectionStatus status="connecting" />
     <ConnectionStatus status="connected" />
     <ConnectionStatus status="connected">
@@ -17,6 +18,6 @@ const online = ref(true);
       </template>
     </ConnectionStatus>
     <ConnectionStatus :status="online ? 'connected' : 'disconnected'" />
-    <Button size="sm" :label="online ? 'Disconnect' : 'Connect'" @click="online = !online" />
+    <div><Button size="sm" :label="online ? 'Disconnect' : 'Connect'" @click="online = !online" /></div>
   </div>
 </template>

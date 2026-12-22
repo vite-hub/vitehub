@@ -3,7 +3,7 @@
 import "../motion.css";
 import { createMotionList, morphText, rollNumber, swapIcon } from "@vite-hub/ui/motion";
 import type { MotionList as MotionListHandle } from "@vite-hub/ui/motion";
-import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import type { NoEmits } from "../../core/contract.ts";
 import { renderSlot } from "../../core/react/props.ts";
@@ -21,11 +21,11 @@ function useMotionElement(caller: Ref<HTMLElement> | undefined, text: string) {
   const element = useRef<HTMLElement>(null);
   const latest = useRef({ caller, text });
   latest.current = { caller, text };
-  const [attach] = useState(() => (next: HTMLElement | null) => {
+  const attach = useCallback((next: HTMLElement | null) => {
     if (next && element.current && next !== element.current) next.textContent = latest.current.text;
     if (next) element.current = next;
     assignRef(latest.current.caller, next);
-  });
+  }, []);
   return [element, attach] as const;
 }
 
