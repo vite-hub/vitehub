@@ -122,6 +122,12 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
     }), { numRuns: name === "memory" ? 1 : 40 })
   })
 
+  it("lists the 1,000 most frequent names", async () => {
+    await target.driver.write(Array.from({ length: 1001 }, (_, index) => event({ name: `event-${String(index).padStart(4, "0")}`, time: now - 1 })))
+    const names = await target.driver.names!(range)
+    expect([names.length, names.at(-1)?.name]).toEqual([1000, "event-0999"])
+  })
+
   it("removes a deleted user and keeps the counts", async () => {
     await target.driver.write([event({ time: now - day, user: "u1" }), event({ time: now - day, user: "u2" })])
     await target.driver.deleteUser!("u1")

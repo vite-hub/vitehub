@@ -27,6 +27,17 @@ it("records a page view with the names that PostHog dashboards read", async () =
   }])
 })
 
+it("keeps a property of the app apart from the fields of ViteHub", async () => {
+  const { calls, fetch } = platform()
+  const instance = createAnalytics(createPostHogAnalyticsDriver({ ...keys, fetch }))
+  await instance.track("signup", { $vitehub_user: "example", $set: "x", utm_source: "ad", plan: "pro" })
+  const properties = Reflect.get(Object(calls[0]?.body.batch[0]), "properties")
+  expect(properties).toMatchObject({ "props.$vitehub_user": "example", "props.$set": "x", "props.utm_source": "ad", plan: "pro" })
+  for (const name of ["$vitehub_user", "$set", "utm_source"]) expect(properties).not.toHaveProperty([name])
+  await instance.query({ by: "props.utm_source" })
+  expect(JSON.stringify(calls[1]?.body)).toContain("properties.`props.utm_source`")
+})
+
 it("reads a ranking with the personal key, and escapes values in the query", async () => {
   const { calls, fetch } = platform([["/pricing", null, 3], [null, null, "1"]])
   const instance = createAnalytics(createPostHogAnalyticsDriver({ ...keys, fetch }))

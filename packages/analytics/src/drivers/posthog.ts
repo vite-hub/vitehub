@@ -34,6 +34,10 @@ const columns = new Map<AnalyticsField, string>([
 
 const devices = { __proto__: null, desktop: "Desktop", mobile: "Mobile", tablet: "Tablet" } as const
 
+function keptApartFromFields(name: string): string {
+  return /^(?:\$|utm_)/.test(name) ? `props.${name}` : name
+}
+
 function toPostHog(event: AnalyticsEvent) {
   const { device, id, name, props, time, user, visitor } = event
   const known = Object.entries({
@@ -55,7 +59,7 @@ function toPostHog(event: AnalyticsEvent) {
     uuid: id,
     timestamp: new Date(time).toISOString(),
     distinct_id: user ?? visitor ?? "server",
-    properties: { ...props, ...Object.fromEntries(known), $lib: "vitehub", $geoip_disable: true, $process_person_profile: user !== null },
+    properties: { ...Object.fromEntries(Object.entries(props).map(([key, value]) => [keptApartFromFields(key), value])), ...Object.fromEntries(known), $lib: "vitehub", $geoip_disable: true, $process_person_profile: user !== null },
   }
 }
 
@@ -68,7 +72,7 @@ function quote(text: string): string {
 function field(name: AnalyticsField): string {
   if (name === "name") return "if(event = '$pageview', 'pageview', event)"
   if (name === "device") return "lower(properties.$device_type)"
-  return `properties.\`${name.startsWith("props.") ? name.slice(6) : columns.get(name)}\``
+  return `properties.\`${name.startsWith("props.") ? keptApartFromFields(name.slice(6)) : columns.get(name)}\``
 }
 
 const milliseconds = "toUnixTimestamp(timestamp) * 1000"
