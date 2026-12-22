@@ -51,8 +51,11 @@ function responseError(response: Response, body: Record<string, unknown>, retrya
         ? "RATE_LIMIT"
         : status >= 500
           ? "NETWORK"
-          : "PROVIDER"
-  return emailProviderError("posthog", code, isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`, {
+          : status === 400 || status === 422
+            ? "INVALID_OPTIONS"
+            : "PROVIDER"
+  const detail = isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`
+  return emailProviderError("posthog", code, isString(body.attr) && body.attr.trim() ? `\`${body.attr}\`: ${detail}` : detail, {
     cause,
     quota,
     retryable: (code === "RATE_LIMIT" && !quota)

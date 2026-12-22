@@ -6,6 +6,8 @@ navigation.group: Deploy and operate
 icon: i-simple-icons-deno
 ---
 
+Deno support is experimental. Check the [test status](/docs/hosts/support-matrix#test-status) before you use it in production.
+
 The `deno` host deploys your app to Deno Deploy. Nitro builds the server at
 `.output/server/index.mjs`. Definitions, KV Stores, and Runtime Helpers stay
 portable. Deno code stays in generated output and driver configuration.
