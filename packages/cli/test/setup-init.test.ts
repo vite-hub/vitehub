@@ -66,7 +66,7 @@ describe("vitehub init", () => {
     const status = await runSetup<StatusResult>(["status", "--json"], root)
     expect(status.json.host).toEqual({ name: host, source: "config" })
     for (const id of features) expect(status.json.features.find(item => item.id === id)?.enabled).toBe("on")
-    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",")} --framework vite --pm ${host === "cloudflare" ? "pnpm" : "npm"} --yes`, omits: [] })
+    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",")} --framework vite${host === "cloudflare" ? " --pm pnpm" : ""} --yes`, omits: [] })
     expect(result.json.stack).toEqual(status.json.stack)
   })
 
@@ -119,7 +119,7 @@ describe("vitehub init", () => {
     const parent = await createProject()
     const result = await init(["shop", "--host", "vercel", "--features", "kv", "--option", "kv.driver=upstash", "--no-install", "--yes"], parent)
     expect(result.exitCode, result.stdout).toBe(0)
-    const command = "pnpm dlx vite-hub init shop --host vercel --features kv --option kv.driver=upstash --framework vite --pm npm --yes"
+    const command = "pnpm dlx vite-hub init shop --host vercel --features kv --option kv.driver=upstash --framework vite --yes"
     expect(result.json.stack).toEqual({ command, omits: [] })
     expect(existsSync(join(parent, "shop/README.md"))).toBe(false)
     const status = await runSetup<StatusResult>(["status", "--json"], join(parent, "shop"))
@@ -484,7 +484,7 @@ describe("vitehub init", () => {
     await rename(join(parent, "app"), join(movedParent, "app"))
     const status = await runSetup<StatusResult>(["status", "--json"], join(movedParent, "app"))
     expect(status.exitCode, status.stdout).toBe(0)
-    expect(status.json.stack).toEqual({ command: command.replace(`--pm ${pm}`, "--pm npm"), omits: [] })
+    expect(status.json.stack).toEqual({ command: command.replace(` --pm ${pm}`, ""), omits: [] })
     const replay = await runSetup<InitResult>([...command.split(" ").slice(3), "--dry-run", "--json"], await createProject(), { npm_config_user_agent: "pnpm/10.0.0" })
     expect(replay.exitCode, replay.stdout).toBe(0)
     expect(replay.json.packageManager).toBe(pm)
