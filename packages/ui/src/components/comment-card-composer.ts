@@ -27,6 +27,7 @@ const composerProps = {
   users: Function as PropType<(query: string) => Promise<CommentUser[]>>,
   accept: String,
   attachments: { default: undefined, type: Boolean },
+  editImages: { default: false, type: Boolean },
   autofocus: Boolean,
   guard: Boolean,
   // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
@@ -85,6 +86,7 @@ export const CommentCardComposer = defineComponent({
           attachments: props.attachments,
           autofocus: props.autofocus,
           busy: props.busy,
+          editImages: props.editImages,
           error: failure.value ?? props.error,
           files: files.value,
           frame: "none",

@@ -110,3 +110,12 @@ it("draws one frame around the box of a new comment: the bubble's, with a firmer
   expect(card?.split("&:has(textarea:focus-visible) {")[1]).toContain("--vh-card-edge: var(--vh-card-focus-edge, light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%)));");
   expect(stylesheet).toContain("--vh-card-focus-edge: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 16%));");
 });
+
+it("styles the picture overlay as 90% of the screen, a sheet on a phone, with the dark glass pill and no motion when reduced", () => {
+  expect(stylesheet).toMatch(/\.vh-comment-image-editor \{[^}]*height: 90dvh;[^}]*width: 90vw;/);
+  expect(stylesheet).toMatch(/\[data-slot="comment-image-editor-pill"\] \{[^}]*background: rgb\(17 17 17 \/ 92%\);[^}]*border-radius: 12px;/);
+  expect(stylesheet).toMatch(/@media \(max-width: 640px\) \{\s*\.vh-comment-image-editor \{[^}]*width: 100vw;/);
+  expect(stylesheet).toMatch(/@media \(pointer: coarse\) \{\s*\[data-slot="comment-image-editor-pill"\] button \{[^}]*height: 2\.75rem;/);
+  expect(stylesheet).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\s*\.vh-comment-image-editor \{\s*animation:/);
+  expect(stylesheet).not.toMatch(/comment-image-editor[^{]*:focus/);
+});

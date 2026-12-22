@@ -10,6 +10,7 @@ import {
   onMounted,
   type PropType,
   ref,
+  shallowRef,
   type SlotsType,
   useId,
   type VNode,
@@ -28,6 +29,7 @@ import { shake as shakeBox } from "../motion/helpers/shake.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { matchesAccept } from "../internal/prompt-files.ts";
+import { CommentImageEditor } from "../internal/comment-image-editor.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
@@ -131,6 +133,11 @@ export const CommentComposer = defineComponent({
     /** Open an attached picture in the parent's viewer. */
     // SAFETY: Vue checks the function and the image stack supplies the thumbnail and file name.
     previewImage: { type: Function as PropType<(image: HTMLImageElement, name: string) => void> },
+    /**
+     * A click on an attached picture opens it in an overlay where the person can draw on it and write the comment. Off,
+     * or with `previewImage`, a click opens the picture in the viewer instead and each picture keeps its Remove button.
+     */
+    editImages: { default: false, type: Boolean },
     /** Leave Escape to the parent after the mention menu closes. */
     bubbleEscape: Boolean,
     /** A send is running. The box keeps its text and cannot send again. */
@@ -343,7 +350,7 @@ export const CommentComposer = defineComponent({
     }, { deep: true });
 
     useDocumentPointerDown((event) => {
-      if (!props.guard || !root.value || pathOf(event).includes(root.value)) return;
+      if (!props.guard || !root.value || editing.value || pathOf(event).includes(root.value)) return;
       consumedPointerEvents.add(event);
       if (hasContent()) {
         event.stopPropagation();
@@ -524,7 +531,9 @@ export const CommentComposer = defineComponent({
       return [
         h(CommentImageStack, {
           disabled: props.busy,
+          editable: editorOn.value,
           images,
+          onEdit: openEditor,
           onRemove: (key: string) => remove(list.findIndex((file) => file.url === key)),
           origin: takeOrigin,
           previewImage: props.previewImage,
@@ -544,6 +553,36 @@ export const CommentComposer = defineComponent({
           : null,
       ];
     };
+
+    const editorOn = computed(() => props.editImages && !props.previewImage && attachmentsOn.value);
+    const editing = shallowRef<File>();
+    const edited = computed(() => (editing.value && files.value.includes(editing.value) ? editing.value : undefined));
+    const editedImage = computed(() => (edited.value ? { file: edited.value, url: partOf(edited.value).url } : undefined));
+    function openEditor(key: string) {
+      if (!props.busy) editing.value = files.value.find((file) => partOf(file).url === key);
+    }
+    async function leaveEditor(next?: File) {
+      const file = edited.value;
+      editing.value = undefined;
+      if (!file) return;
+      const images = files.value.filter((entry) => entry.type.startsWith("image/"));
+      const index = images.indexOf(file);
+      if (next) setFiles(files.value.map((entry) => (entry === file ? next : entry)));
+      await nextTick();
+      const card = root.value?.querySelectorAll<HTMLElement>("[data-slot=comment-image-stack-card] > button")[index];
+      const stack = root.value?.querySelector<HTMLElement>("[data-slot=comment-image-stack-toggle]");
+      (card && !card.closest("[inert]") ? card : stack)?.focus({ preventScroll: true });
+    }
+    async function sendFromEditor(next?: File) {
+      await leaveEditor(next);
+      root.value?.querySelector<HTMLFormElement>("form[data-slot=prompt-input]")?.requestSubmit();
+    }
+    function removeFromEditor() {
+      const file = edited.value;
+      editing.value = undefined;
+      if (file) setFiles(files.value.filter((entry) => entry !== file));
+      textarea()?.focus({ preventScroll: true });
+    }
 
     const field = () => h(PromptInputTextarea, { maxlength: props.maxlength });
     const attach = () => attachmentsOn.value
@@ -671,6 +710,22 @@ export const CommentComposer = defineComponent({
             (props.error ?? hint.value) ? h("p", { "data-slot": "comment-composer-error", role: "alert" }, props.error ?? hint.value) : null,
             h("p", { "aria-live": "polite", "data-slot": "comment-composer-status" }, escaped.value ? "Press Esc again to discard." : ""),
           ]),
+          editorOn.value
+            ? h(CommentImageEditor, {
+                busy: props.busy,
+                canSend: allowEmpty.value || hasText(),
+                image: editedImage.value,
+                maxlength: props.maxlength,
+                modelValue: props.modelValue,
+                onCancel: () => void leaveEditor(),
+                onClose: leaveEditor,
+                onRemove: removeFromEditor,
+                onSend: sendFromEditor,
+                "onUpdate:modelValue": (value: string) => emit("update:modelValue", value),
+                open: edited.value !== undefined,
+                placeholder: props.placeholder ?? placeholders[props.variant],
+              })
+            : null,
         ],
       );
   },

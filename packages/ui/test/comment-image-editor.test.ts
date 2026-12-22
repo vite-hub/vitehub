@@ -1,0 +1,232 @@
+// @vitest-environment happy-dom
+
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h, Teleport } from "vue";
+
+import { CommentComposer } from "../src/index.ts";
+import { CommentImageEditor } from "../src/internal/comment-image-editor.ts";
+
+const sink = new Proxy(function () {}, { get: () => sink, apply: () => sink, set: () => true }) as never;
+let canvasType = "image/png";
+let context: unknown = sink;
+
+const ButtonStub = defineComponent({
+  inheritAttrs: false,
+  setup(_props, { attrs, slots }) {
+    return () => {
+      const { "data-slot": slot, ...rest } = attrs;
+      return h("button", { ...rest, "data-part": slot, type: "button" }, slots.default?.());
+    };
+  },
+});
+const modal = (teleport: boolean) => defineComponent({
+  inheritAttrs: false,
+  props: { open: Boolean },
+  setup: (props, { slots }) => () => (props.open ? (teleport ? h(Teleport, { to: "body" }, slots.content?.() ?? []) : slots.content?.()) : null),
+});
+const stubs = { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) };
+const global = { stubs: { ...stubs, ViteHubModal: modal(false) } };
+const teleported = { stubs: { ...stubs, ViteHubModal: modal(true) } };
+const shot = new File(["png"], "shot.png", { type: "image/png" });
+const mounted: VueWrapper[] = [];
+
+beforeEach(() => {
+  context = sink;
+  canvasType = "image/png";
+  vi.stubGlobal("Path2D", class { addPath() {} });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => context as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done, type) => done(new Blob(["inked"], { type: type ?? canvasType })));
+  vi.spyOn(SVGElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 800, left: 0, top: 0, width: 1280 } as DOMRect);
+  Object.defineProperty(Element.prototype, "setPointerCapture", { configurable: true, value: () => undefined });
+  Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", { configurable: true, get: () => 1280 });
+  Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", { configurable: true, get: () => 800 });
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test/1");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function editor(props: Record<string, unknown> = {}) {
+  const wrapper = mount(CommentImageEditor, { attachTo: document.body, global, props: { image: { file: shot, url: "blob:test/1" }, open: true, ...props } });
+  mounted.push(wrapper);
+  return wrapper;
+}
+
+async function draw(root: ParentNode) {
+  const layer = root.querySelector("[data-slot=comment-image-editor-ink]")!;
+  const at = (type: string, x: number, y: number) => layer.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1 }));
+  at("pointerdown", 100, 100);
+  at("pointermove", 400, 300);
+  at("pointerup", 400, 300);
+  await flushPromises();
+}
+
+function composer(props: Record<string, unknown> = {}) {
+  const wrapper = mount(CommentComposer, { attachTo: document.body, global: teleported, props: { autofocus: false, editImages: true, files: [shot], modelValue: "Looks off", ...props } });
+  mounted.push(wrapper);
+  return wrapper;
+}
+
+describe("CommentImageEditor", () => {
+  it("puts the picture and the drawing pill on the left and the comment on the right, in the pill's order", async () => {
+    const wrapper = editor({ modelValue: "Hi" });
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-image-editor-stage] [data-slot=comment-image-editor-frame]").exists()).toBe(true);
+    const pill = wrapper.get("[data-slot=comment-image-editor-pill]");
+    expect(pill.attributes("role")).toBe("toolbar");
+    expect(pill.findAll("[data-tip]").map((button) => button.attributes("aria-label"))).toEqual(["Marker", "Pen", "Arrow", "Text"]);
+    expect(pill.findAll("[data-color]").map((button) => button.attributes("data-color"))).toEqual(["pink", "amber", "blue", "green"]);
+    expect(pill.findAll("[data-size]")).toHaveLength(4);
+    const labels = pill.findAll("button").map((button) => button.attributes("aria-label") ?? button.text());
+    expect(labels.slice(-3)).toEqual(["Undo", "Cancel", "Done"]);
+    expect(wrapper.get("textarea").element.value).toBe("Hi");
+    expect(wrapper.get("[data-part=comment-image-editor-send]").text()).toBe("Send");
+  });
+
+  it("keeps the tool, size and colour you pick", async () => {
+    const wrapper = editor();
+    await wrapper.get("[data-tip=arrow]").trigger("click");
+    await wrapper.get("[data-color=blue]").trigger("click");
+    await wrapper.get("button[data-size='3']").trigger("click");
+    await draw(wrapper.element);
+    const stroke = wrapper.get("[data-slot=comment-image-editor-ink] path");
+    expect(stroke.attributes("stroke")).toBe("#2563eb");
+    expect(stroke.attributes("stroke-width")).toBe("8");
+    await wrapper.get("button[data-tip=arrow]").trigger("click");
+    expect(wrapper.get("button[data-tip=arrow]").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get("button[data-size='3']").attributes("aria-pressed")).toBe("true");
+    await wrapper.get("[data-slot=comment-image-editor]").trigger("keydown", { key: "t" });
+    expect(wrapper.get("button[data-tip=text]").attributes("aria-pressed")).toBe("true");
+  });
+
+  it("closes with Escape, the close button and Done, handing back the drawing as a file of the same name", async () => {
+    const wrapper = editor();
+    await draw(wrapper.element);
+    await wrapper.get("[data-slot=comment-image-editor]").trigger("keydown", { key: "Escape" });
+    await vi.waitFor(() => expect(wrapper.emitted("close")).toHaveLength(1));
+    await wrapper.get("[data-part=comment-image-editor-close]").trigger("click");
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.emitted("close")).toHaveLength(3));
+    const [file] = wrapper.emitted<[File]>("close")![0]!;
+    expect(file).toBeInstanceOf(File);
+    expect(file.name).toBe("shot.png");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+  });
+
+  it("gives the file no new file when nothing was drawn, and a PNG name when the type changes", async () => {
+    const wrapper = editor();
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.emitted("close")).toEqual([[undefined]]));
+    const gif = editor({ image: { file: new File(["g"], "move.gif", { type: "image/gif" }), url: "blob:test/2" } });
+    await draw(gif.element);
+    await gif.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(gif.emitted("close")).toHaveLength(1));
+    expect(gif.emitted<[File]>("close")![0]![0].name).toBe("move.png");
+  });
+
+  it("sends with the textarea's Enter and the Send button, but not with Shift+Enter or without text", async () => {
+    const wrapper = editor({ modelValue: "Hi" });
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter", shiftKey: true });
+    expect(wrapper.emitted("send")).toBeUndefined();
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    await vi.waitFor(() => expect(wrapper.emitted("send")).toHaveLength(1));
+    await wrapper.get("[data-part=comment-image-editor-send]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.emitted("send")).toHaveLength(2));
+    await wrapper.setProps({ canSend: false });
+    await flushPromises();
+    expect(wrapper.get("[data-part=comment-image-editor-send]").attributes("disabled")).toBeDefined();
+  });
+
+  it("shares the text with the composer and stays open when the drawing cannot be saved", async () => {
+    context = null;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const wrapper = editor();
+    await draw(wrapper.element);
+    await wrapper.get("textarea").setValue("Typed");
+    expect(wrapper.emitted("update:modelValue")).toEqual([["Typed"]]);
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.get("[role=alert]").text()).toContain("Couldn't save the drawing"));
+    expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
+  it("cancels, removes and undoes", async () => {
+    const wrapper = editor();
+    await wrapper.get("[data-slot=comment-image-editor-cancel]").trigger("click");
+    await wrapper.get("[data-part=comment-image-editor-remove]").trigger("click");
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    expect(wrapper.emitted("remove")).toHaveLength(1);
+    expect(wrapper.get("[aria-label=Undo]").attributes("disabled")).toBeDefined();
+    await draw(wrapper.element);
+    expect(wrapper.get("[aria-label=Undo]").attributes("disabled")).toBeUndefined();
+    await wrapper.get("[aria-label=Undo]").trigger("click");
+    expect(wrapper.get("[aria-label=Undo]").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("[data-slot=comment-image-editor-ink] path").exists()).toBe(false);
+  });
+});
+
+describe("composer with the picture editor", () => {
+  const thumbnail = (wrapper: VueWrapper) => wrapper.get("[aria-label='Edit shot.png']");
+
+  it("opens the overlay from a click on the picture, which has no Remove button", async () => {
+    const wrapper = composer();
+    await flushPromises();
+    expect(wrapper.find("[aria-label='Remove shot.png']").exists()).toBe(false);
+    expect(document.querySelector("[data-slot=comment-image-editor]")).toBeNull();
+    await thumbnail(wrapper).trigger("click");
+    expect(document.querySelector("[data-slot=comment-image-editor]")).not.toBeNull();
+  });
+
+  it("keeps the text on close and puts the drawing in the files", async () => {
+    const wrapper = composer();
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    await draw(document.body);
+    const field = document.querySelector("textarea[placeholder]:not([data-slot])") as HTMLTextAreaElement;
+    field.value = "Changed";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["Changed"]);
+    document.querySelector("[data-slot=comment-image-editor]")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    await vi.waitFor(() => expect(document.querySelector("[data-slot=comment-image-editor]")).toBeNull());
+    const [files] = wrapper.emitted<[File[]]>("update:files")!.at(-1)!;
+    expect(files).toHaveLength(1);
+    expect(files[0]).not.toBe(shot);
+    expect(files[0]!.name).toBe("shot.png");
+  });
+
+  it("drops the drawing on Cancel and removes the picture from inside the overlay", async () => {
+    const wrapper = composer();
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    await draw(document.body);
+    document.querySelector<HTMLElement>("[data-slot=comment-image-editor-cancel]")!.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-slot=comment-image-editor]")).toBeNull());
+    expect(wrapper.emitted("update:files")).toBeUndefined();
+    await thumbnail(wrapper).trigger("click");
+    document.querySelector<HTMLElement>("[data-part=comment-image-editor-remove]")!.click();
+    await vi.waitFor(() => expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[]]));
+  });
+
+  it("sends the comment with the composer's own send", async () => {
+    const wrapper = composer();
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    document.querySelector<HTMLElement>("[data-part=comment-image-editor-send]")!.click();
+    await vi.waitFor(() => expect(wrapper.emitted("submit")).toHaveLength(1));
+    expect(wrapper.emitted<[{ body: string; files: File[] }]>("submit")![0]![0]).toMatchObject({ body: "Looks off", files: [shot] });
+  });
+
+  it("keeps the old behaviour with edit-images off or a preview-image viewer", async () => {
+    const off = composer({ editImages: false });
+    await flushPromises();
+    expect(off.find("[aria-label='Edit shot.png']").exists()).toBe(false);
+    expect(off.find("[aria-label='Remove shot.png']").exists()).toBe(true);
+    const preview = composer({ previewImage: vi.fn() });
+    await flushPromises();
+    expect(preview.find("[aria-label='Edit shot.png']").exists()).toBe(false);
+  });
+});
