@@ -45,6 +45,7 @@
 
   [data-slot="line-chart-label"] {
     color: var(--line-chart-color, var(--vh-highlighted));
+    left: var(--line-chart-x);
     padding-inline: 0.375rem;
     position: absolute;
     white-space: nowrap;
@@ -115,13 +116,16 @@
   [data-slot="line-chart-band"] {
     background: color-mix(in oklab, var(--line-chart-tone, var(--vh-muted)) 12%, transparent);
     inset-block: 0;
+    left: var(--line-chart-x);
     position: absolute;
+    right: calc(100% - var(--line-chart-end));
   }
 
   [data-slot="line-chart-rule"],
   [data-slot="line-chart-crosshair"] {
     border-inline-start: 1px solid var(--line-chart-color, var(--line-chart-tone, var(--vh-border-accented)));
     inset-block: 0;
+    left: var(--line-chart-x);
     pointer-events: none;
     position: absolute;
   }
@@ -139,10 +143,16 @@
     border: 2px solid var(--vh-bg);
     border-radius: 9999px;
     height: 0.625rem;
+    left: var(--line-chart-x);
     margin: -0.3125rem;
     pointer-events: none;
     position: absolute;
+    top: var(--line-chart-y);
     width: 0.625rem;
+  }
+
+  [data-slot="line-chart-crosshair"] > [data-slot="line-chart-dot"] {
+    left: 0;
   }
 
   [data-slot="line-chart-cursor"] {
@@ -202,6 +212,7 @@
 
   [data-slot="line-chart-tick"] {
     bottom: 0;
+    left: var(--line-chart-x);
     position: absolute;
     white-space: nowrap;
   }
