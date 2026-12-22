@@ -36,6 +36,7 @@
 @import "../registry/ticket-view/ticket-view.css";
 @import "../registry/activity-timeline/activity-timeline.css";
 @import "./tokens.css";
+@import "./page-pill.css";
 @import "./image.css";
 @import "./primitive-rail-parts.css";
 @import "./collaboration.css";
