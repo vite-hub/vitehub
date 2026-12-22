@@ -376,9 +376,10 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   const { default: postgres } = await import("postgres")
   // SAFETY: postgres.js accepts its own parsed options through their internal `shared` field, preserving resolved
   // hosts, credentials and socket hooks. Its constructor types describe only unparsed options.
-  const locks = postgres({ ...sql.options, max: postgresLockedSaves, onnotice: () => {} } as unknown as import("postgres").Options<{}>)
+  const connect = (options: { max: number, port?: number[] }) => postgres({ ...sql.options, onnotice: () => {}, ...options } as unknown as import("postgres").Options<{}>)
+  const locks = connect({ max: postgresLockedSaves })
   const sessionListener = isSupabaseTransactionPooler(`postgres://${sql.options.host[0]}:${sql.options.port[0]}`)
-    ? postgres({ ...sql.options, max: 1, onnotice: () => {}, port: [5432] } as unknown as import("postgres").Options<{}>)
+    ? connect({ max: 1, port: [5432] })
     : undefined
   const end = async () => {
     await Promise.all([locks.end({ timeout: 5 }), sessionListener?.end({ timeout: 5 })])
