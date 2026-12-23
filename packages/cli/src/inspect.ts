@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import { collectViteHubConfigInspection, collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { PROVISION_STATE_FILE, readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { isRecord } from "@vite-hub/internal/object"
-import { commandOf } from "@vite-hub/internal/operations"
+import { commandOf, table } from "@vite-hub/internal/operations"
 import { basename, dirname, relative, resolve } from "pathe"
 
 import { capabilityReaders } from "./capabilities.ts"
@@ -52,6 +52,37 @@ function parseArgs(args: string[], options: { kind: boolean }): ParsedInspectArg
   return parsed
 }
 
+function handleInspectCommand(
+  args: string[],
+  context: InspectContext,
+  options: { description: readonly string[], extraOptions?: readonly string[], kind?: boolean, positional?: boolean, usage: string },
+): { exitCode: number } | { names: string[], parsed: ParsedInspectArgs } {
+  const flagArgs = options.positional ? args.filter(arg => arg.startsWith("-")) : args
+  const names = options.positional ? args.filter(arg => !arg.startsWith("-")) : []
+  const parsed = parseArgs(flagArgs, { kind: Boolean(options.kind) })
+  if (parsed.help) {
+    const pad = options.kind ? "   " : ""
+    context.stdout.write([
+      `Usage: ${options.usage}`,
+      "",
+      ...options.description,
+      "",
+      "Options:",
+      ...(options.extraOptions ?? []),
+      `  --json      ${pad}Print machine-readable JSON.`,
+      `  -h, --help  ${pad}Show this help.`,
+      "",
+    ].join("\n"))
+    return { exitCode: 0 }
+  }
+  const error = parsed.error ?? (names.length > 1 ? `Unexpected argument: ${names[1]}` : undefined)
+  if (error) {
+    context.stderr.write(`${error}\nUsage: ${options.usage}\n`)
+    return { exitCode: 1 }
+  }
+  return { names, parsed }
+}
+
 function writeJson(context: InspectContext, value: unknown): void {
   context.stdout.write(`${JSON.stringify(redactInspectionValue(value), null, 2)}\n`)
 }
@@ -82,25 +113,14 @@ function operationInspector(operations: readonly AnyOperation[]) {
 }
 
 async function runDefinitions(args: string[], context: InspectContext, plugins: readonly unknown[], operations: readonly AnyOperation[]): Promise<number> {
-  const parsed = parseArgs(args, { kind: true })
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${definitionsUsage}`,
-      "",
-      "Lists the Definitions that each active package discovered.",
-      "",
-      "Options:",
-      "  --kind <kind>  Show one kind only, for example queue or rate-limit.",
-      "  --json         Print machine-readable JSON.",
-      "  -h, --help     Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  if (parsed.error) {
-    context.stderr.write(`${parsed.error}\nUsage: ${definitionsUsage}\n`)
-    return 1
-  }
+  const command = handleInspectCommand(args, context, {
+    description: ["Lists the Definitions that each active package discovered."],
+    extraOptions: ["  --kind <kind>  Show one kind only, for example queue or rate-limit."],
+    kind: true,
+    usage: definitionsUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { parsed } = command
 
   const inspectors = [...await collectViteHubDefinitionInspectors(plugins), ...(operations.length ? [operationInspector(operations)] : [])]
   const selected = parsed.kind ? inspectors.filter(inspector => inspector.kind === parsed.kind) : inspectors
@@ -184,26 +204,16 @@ function restoreDeploymentEnvSecretFlags(report: ProviderOutputReport, redacted:
 }
 
 async function runProviderOutput(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
-  const parsed = parseArgs(args, { kind: false })
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${providerOutputUsage}`,
-      "",
+  const command = handleInspectCommand(args, context, {
+    description: [
       "Lists generated Provider Output files and shows which exist.",
       "Run a production build first to generate deployment output.",
       "JSON output includes file contents with credentials and Worker vars redacted.",
-      "",
-      "Options:",
-      "  --json      Print machine-readable JSON.",
-      "  -h, --help  Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  if (parsed.error) {
-    context.stderr.write(`${parsed.error}\nUsage: ${providerOutputUsage}\n`)
-    return 1
-  }
+    ],
+    usage: providerOutputUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { parsed } = command
 
   const entries = [
     ...await collectViteHubProviderOutputEntries(plugins),
@@ -285,26 +295,16 @@ function describeSource(resource: ViteHubResourceSummary): string {
 }
 
 async function runResources(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
-  const parsed = parseArgs(args, { kind: false })
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${resourcesUsage}`,
-      "",
+  const command = handleInspectCommand(args, context, {
+    description: [
       "Lists the host resources that Definitions and stores map to: D1, KV, R2, Queues, Workflows, Schedule cron triggers, Vercel Blob, the Agent state Durable Object, and the Sandbox Durable Object and Container.",
       "Shows each resource name, its id, and where the id came from: config, env, Provision State, generated provider output, or the host binds it by name.",
       "Reads local config and files only. It never calls a provider API.",
-      "",
-      "Options:",
-      "  --json      Print machine-readable JSON.",
-      "  -h, --help  Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  if (parsed.error) {
-    context.stderr.write(`${parsed.error}\nUsage: ${resourcesUsage}\n`)
-    return 1
-  }
+    ],
+    usage: resourcesUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { parsed } = command
 
   const generatedIds = readGeneratedWranglerIds(await collectViteHubProviderOutputEntries(plugins))
   const resources = (await collectViteHubResourceSummaries(plugins)).map((resource): ViteHubResourceSummary => {
@@ -387,25 +387,15 @@ function readRoutes(rootDir: string, handlers: readonly unknown[]): RouteReport[
 }
 
 async function runRoutes(args: string[], context: InspectContext, handlers: readonly unknown[]): Promise<number> {
-  const parsed = parseArgs(args, { kind: false })
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${routesUsage}`,
-      "",
+  const command = handleInspectCommand(args, context, {
+    description: [
       "Lists the server routes and middleware that ViteHub and other Vite plugins add to the production build.",
       "Shows each method, path, owner, and handler file. Routes in server/routes and server/api are not listed.",
-      "",
-      "Options:",
-      "  --json      Print machine-readable JSON.",
-      "  -h, --help  Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  if (parsed.error) {
-    context.stderr.write(`${parsed.error}\nUsage: ${routesUsage}\n`)
-    return 1
-  }
+    ],
+    usage: routesUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { parsed } = command
 
   const routes = readRoutes(context.rootDir, handlers)
   if (parsed.json) {
@@ -416,38 +406,23 @@ async function runRoutes(args: string[], context: InspectContext, handlers: read
     context.stdout.write("No plugin adds a server route.\n")
     return 0
   }
-  const methodWidth = Math.max(6, ...routes.map(route => route.method.length))
-  const routeWidth = Math.max(4, ...routes.map(route => route.route.length))
-  const ownerWidth = Math.max(5, ...routes.map(route => route.owner.length))
-  const lines = [`${"METHOD".padEnd(methodWidth)}  ${"PATH".padEnd(routeWidth)}  ${"OWNER".padEnd(ownerWidth)}  HANDLER`]
-  for (const route of routes) {
-    lines.push(`${route.method.padEnd(methodWidth)}  ${route.route.padEnd(routeWidth)}  ${route.owner.padEnd(ownerWidth)}  ${route.handler}${route.middleware ? "  (middleware)" : ""}`)
-  }
-  lines.push("")
-  context.stdout.write(lines.join("\n"))
+  context.stdout.write(`${table([
+    ["METHOD", "PATH", "OWNER", "HANDLER"],
+    ...routes.map(route => [route.method, route.route, route.owner, `${route.handler}${route.middleware ? "  (middleware)" : ""}`]),
+  ])}\n`)
   return 0
 }
 
 async function runConfig(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
-  const parsed = parseArgs(args, { kind: false })
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${configUsage}`,
-      "",
+  const command = handleInspectCommand(args, context, {
+    description: [
       "Prints the final ViteHub options and where each top-level option comes from:",
       "file (vitehub.config.ts), nuxt.config, inline (vitehub() or the module options), or default.",
-      "",
-      "Options:",
-      "  --json      Print machine-readable JSON.",
-      "  -h, --help  Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  if (parsed.error) {
-    context.stderr.write(`${parsed.error}\nUsage: ${configUsage}\n`)
-    return 1
-  }
+    ],
+    usage: configUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { parsed } = command
   const config = await collectViteHubConfigInspection(plugins)
   if (!config) {
     context.stderr.write("No ViteHub options found. Add vitehub() to the Vite plugins or vite-hub/nuxt to the Nuxt modules.\n")
@@ -460,14 +435,10 @@ async function runConfig(args: string[], context: InspectContext, plugins: reado
     return 0
   }
   const keys = Object.keys(config.sources).sort()
-  const keyWidth = Math.max(6, ...keys.map(key => key.length))
-  const sourceWidth = Math.max(6, ...keys.map(key => config.sources[key]!.length))
-  const lines = [`Config file: ${report.file ?? "none"}`, "", `${"OPTION".padEnd(keyWidth)}  ${"SOURCE".padEnd(sourceWidth)}  VALUE`]
-  for (const key of keys) {
-    lines.push(`${key.padEnd(keyWidth)}  ${config.sources[key]!.padEnd(sourceWidth)}  ${JSON.stringify(options[key])}`)
-  }
-  lines.push("")
-  context.stdout.write(lines.join("\n"))
+  context.stdout.write(`Config file: ${report.file ?? "none"}\n\n${table([
+    ["OPTION", "SOURCE", "VALUE"],
+    ...keys.map(key => [key, config.sources[key]!, JSON.stringify(options[key])]),
+  ])}\n`)
   return 0
 }
 
@@ -477,27 +448,16 @@ function formatCapability(value: unknown): string {
 
 async function runCapabilities(args: string[], context: InspectContext): Promise<number> {
   const primitives = capabilityReaders.map(reader => reader.primitive)
-  const parsed = parseArgs(args.filter(arg => arg.startsWith("-")), { kind: false })
-  const names = args.filter(arg => !arg.startsWith("-"))
-  if (parsed.help) {
-    context.stdout.write([
-      `Usage: ${capabilitiesUsage}`,
-      "",
+  const command = handleInspectCommand(args, context, {
+    description: [
       "Shows what the driver of each primitive can do: each flag or limit, and the reason for each flag that is false.",
       `Primitives: ${primitives.join(", ")}.`,
-      "",
-      "Options:",
-      "  --json      Print machine-readable JSON.",
-      "  -h, --help  Show this help.",
-      "",
-    ].join("\n"))
-    return 0
-  }
-  const error = parsed.error ?? (names.length > 1 ? `Unexpected argument: ${names[1]}` : undefined)
-  if (error) {
-    context.stderr.write(`${error}\nUsage: ${capabilitiesUsage}\n`)
-    return 1
-  }
+    ],
+    positional: true,
+    usage: capabilitiesUsage,
+  })
+  if ("exitCode" in command) return command.exitCode
+  const { names, parsed } = command
   const readers = names.length ? capabilityReaders.filter(reader => reader.primitive === names[0]) : capabilityReaders
   if (!readers.length) {
     context.stderr.write(`Unknown primitive: ${names[0]}\nAvailable primitives: ${primitives.join(", ")}\n`)

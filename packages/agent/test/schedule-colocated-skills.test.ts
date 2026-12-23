@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { builtinModules } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -10,11 +9,12 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { prepareViteHubProviderSources } from "@vite-hub/internal/build/vite"
 
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 
 it.each(["default-expression", "default-binding", "default-reexport", "named-channel", "named-channel-const", "named-channel-satisfies"])("preserves discovered Skills when a built Schedule directly extends an Agent (%s)", async (exportForm) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-colocated-skills-"))
+  const root = await tempDir("vitehub-schedule-colocated-skills-")
   const seen: string[] = []
   vi.stubGlobal("__vitehubScheduleColocatedSkillsProof", seen)
   try {
@@ -103,7 +103,6 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
     expect(seen).toEqual(["Review the report.", "Review the report."])
   }
   finally {
-    await rm(root, { recursive: true, force: true })
     vi.unstubAllGlobals()
   }
 }, 30_000)

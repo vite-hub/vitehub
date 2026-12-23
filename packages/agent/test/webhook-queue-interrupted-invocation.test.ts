@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,6 +6,7 @@ import { defineAgent } from "../src/index.ts"
 import { agentInvocationId, createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const scope = "webhook:review:github:github:"
 const runId = "delivery-interrupted"
@@ -15,7 +14,7 @@ const runId = "delivery-interrupted"
 type QueueState = ReturnType<typeof createLibsqlAgentState>
 
 async function setup(failAfterAbort = false) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-interrupted-invocation-"))
+  const stateDir = await tempDir("vitehub-webhook-interrupted-invocation-")
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
   const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
   const run = vi.fn(async ({ input }: { input: { abortSignal?: AbortSignal } }) => {
@@ -58,7 +57,6 @@ async function setup(failAfterAbort = false) {
     async cleanup() {
       await Promise.allSettled(stops.map(stop => stop()))
       await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     },
   }
 }
