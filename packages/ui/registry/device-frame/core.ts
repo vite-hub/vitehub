@@ -23,8 +23,8 @@ export const DEVICE_FRAME_HANDLES = [
 ] as const;
 
 export function readStoredSize(key: string | undefined): DeviceFrameSize | undefined {
-  if (!key || typeof localStorage === "undefined") return undefined;
   try {
+    if (!key || typeof localStorage === "undefined") return undefined;
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!value || typeof value !== "object") return undefined;
     const { on, id, width, height, zoom }: Record<string, unknown> = { ...value };
@@ -37,8 +37,8 @@ export function readStoredSize(key: string | undefined): DeviceFrameSize | undef
 }
 
 export function writeStoredSize(key: string | undefined, size: DeviceFrameSize): void {
-  if (!key || typeof localStorage === "undefined") return;
   try {
+    if (!key || typeof localStorage === "undefined") return;
     localStorage.setItem(key, JSON.stringify(size));
   }
   catch {
