@@ -54,7 +54,7 @@ Use Workspace for writable file-tree state, mounted Sources, path rules, snapsho
 
 Enable Workspace with `vitehub add workspace`. Define named Workspaces in `server/workspaces/<name>.ts` using `defineWorkspace()` from `vite-hub/workspace`, and open them with `useWorkspace(name)` or `useWorkspace(name, { mode: 'write' })`. Mounted Sources stay read-only (`WORKSPACE_SOURCE_READ_ONLY`); path rules restrict writes and media types, not reads.
 
-Pick a durable Store explicitly for production. Cloudflare defaults to Memory (`WORKSPACE_STORE_IN_WORKER_MEMORY`). Production Vercel defaults to Memory only if neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at build time. Retained history (`history.commit()`, refs, revisions) requires the Blob + Database Store or the GitHub Store; neither prunes committed revisions.
+Pick a durable Store explicitly for production. Cloudflare defaults to Memory (`WORKSPACE_STORE_IN_WORKER_MEMORY`). Production Vercel defaults to Memory only if neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at build time, and the build prints the same notice. Retained history (`history.commit()`, refs, revisions) requires the Blob + Database Store or the GitHub Store; neither prunes committed revisions.
 
 Prove read, scoped write, denied write on a Source path, `diff()`, and restart or provider persistence.
 ::
