@@ -18,6 +18,7 @@ export default defineConfig({
       "src/browser-environment.ts",
       "src/channel-archive.ts",
       "src/cli.ts",
+      "src/concurrency.ts",
       "src/config-edit.ts",
       "src/console.ts",
       "src/console-mcp.ts",

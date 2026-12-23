@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
