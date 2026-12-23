@@ -218,7 +218,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
   return {
     get: order => guarded("read a payment", () => one(eq(table().order, order))),
     bySession: session => guarded("read a payment", () => one(eq(table().session, session))),
-    list: ({ status, limit = 100 } = {}) => guarded("list payments", async () => {
+    list: ({ status, limit = 100 }: ListPaymentsOptions = {}) => guarded("list payments", async () => {
       const t = table()
       const rows = await db().select().from(t).where(status ? eq(t.status, status) : undefined).orderBy(desc(t.updatedAt)).limit(Math.min(Math.max(1, limit), 500))
       return rows.map(toPayment)

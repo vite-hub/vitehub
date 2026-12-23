@@ -41,7 +41,7 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/suppor
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
 - Background work: [Queue](/docs/queue), [Workflow](/docs/workflow), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
-- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress), [Forms](/docs/forms)
+- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress), [Forms](/docs/forms), [Payments](/docs/payments)
 - Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
 - Content: [Content](/docs/content), [Source](/docs/source), [CMS](/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
 - Operate: [Env](/docs/env), [Logs](/docs/logs), [Sandbox](/docs/sandbox), [Browser](/docs/browser), [Shell](/docs/shell), [Forge](/docs/forge)

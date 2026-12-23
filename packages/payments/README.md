@@ -16,13 +16,13 @@
 
 Default-export a definition from `server/payments.ts`:
 
-```ts
+```ts [server/payments.ts]
 import { definePayments, stripe } from "@vite-hub/payments"
 
 export default definePayments({
   provider: stripe(),
   async onPaid(order) {
-    await sendTheBook(order.email, order.order)
+    console.log(`Order ${order.order} is paid. Attempt ${order.attempt}.`)
   },
 })
 ```

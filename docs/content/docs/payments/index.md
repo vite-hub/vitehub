@@ -34,7 +34,7 @@ Payments runs on every host with a ViteHub [Database](/docs/database). Read [Pay
 - A signed webhook route at `/_vitehub/payments/webhook`. It runs [`onPaid`](/docs/payments/configure#onpaid) once for each paid order.
 - A local checkout page on the dev server, so you can pay with no Stripe account.
 - The `vitehub payments` commands, MCP tools, and a Console section that list orders and run `onPaid` again.
-- [Diagnostics](/docs/payments/diagnostics) that explain how to fix each error.
+- [Diagnostics](/docs/payments/diagnostics) for each error.
 
 ## Limits
 

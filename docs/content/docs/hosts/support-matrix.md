@@ -72,7 +72,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
-| Payments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Stripe + host database | Database |
+| Payments | Stripe Checkout | Stripe Checkout | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe + host database | Stripe Checkout |
 <!-- support-matrix:application-features:end -->
 
 ## Deployment
