@@ -28,7 +28,7 @@ async function search(query) {
 }
 
 await database.execute("DELETE FROM posts")
-assert.match(await cli("rebuild", "posts"), /^Rebuilt posts: read 0 rows, added 0, removed \d+\.$/m)
+assert.match(await cli("rebuild", "posts"), /^Rebuilt posts: read 0 rows, added 0, updated 0, removed \d+\.$/m)
 
 for (const post of [
   { id: "p1", title: "Block editor", body: "Write posts with blocks.", published: true },
@@ -57,7 +57,7 @@ assert.deepEqual(await search("cafe"), [])
 
 await database.execute("INSERT INTO posts (id, title, body, published) VALUES ('p4', 'Harbour lights', 'A post from before the index.', 1)")
 assert.deepEqual(await search("harbour"), [])
-assert.match(await cli("rebuild", "posts"), /^Rebuilt posts: read 3 rows, added 1, removed 0\.$/m)
+assert.match(await cli("rebuild", "posts"), /^Rebuilt posts: read 3 rows, added 1, updated 0, removed 0\.$/m)
 assert.deepEqual(await search("harbour"), ["p4"])
 assert.match(await cli("list"), /posts\s+title, body\s+3/)
 

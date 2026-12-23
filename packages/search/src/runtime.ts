@@ -126,10 +126,30 @@ async function withDatabase<T>(run: () => Promise<T>): Promise<Result<T>> {
 
 const pageSize = 200
 
+function sameText(stored: readonly string[], entry: SearchEntry): boolean {
+  return stored.every((value, position) => value === (entry.fields[position] ?? ""))
+}
+
+async function readPage(name: string, definition: SearchDefinition, after: string | undefined): Promise<SearchEntry[]> {
+  let page: unknown
+  try {
+    page = await definition.rows({ after, limit: pageSize })
+  }
+  catch (error) {
+    throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} failed.`, cause: error })
+  }
+  if (!Array.isArray(page) || page.length > pageSize) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} must return a list of at most ${pageSize} rows.` })
+  return page.map((row) => {
+    const entry = readEntry(definition, row)
+    if (typeof entry === "string") throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name}: ${entry}` })
+    return entry
+  })
+}
+
 /**
- * Add the rows of `rows()` that the index does not have, and remove the entries whose id `rows()` no longer gives.
- * It never changes the text of an entry, so a write during the rebuild keeps its newer text. Entries that a write
- * adds during the rebuild stay.
+ * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
+ * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
+ * text only if no `put()` changed the entry since it read the index, so a write during the rebuild keeps its newer text.
  */
 export async function rebuildSearch(name: string): Promise<Result<SearchRebuildResult>> {
   const search = installed()
@@ -140,30 +160,28 @@ export async function rebuildSearch(name: string): Promise<Result<SearchRebuildR
     const statements = searchStatements(db)
     const upTo = await statements.lastRow()
     const seen = new Set<string>()
-    const result: SearchRebuildResult = { index: name, added: 0, removed: 0, rows: 0 }
+    const result: SearchRebuildResult = { index: name, added: 0, updated: 0, removed: 0, rows: 0 }
     let after: string | undefined
     for (;;) {
-      let page: unknown
-      try {
-        page = await definition.rows({ after, limit: pageSize })
-      }
-      catch (error) {
-        throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} failed.`, cause: error })
-      }
-      if (!Array.isArray(page) || page.length > pageSize) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} must return a list of at most ${pageSize} rows.` })
-      const entries: SearchEntry[] = []
-      for (const row of page) {
-        const entry = readEntry(definition, row)
-        if (typeof entry === "string") throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name}: ${entry}` })
+      const entries = await readPage(name, definition, after)
+      for (const entry of entries) {
         if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
         seen.add(entry.id)
-        entries.push(entry)
       }
       result.rows += entries.length
-      const present = new Set(await statements.existing(name, entries.map(entry => entry.id)))
-      const absent = entries.filter(entry => !present.has(entry.id))
-      if (absent.length) await db.batch(statements.addAbsent(name, absent))
+      const stored = new Map((await statements.stored(name, entries.map(entry => entry.id))).map(entry => [entry.id, entry]))
+      const absent = entries.filter(entry => !stored.has(entry.id))
+      const writes = statements.addAbsent(name, absent)
       result.added += absent.length
+      if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
+        for (const entry of await readPage(name, definition, after)) {
+          const current = stored.get(entry.id)
+          if (!current || sameText(current.fields, entry)) continue
+          writes.push(...statements.replace(current.row, entry))
+          result.updated++
+        }
+      }
+      if (writes.length) await db.batch(writes)
       if (entries.length < pageSize) break
       after = entries.at(-1)!.id
     }

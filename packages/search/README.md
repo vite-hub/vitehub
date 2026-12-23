@@ -13,7 +13,7 @@
 
 ## Define an index
 
-```ts
+```ts fragment
 // server/search/posts.ts
 import { asc, gt } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
@@ -34,7 +34,7 @@ export default defineSearch({
 
 ## Write and search
 
-```ts
+```ts fragment
 import { useSearch } from "vite-hub/search"
 
 const index = useSearch("posts")
@@ -48,4 +48,4 @@ const rows = await db.select({ title: schema.posts.title, snippet: match.snippet
   .orderBy(desc(match.score))
 ```
 
-Search matches the start of words, not the middle. The last word of a query can be the start of a word. Case and accents do not count. SQLite, libSQL, and D1 use FTS5. Postgres uses `tsvector`.
+Search matches the start of words, not the middle. The last word of a query can be the start of a word. Case and the accents of Latin letters do not count. SQLite, libSQL, and D1 use FTS5. Postgres uses `tsvector`.

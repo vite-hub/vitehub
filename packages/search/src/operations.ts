@@ -29,7 +29,7 @@ function formatList(rows: SearchIndexSummary[]): string {
 }
 
 function reportRebuild(row: SearchRebuildResult): string {
-  return `Rebuilt ${row.index}: read ${row.rows} rows, added ${row.added}, removed ${row.removed}.`
+  return `Rebuilt ${row.index}: read ${row.rows} rows, added ${row.added}, updated ${row.updated}, removed ${row.removed}.`
 }
 
 function formatTest(rows: SearchTestRow[]): string {

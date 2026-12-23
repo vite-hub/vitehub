@@ -80,12 +80,13 @@ vitehub database migrate
 Run `put()` in the same batch as the insert. When the batch fails, the index has no entry for the post:
 
 ```ts [server/api/posts.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 import { useSearch } from 'vite-hub/search'
 
 export default defineEventHandler(async (event) => {
   const post = await readBody<{ id: string, title: string, body: string, published: boolean }>(event)
+  if (!post) throw new HTTPError({ status: 400, message: 'Send the post as JSON.' })
   const { db, schema } = useDatabase('default')
   await db.batch([
     db.insert(schema.posts).values(post),
@@ -97,7 +98,7 @@ export default defineEventHandler(async (event) => {
 
 `put()` replaces the text of a row that the index already has. To delete a post, run `remove()` in the same batch:
 
-```ts
+```ts fragment
 await db.batch([
   db.delete(schema.posts).where(eq(schema.posts.id, id)),
   ...useSearch('posts').remove(id),

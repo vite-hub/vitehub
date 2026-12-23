@@ -3,7 +3,7 @@ title: Search
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Full-text search over the rows of your own Database tables. Find rows by the start of their words, with no case and no accents, inside your own query and access rule.
+description: Full-text search over the rows of your own Database tables. Find rows by the start of their words, with no case and no Latin accents, inside your own query and access rule.
 navigation.order: 1
 icon: i-lucide-search
 ---
@@ -31,8 +31,8 @@ icon: i-lucide-search
 - [One file per index](/docs/search/configure#define-an-index): `server/search/<name>.ts` names the fields and how to read the rows again.
 - [Writes in your batch](/docs/search/configure#write-the-text-with-the-row): `put()` and `remove()` join the row's `db.batch()`, so a failed batch leaves no index entry.
 - [Your access rule](/docs/search/configure#search-in-your-query): join the `match()` subquery to your table and keep your own `where`.
-- [Words, not characters](/docs/search/configure#how-words-match): a query finds the start of words, with no case and no accents.
-- [Rebuild with no downtime](/docs/search/configure#rebuild-an-index): `vitehub search-index rebuild` adds missing rows while the app writes.
+- [Words, not characters](/docs/search/configure#how-words-match): a query finds the start of words, with no case and no Latin accents.
+- [Rebuild with no downtime](/docs/search/configure#rebuild-an-index): `vitehub search-index rebuild` adds missing rows and replaces changed text while the app writes.
 
 ## Limits
 

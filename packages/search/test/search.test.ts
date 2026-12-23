@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs"
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { desc, eq } from "drizzle-orm"
+import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { beforeEach, describe, expect, it } from "vitest"
+import { Miniflare } from "miniflare"
+import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
 import { toMigrationSql } from "../../database/src/internal/contributed-migrations.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
@@ -58,6 +60,35 @@ async function sqliteHarness(): Promise<Harness> {
   }
 }
 
+let worker: Miniflare | undefined
+
+afterAll(async () => {
+  await worker?.dispose()
+})
+
+async function d1Harness(): Promise<Harness> {
+  worker ??= new Miniflare({ compatibilityDate: "2026-07-30", d1Databases: ["DB"], modules: true, script: "export default { fetch: () => new Response('') }" })
+  const d1 = await worker.getD1Database("DB")
+  for (const table of ["drops", "vitehub_search", "vitehub_search_rows"]) await d1.prepare(`DROP TABLE IF EXISTS ${table}`).run()
+  for (const statement of [...migration("sqlite"), dropsTable]) await d1.prepare(statement).run()
+  const db = drizzleD1(d1 as never)
+  return {
+    db,
+    exec: async statement => await d1.prepare(statement).run(),
+    insert: drop => db.insert(sqliteDrops).values(drop),
+    async find(query, owner) {
+      const match = useSearch("drops").match(query)
+      return await db.select({ id: sqliteDrops.id, score: match.score, snippet: match.snippet }).from(sqliteDrops).innerJoin(match, eq(match.id, sqliteDrops.id)).where(eq(sqliteDrops.owner, owner)).orderBy(desc(match.score)).limit(20)
+    },
+    batch: async statements => await db.batch(statements as [never]),
+    async explain(statement) {
+      const query = (statement as { toSQL: () => { sql: string, params: unknown[] } }).toSQL()
+      const result = await d1.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).bind(...query.params).all<{ detail: string }>()
+      return result.results.map(row => row.detail).join("\n")
+    },
+  }
+}
+
 async function postgresHarness(): Promise<Harness> {
   const client = new PGlite()
   for (const statement of [...migration("postgresql"), dropsTable]) await client.exec(statement)
@@ -93,8 +124,9 @@ let onPage: (page: SearchPage) => Promise<void> = async () => {}
 const dropsIndex = defineSearch({
   fields: ["title", "text"],
   async rows(page) {
+    const rows = source.filter(row => page.after === undefined || row.id > page.after).sort((left, right) => left.id.localeCompare(right.id)).slice(0, page.limit)
     await onPage(page)
-    return source.filter(row => page.after === undefined || row.id > page.after).sort((left, right) => left.id.localeCompare(right.id)).slice(0, page.limit)
+    return rows
   },
 })
 
@@ -102,7 +134,7 @@ function entry(drop: Drop): SearchRow<readonly ["title", "text"]> {
   return { id: drop.id, title: drop.title, text: drop.body }
 }
 
-describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("search on %s", (name, createHarness) => {
+describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgresHarness]])("search on %s", (name, createHarness) => {
   let harness: Harness
 
   beforeEach(async () => {
@@ -111,7 +143,7 @@ describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("searc
     onPage = async () => {}
     installSearch({ indexes: { drops: dropsIndex }, useDatabase: () => harness.db })
     for (const drop of drops) await harness.batch([harness.insert(drop), ...useSearch("drops").put(entry(drop))])
-  })
+  }, 60_000)
 
   it("never gives a row that the app's own query excludes", async () => {
     expect((await harness.find("block", "ana")).map(row => row.id)).toEqual(["1"])
@@ -184,14 +216,59 @@ describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("searc
     source = source.filter(row => row.id !== "2").concat({ id: "4", title: "Old text", text: "" })
     onPage = async () => {
       onPage = async () => {}
+      source = source.map(row => row.id === "4" ? { ...row, title: "Newer text" } : row)
       await harness.batch([...useSearch("drops").put({ id: "4", title: "Newer text", text: "" }), ...useSearch("drops").put({ id: "5", title: "Added during the rebuild", text: "" })])
     }
-    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 1, removed: 1, rows: 3 }])
+    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 1, updated: 0, removed: 1, rows: 3 }])
     expect((await testSearch("drops", "newer"))[1]?.map(row => row.id)).toEqual(["4"])
     expect((await testSearch("drops", "old"))[1]).toEqual([])
     expect((await testSearch("drops", "secret"))[1]).toEqual([])
     expect((await testSearch("drops", "cafe"))[1]?.map(row => row.id)).toEqual(["3"])
     expect((await testSearch("drops", "during"))[1]?.map(row => row.id)).toEqual(["5"])
+  })
+
+  it("replaces the text that differs from rows(), and keeps the text of a put() after rows() read it", async () => {
+    source = drops.map(entry).map(row => ({ ...row, title: row.id === "2" ? row.title : `Changed ${row.title}` }))
+    let calls = 0
+    onPage = async () => {
+      calls++
+      if (calls !== 2) return
+      source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
+      await harness.batch(useSearch("drops").put({ id: "1", title: "Newest title", text: drops[0]!.body }))
+    }
+    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 2, removed: 0, rows: 3 }])
+    expect((await testSearch("drops", "newest"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await testSearch("drops", "changed"))[1]?.map(row => row.id)).toEqual(["3"])
+    expect((await testSearch("drops", "block"))[1]?.map(row => row.id)).toEqual(["2"])
+    calls = 0
+    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 0, removed: 0, rows: 3 }])
+  })
+
+  it("finds the words of each script by the word, its start, its case, and its NFD form, and keeps other words apart", async () => {
+    const words = ["йод", "Ёлка", "мой", "ガイド", "ブログ", "हिन्दी", "ελληνικά", "λόγος", "العَرَبِيَّة", "tiếng Việt", "Łódź", "한국어", "ไทยที่", "İstanbul"]
+    for (const [position, word] of words.entries()) {
+      const id = `word-${position}`
+      await harness.batch([harness.insert({ id, owner: "cy", title: word, body: "" }), ...useSearch("drops").put({ id, title: position % 2 ? word.normalize("NFD") : word, text: null })])
+    }
+    for (const [position, word] of words.entries()) {
+      for (const query of [word, word.normalize("NFD"), word.toUpperCase(), word.toLowerCase(), [...word.normalize("NFC")].slice(0, 2).join("")]) {
+        const rows = await harness.find(query, "cy")
+        expect(rows.map(row => row.id), query).toContain(`word-${position}`)
+      }
+      const [row] = await harness.find(word, "cy")
+      expect(snippetParts(row!.snippet).map(part => part.text).join("")).toBe(word.normalize("NFC"))
+    }
+    for (const other of ["カイド", "ホロク", "हनद", "иод", "елка", "мои", "λογοσ"]) expect(await harness.find(other, "cy"), other).toEqual([])
+    expect((await harness.find("tieng viet", "cy")).map(row => row.id)).toEqual(["word-9"])
+    expect((await harness.find("łodz", "cy")).map(row => row.id)).toEqual(["word-10"])
+    expect(await harness.find("lodz", "cy")).toEqual([])
+  })
+
+  it("saves a row with a long text, and indexes its first words", { timeout: 120_000 }, async () => {
+    const text = Array.from({ length: 150_000 }, (_, position) => `word${position.toString(36)}`).join(" ")
+    await harness.batch([harness.insert({ id: "long", owner: "ana", title: "Long", body: text }), ...useSearch("drops").put({ id: "long", title: "Long", text })])
+    expect((await harness.find("word0 word1 lon", "ana")).map(row => row.id)).toEqual(["long"])
+    expect((await harness.find("word2bi", "ana")).map(row => row.id)).toEqual(["long"])
   })
 
   it("reads rows() in pages until a page is shorter than the limit", async () => {
@@ -200,7 +277,7 @@ describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("searc
     onPage = async (page) => {
       pages.push(page)
     }
-    expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 450, removed: 3, rows: 450 })
+    expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 450, updated: 0, removed: 3, rows: 450 })
     expect(pages).toEqual([{ after: undefined, limit: 200 }, { after: "row-199", limit: 200 }, { after: "row-399", limit: 200 }])
   })
 
@@ -222,7 +299,7 @@ describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("searc
     expect(() => useSearch("drops").put({ id: "1", title: 3 as unknown as string })).toThrow(expect.objectContaining({ code: "SEARCH_ROW_INVALID" }))
     expect(() => useSearch("nope")).toThrow(expect.objectContaining({ code: "SEARCH_INDEX_UNKNOWN" }))
     expect((await testSearch("nope", "x"))[0]?.code).toBe("SEARCH_INDEX_UNKNOWN")
-    await harness.exec(name === "SQLite" ? "DROP TABLE vitehub_search_rows" : "DROP TABLE vitehub_search")
+    await harness.exec(name === "Postgres" ? "DROP TABLE vitehub_search" : "DROP TABLE vitehub_search_rows")
     const [error] = await listSearchIndexes()
     expect(searchErrors.is(error)).toBe(true)
     expect(error?.code).toBe("SEARCH_DATABASE_FAILED")
@@ -232,13 +309,14 @@ describe.each([["SQLite", sqliteHarness], ["Postgres", postgresHarness]])("searc
 it("gives the same rows for the same queries on SQLite and Postgres", async () => {
   const words = ["block", "BLOCK", "blo", "editor edi", "edicion", "rapida", "c", "c++", "e-mail", "mail", "#42", "42", "cafe", "café", "nandu", "naive", "resume", "a", "la", "x", "secret private", "notes about", "the"]
   const results: Record<string, string[][]> = {}
-  for (const [name, createHarness] of [["sqlite", sqliteHarness], ["postgres", postgresHarness]] as const) {
+  for (const [name, createHarness] of [["sqlite", sqliteHarness], ["d1", d1Harness], ["postgres", postgresHarness]] as const) {
     const harness = await createHarness()
     installSearch({ indexes: { drops: dropsIndex }, useDatabase: () => harness.db })
     for (const drop of drops) await harness.batch([harness.insert(drop), ...useSearch("drops").put(entry(drop))])
     results[name] = []
     for (const query of words) results[name].push((await harness.find(query, "ana")).concat(await harness.find(query, "bob")).map(row => row.id).sort())
   }
+  expect(results.d1).toEqual(results.sqlite)
   expect(results.postgres).toEqual(results.sqlite)
 })
 

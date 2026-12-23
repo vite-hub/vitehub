@@ -72,8 +72,8 @@ export interface SearchIndex<Fields extends readonly string[] = readonly string[
   remove: (ids: string | readonly string[], options?: SearchWriteOptions) => SearchStatement[]
   /**
    * The rows that match `query`, as a subquery. Each word of the query must be the start of a word of the text; the
-   * last word can be a part of a word, so `"block edi"` finds "block editor". Case and accents do not count. A query
-   * without letters or digits gives no rows.
+   * last word can be a part of a word, so `"block edi"` finds "block editor". Case and the accents of Latin letters do
+   * not count. A query without letters or digits gives no rows.
    */
   match: (query: string) => SearchMatch
 }
@@ -83,6 +83,8 @@ export interface SearchRebuildResult {
   index: string
   /** Rows that the index did not have. */
   added: number
+  /** Entries whose text was not the text of their row in `rows()`. */
+  updated: number
   /** Entries whose id `rows()` no longer gives. */
   removed: number
   /** Rows that `rows()` gave. */

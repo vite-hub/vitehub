@@ -10,7 +10,7 @@ icon: i-lucide-settings
 
 Each file of `server/search/` default-exports one `defineSearch()`. The file name is the index name: `server/search/posts.ts` is the index `posts`. A name has lowercase letters, digits, and dashes.
 
-```ts [server/search/posts.ts]
+```ts [server/search/posts.ts] fragment
 import { defineSearch } from 'vite-hub/search'
 
 export default defineSearch({
@@ -30,7 +30,7 @@ A wrong field list, a field named `id`, or a missing `rows` stops the build with
 
 `put()` and `remove()` run nothing. They return Drizzle statements. Put them in the same `db.batch()` as the change of the row, so the row and its text change together, or not at all:
 
-```ts
+```ts fragment
 const index = useSearch('posts')
 
 await db.batch([
@@ -52,7 +52,7 @@ await db.batch([
 
 `match(query)` is a subquery with three columns. Join it to your table on `id`:
 
-```ts
+```ts fragment
 const match = useSearch('posts').match(query)
 
 const rows = await db.select({ id: schema.posts.id, title: schema.posts.title, snippet: match.snippet })
@@ -69,7 +69,7 @@ const rows = await db.select({ id: schema.posts.id, title: schema.posts.title, s
 | `score` | How well the row matches. Higher is better. Compare scores of one query only. |
 | `snippet` | A short part of the text around the matched words. |
 
-There is no search function that runs without your query. The `where` of your query is the access rule: a row that it excludes never comes back. The Database makes a snippet only for the rows that the query keeps.
+There is no search function that runs without your query. The `where` of your query is the access rule: a row that it excludes never comes back.
 
 In the snippet, each matched word is between two private characters. `snippetParts()` splits the snippet, so you render the matched words without HTML from the text:
 
@@ -98,14 +98,16 @@ A word is a run of letters and digits. Search matches the start of words, not th
 | --- | --- | --- |
 | `block editor` | Yes | Each word is a word of the text. |
 | `block edi` | Yes | The last word can be the start of a word. |
-| `Éditor` | Yes | Case and accents do not count. |
+| `Éditor` | Yes | Case and the accents of Latin letters do not count. |
 | `edi block` | No | Only the last word can be the start of a word. |
 | `ditor` | No | Search does not match the middle of a word. |
 | `title:block` | No | `title` is a word of the query, not a field name. |
 
 A row matches when it has all the words of the query, in any field and in any order. Symbols do not count: `c++` searches for `c`, `e-mail` for `e` and `mail`, and `#42` for `42`. As the last word, `c` is the start of a word, so `c++` also finds "coffee". A query uses its first ten words. A query without letters or digits, such as `""` or `"++"`, gives no rows.
 
-SQLite, libSQL, and D1 use FTS5 with the `unicode61 remove_diacritics 2` tokenizer. Postgres uses `tsvector` with the `simple` configuration, and ViteHub removes the accents first. Both read the same words, so a query finds the same rows on each Database. The order can differ: SQLite counts how often a word is in a field more than Postgres does.
+Only Latin letters lose their accents: `e` finds "é" and `l` does not find "ł". In other scripts, a mark is part of the word, so `иод` does not find "йод" and `カイド` does not find "ガイド". Text in NFC and NFD finds the same rows.
+
+SQLite, libSQL, and D1 use FTS5 with the `unicode61 remove_diacritics 2` tokenizer. Postgres uses `tsvector` with the `simple` configuration, and ViteHub folds the words the same way first. Both read the same words, so a query finds the same rows on each Database. The order can differ: SQLite counts how often a word is in a field more than Postgres does.
 
 ## Rebuild an index
 
@@ -115,6 +117,6 @@ Run a rebuild after you add an index to a table that has rows, after you change 
 vitehub search-index rebuild posts
 ```
 
-The rebuild reads `rows()` page by page. It adds the rows that the index does not have, and removes the entries whose id `rows()` no longer gives. It never changes the text of an entry, so a `put()` during the rebuild keeps its newer text. The app can write during the rebuild.
+The rebuild reads `rows()` page by page. It adds the rows that the index does not have, replaces the text that is not the text of `rows()`, and removes the entries whose id `rows()` no longer gives. The app can write during the rebuild. Before it replaces a text, the rebuild reads the page again, and it replaces the text only if no `put()` wrote the entry since that read. A `put()` during the rebuild keeps its newer text.
 
-To replace the text of every row, for example after you change `fields`, remove the entries first in your own script, or `put()` each row again.
+The command prints how many entries it added, updated, and removed.

@@ -8,14 +8,17 @@
  * Postgres: `vitehub_search` holds the text and a `tsvector` with a GIN index. The words of the `tsvector` come from
  * `text.ts`, so Postgres folds accents as SQLite does.
  *
- * `row` grows with each write: `put()` removes the entry and adds it again. A rebuild removes only entries with a
- * `row` from before it started, so it never removes an entry that a write added during the rebuild.
+ * `row` grows with each write: `put()` gives the entry a new `row`. A rebuild removes only entries with a `row` from
+ * before it started, and replaces the text of an entry only if its `row` did not change, so it never undoes a write
+ * that ran during the rebuild.
  */
 import { and, desc, eq, gt, inArray, is, lte, sql } from "drizzle-orm"
 import { bigint, customType, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { MATCH_END, MATCH_START, postgresDocument, postgresQuery, sqliteMatchExpression } from "./text.ts"
+
+import type { TextWord } from "./text.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
@@ -43,7 +46,7 @@ const sqliteRows = sqliteTable("vitehub_search_rows", {
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" })
 
 const postgresEntries = pgTable("vitehub_search", {
-  row: bigint("row", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
+  row: bigint("row", { mode: "number" }).generatedByDefaultAsIdentity().primaryKey(),
   idx: pgText("idx").notNull(),
   id: pgText("id").notNull(),
   f0: pgText("f0").notNull(),
@@ -65,6 +68,13 @@ export interface SearchEntry {
   fields: readonly string[]
 }
 
+/** One entry that the index has: its `row`, and the text of its four fields. */
+export interface StoredEntry {
+  id: string
+  row: number
+  fields: readonly string[]
+}
+
 /** One row that `search-index.test` found. */
 export interface SearchTestRow {
   id: string
@@ -78,13 +88,15 @@ export interface SearchStatements {
   remove: (index: string, ids: readonly string[]) => BatchItem[]
   /** Adds the entries that the index does not have yet, and keeps the text of the ones it has. */
   addAbsent: (index: string, entries: readonly SearchEntry[]) => BatchItem[]
+  /** Replaces the text of the entry with this `row`. It changes nothing if a `put()` gave the entry a new `row`. */
+  replace: (row: number, entry: SearchEntry) => BatchItem[]
   removeRows: (rows: readonly number[]) => BatchItem[]
-  match: (index: string, words: readonly string[], alias: string) => unknown
+  match: (index: string, words: readonly TextWord[], alias: string) => unknown
   count: (index: string) => Promise<number>
-  /** The ids of the list that the index has. */
-  existing: (index: string, ids: readonly string[]) => Promise<string[]>
+  /** The entries of the list of ids that the index has. */
+  stored: (index: string, ids: readonly string[]) => Promise<StoredEntry[]>
   /** The best rows of the index for the words, with no access rule. */
-  best: (index: string, words: readonly string[], limit: number) => Promise<SearchTestRow[]>
+  best: (index: string, words: readonly TextWord[], limit: number) => Promise<SearchTestRow[]>
   lastRow: () => Promise<number>
   /** The entries of the index with `after < row <= upTo`, in `row` order. */
   entries: (index: string, after: number, upTo: number, limit: number) => Promise<Array<{ row: number, id: string }>>
@@ -104,7 +116,7 @@ function field(entry: SearchEntry, position: number): string {
 
 const sqliteWeights = "0, 1.0, 0.4, 0.2, 0.1"
 
-function sqliteMatch(db: SqliteDatabase, index: string, words: readonly string[], alias: string) {
+function sqliteMatch(db: SqliteDatabase, index: string, words: readonly TextWord[], alias: string) {
   const entries = sqliteEntries
   const rows = sqliteRows
   if (!words.length) return db.select({ id: rows.id, score: sql<number>`0`.as("score"), snippet: sql<string>`''`.as("snippet") }).from(rows).where(sql`0`).as(alias)
@@ -149,6 +161,7 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       db.insert(rows).values({ idx: index, id: entry.id }).onConflictDoNothing(),
       insertText(index, entry, true),
     ]),
+    replace: (row, entry) => [db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(eq(entries.rowid, row))],
     removeRows: list => chunks(list).flatMap(part => [
       db.delete(entries).where(inArray(entries.rowid, part)),
       db.delete(rows).where(inArray(rows.row, part)),
@@ -158,9 +171,9 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       const [row] = await db.select({ count: sql<number>`count(*)`.mapWith(Number) }).from(rows).where(eq(rows.idx, index))
       return row?.count ?? 0
     },
-    async existing(index, ids) {
-      const found = await Promise.all(chunks(ids).map(part => db.select({ id: rows.id }).from(rows).where(and(eq(rows.idx, index), inArray(rows.id, part)))))
-      return found.flat().map(row => row.id)
+    async stored(index, ids) {
+      const found = await Promise.all(chunks(ids).map(part => db.select({ id: rows.id, row: rows.row, f0: entries.f0, f1: entries.f1, f2: entries.f2, f3: entries.f3 }).from(rows).innerJoin(entries, eq(entries.rowid, rows.row)).where(and(eq(rows.idx, index), inArray(rows.id, part)))))
+      return found.flat().map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
       const match = sqliteMatch(db, index, words, "best")
@@ -176,7 +189,7 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
   }
 }
 
-function postgresMatch(db: PostgresDatabase, index: string, words: readonly string[], alias: string) {
+function postgresMatch(db: PostgresDatabase, index: string, words: readonly TextWord[], alias: string) {
   const table = postgresEntries
   if (!words.length) return db.select({ id: table.id, score: sql<number>`0`.as("score"), snippet: sql<string>`''`.as("snippet") }).from(table).where(sql`false`).as(alias)
   const query = sql`${postgresQuery(words)}::tsquery`
@@ -192,31 +205,33 @@ function postgresMatch(db: PostgresDatabase, index: string, words: readonly stri
 
 function postgresStatements(db: PostgresDatabase): SearchStatements {
   const table = postgresEntries
-  const values = (index: string, entry: SearchEntry) => ({
-    idx: index,
-    id: entry.id,
+  const text = (entry: SearchEntry) => ({
     f0: field(entry, 0),
     f1: field(entry, 1),
     f2: field(entry, 2),
     f3: field(entry, 3),
     doc: sql`${postgresDocument(entry.fields)}::tsvector`,
   })
+  const values = (index: string, entry: SearchEntry) => ({ idx: index, id: entry.id, ...text(entry) })
   return {
     put: (index, entry) => [
-      db.delete(table).where(and(eq(table.idx, index), eq(table.id, entry.id))),
-      db.insert(table).values(values(index, entry)),
+      db.insert(table).values(values(index, entry)).onConflictDoUpdate({
+        target: [table.idx, table.id],
+        set: { f0: sql`excluded.f0`, f1: sql`excluded.f1`, f2: sql`excluded.f2`, f3: sql`excluded.f3`, doc: sql`excluded.doc`, row: sql`default` },
+      }),
     ],
     remove: (index, ids) => chunks(ids).map(part => db.delete(table).where(and(eq(table.idx, index), inArray(table.id, part)))),
     addAbsent: (index, list) => chunks(list).map(part => db.insert(table).values(part.map(entry => values(index, entry))).onConflictDoNothing({ target: [table.idx, table.id] })),
+    replace: (row, entry) => [db.update(table).set(text(entry)).where(eq(table.row, row))],
     removeRows: list => chunks(list).map(part => db.delete(table).where(inArray(table.row, part))),
     match: (index, words, alias) => postgresMatch(db, index, words, alias),
     async count(index) {
       const [row] = await db.select({ count: sql<number>`count(*)`.mapWith(Number) }).from(table).where(eq(table.idx, index))
       return row?.count ?? 0
     },
-    async existing(index, ids) {
-      const found = await Promise.all(chunks(ids).map(part => db.select({ id: table.id }).from(table).where(and(eq(table.idx, index), inArray(table.id, part)))))
-      return found.flat().map(row => row.id)
+    async stored(index, ids) {
+      const found = await Promise.all(chunks(ids).map(part => db.select({ id: table.id, row: table.row, f0: table.f0, f1: table.f1, f2: table.f2, f3: table.f3 }).from(table).where(and(eq(table.idx, index), inArray(table.id, part)))))
+      return found.flat().map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
       const match = postgresMatch(db, index, words, "best")
