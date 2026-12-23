@@ -49,6 +49,12 @@ async function readPayload(response: Response): Promise<FlagsPayload> {
 export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
+  let started = 0
+  const latest = async (send: () => Promise<Response>) => {
+    const ticket = ++started
+    const payload = await readPayload(await send())
+    if (ticket === started) apply(payload)
+  }
   const apply = (payload: FlagsPayload) => {
     for (const key of Object.keys(values)) if (!Object.hasOwn(payload.flags, key)) Reflect.deleteProperty(values, key)
     Object.assign(values, payload.flags)
@@ -57,18 +63,13 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const state: FlagsState = reactive({
     values,
     personal: options.initial?.personal ?? false,
-    async refresh() {
-      apply(await readPayload(await request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } })))
-    },
-    async choose(name, value) {
-      const response = await request(`${options.url}/${encodeURIComponent(name)}`, {
-        body: JSON.stringify({ value }),
-        credentials: "same-origin",
-        headers: { "accept": "application/json", "content-type": "application/json" },
-        method: "PUT",
-      })
-      apply(await readPayload(response))
-    },
+    refresh: () => latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } })),
+    choose: (name, value) => latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
+      body: JSON.stringify({ value }),
+      credentials: "same-origin",
+      headers: { "accept": "application/json", "content-type": "application/json" },
+      method: "PUT",
+    })),
   })
   if ("window" in globalThis) browserState = state
   return state

@@ -3,6 +3,8 @@
  * `PUT <name>` with `{ "value": ... }` stores the visitor's own choice. Each answer is `Cache-Control: private,
  * no-store`, so no shared cache keeps one user's values. A `PUT` from another origin is refused.
  */
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+
 import { readPublicFlags, setFlagChoice } from "./runtime.ts"
 import { flagsRoute } from "./table-names.ts"
 
@@ -26,13 +28,24 @@ async function readValue(request: Request): Promise<{ value: unknown } | undefin
   }
 }
 
+function flagName(request: Request): string | undefined {
+  const encoded = new URL(request.url).pathname.split(`${flagsRoute}/`)[1] ?? ""
+  try {
+    return decodeURIComponent(encoded)
+  }
+  catch {
+    return undefined
+  }
+}
+
 /** The `{ fetch }` of the flags route. `session` is the request that the Auth user comes from, such as the H3 event. */
 export async function handleFlagsRequest(request: Request, session: object = request): Promise<Response> {
-  const name = decodeURIComponent(new URL(request.url).pathname.split(`${flagsRoute}/`)[1] ?? "")
+  const name = flagName(request)
+  if (name === undefined) return json({ message: "The flag name in the path is not valid percent-encoding." }, 400)
   if (request.method === "GET" && !name) return json(await readPublicFlags(session))
   if (request.method !== "PUT" || !name) return json({ message: "Use GET for the flags or PUT <name> for a choice." }, 405)
   const origin = request.headers.get("origin")
-  if (origin && origin !== new URL(request.url).origin) return json({ message: "A choice must come from the same origin." }, 403)
+  if ((origin && origin !== applicationRequestOrigin(request)) || request.headers.get("sec-fetch-site") === "cross-site") return json({ message: "A choice must come from the same origin." }, 403)
   const body = await readValue(request)
   if (!body) return json({ message: "Send { \"value\": ... } as JSON." }, 400)
   // SAFETY: setFlagChoice() checks the name and the value at run time and refuses others.

@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTables } from "../src/database.ts"
 import { defineFlags, percentBucket, setFlagChoice, useFlags } from "../src/index.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, setFlagRule } from "../src/runtime.ts"
+import { createFlagsState } from "../src/vue.ts"
 
 import type { FlagsStore } from "../src/database.ts"
 
@@ -143,16 +144,34 @@ describe("the flags route", () => {
 
   it("stores a choice only for a userChoice flag from the same origin", async () => {
     await route()
-    const put = (name: string, origin = "https://app.test") => handleFlagsRequest(new Request(`https://app.test/_vitehub/flags/${name}`, {
+    const put = (name: string, origin = "https://app.test", headers: Record<string, string> = {}) => handleFlagsRequest(new Request(`http://app.test/_vitehub/flags/${name}`, {
       method: "PUT",
-      headers: { "content-type": "application/json", "origin": origin, "x-user": "ada" },
+      headers: { "content-type": "application/json", "origin": origin, "x-forwarded-proto": "https", "x-user": "ada", ...headers },
       body: JSON.stringify({ value: true }),
     }))
     expect((await put("internalTool")).status).toBe(403)
     expect((await put("newEditor", "https://evil.test")).status).toBe(403)
+    expect((await put("newEditor", "http://app.test")).status).toBe(403)
+    expect((await put("newEditor", "https://app.test", { "sec-fetch-site": "cross-site" })).status).toBe(403)
+    expect((await put("%")).status).toBe(400)
     const response = await put("newEditor")
     expect(response.status).toBe(200)
     expect((await response.json()).flags.newEditor).toBe(true)
+  })
+})
+
+describe("createFlagsState", () => {
+  it("keeps the answer of the latest request when an older one answers last", async () => {
+    const answers: Array<(flags: Record<string, boolean>) => void> = []
+    const fetch = () => new Promise<Response>(resolve => answers.push(flags => resolve(Response.json({ flags, signedIn: true }))))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const refreshed = state.refresh()
+    const chosen = state.choose("newEditor", true)
+    answers[1]!({ newEditor: true })
+    await chosen
+    answers[0]!({ newEditor: false })
+    await refreshed
+    expect(state.values.newEditor).toBe(true)
   })
 })
 
