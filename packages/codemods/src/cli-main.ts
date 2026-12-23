@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { formatMigrationReport, runMigration } from "./migrate.ts"
 import { codemods } from "./registry.ts"
 import { formatDiff, formatReport, runCodemod } from "./runner.ts"
@@ -11,6 +13,11 @@ export interface CliOutput {
 const defaultOutput: CliOutput = {
   stdout: text => process.stdout.write(text),
   stderr: text => process.stderr.write(text),
+}
+
+function readVersion(): string {
+  const manifest = readFileSync(new URL("../package.json", import.meta.url), "utf8")
+  return /"version"\s*:\s*"([^"\\]+)"/u.exec(manifest)?.[1] ?? "0.0.0"
 }
 
 function helpText(): string {
@@ -28,6 +35,7 @@ function helpText(): string {
     "  --dry-run       Print the planned edits and write nothing.",
     "  --nuxt-nightly  Set nuxt to npm:nuxt-nightly@5x in package.json if a planned migration needs vite-hub/nuxt and the app is on a Nuxt version before 4.7.",
     "                  Without it, the command stops without changing project files.",
+    "  --version, -v   Show the version.",
     "  --help          Show this list.",
     "",
   ].join("\n")
@@ -35,9 +43,12 @@ function helpText(): string {
 
 /** Runs the CLI with arguments after the binary name. Returns the exit code. */
 export async function runCli(argv: readonly string[], output: CliOutput = defaultOutput): Promise<number> {
-  const flags = argv.filter(arg => arg.startsWith("-"))
-  const positionals = argv.filter(arg => !arg.startsWith("-"))
-  const unknownFlag = flags.find(flag => !["--dry-run", "--nuxt-nightly", "--help", "-h"].includes(flag))
+  const separator = argv.indexOf("--")
+  const beforeSeparator = separator === -1 ? argv : argv.slice(0, separator)
+  const afterSeparator = separator === -1 ? [] : argv.slice(separator + 1)
+  const flags = beforeSeparator.filter(arg => arg.startsWith("-"))
+  const positionals = [...beforeSeparator.filter(arg => !arg.startsWith("-")), ...afterSeparator]
+  const unknownFlag = flags.find(flag => !["--dry-run", "--nuxt-nightly", "--help", "-h", "--version", "-v"].includes(flag))
   if (unknownFlag) {
     output.stderr(`Unknown option ${unknownFlag}.\n\n${helpText()}`)
     return 1
@@ -46,10 +57,14 @@ export async function runCli(argv: readonly string[], output: CliOutput = defaul
     output.stdout(helpText())
     return 0
   }
+  if (flags.includes("--version") || flags.includes("-v")) {
+    output.stdout(`${readVersion()}\n`)
+    return 0
+  }
   const dryRun = flags.includes("--dry-run")
   const nuxtNightly = flags.includes("--nuxt-nightly")
   const [first, ...rest] = positionals
-  const single = first !== undefined && codemods.some(codemod => codemod.name === first)
+  const single = first !== undefined && (rest.length === 1 || codemods.some(codemod => codemod.name === first))
   const extra = single ? rest.slice(1) : rest
   if (extra.length) {
     output.stderr(`Too many arguments: ${extra.join(" ")}.\n\n${helpText()}`)
