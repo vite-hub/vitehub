@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 
-import { parse as parseYaml } from "yaml"
+import { parse as parseYaml } from "tinyaml/yaml"
 
 /** Where a derived file, such as a translation, came from: a Workspace path and the SHA-256 of its bytes then. */
 export interface WorkspaceDerivedFrom {
