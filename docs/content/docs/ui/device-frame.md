@@ -99,7 +99,7 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 
 | Slot | Description |
 | --- | --- |
-| `default` | The page. |
+| `default` | The page. Receives `{ width, height, scale }`: its size in CSS pixels and the scale that fits it. |
 | `toolbar` | The bar while device mode is on. The default is `DeviceFrameToolbar`. Leave it empty to hide the bar. |
 
 ### DeviceFrameToolbar
