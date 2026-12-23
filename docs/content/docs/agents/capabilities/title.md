@@ -85,7 +85,7 @@ On a provider-backed Agent (an external provider such as Codex), `title()` start
 
 - It gets the main Driver's model, credentials, environment, launch configuration, and permissions, with title instructions. It does not reuse the main credential profile.
 - A string `model` renames the provider model. A model object or resolver uses the AI SDK path.
-- `reasoningEffort` applies only to this run and needs an inherited Codex Driver.
+- `reasoningEffort` applies only to this run and needs an inherited Codex or Claude Code Driver.
 
 Its usage is recorded as auxiliary usage on the run's usage record.
 Generation times out after 20 seconds by default (`timeoutMs`). Finish hooks and cleanup can wait that long. Use `execute` to avoid a provider call.
@@ -101,7 +101,7 @@ Snapshots update during generation and stay after the run. Reading them generate
 - A text `prompt` or message input with at least one user message.
 - Meaningful text from the input or a successful reply.
 - A title `driver` must return text. `driver.ask` is not supported.
-- `reasoningEffort` needs an inherited Codex Driver; others fail with `AGENT_R0924`.
+- `reasoningEffort` needs an inherited Codex or Claude Code Driver; others fail with `AGENT_R0924`.
 - Provider Drivers, including one in `title({ driver })`, need a Node.js host. Cloudflare Worker builds fail with `AGENT_B0019`.
 
 Use `template`, `variables`, or `execute` to add product context.
@@ -144,7 +144,7 @@ Use `template`, `variables`, or `execute` to add product context.
 | `instructions` | `string` | none | System instructions for the AI SDK path, inherited provider run, and explicit model-backed `driver`. |
 | `maxLength` | `number` | `39` | Maximum title length. |
 | `model` | `AgentModelResolver` | Inherited provider Driver, else Agent model, then heuristic | A string renames the inherited provider model. An object or resolver uses the AI SDK path. |
-| `reasoningEffort` | `string` | Inherited provider Driver setting | Only for the inherited Codex title run. Unset keeps the Driver's configuration, including environment settings. Not for an explicit `driver`, `execute`, or AI SDK model. |
+| `reasoningEffort` | `string` | Inherited provider Driver setting | Only for the inherited Codex or Claude Code title run. Unset keeps the Driver's configuration, including environment settings. Not for an explicit `driver`, `execute`, or AI SDK model. |
 | `template` | `string \| function` | generated | Prompt template. String templates can use `{{ message }}`, `{{ source }}`, `{{ fallback }}`, `{{ maxLength }}`, `{{ trigger }}`, and `variables`. |
 | `timeoutMs` | `number` | `20_000` | Time limit; also respects run cancellation. |
 | `trigger` | `string \| string[]` | all triggers | Only these Agent Trigger ids. |
