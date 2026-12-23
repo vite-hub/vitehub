@@ -165,19 +165,6 @@ function resolveExecutable(options: LocalBrowserOptions, extensions: boolean): s
   return executablePath
 }
 
-function isString(value: unknown): value is string {
-  try {
-    return String(value) === value
-  }
-  catch {
-    return false
-  }
-}
-
-function chromiumRefusesSandboxAsRoot(): boolean {
-  return process.getuid?.() === 0
-}
-
 function readStartupStderr(child: ChildProcess): { stop: () => void, text: () => string } {
   let output = ""
   const onData = (chunk: Buffer) => { output = `${output}${chunk.toString("utf8")}`.slice(-8_192) }
@@ -275,17 +262,13 @@ function proxiedNetwork(proxy: string): string[] {
   ]
 }
 
-function removeProfile(profile: string): Promise<void> {
-  return rm(profile, { force: true, recursive: true, maxRetries: 3 })
-}
-
 export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<CDPBrowserConnection> {
   return localBrowserWithEgress(options, {})
 }
 
 /** `localBrowser()` with the options of its egress proxy, such as the DNS lookup. Tests use it to fake DNS answers. */
 export function localBrowserWithEgress(options: LocalBrowserOptions, egress: EgressProxyOptions): BrowserDriver<CDPBrowserConnection> {
-  if (options?.executablePath !== undefined && (!options.executablePath || !isString(options.executablePath))) {
+  if (options?.executablePath !== undefined && (typeof options.executablePath !== "string" || !options.executablePath)) {
     throw browserErrorDiagnostics.BROWSER_R0007({ message: "[vitehub:browser] localBrowser() executablePath must be a non-empty string." })
   }
   const startupTimeout = options.startupTimeout === undefined ? 15_000 : parseDuration(options.startupTimeout, "startupTimeout")
@@ -333,7 +316,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
           "--use-mock-keychain",
           "--remote-debugging-port=0",
           `--user-data-dir=${profile}`,
-          ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),
+          ...(options.sandbox === false || process.getuid?.() === 0 ? ["--no-sandbox"] : []),
           "about:blank",
           ...(options.args || []),
           ...network,
@@ -355,7 +338,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
             }
             finally {
               await proxy?.close()
-              await removeProfile(profile!)
+              await rm(profile!, { force: true, recursive: true, maxRetries: 3 })
             }
           },
           connection,
@@ -367,7 +350,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
       catch (error) {
         if (child) await stopProcess(child).catch(() => {})
         await proxy?.close().catch(() => {})
-        if (profile) await removeProfile(profile).catch(() => {})
+        if (profile) await rm(profile, { force: true, recursive: true, maxRetries: 3 }).catch(() => {})
         const code = getViteHubErrorShape(error)?.code
         if (code === "BROWSER_OPERATION_UNSUPPORTED") {
           if (optional) return await driver.open({ ...openOptions, extensions: undefined })
