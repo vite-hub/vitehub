@@ -35,7 +35,7 @@ import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
-import { hideFile, overlayRevision, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
+import { hideFile, openRead, overlayRevision, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
@@ -745,20 +745,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       overlays.set(key, opened)
     }
     return { revision: head, opened }
-  }
-
-  /** A revision id, or the key of a tenant's merged revision, which `head()` and list pages return. */
-  async function openRead(revision: string): Promise<OpenedRevision> {
-    const reader = options.base
-    const split = reader ? revision.lastIndexOf("+") : -1
-    if (!reader || split < 0) return await openRevision(revision)
-    let opened = overlays.get(revision)
-    if (!opened) {
-      const [own, base] = await Promise.all([split ? openRevision(revision.slice(0, split)) : undefined, reader.revision(revision.slice(split + 1))])
-      opened = overlayRevision(own, base)
-      overlays.set(revision, opened)
-    }
-    return opened
   }
 
   async function baseOf(own: OpenedRevision | undefined, path: string): Promise<{ digest: string | null, base: string } | undefined> {
@@ -1563,7 +1549,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method })
       }
       return options.revision !== undefined
-        ? await openRead(String(options.revision))
+        ? await openRead(String(options.revision), options.base, openRevision, overlays)
         : (await refState(assertRef(options.ref, defaultRef()))).opened
     }
 
@@ -2685,7 +2671,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     base,
     async checkDocuments(name, revision, canRead) {
       const collection = requireCollection(name)
-      const opened = await openRead(revision)
+      const opened = await openRead(revision, options.base, openRevision, overlays)
       const found = (collection.locales ?? [undefined]).flatMap(locale => [...collection.entries(opened.files, locale)].map(([id, entry]) => ({ id, entry, locale })))
       const allowed = canRead ? await mapWithLimit(found, 8, ({ id }) => canRead(id)) : undefined
       const readable = allowed ? found.filter((_document, index) => allowed[index]) : found

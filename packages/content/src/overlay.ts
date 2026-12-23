@@ -7,6 +7,7 @@
  * with an empty file at its path whose metadata is `{ hidden: true, base }`: the hide is a draft commit that publishes
  * and rolls back like any edit, and reverting it deletes the file. `openRevision()` keeps hide files out of `files`.
  */
+import type { BoundedCache } from "./bounded-cache.ts"
 import type { ContentRevision } from "./collections-runtime.ts"
 
 /** A revision of a ref with the digest of each document path. `overlay` holds the two sides of a tenant's merged revision. */
@@ -75,4 +76,22 @@ export function overlayRevision(own: OpenedRevision | undefined, base: ContentBa
       },
     },
   }
+}
+
+/** A revision id, or the key of a tenant's merged revision, which `head()` and list pages return. */
+export async function openRead(
+  revision: string,
+  reader: ContentBaseReader | undefined,
+  openRevision: (id: string) => Promise<OpenedRevision>,
+  overlays: BoundedCache<OpenedRevision>,
+): Promise<OpenedRevision> {
+  const split = reader ? revision.lastIndexOf("+") : -1
+  if (!reader || split < 0) return await openRevision(revision)
+  let opened = overlays.get(revision)
+  if (!opened) {
+    const [own, base] = await Promise.all([split ? openRevision(revision.slice(0, split)) : undefined, reader.revision(revision.slice(split + 1))])
+    opened = overlayRevision(own, base)
+    overlays.set(revision, opened)
+  }
+  return opened
 }
