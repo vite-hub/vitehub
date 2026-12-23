@@ -4837,28 +4837,39 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/env", "checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"),
       ...names("vite-hub/kv", "kv"),
       ...names("vite-hub/queue", "defineQueue", "useQueue"),
-      ...names("vite-hub/quotas", "defineQuotas", "quotas"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"),
       ...names("vite-hub/schedule", "useSchedule"),
       ...names("vite-hub/source", "useSource"),
     ])
   })
 
-  it("auto-imports Quotas only with the Database and @vite-hub/quotas", async () => {
-    const quotasImports = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
-      const { nuxt, runNitroConfigHook } = serverAutoImports(createNuxt())
-      await viteHubNuxtModule(options, nuxt)
+  it("auto-imports Quotas only with server/quotas.ts and the Database, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-quotas-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node", ...options }, app.nuxt)
       const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
-      await runNitroConfigHook(config)
-      return config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name)
+      await app.runNitroConfigHook(config)
+      return { app, quotas: config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name) }
     }
-    expect(await quotasImports({ database: true, env: false, host: "node" })).toEqual(["defineQuotas", "quotas"])
-    expect(await quotasImports({ env: false, host: "node" })).toEqual([])
+    const definition = resolve(root, "server/quotas.ts")
 
-    const installed = vi.mocked(isPackageInstalled).getMockImplementation()!
-    vi.mocked(isPackageInstalled).mockImplementation(name => name !== "@vite-hub/quotas" && installed(name))
-    onTestFinished(() => { vi.mocked(isPackageInstalled).mockImplementation(installed) })
-    expect(await quotasImports({ database: true, env: false, host: "node" })).toEqual([])
+    const withoutDefinition = await setup({ database: true })
+    expect(withoutDefinition.quotas).toEqual([])
+    await withoutDefinition.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutDefinition.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(definition, "export default defineQuotas({ limits: { runs: 10 } })\n")
+    await withoutDefinition.app.runBuilderWatchHook(definition, "add")
+    expect(withoutDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup({ database: false })).quotas).toEqual([])
+    const withDefinition = await setup({ database: true })
+    expect(withDefinition.quotas).toEqual(["defineQuotas", "quotas"])
+    await rm(definition)
+    await withDefinition.app.runBuilderWatchHook(definition, "unlink")
+    expect(withDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
   it("auto-imports Source and the server helpers of enabled features", async () => {

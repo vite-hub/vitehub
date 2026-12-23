@@ -965,6 +965,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const readDefinitionFiles = () => ({
     flags: ownerModules.flagsVite?.usesFlags(flagsFiles) ?? false,
     payments: ownerModules.paymentsVite?.usesPayments(discoveryProject) ?? false,
+    quotas: ownerModules.quotasVite?.findQuotasFile(projectRoot, flagsFiles.serverDirs) !== undefined,
   })
   const definitionFiles = readDefinitionFiles()
   if (nuxt.options.dev) onNuxtBuilderWatch(nuxt, async (event) => {
@@ -978,7 +979,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     kv: effectiveKV,
     payments: definitionFiles.payments,
     queue: effectiveQueue && plan.services.queue.supported,
-    quotas: Boolean(options.database) && isPackageInstalled("@vite-hub/quotas"),
+    quotas: Boolean(options.database) && definitionFiles.quotas,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
     seo: Boolean(options.seo?.sitemap),
     source: true,
