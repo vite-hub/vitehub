@@ -207,7 +207,9 @@ function createLatestHandlers() {
   return createLatestFunctions((key) => /^on[A-Z]/.test(key));
 }
 
-function sameViewOptions(left: object, right: object) {
+type ViewOptions = NonNullable<Parameters<typeof areOptionsEqual>[0]>;
+
+function sameViewOptions(left: ViewOptions, right: ViewOptions) {
   return areOptionsEqual(left, right) || sameContent(left, right);
 }
 
@@ -273,7 +275,9 @@ function createDiffSource() {
         : input.oldFile !== undefined && input.newFile !== undefined
           ? "files"
           : undefined;
-    if (next === mode && (!next || !changed[next])) return { changed: false, diff };
+    const sourceChanged =
+      next === "fileDiff" ? changed.fileDiff : next === "patch" ? changed.patch : next === "files" && changed.files;
+    if (next === mode && !sourceChanged) return { changed: false, diff };
     mode = next;
     if (next === "fileDiff") diff = input.fileDiff;
     else if (next === "patch") diff = getSingularPatch(input.patch!);
@@ -294,7 +298,7 @@ function createDiffSource() {
 interface SelectionModel {
   cleanUp: () => void;
   isSourceRendered: () => boolean;
-  options: object;
+  options: ViewOptions;
   setSelectedLines: (range: SelectedLineRange | null) => void;
 }
 
@@ -325,7 +329,7 @@ function createSelectionView<Instance extends SelectionModel>() {
     sync(
       target: HTMLElement,
       input: { scrollToSelectedLines?: boolean; selectedLines?: SelectedLineRange | null },
-      options: object,
+      options: ViewOptions,
       changed: boolean,
       source: readonly unknown[],
       render: (current: Instance | undefined, force: boolean) => Instance,

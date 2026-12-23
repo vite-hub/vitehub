@@ -81,6 +81,7 @@ export const PierreFileTree = defineComponent({
     onBeforeUnmount(view.destroy);
     const current = () => view.model(input());
     expose({ getModel: current });
+    // SAFETY: The host tag is a custom element, so Vue calls this ref with an element or null, never a component.
     return () =>
       h(FILE_TREE_TAG_NAME, {
         "data-slot": "pierre-file-tree",

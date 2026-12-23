@@ -10,14 +10,16 @@ export function sameShallow(left: unknown, right: unknown): boolean {
 }
 
 export function copyShallow<T>(value: T): T {
+  // SAFETY: T is an array type here, and the copy holds the same items in the same order.
   if (Array.isArray(value)) return [...value] as T;
   return typeof value === "object" && value !== null ? { ...value } : value;
 }
 
 function isPlain(value: unknown): value is Record<string, unknown> | unknown[] {
   if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return true;
   const proto: unknown = Object.getPrototypeOf(value);
-  return Array.isArray(value) || proto === Object.prototype || proto === null;
+  return proto === null || Object.getPrototypeOf(proto) === null;
 }
 
 /** True when two values hold the same content. Plain objects and arrays compare by content at any depth, everything else by identity. */
@@ -45,7 +47,9 @@ export function createLatestFunctions(accepts: (key: string) => boolean = () => 
       if (!kept.has(id))
         kept.set(id, (...values) => {
           const current = path.reduce<unknown>((owner, key) => (isPlain(owner) ? Reflect.get(owner, key) : undefined), latest);
-          return typeof current === "function" ? (current(...values) as unknown) : undefined;
+          if (typeof current !== "function") return undefined;
+          const result: unknown = Reflect.apply(current, undefined, values);
+          return result;
         });
       return kept.get(id);
     }
@@ -55,6 +59,7 @@ export function createLatestFunctions(accepts: (key: string) => boolean = () => 
   };
   return <T>(value: T) => {
     latest = value;
+    // SAFETY: The copy has the shape of the value: each object, array and function is replaced by one of its kind.
     return copy(value, []) as T;
   };
 }

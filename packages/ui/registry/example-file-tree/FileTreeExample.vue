@@ -9,7 +9,7 @@ const selected = ref<string | undefined>("app/components/Greeting.vue");
 
 <template>
   <div data-slot="example-file-tree" style="display: flex; flex-direction: column; gap: 0.5rem; max-width: 20rem">
-    <FileTree v-model:selected-path="selected" :paths="paths" :options="options" />
+    <FileTree v-model:selected-path="selected" :paths="paths" :options />
     <p data-slot="example-file-tree-selection">{{ selected ?? "No file selected" }}</p>
   </div>
 </template>

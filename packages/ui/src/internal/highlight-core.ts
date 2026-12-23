@@ -9,9 +9,9 @@ export interface HighlightedToken {
 
 export type HighlightedLine = readonly HighlightedToken[];
 
-const ansiLanguage = { name: "ansi", scopeName: "source.ansi", patterns: [] } as unknown as LanguageRegistration;
+const ansiLanguage: LanguageRegistration = { name: "ansi", patterns: [], repository: {}, scopeName: "source.ansi" };
 
-const languages: Record<string, () => Promise<LanguageModule>> = {
+const languages = new Map<string, () => Promise<LanguageModule>>(Object.entries({
   bash: () => import("shiki/langs/bash.mjs"),
   css: () => import("shiki/langs/css.mjs"),
   diff: () => import("shiki/langs/diff.mjs"),
@@ -26,9 +26,9 @@ const languages: Record<string, () => Promise<LanguageModule>> = {
   typescript: () => import("shiki/langs/typescript.mjs"),
   vue: () => import("shiki/langs/vue.mjs"),
   yaml: () => import("shiki/langs/yaml.mjs"),
-};
+}));
 
-const aliases: Record<string, string> = { js: "javascript", md: "markdown", sh: "bash", shell: "bash", ts: "typescript", yml: "yaml" };
+const aliases = new Map(Object.entries({ js: "javascript", md: "markdown", sh: "bash", shell: "bash", ts: "typescript", yml: "yaml" }));
 
 let highlighter: Promise<HighlighterCore> | undefined;
 
@@ -63,10 +63,11 @@ export function plainCodeLines(code: string, language: string): HighlightedLine[
 /** Highlights `code` with Shiki. A language Shiki does not load here gives the plain lines. */
 export async function highlightCode(code: string, language: string): Promise<HighlightedLine[]> {
   const requested = language.toLowerCase();
-  const lang = aliases[requested] ?? requested;
-  if (lang !== "ansi" && !languages[lang]) return plainCodeLines(code, lang);
+  const lang = aliases.get(requested) ?? requested;
+  const load = languages.get(lang);
+  if (lang !== "ansi" && !load) return plainCodeLines(code, lang);
   const instance = await loadHighlighter();
-  if (!instance.getLoadedLanguages().includes(lang)) await instance.loadLanguage(lang === "ansi" ? [ansiLanguage] : (await languages[lang]!()).default);
+  if (!instance.getLoadedLanguages().includes(lang)) await instance.loadLanguage(load ? (await load()).default : [ansiLanguage]);
   const source = lang === "ansi" ? stripAnsi(code) : code;
   const { tokens } = instance.codeToTokens(source.replace(/\n$/, ""), {
     defaultColor: false,
