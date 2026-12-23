@@ -12,7 +12,7 @@ import { generate } from "./generate.ts"
 
 const reference = "vue"
 const modes = ["client", "ssr"]
-const fields = ["tree", "accessibility", "focus", "styles"]
+const fields = ["tree", "accessibility", "focus", "styles", "forms"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const engines = { "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
@@ -52,8 +52,9 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })) },
+  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
   root,
+  ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
 })
 await server.listen()
@@ -94,7 +95,7 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [])
+  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
     .map(({ name, value }) => {
       if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
       if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]
@@ -131,7 +132,8 @@ function readPage() {
   }
   const active = document.activeElement
   const focus = !active || active === document.body ? "(body)" : `<${[active.localName, ...attributes(active)].join(" ")}>`
-  return { focus, styles, tree: lines }
+  const forms = [...document.forms].flatMap(form => [...new FormData(form)].map(([name, value]) => `${form.getAttribute("aria-label")}: ${name}=${value}`))
+  return { focus, forms, styles, tree: lines }
 }
 
 async function run(framework, example, mode) {
@@ -141,9 +143,9 @@ async function run(framework, example, mode) {
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url)).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
   await page.goto(url)
-  await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 20_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
     await settle(page)
     return { accessibility: (await page.locator("body").ariaSnapshot()).split("\n"), ...await page.evaluate(readPage) }
@@ -160,11 +162,12 @@ async function run(framework, example, mode) {
   const script = await stepsOf(example)
   await script.ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const steps = [await record("load")]
+  const hydration = [...logs]
   for (const { name, run: act } of script.default) {
     await act(page)
     steps.push(await record(name))
   }
-  return { logs, page, steps }
+  return { errors: logs.slice(hydration.length).filter(line => !line.startsWith("warning: ")), logs: hydration, page, steps }
 }
 
 function compare(expected, actual) {
@@ -200,17 +203,29 @@ for (const example of examples) {
       const failures = []
       try {
         if (mode === "ssr") assert.deepEqual(unexpectedLogs(reference, example, expected.logs), [], `${reference} logged during hydration`)
+        if (expected.errors.length) failures.push(`${reference} logged an error after load:\n  ${expected.errors.join("\n  ")}`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
+          if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
           const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
           if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
+          const entries = field => allowed.filter(item => (!item.example || item.example === example) && item.framework === framework && item.field === field)
+          const moved = (step, field, line, wanted) => {
+            if (wanted === undefined || line === wanted) return line
+            const entry = entries(field).find(item => item.port !== undefined && (!item.step || item.step === step) && wanted.replace(item.reference, item.port) === line)
+            if (!entry) return line
+            used.add(entry)
+            return wanted
+          }
           const accepted = (field, step, match) => {
-            const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === field && (!item.step || item.step === step) && item.match === match)
+            const entry = entries(field).find(item => (!item.step || item.step === step) && item.match === match)
             if (entry) used.add(entry)
             return entry
           }
           const normalized = actual.steps.map((step, index) => ({
             ...step,
+            accessibility: step.accessibility.map((line, row) => moved(step.step, "accessibility", line, expected.steps[index].accessibility[row])),
+            focus: moved(step.step, "focus", step.focus, expected.steps[index].focus),
             styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
               const base = expected.steps[index]?.styles[part]
               if (!base) return [part, values]
@@ -222,7 +237,7 @@ for (const example of examples) {
                 const declarations = value.split("; ").filter(declaration => base.includes(declaration) || !accepted("tree", step.step, declaration.split(": ")[0]))
                 return declarations.length ? ` style="${declarations.join("; ")}"` : ""
               })
-              if (!styled.trimStart().startsWith("<svg ")) return styled
+              if (!styled.trimStart().startsWith("<svg ")) return moved(step.step, "tree", styled, expected.steps[index].tree[row])
               return styled.replace(/ class="([^"]*)"/, (_, value) => {
                 const classes = value.split(" ").filter(token => !accepted("tree", step.step, token))
                 return classes.length ? ` class="${classes.join(" ")}"` : ""

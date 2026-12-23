@@ -263,7 +263,7 @@ function createDiffSource() {
       files: [
         watch.oldFile(input.oldFile),
         watch.newFile(input.newFile),
-        watch.parse(parse),
+        watch.parse(parse && { ...parse, headerOptions: undefined }),
         watch.header(parse?.headerOptions),
       ].includes(true),
       patch: !samePatch,

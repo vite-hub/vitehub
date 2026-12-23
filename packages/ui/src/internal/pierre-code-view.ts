@@ -66,7 +66,8 @@ function usePierreView<Input, Instance>(
 function trackDiffOptions<T extends { parseDiffOptions?: { headerOptions?: unknown } }>(
   options: T | undefined,
 ) {
-  trackShallow(trackShallow(options?.parseDiffOptions)?.headerOptions);
+  trackShallow(options?.parseDiffOptions);
+  trackShallow(options?.parseDiffOptions?.headerOptions);
   return trackShallow(options);
 }
 

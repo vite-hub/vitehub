@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { componentName } from "./entries.ts";
@@ -21,7 +21,12 @@ export function generate(): Record<Port, string[]> {
     }
   }
   const ported = [...new Set(ports.flatMap((port) => examples[port]))].sort();
-  const imports = ported.map((name) => `  ${JSON.stringify(name)}: () => import("../../registry/example-${name}/${componentName(name)}.vue"),\n`);
+  const fixtures = readdirSync(new URL("./fixtures/", import.meta.url)).sort();
+  for (const port of ports) examples[port].push(...fixtures);
+  const imports = [
+    ...ported.map((name) => `  ${JSON.stringify(name)}: () => import("../../registry/example-${name}/${componentName(name)}.vue"),\n`),
+    ...fixtures.map((name) => `  ${JSON.stringify(name)}: () => import("../fixtures/${name}/${componentName(name)}.vue"),\n`),
+  ];
   writeFileSync(`${out}vue.ts`, `import type { Component } from "vue";\n\nexport const examples: Record<string, () => Promise<{ default: Component }>> = {\n${imports.join("")}};\n`);
   return examples;
 }

@@ -4,8 +4,8 @@ import type { ComponentType } from "react";
 import { componentName } from "./entries.ts";
 import type { FrameworkEntry } from "./entries.ts";
 
-const modules = import.meta.glob<Record<string, ComponentType>>("./.generated/react/components/vitehub/example-*/*.tsx");
-const load = async (example: string) => (await modules[`./.generated/react/components/vitehub/example-${example}/${componentName(example)}.tsx`]!())[componentName(example)]!;
+const modules = import.meta.glob<Record<string, ComponentType>>(["./.generated/react/components/vitehub/example-*/*.tsx", "./fixtures/*/*.tsx"]);
+const load = async (example: string) => (await (modules[`./.generated/react/components/vitehub/example-${example}/${componentName(example)}.tsx`] ?? modules[`./fixtures/${example}/${componentName(example)}.tsx`])!())[componentName(example)]!;
 
 export const entry: FrameworkEntry = {
   async render(example) {

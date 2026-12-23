@@ -32,6 +32,30 @@ describe("lazy Pierre renderer", () => {
     wrapper.unmount();
   });
 
+  it("reuses equivalent parse options and tracks nested header edits", async () => {
+    const { PierreDiff } = await import("../src/internal/pierre-code-view.ts");
+    const { FileDiff: Model } = await import("@pierre/diffs");
+    const options = () =>
+      reactive({
+        parseDiffOptions: {
+          headerOptions: { includeIndex: false, includeUnderline: true, includeFileHeaders: true },
+        },
+      });
+    const wrapper = mount(PierreDiff, { props: { oldFile, newFile, options: options() } });
+    const render = vi.spyOn(Model.prototype, "render");
+    try {
+      const next = options();
+      await wrapper.setProps({ options: next });
+      expect(render).not.toHaveBeenCalled();
+      next.parseDiffOptions.headerOptions.includeIndex = true;
+      await wrapper.vm.$nextTick();
+      expect(render).toHaveBeenCalled();
+    } finally {
+      render.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it("expands unchanged lines in complete file comparisons", async () => {
     const wrapper = mount(MultiFileDiff, {
       props: { oldFile, newFile, options: { expandUnchanged: false, parseDiffOptions: { context: 0 } } },
