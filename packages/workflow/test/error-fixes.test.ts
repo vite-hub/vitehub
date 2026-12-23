@@ -1,9 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
-import { expect, it, onTestFinished } from "vitest"
-import { resolve } from "pathe"
+import { expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { defineWorkflow } from "../src/definition.ts"
 import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { hubWorkflow } from "../src/vite.ts"
@@ -28,8 +27,7 @@ const fixedCodes = [
 ] as const
 
 async function buildConfig(options: WorkflowOptions, hosting = "node-server") {
-  const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-error-fixes-"))
-  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const root = await tempRoot("vitehub-workflow-error-fixes-", tmpdir())
   const plugin = hubWorkflow(options, { hosting })
   const config = (plugin.config as { handler: (config: unknown, env: { command: string }) => Promise<unknown> }).handler
   return config({ root }, { command: "build" })
