@@ -66,7 +66,7 @@ const base = server.resolvedUrls.local[0]
 
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
-  return existsSync(file) ? (await import(file)).default : tabs
+  return existsSync(file) ? await import(file) : { default: tabs }
 }
 
 async function settle(page) {
@@ -112,6 +112,10 @@ function readPage() {
         if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
       } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
         lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
+        if (child.shadowRoot) {
+          lines.push(`${"  ".repeat(depth + 1)}#shadow-root`)
+          walk(child.shadowRoot, depth + 2)
+        }
         if (child.localName !== "svg" && child.localName !== "textarea") walk(child, depth + 1)
       }
     }
@@ -153,8 +157,10 @@ async function run(framework, example, mode) {
     }
     return { step, ...reading }
   }
+  const script = await stepsOf(example)
+  await script.ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const steps = [await record("load")]
-  for (const { name, run: act } of await stepsOf(example)) {
+  for (const { name, run: act } of script.default) {
     await act(page)
     steps.push(await record(name))
   }
