@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, statfs, writeFile } 
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 
@@ -22,6 +23,8 @@ export interface BabysitterWarmWorkspaces {
   idleDays?: number;
   /** Free space, in percent of the filesystem, below which least recently used entries go. Defaults to 15. */
   minFreePercent?: number;
+  /** Free space in GiB. Replaces the default 15% reserve. When both are set, keep the larger reserve. */
+  minFreeGb?: number;
   /** Minutes between sweeps of terminal, idle and over-budget entries. `0` sweeps only at startup. Defaults to 60. */
   sweepMinutes?: number;
 }
@@ -88,9 +91,9 @@ export function validWarmWorkspaces(value: unknown): value is boolean | Babysitt
   if (hasRuntimeType(value, "boolean")) return true;
   if (!isRuntimeRecord(value)) return false;
   const nonNegative = (key: string) => value[key] === undefined || (hasRuntimeType(value[key], "number") && Number.isFinite(value[key]) && value[key] >= 0);
-  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].includes(key))
+  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].includes(key))
     && (value.resumeThreads === undefined || hasRuntimeType(value.resumeThreads, "boolean"))
-    && ["budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].every(nonNegative)
+    && ["budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].every(nonNegative)
     && (value.minFreePercent === undefined || (value.minFreePercent as number) <= 100);
 }
 
@@ -107,7 +110,8 @@ const entryPattern = /^[\w.-]+\+[\w.-]+\+\d+$/;
  * head this pass starts from (its own push or an unchanged head). Preparation still resets a dirty tree.
  */
 export function workspaceDecision(previous: PullRequestWorkspaceRecord | undefined, head: string, existed: boolean = previous !== undefined): { reuse: boolean; reason: string } {
-  if (!previous) return { reuse: false, reason: existed ? "missing-metadata" : "cold" };
+  if (!existed) return { reuse: false, reason: "cold" };
+  if (!previous) return { reuse: false, reason: "missing-metadata" };
   if (previous.ok !== true) return { reuse: false, reason: "failed-pass" };
   if (previous.head !== head) return { reuse: false, reason: "foreign-head" };
   return { reuse: true, reason: "warm" };
@@ -163,27 +167,6 @@ function freshBytes(record: StoredRecord): number | undefined {
     : undefined;
 }
 
-async function runBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  if (!items.length) return;
-  let index = 0;
-  let failed = false;
-  const worker = async () => {
-    while (!failed && index < items.length) {
-      const current = items[index++]!;
-      try {
-        await work(current);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
-  for (const result of settled) {
-    if (result.status === "rejected") throw result.reason;
-  }
-}
-
 /**
  * One persistent workspace per open PR under `root`. Each entry holds the trusted host clone
  * (`checkout/`), the provider workspace (`work/`), `state.json` with what the last pass left, and a
@@ -202,7 +185,8 @@ export function createPullRequestWorkspaces(options: {
   const now = options.now ?? Date.now;
   const budgetBytes = (options.budgetGb ?? 60) * GiB;
   const idleMs = (options.idleDays ?? 7) * DAY;
-  const minFreeRatio = (options.minFreePercent ?? 15) / 100;
+  const minFreeRatio = (options.minFreePercent ?? (options.minFreeGb === undefined ? 15 : 0)) / 100;
+  const minFreeBytes = (options.minFreeGb ?? 0) * GiB;
   const mutexes = new Map<string, Promise<void>>();
   const held = new Set<string>();
   let sweeping: ReturnType<PullRequestWorkspaces["sweep"]> | undefined;
@@ -312,7 +296,6 @@ export function createPullRequestWorkspaces(options: {
         const previous = stored && stored.repository.toLowerCase() === repository.toLowerCase() && stored.number === number ? stored : undefined;
         if (previous) await writeRecord(directory, { ...previous, ok: false, resumable: false });
         await mkdir(checkout, { recursive: true });
-        await mkdir(work, { recursive: true });
         let released = false;
         return {
           checkout,
@@ -355,7 +338,8 @@ export function createPullRequestWorkspaces(options: {
           if (record?.session) await options.deleteSession?.(record.repository, record.number, record.session);
         };
         const isLowDisk = async () =>
-          minFreeRatio > 0 && await statfs(root).then(info => info.blocks > 0 && info.bavail / info.blocks < minFreeRatio, () => false);
+          (minFreeRatio > 0 || minFreeBytes > 0) && await statfs(root).then(info =>
+            info.bavail * info.bsize < minFreeBytes || info.bavail < info.blocks * minFreeRatio, () => false);
         const trashEntry = async ({ name, usedAt }: SweepCandidate) => {
           const release = await tryLock(name);
           if (!release) return { locked: true as const };
@@ -401,7 +385,7 @@ export function createPullRequestWorkspaces(options: {
           return { usedAt, reason };
         };
         try {
-          await runBounded(names, sweepInspectConcurrency, async (name) => {
+          await mapWithLimit(names, sweepInspectConcurrency, async (name) => {
             if (await hasActiveLock(name)) return;
             const directory = join(root, name);
             const record = await readRecord(directory);
@@ -438,8 +422,8 @@ export function createPullRequestWorkspaces(options: {
             }
           });
         } finally {
-          await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
-          await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
+          await mapWithLimit(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
+          await mapWithLimit(pendingTrash, sweepIoConcurrency, deleteTrash);
         }
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
@@ -456,7 +440,7 @@ export function createPullRequestWorkspaces(options: {
           }
           if (!batch.length) break;
           measuredAny = true;
-          await runBounded(batch, sweepIoConcurrency, async (entry) => {
+          await mapWithLimit(batch, sweepIoConcurrency, async (entry) => {
             const release = await tryLock(entry.name);
             if (!release) { entry.dropped = true; return; }
             try {
@@ -495,7 +479,7 @@ export function createPullRequestWorkspaces(options: {
               await deleteSession(result.record);
             }
           } finally {
-            await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
+            await mapWithLimit(budgetTrash, sweepIoConcurrency, deleteTrash);
           }
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);
