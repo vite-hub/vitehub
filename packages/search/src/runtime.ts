@@ -164,6 +164,7 @@ export async function rebuildSearch(name: string): Promise<Result<SearchRebuildR
     let after: string | undefined
     for (;;) {
       const entries = await readPage(name, definition, after)
+      if (!entries.length) break
       for (const entry of entries) {
         if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
         seen.add(entry.id)
@@ -182,7 +183,6 @@ export async function rebuildSearch(name: string): Promise<Result<SearchRebuildR
         }
       }
       if (writes.length) await db.batch(writes)
-      if (entries.length < pageSize) break
       after = entries.at(-1)!.id
     }
     let cursor = 0

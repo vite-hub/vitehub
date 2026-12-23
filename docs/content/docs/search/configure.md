@@ -113,7 +113,7 @@ A row matches when it has all the words of the query, in any field and in any or
 
 Only Latin letters lose their accents: `e` finds "é" and `l` does not find "ł". In other scripts, a mark is part of the word, so `иод` does not find "йод" and `カイド` does not find "ガイド". Text in NFC and NFD finds the same rows.
 
-SQLite, libSQL, and D1 use FTS5 with the `unicode61 remove_diacritics 2` tokenizer. Postgres uses `tsvector` with the `simple` configuration, and ViteHub folds the words the same way first. Both read the same words, so a query finds the same rows on each Database. The order can differ: SQLite counts how often a word is in a field more than Postgres does.
+SQLite, libSQL, and D1 use FTS5 with the `unicode61 remove_diacritics 2` tokenizer. Postgres uses `tsvector` with the `simple` configuration, and ViteHub folds the words the same way first. For most text, both read the same words, so a query finds the same rows on each Database. Some characters and very long words split differently; [Limits](/docs/search/limits-and-errors#limits) lists them. The order can differ: SQLite counts how often a word is in a field more than Postgres does.
 
 ## Rebuild an index
 

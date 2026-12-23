@@ -120,11 +120,12 @@ const drops: Drop[] = [
 
 let source: Array<SearchRow<readonly ["title", "text"]>> = []
 let onPage: (page: SearchPage) => Promise<void> = async () => {}
+let pageCap = Number.POSITIVE_INFINITY
 
 const dropsIndex = defineSearch({
   fields: ["title", "text"],
   async rows(page) {
-    const rows = source.filter(row => page.after === undefined || row.id > page.after).sort((left, right) => left.id.localeCompare(right.id)).slice(0, page.limit)
+    const rows = source.filter(row => page.after === undefined || row.id > page.after).sort((left, right) => left.id.localeCompare(right.id)).slice(0, Math.min(page.limit, pageCap))
     await onPage(page)
     return rows
   },
@@ -141,6 +142,7 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     harness = await createHarness()
     source = []
     onPage = async () => {}
+    pageCap = Number.POSITIVE_INFINITY
     installSearch({ indexes: { drops: dropsIndex }, useDatabase: () => harness.db })
     await harness.batch(drops.flatMap(drop => [harness.insert(drop), ...useSearch("drops").put(entry(drop))]))
   })
@@ -271,14 +273,22 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await harness.find("word2bi", "ana")).map(row => row.id)).toEqual(["long"])
   })
 
-  it("reads rows() in pages until a page is shorter than the limit", async () => {
+  it("reads rows() in pages until a page is empty", async () => {
     source = Array.from({ length: 450 }, (_, position) => ({ id: `row-${String(position).padStart(3, "0")}`, title: "Paged", text: null }))
     const pages: SearchPage[] = []
     onPage = async (page) => {
       pages.push(page)
     }
     expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 450, updated: 0, removed: 3, rows: 450 })
-    expect(pages).toEqual([{ after: undefined, limit: 200 }, { after: "row-199", limit: 200 }, { after: "row-399", limit: 200 }])
+    expect(pages).toEqual([{ after: undefined, limit: 200 }, { after: "row-199", limit: 200 }, { after: "row-399", limit: 200 }, { after: "row-449", limit: 200 }])
+  })
+
+  it("keeps the entries of later rows when rows() gives fewer rows than the limit", async () => {
+    source = Array.from({ length: 250 }, (_, position) => ({ id: `row-${String(position).padStart(3, "0")}`, title: "Capped", text: null }))
+    expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 250, updated: 0, removed: 3, rows: 250 })
+    pageCap = 100
+    expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 0, updated: 0, removed: 0, rows: 250 })
+    expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(250)
   })
 
   it("returns an error for rows() that give a bad page, and changes nothing", async () => {
