@@ -440,11 +440,10 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="error" :error="error" title="Could not load Channels" :retry="loadChannels" />
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Channels and threads">
+        <nav v-if="channelsLoading || channels.length" class="flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Channels and threads">
           <template v-if="channelsLoading && !channels.length">
             <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
           </template>
-          <ConsoleEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
           <template v-else>
             <div
               v-for="entry in channels"
