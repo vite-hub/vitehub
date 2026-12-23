@@ -219,6 +219,22 @@ function userText(id: string, text: string) {
   return { id, parts: [{ text, type: "text" }], role: "user" }
 }
 
+describe("an approved tool call whose result never reached the chat", () => {
+  it("answers the next message and tells the model that the tool may have run", async () => {
+    const { handler, prompts, refund } = harness({ triggerHistory: { maxMessages: 20, source: "thread" } })
+    const approvalId = await askForApproval(handler)
+    await send(handler, answered(approvalId, true))
+    expect(refund).toHaveBeenCalledOnce()
+
+    const chunks = await send(handler, [...answered(approvalId, true), userText("user-message-2", "hello?")])
+
+    expect(chunks.filter(chunk => chunk.type === "error")).toEqual([])
+    expect(chunks).toContainEqual(expect.objectContaining({ delta: "Done.", type: "text-delta" }))
+    expect(JSON.stringify(prompts.at(-1))).toContain("The tool may have run.")
+    expect(refund).toHaveBeenCalledOnce()
+  })
+})
+
 describe("a new web chat message while an approval is pending", () => {
   it("denies the pending approval, answers the new message, and never runs the tool", async () => {
     const { handler, prompts, refund } = harness({ triggerHistory: { maxMessages: 20, source: "thread" } })
