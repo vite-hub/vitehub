@@ -89,6 +89,7 @@ export const componentNames = [
   "PullRequestView",
   "TicketView",
   "ActivityTimeline",
+  "LineChart",
   "Empty",
   "FilterSearch",
   "ToolList",

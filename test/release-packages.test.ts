@@ -661,7 +661,7 @@ describe("release publication", () => {
     expect(registry.calls.every(call => call.timeout === 120_000)).toBe(true)
     expect(registry.calls.map(call => [call.command, call.args])).toEqual(artifact.manifest.packages.map((pkg: ReleaseEntry) => [
       "npm",
-      ["publish", `./${pkg.tarball}`, "--access", "public", "--tag", "latest", "--ignore-scripts", "--no-git-checks", "--registry=https://registry.npmjs.org/", "--dry-run"],
+      ["publish", `./${pkg.tarball}`, "--access", "public", "--tag", "latest", "--ignore-scripts", "--no-git-checks", "--registry=https://registry.npmjs.org/", "--dry-run", "--force"],
     ]))
   })
 
@@ -830,6 +830,23 @@ describe("release publication", () => {
     await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: unattested.runtime, sourceRef, sourceSha, tag: "latest" }))
       .rejects.toThrow("Registry attestations are incomplete for @vite-hub/app@1.2.3")
     expect(unattested.events).not.toContain("audit")
+  })
+
+  it("keeps checking a delayed npm attestation within the verification window", async () => {
+    const root = await tempDir("vitehub-release-attestation-")
+    const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    const runtime = {
+      ...registry.runtime,
+      fetch: async (url: string, init?: Parameters<typeof registry.runtime.fetch>[1]) => {
+        if (url.includes("/attestations/") && registry.getSleeps() < 20) return response(404)
+        return registry.runtime.fetch(url, init)
+      },
+    }
+
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(registry.events).toEqual(["verified:@vite-hub/runtime", "audit"])
+    expect(registry.calls.some(call => call.args.includes("--force"))).toBe(false)
   })
 
   it("shares one verification window across the whole published set", async () => {
