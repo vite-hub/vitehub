@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
@@ -25,7 +26,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, mapLimit, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dropTags, publishedTags } from "./tags.ts"
@@ -263,6 +264,12 @@ export interface ContentWriteOptions {
    * `ifDigest` still independently protects the draft. A moved published ref throws `WORKSPACE_CONFLICT`.
    */
   ifPublishedDigest?: string | null
+  /**
+   * Inside a tenant, in a collection with `tenants: "override"`: expected digest of the `published` base document. A
+   * save records it as the base that the override contains, so the next `rebase()` starts from it. Use it after
+   * resolving the conflicts of `rebase()`. A changed base document throws `WORKSPACE_CONFLICT`.
+   */
+  ifBaseDigest?: string
   /** Revision message. Defaults to a generated one such as `Save posts/hello`. */
   message?: string
   /** JSON-safe revision metadata, such as the author. The `content` key is reserved. */
@@ -352,7 +359,11 @@ export interface ContentDocumentStatus {
 }
 
 /** What `rebase()` did: the merged document it saved to the draft, or the clashes it left for the editor. */
-export type ContentRebaseResult<TData = Record<string, unknown>> = { document: ContentDocument<TData> } | { conflicts: ContentMergeConflict[] }
+export type ContentRebaseResult<TData = Record<string, unknown>> = { document: ContentDocument<TData> } | {
+  conflicts: ContentMergeConflict[]
+  /** Digest of the base document that clashes. Save the resolved override with it as `ifBaseDigest`. */
+  base: string
+}
 
 export interface ContentStatusOptions {
   /** The locale to compare in a collection with `locales`. Defaults to the source locale. */
@@ -450,8 +461,8 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   revert(id: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /**
    * Inside a tenant, merge the base changes since an override started into it, fields one by one and a Markdown body
-   * word by word, and save the result to the draft. Clashes are returned, and nothing is saved. Throws
-   * `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
+   * word by word, and save the result to the draft. Clashes are returned, and nothing is saved: resolve them with a
+   * `save()` that has `ifBaseDigest`. Throws `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
    */
   rebase(id: string, options?: ContentWriteOptions): Promise<ContentRebaseResult<ContentFieldsOutput<TFields>>>
   /**
@@ -1193,7 +1204,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     if (!published) return
     const view = await retained.open(published.id)
     const paths = (await view.list("", { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path)
-    const files = Object.fromEntries(await mapLimit(paths, 8, async path => [path, await view.readFile(path, { encoding: "binary" })] as const))
+    const files = Object.fromEntries(await mapWithLimit(paths, 8, async path => [path, await view.readFile(path, { encoding: "binary" })] as const))
     try {
       await contentWrites.run("write", () => retained.commit({ ref: "draft", ifHead: null, files, message: "Start the draft from published content", metadata: { content: { action: "seed", from: published.id } } }))
     }
@@ -1237,7 +1248,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const collection = [...collections.values()].find(candidate => candidate.sessionCollection.lease && candidate.compiled.match(path))
       return collection ? [{ collection, id: collection.idFor(path) }] : []
     })
-    const holders = await mapLimit(documents, 8, async ({ collection, id }) => {
+    const holders = await mapWithLimit(documents, 8, async ({ collection, id }) => {
       const holder = await sessionsOf(partition).holder(collection.sessionCollection, id, undefined)
       return holder ? [{ collection: collection.name, id, holder }] : []
     })
@@ -1429,7 +1440,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return await memoize(indexes, `${opened.key}\0${locale ?? ""}`, async () => {
         const listed = [...entries(opened.files, locale)]
         await parseEntries(opened, listed.map(([, entry]) => entry))
-        const documents = await mapLimit(listed, 8, async ([id, entry]) => {
+        const documents = await mapWithLimit(listed, 8, async ([id, entry]) => {
           const parsed = await parseEntry(opened, entry)
           if (listable(opened, parsed)) return documentOf(id, entry, parsed, opened.revision, null, locale)
           console.warn(contentInvalid(name, id, entry.path, parsed.issues).message)
@@ -1701,12 +1712,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 actual: shown, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
               })
             }
+            if (writeOptions.ifBaseDigest !== undefined && writeOptions.ifBaseDigest !== overridden?.digest) {
+              throw contentConflict(`[vitehub] The base of Content document ${JSON.stringify(`${name}/${id}`)} changed.`, {
+                actual: overridden?.digest ?? null, collection: name, expected: writeOptions.ifBaseDigest, id, path, ref: "published",
+              })
+            }
+            const recordedBase = "text" in change ? change.base ?? writeOptions.ifBaseDigest : undefined
             const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
               ? await retained.head({ ref: baseRef ?? "published" }) : null
             const published = publishedHead ? await openRevision(publishedHead) : undefined
             await checkPublished(published)
             if (!("text" in change) && current === null && !hide && !(action === "revert" && hidden)) throw contentNotFound(name, id)
-            if ("text" in change && current === change.digest && change.base === undefined && opened && writeOptions.ifPublishedDigest === undefined) {
+            if ("text" in change && current === change.digest && (recordedBase === undefined || recordedBase === opened?.metadata?.get(path)?.base) && opened && writeOptions.ifPublishedDigest === undefined) {
               const parsed = await parseEntry(opened, { path, digest: current })
               if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
             }
@@ -1727,7 +1744,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
                 ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
                 changes: moved?.changes ?? ("text" in change
-                  ? { put: { [path]: overridden ? { content: change.text, metadata: { base: change.base ?? overridden.base } } : change.text } }
+                  ? { put: { [path]: overridden ? { content: change.text, metadata: { base: recordedBase ?? overridden.base } } : change.text } }
                   : hide ? { put: { [path]: hide } } : { delete: [path] }),
                 message,
                 metadata,
@@ -1870,8 +1887,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         published.view.readFile(path),
         readText(own, path),
       ])
-      const merged = mergeContentDocument(base ?? "", ours, theirs, format)
-      if ("conflicts" in merged) return merged
+      const merged = mergeContentDocument(base, ours, theirs, format)
+      if ("conflicts" in merged) return { ...merged, base: current }
       const parsed = await parseText(merged.text)
       if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
       const change = { text: merged.text, digest: await sha256(merged.text), data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom, base: current }
@@ -1936,8 +1953,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         ? { ...parsed.derivedFrom, path: pathFor(id, sourceLocale) }
         : undefined
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
+      const base = opened.metadata?.get(sourcePath)?.base
       // SAFETY: commitDocument in restore mode always returns the restored document.
-      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom, ...(typeof base === "string" ? { base } : {}) }, writeOptions, "restore", locale))!
       await trash.forgetPath(path).catch(() => undefined)
       return document
     }
@@ -1972,21 +1990,21 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const ownDraft = overridable ? draft.opened?.overlay?.own : undefined
-      const hiddenEntries = ownDraft?.hidden ? entries(ownDraft.hidden, locale) : new Map<string, CollectionEntry>()
+      const hiddenEntries = entries(new Map([...ownDraft?.hidden ?? []].filter(([path]) => draft.opened?.overlay?.base.files.has(path))), locale)
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
       const renamedFrom = await draftRenames(name, locale, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
       const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
       if (draft.opened) await parseEntries(draft.opened, counted.map(([, entry]) => entry))
-      await mapLimit(counted, 8, async ([documentId, entry]) => {
+      await mapWithLimit(counted, 8, async ([documentId, entry]) => {
         const parsed = await parseEntry(draft.opened!, entry)
         if (parsed.issues?.length) issueCounts.set(documentId, parsed.issues.length)
       })
       const conflicts = new Map<string, string | null>()
       if (bases && draft.revision) {
         const ids = id === undefined ? new Set([...draftEntries.keys(), ...publishedEntries.keys()]) : new Set([id])
-        await mapLimit([...ids], 8, async (documentId) => {
+        await mapWithLimit([...ids], 8, async (documentId) => {
           const path = pathFor(documentId, locale)
           const publishedDigest = publishedEntries.get(documentId)?.digest
           if (!Object.hasOwn(bases, path) || (draftEntries.get(documentId)?.digest ?? null) === (publishedDigest ?? null)) return
@@ -1999,7 +2017,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (locales && locale === sourceLocale && draft.opened) {
         const opened = draft.opened
         const ids = id === undefined ? [...draftEntries.keys()] : draftEntries.has(id) ? [id] : []
-        await mapLimit(ids, 8, async (documentId) => {
+        await mapWithLimit(ids, 8, async (documentId) => {
           const states: Record<string, ContentTranslationState> = {}
           for (const other of locales.slice(1)) states[other] = await translationState(opened, documentId, other)
           translations.set(documentId, states)
@@ -2136,7 +2154,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       })
       const documents = url === undefined || contentUrlNeedsOnlyId(url, locales !== undefined)
         ? found.map(({ id, locale }) => ({ id, data: {}, ...localeKey(locale) }))
-        : (await mapLimit(found, 8, async ({ id, entry, locale }) => {
+        : (await mapWithLimit(found, 8, async ({ id, entry, locale }) => {
             const parsed = await parseEntry(opened, entry)
             return listable(opened, parsed) ? { id, data: parsed.data, ...localeKey(locale) } : undefined
           })).filter(document => document !== undefined)
@@ -2607,10 +2625,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   async function draftDigests(paths: readonly string[]): Promise<Array<string | null>> {
+    if (options.base) {
+      const files = (await refState("draft")).opened?.files
+      return paths.map(path => files?.get(path) ?? null)
+    }
     const retained = await history()
     const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
-    const [view, base] = await Promise.all([head && revisionView(head.id), options.base?.published()])
-    return await Promise.all(paths.map(async path => (view && await pathDigest(view, path)) ?? base?.files.get(path) ?? null))
+    const view = head && await revisionView(head.id)
+    return await Promise.all(paths.map(async path => view ? await pathDigest(view, path) : null))
   }
 
   async function headId(ref: ContentRef): Promise<string | null> {
@@ -2665,10 +2687,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const collection = requireCollection(name)
       const opened = await openRead(revision)
       const found = (collection.locales ?? [undefined]).flatMap(locale => [...collection.entries(opened.files, locale)].map(([id, entry]) => ({ id, entry, locale })))
-      const allowed = canRead ? await mapLimit(found, 8, ({ id }) => canRead(id)) : undefined
+      const allowed = canRead ? await mapWithLimit(found, 8, ({ id }) => canRead(id)) : undefined
       const readable = allowed ? found.filter((_document, index) => allowed[index]) : found
       await preload(opened, readable.map(({ entry }) => entry.path))
-      return await mapLimit(readable, 8, async ({ id, entry, locale }) => {
+      return await mapWithLimit(readable, 8, async ({ id, entry, locale }) => {
         const { issues } = await collection.parseEntry(opened, entry)
         return { id, path: entry.path, ...(locale === undefined ? {} : { locale }), text: await readText(opened, entry.path), ...(issues ? { issues } : {}) }
       })

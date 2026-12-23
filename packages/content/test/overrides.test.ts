@@ -2,6 +2,7 @@ import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
+import { createContentCollections } from "../src/collections-runtime.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentHandler } from "../src/index.ts"
 import { historyWorkspace } from "./history-workspace.ts"
@@ -210,9 +211,92 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     await content.base.collection("pages").save("about", { data: { title: "Base about, new" } })
     await content.base.publish()
 
-    expect(await a.rebase("about")).toEqual({ conflicts: [{ field: "title" }] })
+    const next = await content.base.collection("pages").get("about")
+    expect(await a.rebase("about")).toEqual({ conflicts: [{ field: "title" }], base: next!.digest })
     expect((await a.get("about", { ref: "draft" }))?.digest).toBe(saved.digest)
     expect((await a.status("about"))?.base?.changed).toBe(true)
+  })
+
+  it("keeps a resolved conflict resolved, and refuses a resolution of an older base", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const base = content.base.collection("pages")
+    const input = { data: { title: "About a" }, body: "From the base." }
+    await a.save("about", input)
+    await base.save("about", { data: { title: "Base about, new" }, body: "From the base." })
+    await content.base.publish()
+    const reviewed = await a.rebase("about")
+    if (!("conflicts" in reviewed)) throw new Error("expected a conflict")
+
+    await base.save("about", { data: { title: "Base about, newer" }, body: "From the base." })
+    await content.base.publish()
+    await expect(a.save("about", input, { ifBaseDigest: reviewed.base })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
+
+    const next = await a.rebase("about")
+    if (!("conflicts" in next)) throw new Error("expected a conflict")
+    await a.save("about", input, { ifBaseDigest: next.base })
+    expect((await a.status("about"))?.base).toEqual({ digest: next.base, changed: false })
+
+    await base.save("about", { data: { title: "Base about, newer", summary: "New summary" }, body: "From the base." })
+    await content.base.publish()
+    expect(await a.rebase("about")).toMatchObject({ document: { data: { title: "About a", summary: "New summary" } } })
+  })
+
+  it("restores an override with the base it started from, so a rebase still brings the base change", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const old = await a.save("about", { data: { title: "About a" }, body: "From the base." })
+    await content.base.collection("pages").save("about", { data: { title: "Base about", summary: "New summary" }, body: "From the base." })
+    await content.base.publish()
+    await a.rebase("about")
+
+    await a.restore("about", old.revision)
+    expect((await a.status("about"))?.base?.changed).toBe(true)
+    expect(await a.rebase("about")).toMatchObject({ document: { data: { title: "About a", summary: "New summary" } } })
+  })
+
+  it("reports every difference as a conflict when the base history lost the version an override started from", async () => {
+    const { content, workspace } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.save("about", { data: { title: "Base about", summary: "Gone from the base" }, body: "From the base." })
+    const history = openWorkspaceFiles(workspace as never, { mode: "write", partition: "a" }).history!
+    const head = (await history.head({ ref: "draft" }))!.id
+    const text = await (await history.open(head)).readFile("pages/about.md")
+    await history.commit({ ref: "draft", ifHead: head, changes: { put: { "pages/about.md": { content: text, metadata: { base: `sha256-${"0".repeat(64)}` } } } } })
+
+    expect(await a.rebase("about")).toMatchObject({ conflicts: [{ field: "summary" }] })
+  })
+
+  it("forgets a hide while the base has no such document, and hides it again if the base brings it back", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const base = content.base.collection("pages")
+    await a.remove("about")
+    await content.tenant("a").publish()
+    await base.remove("about")
+    await content.base.publish()
+
+    expect(await a.status("about")).toBeNull()
+    expect((await a.status()).map(status => status.id)).toEqual(["contact"])
+
+    await base.save("about", { data: { title: "Base about, back" } })
+    await content.base.publish()
+    expect(await a.get("about")).toBeNull()
+    expect(await a.status("about")).toMatchObject({ hidden: true })
+    expect((await a.revert("about")).data.title).toBe("Base about, back")
+  })
+
+  it("gives a hidden document no draft digest", async () => {
+    const { content, workspace } = await setup()
+    const collections = { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, tenants: "override" }) }
+    const base = createContentCollections({ collections, workspace })
+    const tenant = createContentCollections({ collections, workspace, tenant: "a", base: base.base })
+    const contact = await content.base.collection("pages").get("contact")
+    expect(await tenant.documentDraftDigest("pages", "contact")).toBe(contact!.digest)
+
+    await tenant.collection("pages").remove("contact")
+    expect(await tenant.documentDraftDigest("pages", "contact")).toBeNull()
+    expect(await tenant.draftDigest("pages", "contact")).toBeNull()
   })
 
   it("refuses to revert or rebase a document the base does not have", async () => {
