@@ -631,6 +631,7 @@ export type {
   AgentProviderSealedCredential,
   AgentProviderWorkingDirectoryResolver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriverOptions,
   CodexReasoningEffort,
   GeminiDriverOptions,
