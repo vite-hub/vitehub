@@ -281,6 +281,12 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 For open comment threads, read them with `comments.threads` and resolve handled threads in one `run_operation` call to `comments.resolve` (`{ threads: [{ threadId, reply }] }`); see [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
 
+### Agents in the browser
+
+A browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), such as Chrome with `chrome://flags/#enable-webmcp-testing` on, lets its Agent call tools that a page registers. The Console page registers each read operation of the open app as one tool with the same name, such as `kv.list` or `logs.list`. The operations your app adds with `defineOperation()` are there too.
+
+There is nothing to set up. The tools run as the person who is signed in to the page, with the same access, and they change when you open another app. Write and destructive operations, and operations with `exclude.mcp`, are not registered. In a browser without WebMCP, the page loads no code for it.
+
 ### Scopes of the account MCP
 
 The account address asks for OAuth scopes only for tools that change teams or keys. Reads, apps, env, and site access need none:
