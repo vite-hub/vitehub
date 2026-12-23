@@ -366,8 +366,9 @@ own Dockerfile `FROM` the image that you built. Set `docker: false` in
 ## Deploy to Google Cloud Run
 
 Cloud Run runs the image from [Run the server with Docker](#run-the-server-with-docker).
-Build it on `linux/amd64`, push it to Artifact Registry, and deploy it with its
-own service account:
+Create the Artifact Registry repository and a service account for the app first,
+and run `gcloud auth configure-docker` for the registry host. Build the image on
+`linux/amd64`, push it, and deploy it:
 
 ```bash [Terminal]
 PROJECT=my-project
@@ -380,13 +381,18 @@ docker build -t $IMAGE .output
 docker push $IMAGE
 gcloud run deploy my-app --image $IMAGE --region $REGION --project $PROJECT \
   --service-account $ACCOUNT --min-instances 1 --no-cpu-throttling \
-  --set-env-vars VITEHUB_TRUST_PROXY=1,VITEHUB_PUBLIC_URL=https://my-app.example.com
+  --update-env-vars VITEHUB_TRUST_PROXY=1,VITEHUB_PUBLIC_URL=https://my-app.example.com
 ```
 
+- Cloud Run answers `403` to anonymous visitors by default. Add
+  `--allow-unauthenticated` for a public app.
 - Cloud Run ends HTTPS before the container. Without `VITEHUB_TRUST_PROXY=1`,
   request URLs start with `http://`.
 - Files in the container are lost when an instance stops. Use a Postgres
   Default Database, which KV and Queue then share, and `gcs` for Blob.
+- Keep the Postgres URL and other secrets in Secret Manager, and pass each one
+  with `--update-secrets`, such as `DATABASE_URL=my-app-database-url:latest`. The
+  service account needs `roles/secretmanager.secretAccessor`.
 - `--min-instances 1 --no-cpu-throttling` keeps one server running between
   requests. Queue workers, Schedules, and Daemons need it. An app that only
   answers requests can leave both out.
