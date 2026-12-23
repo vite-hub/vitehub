@@ -52,7 +52,7 @@ export function installedPayments(): PaymentsRuntime | undefined {
   return scope[installedKey]
 }
 
-const fail = <T>(error: Error): PaymentsResult<T> => [error, undefined]
+const fail = (error: Error): [Error, undefined] => [error, undefined]
 const ok = <T>(value: T): PaymentsResult<T> => [undefined, value]
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
