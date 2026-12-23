@@ -1,10 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { defer } from "../src/defer.ts"
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { silenceConsole } from "./support/lifecycle.ts"
 
 describe("defer()", () => {
   it("runs the task now and gives its promise to the waitUntil of the Standard Context", async () => {
@@ -23,7 +20,7 @@ describe("defer()", () => {
   })
 
   it("logs a failure and calls onError, also for a task that throws at once", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const log = silenceConsole("error")
     const onError = vi.fn()
     const failure = new Error("boom")
     await expect(defer(undefined, () => { throw failure }, { label: "queue \"emails\" send", onError })).resolves.toBeUndefined()
@@ -32,7 +29,7 @@ describe("defer()", () => {
   })
 
   it("logs a failure of onError and does not throw", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const log = silenceConsole("error")
     const hookFailure = new Error("hook")
     await defer(undefined, async () => { throw new Error("boom") }, { label: "test", onError: () => { throw hookFailure } })
     expect(log).toHaveBeenLastCalledWith("[vitehub] onError of deferred test failed", hookFailure)
