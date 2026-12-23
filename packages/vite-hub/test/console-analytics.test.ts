@@ -19,6 +19,7 @@ import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.
 interface AnalyticsState {
   chips: Array<{ clear: () => void, label: string, value: string }>
   error: unknown
+  eventsInput: ReturnType<typeof analyticsQueryInput>
   series: object | undefined
   seriesError: unknown
   headline: Array<{ label: string, note: string, text: string }> | undefined
