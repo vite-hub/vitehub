@@ -130,7 +130,7 @@ export default defineConfig({
 - `blob` is optional. Omit it if your app does not use Blob. When you configure the existing `s3` driver, the default AWS SDK credential chain uses the Lambda execution role; grant that role access to the bucket and do not store AWS access keys in config or build env.
 - The default Nitro `aws-lambda` handler buffers each HTTP response. The client receives the body only after the handler finishes.
 - If the host does not provide `waitUntil`, ViteHub waits for active Agent webhook deliveries before it responds. Set the function timeout to cover that work. The sender may retry if the response takes too long.
-- AWS Lambda has no built-in Browser provider. To use Browser, set `BROWSER_CDP_URL` to a remote Chromium endpoint. We have not tested this connection on AWS Lambda.
+- AWS Lambda has no built-in Browser provider. To use Browser, set `BROWSER_CDP_URL` to a Chromium CDP endpoint. We verified loopback CDP on AWS Lambda Node 24 for running JavaScript and capturing PNGs. External hosted CDP services are not tested.
 - If your app creates Workspaces only in code and ViteHub finds no Workspace Definitions, configure a hosted `workspace.store`. Without Vercel Blob credentials, `workspace: true` defaults to `local`, which ViteHub rejects on AWS Lambda.
 - Schedule is unsupported on AWS Lambda. Enabling `schedule` fails the build because ViteHub does not configure EventBridge.
 - Compress returns uncompressed responses with weak ETag and 304 validation in `auto` and `off` modes, rejects `mode: 'always'` with `COMPRESS_ENCODINGS_UNSUPPORTED` because Nitro's Lambda adapter (`srvx`) corrupts compressed text, and disables static precompression. See [Compress hosts](/docs/compress/hosts#deploy-to-aws-lambda).
