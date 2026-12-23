@@ -23,40 +23,51 @@ import { useCopy } from "../components/copy-button.ts";
 import { Status } from "../components/status.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { ring } from "../motion/helpers/ring.ts";
-import { decodePlaygroundLink, encodePlaygroundLink, playgroundLinkLimit, playgroundUrl, readPlaygroundHash } from "../playground/share.ts";
+import {
+  barActions,
+  capitalize,
+  changedFiles,
+  clampStep,
+  clipboardBlocked,
+  createWorkspaceLinks,
+  createWorkspaceSession,
+  discardDescription,
+  filesOf,
+  firstSelection,
+  gateState,
+  invalidLinkNotice,
+  shareLink,
+  sidebarActions,
+  statusTones,
+  watchWorkspaceDevice,
+  type WorkspaceConfirm,
+  type WorkspaceDevice,
+  type WorkspaceFiles,
+  type WorkspaceLink,
+  workspaceLayout,
+  type WorkspaceMenuItem,
+  type WorkspaceRunState,
+  workspaceShown,
+  zipName,
+} from "../internal/workspace-core.ts";
 import { downloadZip } from "../playground/download-zip.ts";
 import { BrowserSupportNotice } from "./browser-support-notice.ts";
 import { WorkspaceBar } from "./workspace-bar.ts";
 import { WorkspaceEditor } from "./workspace-editor.ts";
 import { WorkspaceEditorHead } from "./workspace-editor-head.ts";
-import { changedFiles, type WorkspaceExample, WorkspaceExamples } from "./workspace-examples.ts";
+import { type WorkspaceExample, WorkspaceExamples } from "./workspace-examples.ts";
 import { provideWorkspaceFileOpener } from "./workspace-file-link.ts";
 import { WorkspaceFileTree } from "./workspace-file-tree.ts";
 import { WorkspaceGuide } from "./workspace-guide.ts";
 import { canRunLocally, WorkspaceLocalModal } from "./workspace-local-modal.ts";
-import { type WorkspaceLayout, type WorkspacePane, WorkspaceShell, type WorkspaceTab, type WorkspaceTabItem } from "./workspace-shell.ts";
-import { WorkspaceSidebar, type WorkspaceSidebarAction } from "./workspace-sidebar.ts";
+import { type WorkspacePane, WorkspaceShell, type WorkspaceTab, type WorkspaceTabItem } from "./workspace-shell.ts";
+import { WorkspaceSidebar } from "./workspace-sidebar.ts";
 import { WorkspaceStart } from "./workspace-start.ts";
 import { type WorkspaceCursor, WorkspaceStatus } from "./workspace-status.ts";
 import { type WorkspaceStep, WorkspaceSteps } from "./workspace-steps.ts";
 import { ViteHubButton, ViteHubDropdownMenu, ViteHubModal } from "../ui-sdk/components.ts";
 
-/** Files by project-relative path. */
-export type WorkspaceFiles = Record<string, string>;
-
-/** The line in the bar that says what the run does now. */
-export interface WorkspaceRunState {
-  tone: "busy" | "ready" | "error";
-  label: string;
-}
-
-/** An item of the More menu of the bar, such as "Restart dev server". */
-export interface WorkspaceMenuItem {
-  label: string;
-  icon?: string;
-  disabled?: boolean;
-  onSelect: () => void;
-}
+export type { WorkspaceDevice, WorkspaceFiles, WorkspaceMenuItem, WorkspaceRunState };
 
 /** What a runner gets when the workspace starts it. */
 export interface WorkspaceRunInput {
@@ -144,9 +155,6 @@ export function useWorkspace(): WorkspaceContext {
   return context;
 }
 
-/** Where the page runs: `pending` before mount, then by the viewport width. */
-export type WorkspaceDevice = "pending" | "phone" | "tablet" | "desktop";
-
 /**
  * The device of the page, and whether the browser can run `runner`, known after mount. Desktops are 64rem wide or
  * more, and tablets 48rem. Use it to place the workspace, as a page with a lesson next to it does.
@@ -154,33 +162,14 @@ export type WorkspaceDevice = "pending" | "phone" | "tablet" | "desktop";
 export function useWorkspaceDevice(runner?: Pick<WorkspaceRunner, "supported">) {
   const device = ref<WorkspaceDevice>("pending");
   const supported = ref<boolean>();
-  let queries: MediaQueryList[] = [];
-  const update = () => {
-    const [desktop, tablet] = queries;
-    device.value = desktop?.matches ? "desktop" : tablet?.matches ? "tablet" : "phone";
-  };
+  let stop: (() => void) | undefined;
   onMounted(() => {
-    queries = [window.matchMedia("(min-width: 64rem)"), window.matchMedia("(min-width: 48rem)")];
-    for (const query of queries) query.addEventListener("change", update);
-    update();
+    stop = watchWorkspaceDevice((next) => { device.value = next; });
     supported.value = runner?.supported?.() ?? true;
   });
-  onBeforeUnmount(() => {
-    for (const query of queries) query.removeEventListener("change", update);
-  });
+  onBeforeUnmount(() => stop?.());
   return { device, supported };
 }
-
-const statusTones = { busy: "warning", error: "error", ready: "success" } as const;
-
-const filesOf = (example: WorkspaceExample): WorkspaceFiles => ({ ...example.files });
-
-function firstFile(example: WorkspaceExample, files: Readonly<WorkspaceFiles>): string {
-  return example.open !== undefined && files[example.open] !== undefined ? example.open : Object.keys(files).sort()[0] ?? "";
-}
-
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const zipName = (prefix: string, example: WorkspaceExample) => prefix ? `${prefix}-${example.id}` : example.id;
 
 const workspaceProps = {
   examples: { required: true as const, type: Array as PropType<readonly WorkspaceExample[]> },
@@ -210,14 +199,14 @@ const WorkspaceSession = defineComponent({
     files: { required: true, type: Object as PropType<WorkspaceFiles> },
     notice: { default: undefined, type: String },
     step: { default: 0, type: Number },
-    shared: { default: undefined, type: Object as PropType<{ example: WorkspaceExample, files: WorkspaceFiles }> },
+    shared: { default: undefined, type: Object as PropType<WorkspaceLink> },
   },
   emits: {
     "update:selected": (path: string) => typeof path === "string",
     "update:step": (step: number) => Number.isInteger(step),
     change: (example: WorkspaceExample) => !!example,
     remount: (example: WorkspaceExample) => !!example,
-    restore: (link: { example: WorkspaceExample, files: WorkspaceFiles }) => !!link,
+    restore: (link: WorkspaceLink) => !!link,
   },
   setup(props, { emit, slots }) {
     const config = props.config;
@@ -232,55 +221,45 @@ const WorkspaceSession = defineComponent({
     const edited = computed(() => changedFiles(filesOf(example.value), run.files.value));
     const local = computed(() => config.local && canRunLocally(run.files.value));
     const paths = computed(() => Object.keys(run.files.value).sort());
-    const selected = ref(config.selected !== undefined && props.files[config.selected] !== undefined ? config.selected : firstFile(props.booted, props.files));
+    const selected = ref(firstSelection(config.selected, props.booted, props.files));
     watch(() => config.selected, (path) => { if (path !== undefined) selected.value = path; });
     watch(selected, path => emit("update:selected", path), { immediate: true });
     const wrap = ref(false);
     const cursor = ref<WorkspaceCursor>({ column: 1, line: 1 });
     const sidebar = ref(false);
 
-    const confirm = ref<{ title: string, label: string, action: () => void }>();
-    function guard(title: string, label: string, action: () => void) {
-      if (edited.value.length === 0) action();
-      else confirm.value = { title, label, action };
-    }
+    const confirm = ref<WorkspaceConfirm>();
+    const { guard, offer, pick, reset } = createWorkspaceSession({
+      ask: (next) => { confirm.value = next; },
+      edited: () => edited.value,
+      example: () => example.value,
+      examples: () => config.examples,
+      files: () => run.files.value,
+      keeps: next => run.keeps(next),
+      open: (next, files) => run.open(next, files),
+      opened(next, path) {
+        current.value = next;
+        selected.value = path;
+        emit("change", next);
+      },
+      remount: next => emit("remount", next),
+      resetFiles: () => config.reset,
+      restore: link => emit("restore", link),
+    });
     function confirmAction() {
       confirm.value?.action();
       confirm.value = undefined;
     }
-
-    async function load(next: WorkspaceExample, files = filesOf(next)) {
-      if (!run.keeps(next)) return emit("remount", next);
-      current.value = next;
-      selected.value = firstFile(next, files);
-      emit("change", next);
-      await run.open(next, files);
-    }
-    function pick(id: string) {
-      const next = config.examples.find(item => item.id === id);
-      if (!next || (next.id === example.value.id && edited.value.length === 0)) return;
-      guard(`Open the ${next.label} example?`, "Replace files", () => void load(next));
-    }
     watch(() => config.example, (id) => { if (id !== undefined && id !== example.value.id) pick(id); });
-    watch(() => props.shared, (link) => {
-      if (link) guard(`Open the shared files${config.examples.length > 1 ? ` on the ${link.example.label} example` : ""}?`, "Replace files", () => emit("restore", link));
-    });
-    function reset() {
-      const title = config.examples.length > 1 ? `Discard your changes to the ${example.value.label} example?` : "Discard your changes?";
-      guard(title, "Discard changes", () => void load(example.value, config.reset?.(run.files.value, example.value)));
-    }
+    watch(() => props.shared, (link) => { if (link) offer(link); });
 
     const { copy, copied } = useCopy();
     const problem = ref<string>();
     async function copyLink() {
       problem.value = undefined;
-      const code = await encodePlaygroundLink({ template: example.value.id, files: run.files.value }, filesOf(example.value));
-      const url = `${location.origin}${playgroundUrl(location.pathname, code)}`;
-      if (url.length > playgroundLinkLimit) {
-        problem.value = `This link would have ${(url.length / 1000).toFixed(1)} KB, and a share link can have ${playgroundLinkLimit / 1000} KB. Download the files instead.`;
-        return;
-      }
-      if (!await copy(url)) problem.value = "The browser blocked the clipboard. Download the files instead.";
+      const link = await shareLink(example.value, run.files.value, location);
+      if ("problem" in link) problem.value = link.problem;
+      else if (!await copy(link.url)) problem.value = clipboardBlocked;
     }
     const download = () => downloadZip({ ...example.value.assets, ...run.files.value }, zipName(config.name ?? "", example.value));
     const localOpen = ref(false);
@@ -303,10 +282,7 @@ const WorkspaceSession = defineComponent({
 
     const locked = computed(() => example.value.readonly?.includes(selected.value) ?? false);
 
-    const layout = computed<WorkspaceLayout>(() => {
-      if (config.steps.length) return `guide-${config.guide ?? "top"}`;
-      return config.guide ? `guide-${config.guide}` : "side";
-    });
+    const layout = computed(() => workspaceLayout(config.steps.length, config.guide));
     const tabItems = computed<WorkspaceTabItem[]>(() => [...run.tabs.value, ...config.tabs]);
 
     const soleLabel = () => config.examples.length === 1 && config.steps.length === 0 && !slots["bar-lead"]
@@ -316,13 +292,15 @@ const WorkspaceSession = defineComponent({
     function bar(): (VNode | undefined)[] {
       const state = run.state?.value;
       const hasSidebar = !!slots.sidebar;
-      const actions: WorkspaceMenuItem[] = [];
-      if (!hasSidebar && local.value) actions.push({ icon: "i-lucide-terminal", label: "Run locally", onSelect: () => { localOpen.value = true; } });
-      if (!hasSidebar && config.share) actions.push(
-        { icon: "i-lucide-download", label: "Download", onSelect: download },
-        { icon: "i-lucide-link", label: "Copy link", onSelect: () => void copyLink() },
-      );
-      actions.push(...run.actions?.value ?? []);
+      const actions = barActions({
+        local: local.value,
+        onCopyLink: () => void copyLink(),
+        onDownload: download,
+        onLocal: () => { localOpen.value = true; },
+        run: run.actions?.value ?? [],
+        share: config.share,
+        sidebar: hasSidebar,
+      });
       const examples = config.steps.length
         ? () => h(WorkspaceSteps, { step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) })
         : config.examples.length > 1
@@ -353,11 +331,7 @@ const WorkspaceSession = defineComponent({
         }),
         hasSidebar
           ? h(WorkspaceSidebar, {
-              actions: [
-                "reset",
-                ...local.value ? ["run-locally" as const] : [],
-                ...config.share ? ["download" as const, "copy-link" as const] : [],
-              ] satisfies WorkspaceSidebarAction[],
+              actions: sidebarActions(local.value, config.share),
               copied: copied.value,
               id: "vh-workspace-sidebar",
               open: sidebar.value,
@@ -427,9 +401,7 @@ const WorkspaceSession = defineComponent({
             })
           : undefined,
         h(ViteHubModal, {
-          description: config.share
-            ? "Your edits to the current files are lost. Copy a link or download them first to keep them."
-            : "Your edits to the current files are lost.",
+          description: discardDescription(config.share),
           open: !!confirm.value,
           title: confirm.value?.title,
           "onUpdate:open": (open: boolean) => { if (!open) confirm.value = undefined; },
@@ -469,7 +441,7 @@ export const Workspace = defineComponent({
     const starting = ref(props.start);
     const localStep = ref(props.step ?? 0);
     watch(() => props.step, (step) => { if (step !== undefined) localStep.value = step; });
-    const step = computed(() => Math.min(Math.max(0, props.steps.length - 1), Math.max(0, localStep.value)));
+    const step = computed(() => clampStep(localStep.value, props.steps.length));
     function setStep(next: number) {
       localStep.value = next;
       emit("update:step", next);
@@ -479,51 +451,29 @@ export const Workspace = defineComponent({
       session.value = { example, files, id: (session.value?.id ?? 0) + 1 };
     }
 
-    let restoration = 0;
-    let opening = 0;
-    const shared = shallowRef<{ example: WorkspaceExample, files: WorkspaceFiles }>();
-    async function readLink() {
-      const request = ++restoration;
-      const code = props.share ? readPlaygroundHash(location.hash) : undefined;
-      const decoded = code ? await decodePlaygroundLink(code, props.examples.map(item => ({ files: filesOf(item), id: item.id }))) : undefined;
-      if (request !== restoration) return undefined;
-      const example = decoded?.template === undefined ? undefined : props.examples.find(item => item.id === decoded.template);
-      return { code, link: example && decoded ? { example, files: decoded.files } : undefined };
-    }
-    function openLink(next: { example: WorkspaceExample, files: WorkspaceFiles }) {
+    const shared = shallowRef<WorkspaceLink>();
+    function openLink(next: WorkspaceLink) {
       shared.value = undefined;
       invalidLink.value = false;
       starting.value = false;
       boot(next.example, next.files);
     }
-    async function restore() {
-      const read = await readLink();
-      if (!read) return;
-      if (read.link) return openLink(read.link);
-      invalidLink.value = !!read.code;
-      boot(first());
-    }
-    async function follow() {
-      if (!readPlaygroundHash(location.hash)) return;
-      if (!session.value) return restore();
-      const before = opening;
-      const read = await readLink();
-      if (!read || before !== opening) return;
-      if (!read.link) {
-        invalidLink.value = true;
-        return;
-      }
-      if (shown.value && !starting.value) shared.value = { ...read.link };
-      else openLink(read.link);
-    }
-    onMounted(() => {
-      void restore();
-      if (props.share) window.addEventListener("hashchange", follow);
+    const links = createWorkspaceLinks({
+      bootFirst: () => boot(first()),
+      examples: () => props.examples,
+      invalid: (value) => { invalidLink.value = value; },
+      offer: (link) => { shared.value = link; },
+      open: openLink,
+      share: () => props.share,
+      started: () => !!session.value,
+      visible: () => shown.value && !starting.value,
     });
-    onBeforeUnmount(() => window.removeEventListener("hashchange", follow));
+    let disconnect: (() => void) | undefined;
+    onMounted(() => { disconnect = links.connect(); });
+    onBeforeUnmount(() => disconnect?.());
 
     function opened(example: WorkspaceExample) {
-      opening++;
+      links.touch();
       invalidLink.value = false;
       emit("update:example", example.id);
     }
@@ -561,11 +511,13 @@ export const Workspace = defineComponent({
 
     const requested = ref(props.open);
     watch(() => props.open, (open) => { requested.value = open; });
-    const shown = computed(() => {
-      if (!session.value || supported.value !== true) return false;
-      if (!props.runner.desktop) return true;
-      return device.value === "desktop" || (device.value === "tablet" && requested.value);
-    });
+    const shown = computed(() => workspaceShown({
+      desktop: props.runner.desktop,
+      device: device.value,
+      requested: requested.value,
+      session: !!session.value,
+      supported: supported.value,
+    }));
     watch(shown, (value) => { if (value !== props.open) emit("update:open", value); });
 
     const { copy: copyPage, copied } = useCopy({ duration: 1500 });
@@ -580,8 +532,7 @@ export const Workspace = defineComponent({
 
     function notice(): string | undefined {
       if (!invalidLink.value || !session.value) return undefined;
-      const opened = props.examples.length > 1 && !starting.value ? ` It opened the ${session.value.example.label} example.` : "";
-      return `This link has no files that the ${props.label} can read.${opened}`;
+      return invalidLinkNotice(props.label, props.examples.length > 1 && !starting.value ? session.value.example.label : undefined);
     }
 
     function gate(): VNode {
@@ -591,11 +542,7 @@ export const Workspace = defineComponent({
           h("p", { class: "vh-workspace-muted" }, `Starting the ${props.label}`),
         ]));
       }
-      const state = device.value === "pending" ? "pending"
-        : device.value === "phone" ? "phone"
-          : supported.value === false ? "unsupported"
-            : device.value === "tablet" ? "tablet"
-              : "pending";
+      const state = gateState(device.value, supported.value);
       const phone = h("aside", { class: "vh-workspace-card vh-workspace-phone" }, [
         h("p", { class: "vh-workspace-strong" }, `The live ${props.label} runs in a desktop browser. Open this page on a desktop to edit and run the code.`),
         h("div", { class: "vh-workspace-actions" }, [
