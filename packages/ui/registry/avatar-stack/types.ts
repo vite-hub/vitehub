@@ -2,6 +2,7 @@ export interface AvatarStackPerson {
   id: string;
   name: string;
   image?: string;
+  user?: string;
   color?: string;
 }
 
