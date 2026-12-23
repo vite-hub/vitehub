@@ -1,4 +1,4 @@
-import { parseMarkdown } from "comark"
+import { parseMarkdown } from "comark/core"
 import { renderMarkdown } from "comark/render"
 import type { ComarkPlugin, ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
