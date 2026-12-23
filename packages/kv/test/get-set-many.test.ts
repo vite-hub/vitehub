@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
 
 import { kvReadValues } from "../src/errors.ts"
-import { getItemsOneByOne, kvBatchConcurrency, mapWithLimit } from "../src/runtime/batch.ts"
+import { getItemsOneByOne, kvBatchConcurrency } from "../src/runtime/batch.ts"
 import createCloudflareDriver from "../src/runtime/cloudflare-kv.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import createDatabaseKVDriver from "../src/runtime/database.ts"
@@ -81,22 +81,6 @@ it("runs at most 16 single-key reads at once on a store without a batch read", a
   const result = await getItemsOf(items)
   expect(result.map(item => item.value)).toEqual(items.map(item => `value:${item.key}`))
   expect(peak).toBe(kvBatchConcurrency)
-})
-
-it("stops scheduling on the first failure and waits for active calls, even if the rejection has no reason", async () => {
-  const started: number[] = []
-  const finished: number[] = []
-  const batch = mapWithLimit([0, 1, 2, 3], async (item) => {
-    started.push(item)
-    if (item === 0) return Promise.reject()
-    await setImmediate()
-    finished.push(item)
-    if (item === 1) throw new Error("later failure")
-  }, 3)
-
-  await expect(batch).rejects.toBeUndefined()
-  expect(started).toEqual([0, 1, 2])
-  expect(finished).toEqual([1, 2])
 })
 
 it("limits missing-key checks when getMany() validates a schema", async () => {

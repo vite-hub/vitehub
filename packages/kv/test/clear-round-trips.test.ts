@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto"
+import { setImmediate } from "node:timers/promises"
 
 import { Redis as UpstashRedis } from "@upstash/redis"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { kvBatchConcurrency } from "../src/runtime/batch.ts"
 import { createCloudflareKVStorage } from "../src/runtime/cloudflare-kv.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
+import createDenoKVDriver from "../src/runtime/deno-kv.ts"
 import createRedisKVDriver from "../src/runtime/redis-driver.ts"
 import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
 import { testLibsql } from "./fixtures/driver-stores.ts"
@@ -140,5 +143,52 @@ describe.each(Object.keys(targets))("%s clear(prefix)", (name) => {
 
     expect(deletes() - before).toBeLessThanOrEqual(deleteBudget[name]!)
     expect((await storage.getKeys()).sort()).toEqual([...kept].sort())
+  })
+})
+
+describe("stores that delete one key per call", () => {
+  function trackedDeletes(values: Set<string>) {
+    const calls = { running: 0, peak: 0 }
+    return {
+      calls,
+      async remove(key: string) {
+        calls.peak = Math.max(calls.peak, ++calls.running)
+        await setImmediate()
+        calls.running--
+        values.delete(key)
+      },
+    }
+  }
+
+  it("clears Cloudflare KV with several deletes at once", async () => {
+    const values = new Set([...cleared, ...kept])
+    const { calls, remove } = trackedDeletes(values)
+    const storage = createCloudflareKVStorage({ binding: {
+      delete: remove,
+      get: async () => null,
+      put: async () => {},
+      list: async ({ prefix = "" }: { prefix?: string }) => ({ keys: [...values].filter(key => key.startsWith(prefix)).map(name => ({ name })), list_complete: true }),
+    } }) as RuntimeStorage
+
+    await storage.clear("a:")
+
+    expect([...values].sort()).toEqual([...kept].sort())
+    expect(calls.peak).toBe(kvBatchConcurrency)
+  })
+
+  it("clears Deno KV with several deletes at once", async () => {
+    const values = new Set([...cleared, ...kept].sort())
+    const { calls, remove } = trackedDeletes(values)
+    vi.stubGlobal("Deno", { openKv: async () => ({
+      delete: ([key]: [string]) => remove(key),
+      list: ({ start }: { start?: [string] }) => Object.assign((async function* () {
+        for (const key of values) if (!start || key >= start[0]) yield { key: [key], value: "x", versionstamp: "1" }
+      })(), { cursor: "" }),
+    }) })
+
+    await createDenoKVDriver().clear!("a:", {})
+
+    expect([...values].sort()).toEqual([...kept].sort())
+    expect(calls.peak).toBe(kvBatchConcurrency)
   })
 })
