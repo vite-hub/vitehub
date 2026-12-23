@@ -1,30 +1,21 @@
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { sql } from "drizzle-orm"
 import { getTableConfig } from "drizzle-orm/pg-core"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
-
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentSessionsSchema } from "../src/database-postgres.ts"
-import { contentSessionTimeouts, defineContent } from "../src/index.ts"
+import { contentSessionTimeouts } from "../src/index.ts"
+import { createBlobDatabaseWorkspace, createContent } from "./support/workspace.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const schema = `content_sessions_${randomUUID().replaceAll("-", "")}`
 const admin = url ? postgres(url, { max: 1, onnotice: () => {} }) : undefined
 const client = url ? postgres(url, { max: 4, connection: { search_path: schema }, onnotice: () => {} }) : undefined
 const database = client ? drizzle({ client }) : undefined
-const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 const createTable = `CREATE TABLE vitehub_content_sessions (
   workspace text NOT NULL, collection text NOT NULL, document text NOT NULL, session text NOT NULL,
@@ -32,10 +23,6 @@ const createTable = `CREATE TABLE vitehub_content_sessions (
   acquired_at bigint, renewed_at bigint NOT NULL, expires_at bigint NOT NULL, last_input_at bigint,
   PRIMARY KEY (workspace, collection, document, session)
 )`
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
 
 afterAll(async () => {
   try {
@@ -48,20 +35,15 @@ afterAll(async () => {
 })
 
 async function setup() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-postgres-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const workspace = `sessions-postgres-${++workspaces}`
-  registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database: database!, workspace }) })
-  const content = defineContent({
+  const workspace = await createBlobDatabaseWorkspace("vitehub-content-sessions-postgres-", database!, "sessions-postgres")
+  const content = createContent({
     workspace,
     collections: {
       posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
       notes: documents({ path: "notes/*.md", fields: { title: z.string() }, editing: { lease: false } }),
       settings: singleton({ path: "settings.json", fields: { title: z.string() } }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   const elapse = async (milliseconds: number, column: "expires_at" | "last_input_at" = "expires_at") => {
     await database!.execute(sql.raw(`update vitehub_content_sessions set ${column} = ${column} - ${milliseconds} where workspace = '${workspace}'`))
   }
