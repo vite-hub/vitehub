@@ -2341,7 +2341,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ task, triggerId }: { task?: string, triggerId?: string }) => task
         ? `[vitehub] Task "${task}" of trigger "${triggerId}" needs an Agent with a stable non-empty name. The webhook queue stores the name with the delivery.`
         : "[vitehub] A task Agent needs a stable non-empty name.",
-      fix: "Point the task `agent` at an Agent Definition with a non-empty `name`, such as `defineAgent({ name: \"reviewer\" })` or an Agent file in `server/agents/`.",
+      fix: "Point the task `agent` at an Agent Definition with a non-empty `name`, such as `defineAgent({ name: \"reviewer\" })`, or at an Agent file in `server/agents/`, which takes its file name.",
     },
     AGENT_TELEMETRY_QUEUE_FULL: {
       why: "[vitehub] Agent telemetry queue is full.",
