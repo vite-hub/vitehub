@@ -1,62 +1,25 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { kv } from "@vite-hub/kv"
-import { createOperationRegistry } from "@vite-hub/internal/operations"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { registerWorkspace } from "@vite-hub/workspace/test"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { runContentCli } from "../src/cli.ts"
 import { documents } from "../src/collections.ts"
-import { contentRefTokenParameter, contentSource, defineContent, registerContentKV } from "../src/index.ts"
-import { contentOperations } from "../src/operations.ts"
+import { contentRefTokenParameter, contentSource } from "../src/index.ts"
 import { contentPreviewComment, contentPreviewCommentMarker, postContentPreviewComment } from "../src/preview-comment.ts"
+import { createContentCli } from "./support/cli.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { markdownPage as page } from "./support/temp.ts"
+import { createContent, registerGitHubWorkspace } from "./support/workspace.ts"
 
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentPreviewLinks } from "../src/index.ts"
 import type { ContentSourceOptions } from "../src/content-source.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let workspaces = 0
-
 const key = "11".repeat(32)
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
 const publishBranch = "vitehub/publish/1a2b3c4-20261111000000-0000"
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-preview-links-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
+const { fake, useFake } = useGitHubSourceTest({
+  prefix: "vitehub-content-preview-links-",
+  contentKey: key,
+  fake: false,
 })
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
-function useFake(owner: string, repo: string) {
-  fake = createFakeGitHub({ owner, repo })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-}
 
 function plain(links: ContentPreviewLinks) {
   return { ...links, expiresAt: links.expiresAt?.toISOString() ?? null }
@@ -70,20 +33,14 @@ describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () 
   function cms(options: { previews?: boolean, url?: string } = {}) {
     useFake("onmax", "repo")
     fake.commit("main", { "content/posts/a.md": page("A") })
-    const workspace = `preview-links-${process.pid}-${++workspaces}`
-    registerWorkspace(workspace, {
-      store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
-      rules: { "**": { write: false } },
-    })
-    const content = defineContent({
+    const workspace = registerGitHubWorkspace({ namePrefix: "preview-links" })
+    const content = createContent({
       access: "public",
       store: { repo: "onmax/repo", workspace, publish: "pr" },
       collections: { posts: documents({ path: "content/posts/**/*.md", fields: { title: z.string() }, url: options.url ?? "/posts/:id" }) },
       sources: { site: github({ repo: "onmax/repo", ref: "main", root: "content" }) },
       previews: options.previews ?? true,
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     return { content, posts: content.collection("posts") }
   }
 
@@ -162,9 +119,7 @@ function docs() {
 }
 
 function app(options: ContentSourceOptions = {}) {
-  const content = defineContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main", include: "**/*.md" }), options) }, previews: true, seo: { site: "https://docs.example" }, logger: false })
-  cleanup.push(() => content.dispose())
-  return content
+  return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main", include: "**/*.md" }), options) }, previews: true, seo: { site: "https://docs.example" } })
 }
 
 describe("content.sources.previewLinks()", { timeout: 30_000 }, () => {
@@ -232,35 +187,14 @@ describe("content.sources.previewLinks()", { timeout: 30_000 }, () => {
   it("fails with CONTENT_R0075 for a missing pull request and CONTENT_R0079 without previews", async () => {
     docs()
     await expect(app().sources.previewLinks(99)).rejects.toMatchObject({ code: "CONTENT_R0075" })
-    const off = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-    cleanup.push(() => off.dispose())
+    const off = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
     await expect(off.sources.previewLinks(1)).rejects.toMatchObject({ code: "CONTENT_R0079" })
   })
 })
 
 describe("vitehub content previews comment", { timeout: 30_000 }, () => {
   function cli(env: Record<string, string> = {}) {
-    const content = app()
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const server = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(url, init?.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
-      return operationRpcResponse(url, result)
-    })
-    return async (...args: string[]) => {
-      let stdout = ""
-      let stderr = ""
-      const code = await runContentCli(args, {
-        cwd: "/app",
-        env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173", ...env },
-        rootDir: "/app",
-        stdout: { write: (chunk: string | Uint8Array) => (stdout += String(chunk), true) },
-        stderr: { write: (chunk: string | Uint8Array) => (stderr += String(chunk), true) },
-      }, { fetch: server })
-      return { code, stdout, stderr }
-    }
+    return createContentCli(app(), { env }).run
   }
 
   it("prints the comment without --post and writes nothing to GitHub", async () => {
