@@ -5130,6 +5130,110 @@
       ]
     },
     {
+      "name": "LineChart",
+      "entries": [
+        "."
+      ],
+      "source": "registry/line-chart/LineChart.vue",
+      "props": [
+        {
+          "name": "bands",
+          "type": "readonly LineChartBand[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "((value: number) => string) | undefined",
+          "required": false,
+          "default": "value.toLocaleString(\"en\")"
+        },
+        {
+          "name": "formatX",
+          "type": "((x: number) => string) | undefined",
+          "required": false,
+          "default": "x.toLocaleString(\"en\")"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "legend",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "markers",
+          "type": "readonly LineChartMarker[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "max",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "series",
+          "type": "readonly LineChartSeries[]",
+          "required": true
+        },
+        {
+          "name": "ticks",
+          "type": "readonly LineChartTick[] | undefined",
+          "required": false,
+          "default": "[]"
+        }
+      ],
+      "events": [],
+      "slots": [
+        "tooltip"
+      ],
+      "dataSlots": [
+        "line-chart",
+        "line-chart-band",
+        "line-chart-crosshair",
+        "line-chart-cursor",
+        "line-chart-description",
+        "line-chart-dot",
+        "line-chart-fade",
+        "line-chart-grid",
+        "line-chart-key",
+        "line-chart-label",
+        "line-chart-labels",
+        "line-chart-legend",
+        "line-chart-line",
+        "line-chart-plot",
+        "line-chart-tick",
+        "line-chart-ticks",
+        "line-chart-tooltip",
+        "line-chart-tooltip-row",
+        "line-chart-tooltip-title",
+        "line-chart-tooltip-value",
+        "line-chart-values"
+      ],
+      "rootDataSlots": [
+        "line-chart"
+      ],
+      "dataAttributes": [
+        "data-dashed",
+        "data-end",
+        "data-side",
+        "data-tone"
+      ],
+      "types": [
+        "LineChartProps",
+        "LineChartSlots"
+      ]
+    },
+    {
       "name": "Markdown",
       "entries": [
         "."
