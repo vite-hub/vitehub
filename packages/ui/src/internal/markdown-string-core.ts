@@ -65,9 +65,8 @@ export interface MathView {
 /** How to show one math node. `katex` is undefined until `loadKatex()` resolves; a formula that KaTeX refuses has no `html`. */
 export function mathView(katex: Katex | undefined, content: string, className: string): MathView {
   const block = className.includes("block");
-  if (!katex) return { block, html: undefined };
   try {
-    return { block, html: katex.renderToString(content, { displayMode: block, throwOnError: true, trust: false, maxExpand: 1000 }) };
+    return { block, html: katex?.renderToString(content, { displayMode: block, throwOnError: true, trust: false, maxExpand: 1000 }) };
   } catch {
     return { block, html: undefined };
   }
