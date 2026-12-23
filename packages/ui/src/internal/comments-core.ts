@@ -322,9 +322,7 @@ const isEditable = (path: readonly Element[]): boolean => path.some(element => e
 
 const someFiles = (files: Blob[] | Promise<Blob[]> | undefined): files is Blob[] | Promise<Blob[]> => files !== undefined && (!Array.isArray(files) || files.length > 0);
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : "The comment could not be sent. Try again.";
-}
+const sendFailed = "The comment could not be sent. Try again.";
 
 const observeOptions = { attributes: true, characterData: true, childList: true, subtree: true };
 
@@ -456,7 +454,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
         if (!client.outbox.online && !view.draft && !view.openId) open(thread);
         return thread;
       } catch (error) {
-        current.error = describeError(error);
+        current.error = error instanceof Error ? error.message : sendFailed;
         if (!view.draft) view.draft = current;
         return undefined;
       }
@@ -470,7 +468,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
       return thread;
     } catch (error) {
       current.busy = false;
-      current.error = describeError(error);
+      current.error = error instanceof Error ? error.message : sendFailed;
       return undefined;
     }
   }
