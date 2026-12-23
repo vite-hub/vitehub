@@ -7,16 +7,23 @@ import {
   onMounted,
   onUpdated,
   provide,
-  reactive,
+  proxyRefs,
   ref,
   type CSSProperties,
   type InjectionKey,
   type Ref,
 } from "vue";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+import {
+  createMessageScrollerCore,
+  startsAtEnd,
+  type MessageScrollBehavior,
+  type MessageScrollerCore,
+  type MessageScrollPosition,
+} from "../internal/message-scroller-core.ts";
 
-export type MessageScrollBehavior = "auto" | "instant" | "smooth";
-export type MessageScrollPosition = "start" | "end";
+export { calculatePrependScrollTop } from "../internal/message-scroller-core.ts";
+export type { MessageScrollBehavior, MessageScrollPosition };
 
 export interface MessageScrollerContext {
   atEnd: Readonly<Ref<boolean>>;
@@ -30,12 +37,7 @@ export interface MessageScrollerContext {
 }
 
 interface InternalMessageScrollerContext extends MessageScrollerContext {
-  content: Ref<HTMLElement | null>;
-  edgeThreshold: Readonly<Ref<number>>;
-  following: Ref<boolean>;
-  items: Map<string, HTMLElement>;
-  previousItemPeek: Readonly<Ref<number>>;
-  refresh: () => void;
+  core: MessageScrollerCore;
 }
 
 export interface MessageScrollerOptions {
@@ -67,56 +69,17 @@ export function useMessageScroller(): MessageScrollerContext {
   return useInternalMessageScroller();
 }
 
-function toNativeBehavior(value: MessageScrollBehavior | undefined): ScrollBehavior {
-  const behavior = value ?? "smooth";
-  return behavior === "instant" || (behavior === "smooth" && globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    ? "auto"
-    : behavior;
-}
-
-export function calculatePrependScrollTop(previousTop: number, previousHeight: number, nextHeight: number): number {
-  return previousTop + (nextHeight - previousHeight);
-}
-
 export function provideMessageScroller(options: MessageScrollerOptions): MessageScrollerContext {
   const viewport = ref<HTMLElement | null>(null);
-  const content = ref<HTMLElement | null>(null);
-  const atEnd = ref(options.defaultScrollPosition() === "end");
-  const following = ref(!options.manualScroll() && options.defaultScrollPosition() === "end");
+  const atEnd = ref(startsAtEnd(options));
   const isScrollable = ref(false);
-  const items = reactive(new Map<string, HTMLElement>());
-  const refresh = () => {
-    const node = viewport.value;
-    if (!node) return;
-    const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
-    atEnd.value = distance <= options.edgeThreshold();
-    isScrollable.value = node.scrollHeight > node.clientHeight + 1;
-  };
-  const scrollToEnd = (scroll: { behavior?: MessageScrollBehavior } = {}) => {
-    const node = viewport.value;
-    if (!node) return;
-    following.value = true;
-    node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
-    nextTick(refresh);
-  };
-  const scrollToMessage = (id: string, scroll: { behavior?: MessageScrollBehavior; block?: ScrollLogicalPosition } = {}) => {
-    const item = items.get(id);
-    if (!item) return;
-    following.value = scroll.block === "end";
-    item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
-    nextTick(refresh);
-  };
+  const core = createMessageScrollerCore({ ...options, afterRender: nextTick, view: proxyRefs({ atEnd, isScrollable, viewport }) });
   const context: InternalMessageScrollerContext = {
     atEnd,
-    content,
-    edgeThreshold: computed(options.edgeThreshold),
-    following,
+    core,
     isScrollable,
-    items,
-    previousItemPeek: computed(options.previousItemPeek),
-    refresh,
-    scrollToEnd,
-    scrollToMessage,
+    scrollToEnd: core.scrollToEnd,
+    scrollToMessage: core.scrollToMessage,
     viewport,
   };
   provide(messageScrollerKey, context);
@@ -125,124 +88,51 @@ export function provideMessageScroller(options: MessageScrollerOptions): Message
 
 export function useMessageScrollerViewport(): (attrs: Record<string, unknown>) => Record<string, unknown> {
   const context = useInternalMessageScroller();
-  let resizeObserver: ResizeObserver | undefined;
-  let mutationObserver: MutationObserver | undefined;
-  let pointerScrolling = false;
-  let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
-  const setViewport = (node: unknown) => {
-    context.viewport.value = node instanceof HTMLElement ? node : null;
-  };
-  const interruptFollowing = () => {
-    context.following.value = false;
-  };
-  const onScroll = () => {
-    context.refresh();
-    if (context.atEnd.value) context.following.value = true;
-    else if (pointerScrolling) interruptFollowing();
-    pointerScrolling = false;
-  };
-  const onKeydown = (event: KeyboardEvent) => {
-    const movesBackward = ["ArrowUp", "Home", "PageUp"].includes(event.key) || (event.key === " " && event.shiftKey);
-    const movesForward = ["ArrowDown", "End", "PageDown", " "].includes(event.key);
-    if (movesBackward || (movesForward && !context.atEnd.value)) interruptFollowing();
-  };
-  const follow = () => {
-    context.refresh();
-    if (context.following.value) context.scrollToEnd({ behavior: "instant" });
-  };
-  const observeContent = () => {
-    const viewport = context.viewport.value;
-    if (observed[0] === viewport && observed[1] === context.content.value) return;
-    observed = [viewport, context.content.value];
-    resizeObserver?.disconnect();
-    mutationObserver?.disconnect();
-    if (viewport) resizeObserver?.observe(viewport);
-    if (context.content.value && context.content.value !== viewport) {
-      resizeObserver?.observe(context.content.value);
-      mutationObserver?.observe(context.content.value, { characterData: true, childList: true, subtree: true });
-    }
-  };
+  const viewport = context.core.viewport();
+  let disconnect: (() => void) | undefined;
   onMounted(() => {
-    if (!context.viewport.value) return;
-    resizeObserver = new ResizeObserver(follow);
-    mutationObserver = new MutationObserver(follow);
-    observeContent();
-    follow();
+    disconnect = viewport.connect();
   });
-  onUpdated(observeContent);
+  onUpdated(viewport.observe);
   onBeforeUnmount(() => {
-    resizeObserver?.disconnect();
-    mutationObserver?.disconnect();
+    disconnect?.();
     context.viewport.value = null;
   });
   return ({ style, ...attrs }) => mergeProps({ "aria-label": "Messages", role: "region", tabindex: 0 }, attrs, {
     "data-at-end": context.atEnd.value ? "" : undefined,
     "data-slot": "message-scroller-viewport",
-    onKeydown,
-    onPointerdown: () => {
-      pointerScrolling = true;
-    },
-    onPointerup: () => {
-      pointerScrolling = false;
-    },
-    onScroll,
-    onWheel: (event: WheelEvent) => {
-      if (event.deltaY < 0 || !context.atEnd.value) interruptFollowing();
-    },
-    ref: setViewport,
+    onKeydown: viewport.onKeydown,
+    onPointerdown: viewport.onPointerdown,
+    onPointerup: viewport.onPointerup,
+    onScroll: viewport.onScroll,
+    onWheel: viewport.onWheel,
+    ref: viewport.setElement,
     style: [{ overflowAnchor: "none" } satisfies CSSProperties, style],
   });
 }
 
 export function useMessageScrollerContent(options: MessageScrollerContentOptions): (attrs: Record<string, unknown>) => Record<string, unknown> {
-  const context = useInternalMessageScroller();
-  let previousFirst: string | undefined;
-  let previousHeight = 0;
-  let previousTop = 0;
-  const setContent = (node: unknown) => {
-    context.content.value = node instanceof HTMLElement ? node : null;
-  };
-  onMounted(() => {
-    previousFirst = options.items()[0];
-  });
-  onUpdated(() => {
-    const viewport = context.viewport.value;
-    const items = options.items();
-    const first = items[0];
-    if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && items.includes(previousFirst) && !context.following.value) {
-      viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
-    }
-    previousFirst = first;
-    context.refresh();
-  });
+  const content = useInternalMessageScroller().core.content(options);
+  onMounted(content.connect);
+  onUpdated(content.rendered);
   return (attrs) => {
-    const viewport = context.viewport.value;
-    previousHeight = viewport?.scrollHeight ?? 0;
-    previousTop = viewport?.scrollTop ?? 0;
-    return { "aria-relevant": "additions text", role: "log", ...attrs, "data-slot": "message-scroller-content", ref: setContent };
+    content.measure();
+    return { "aria-relevant": "additions text", role: "log", ...attrs, "data-slot": "message-scroller-content", ref: content.setElement };
   };
 }
 
 export function useMessageScrollerItem(options: MessageScrollerItemOptions): (attrs: Record<string, unknown>) => Record<string, unknown> {
-  const context = useInternalMessageScroller();
-  let element: HTMLElement | null = null;
-  const setElement = (node: unknown) => {
-    if (element) context.items.delete(options.messageId());
-    element = node instanceof HTMLElement ? node : null;
-    if (element) context.items.set(options.messageId(), element);
-  };
+  const item = useInternalMessageScroller().core.item(options);
+  let disconnect: (() => void) | undefined;
   onMounted(() => {
-    if (!options.scrollAnchor() || !element) return;
-    context.following.value = false;
-    const viewport = context.viewport.value;
-    if (viewport) viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - context.previousItemPeek.value;
+    disconnect = item.connect();
   });
-  onBeforeUnmount(() => context.items.delete(options.messageId()));
+  onBeforeUnmount(() => disconnect?.());
   return (attrs) => ({
     ...attrs,
     "data-message-id": options.messageId(),
     "data-slot": "message-scroller-item",
-    ref: setElement,
+    ref: item.setElement,
     style: [{ overflowAnchor: "none" } satisfies CSSProperties, attrs.style],
   });
 }
@@ -253,14 +143,11 @@ export function useMessageScrollerButton(behavior: () => MessageScrollBehavior):
   scrollToEnd: MessageScrollerContext["scrollToEnd"];
 } {
   const context = useInternalMessageScroller();
-  const active = computed(() => context.isScrollable.value && !context.atEnd.value);
+  const button = context.core.button({ behavior });
+  const active = computed(button.active);
   const part = (attrs: Record<string, unknown>) => mergeProps({
     "aria-label": "Scroll to latest message",
-    onClick: (event: MouseEvent) => {
-      if (!active.value) return;
-      if (document.activeElement === event.currentTarget) context.viewport.value?.focus({ preventScroll: true });
-      context.scrollToEnd({ behavior: behavior() });
-    },
+    onClick: button.press,
     type: "button",
   }, attrs, {
     "data-active": active.value ? "true" : "false",
