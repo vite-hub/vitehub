@@ -357,6 +357,16 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about")
   })
 
+  it("only opens published base revisions in tenant keys, including on a cold read", async () => {
+    const { content } = await setup()
+    const published = await content.base.head("published")
+    const draft = await content.base.collection("pages").save("about", { data: { title: "Private draft" } })
+    const pages = content.tenant("a").collection("pages")
+    await expect(pages.get("about", { revision: `+${draft.revision}` })).rejects.toMatchObject({ code: "CONTENT_BASE_REVISION_UNKNOWN" })
+    await content.base.publish()
+    await expect(pages.get("about", { revision: `+${published}` })).resolves.toMatchObject({ data: { title: "Base about" } })
+  })
+
   it("checks, heads, and reads by revision the base documents in a tenant that never wrote them", async () => {
     const { content } = await setup()
     const a = content.tenant("a")

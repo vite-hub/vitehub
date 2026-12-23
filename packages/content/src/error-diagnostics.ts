@@ -216,6 +216,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `defineContent({ authorize })` to `\"console\"` or a function that gets `{ user, action }` and returns true to allow.",
       why: () => "[vitehub] defineContent({ authorize }) must be \"console\" or a function.",
     },
+    CONTENT_BASE_REVISION_UNKNOWN: {
+      fix: "Use a revision returned by the tenant's head() or list().",
+      why: () => "[vitehub] The base revision is missing from published Content history.",
+    },
     CONTENT_CACHE_KEY_UNKNOWN: {
       why: ({ key }: { key: string }) => `Unknown content cache key ${JSON.stringify(key)}.`,
       fix: "Pass `content.cache` a key that starts with the name of a Content source and a colon, such as `default:<path>`.",
