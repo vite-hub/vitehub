@@ -4875,6 +4875,22 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
+  it("auto-imports payments only when the app has server/payments.ts", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-payments-"))
+    await mkdir(resolve(root, "server"))
+    const paymentsImports = async () => {
+      const { nuxt, runNitroConfigHook } = serverAutoImports(createNuxt())
+      Object.assign(nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await runNitroConfigHook(config)
+      return config.imports.imports.filter(entry => entry.name === "payments")
+    }
+    expect(await paymentsImports()).toEqual([])
+    await writeFile(resolve(root, "server/payments.ts"), "export default definePayments({ provider: stripe(), onPaid() {} })\n")
+    expect(await paymentsImports()).toEqual([expect.objectContaining({ from: "vite-hub/payments", name: "payments" })])
+  })
+
   it.each([
     { host: "cloudflare", agent: true, workflow: undefined, enabled: false },
     { host: "node", agent: true, workflow: undefined, enabled: false },

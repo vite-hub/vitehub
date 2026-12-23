@@ -967,7 +967,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     env: options.env !== false,
     flags: isPackageInstalled("@vite-hub/flags"),
     kv: effectiveKV,
-    payments: isPackageInstalled("@vite-hub/payments"),
+    payments: ownerModules.paymentsVite?.usesPayments(discoveryProject) ?? false,
     queue: effectiveQueue && plan.services.queue.supported,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
     seo: Boolean(options.seo?.sitemap),
