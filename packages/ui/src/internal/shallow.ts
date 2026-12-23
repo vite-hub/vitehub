@@ -29,7 +29,7 @@ export function sameContent(left: unknown, right: unknown): boolean {
   const keys = Object.keys(left);
   return (
     keys.length === Object.keys(right).length &&
-    keys.every((key) => key in right && sameContent(Reflect.get(left, key), Reflect.get(right, key)))
+    keys.every((key) => Object.hasOwn(right, key) && sameContent(Reflect.get(left, key), Reflect.get(right, key)))
   );
 }
 

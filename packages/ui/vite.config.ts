@@ -57,7 +57,7 @@ export default defineConfig({
         name: "vitehub-ui-shiki-without-unwasm",
         resolveId: {
           order: "pre",
-          handler: (id: string) => (id in shikiWithoutUnwasm ? { id: shikiWithoutUnwasm[id]!, external: true } : undefined),
+          handler: (id: string) => (Object.hasOwn(shikiWithoutUnwasm, id) ? { id: shikiWithoutUnwasm[id]!, external: true } : undefined),
         },
       },
       {
