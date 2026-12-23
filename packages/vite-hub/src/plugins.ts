@@ -335,7 +335,11 @@ function escapeRegExp(value: string): string {
 }
 
 const frameworkDependencyIds = [/^[^./\0]/, new RegExp(`^${escapeRegExp(fileURLToPath(frameworkPackageRoot))}`)]
-const blobImports = new RegExp(`^(?:${["vite-hub/blob", frameworkProviderImportAliases["vite-hub/blob"]].filter(id => id !== undefined).map(escapeRegExp).join("|")})$`)
+const optInImports = new Map(([["blob", "Blob"], ["kv", "KV"]] as const).flatMap(([feature, name]) => {
+  const specifier = `vite-hub/${feature}`
+  return [specifier, frameworkProviderImportAliases[specifier]].filter(id => id !== undefined).map(id => [id, { feature, name, specifier }] as const)
+}))
+const optInImportIds = new RegExp(`^(?:${[...optInImports.keys()].map(escapeRegExp).join("|")})$`)
 const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
 const blobUnavailableMessage = "[vitehub] Blob is unavailable for this host. Configure an explicit Blob store before using Blob APIs or Agent Capabilities."
 
@@ -1106,7 +1110,7 @@ function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { 
 function deploymentPlugins(
   plan: DeploymentPlan,
   requestedServices: HostSelectedService[],
-  blobEnabled: boolean,
+  enabledFeatures: readonly string[],
   services: DeploymentServicesManifest,
   options: ViteHubOptions,
   envPlugin: EnvVitePlugin | undefined,
@@ -1176,12 +1180,12 @@ function deploymentPlugins(
         },
       },
       resolveId: {
-        filter: { id: blobImports },
-        handler(source) {
-          if (!blobEnabled && (source === "vite-hub/blob" || source === frameworkProviderImportAliases["vite-hub/blob"])) {
-            assertHostService(plan, "blob", "vite-hub/blob")
-            throw viteHubErrorDiagnostics.VITE_HUB_R0079({ message: "[vitehub] Blob is disabled but the application imports " + JSON.stringify(source) + "." })
-          }
+        filter: { id: optInImportIds },
+        handler(source, importer) {
+          const optIn = optInImports.get(source)
+          if (!optIn || enabledFeatures.includes(optIn.feature) || isGeneratedImporter(importer)) return
+          if (optIn.feature === "blob") assertHostService(plan, "blob", optIn.specifier)
+          throw viteHubErrorDiagnostics.VITE_HUB_R0079({ message: `[vitehub] ${optIn.name} is disabled but the application imports "${optIn.specifier}". Set \`${optIn.feature}: true\` in \`vitehub()\`.` })
         },
       },
       config: {
@@ -1242,7 +1246,7 @@ function deploymentPlugins(
             })
           }
           let nitro = cloneRecord((config as { nitro?: unknown }).nitro)
-          if (blobEnabled && plan.services.blob.supported && plan.services.blob.driver === "cloudflare") {
+          if (enabledFeatures.includes("blob") && plan.services.blob.supported && plan.services.blob.driver === "cloudflare") {
             const optionBlob = options.blob === true ? undefined : options.blob
             if (!hasExplicitBlobStore(optionBlob)) {
               setResolvedFeatureOptions(config, "blob", hostBlobOptions(plan, cloneRecord(optionBlob), cloudflareR2BucketName(name)))
@@ -1692,7 +1696,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.agent && envPlugin) {
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
-  plugins.push(...deploymentPlugins(plan, requestedServices, blobEnabled, manifestServices, options, envPlugin))
+  plugins.push(...deploymentPlugins(plan, requestedServices, enabledFeatures, manifestServices, options, envPlugin))
   plugins.push(publicUrlPlugin(options.publicUrl, Boolean(configuredConsole) && configuredConsole?.auth !== false))
   plugins.push(generatedFilesWatchPlugin())
   plugins.push(devDefinesVitePlugin())
