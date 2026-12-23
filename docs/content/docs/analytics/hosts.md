@@ -39,7 +39,7 @@ The browser route limits each client address to 120 events per minute in memory 
 | `write` | Yes | Yes | Yes (`/batch/`) | Yes (last 10,000 events) |
 | `query` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (HogQL), with personal key + project ID | Yes |
 | `funnel` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (HogQL), with personal key + project ID | Yes |
-| `deleteUser` | Yes (sets `user = null`) | Yes (rewrites matching keys) | No | Yes |
+| `deleteUser` | Yes (sets `user = null`) | Yes (clears IDs on visible keys, may miss recent writes on eventually consistent stores) | No | Yes |
 | `retention` | `365d` default, cleaned daily | `90d` default, key `expiresAt` | Managed in PostHog | Fixed 10,000-event cap |
 | Daily salt | Random UUID in `vitehub_analytics_salts`, deleted next UTC day | Random UUID in KV, 2-day TTL | Derived from `POSTHOG_API_KEY` and UTC day | Random UUID per process + UTC day |
 | Best for | Most apps (SQLite, D1, libSQL, Postgres) | Small sites without a Database | Existing PostHog workspaces | Local dev for remote drivers and unit tests |
