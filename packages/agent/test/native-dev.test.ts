@@ -1,32 +1,28 @@
 import { execFile } from "node:child_process"
 import { cpSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { transformWithOxc } from "vite"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 import { importOptionalKV, installChannelKV } from "@vite-hub/channels/server/internal"
 import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const execFileAsync = promisify(execFile)
 const registryModule = agentRuntimeModule("server/registry")
 const channelsInternalModule = channelsRuntimeModule("server/internal")
 const registryModuleUrl = pathToFileURL(registryModule).href
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true }))) })
-
 type ConfigEnvironmentHook = (name: string, config: { consumer: string }, env: { command: string }) => { resolve?: { noExternal?: unknown } }
 
 describe("Agent package in vite dev", () => {
   it("resolves both generated Channels imports from a nested Agent dependency", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nested-channels-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-nested-channels-")
     const app = join(root, "app")
     const agent = join(app, "node_modules/@vite-hub/agent")
     const channels = join(agent, "node_modules/@vite-hub/channels")
@@ -93,8 +89,7 @@ describe("Agent package in vite dev", () => {
   })
 
   it("writes and registers the registry plugin only for the vite dev server", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-dev-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-native-dev-")
     for (const command of ["serve", "build"] as const) {
       const plugin = hubAgent()
       const nitro: { plugins?: string[] } = {}
@@ -127,8 +122,7 @@ describe("Agent package in vite dev", () => {
   })
 
   it("installs the native registry before existing plugin modules evaluate, on startup and reload", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-order-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-native-order-")
     const consumer = join(root, "consumer.mjs")
     const plugin = hubAgent()
     const config = { root, nitro: { plugins: [consumer] }, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
@@ -148,9 +142,8 @@ describe("Agent package in vite dev", () => {
   })
 
   it.each(["vite", "nitro"])("preserves standalone provider discovery from the app root with %s defines", async (transform) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-root-"))
-    const cwd = await mkdtemp(join(tmpdir(), "vitehub-agent-native-cwd-"))
-    roots.push(root, cwd)
+    const root = await tempDir("vitehub-agent-native-root-")
+    const cwd = await tempDir("vitehub-agent-native-cwd-")
     const binary = join(root, "node_modules/@openai/codex/bin/codex.js")
     await mkdir(join(root, "node_modules/@openai/codex/bin"), { recursive: true })
     await writeFile(join(root, "package.json"), "{}")
@@ -186,8 +179,7 @@ describe("Agent package in vite dev", () => {
   })
 
   it("installs the KV package that Vite resolves when the host configures KV", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-dev-kv-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-native-dev-kv-")
     const plugin = hubAgent({ kvImport: "vite-hub/kv" } as never)
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
@@ -203,8 +195,7 @@ describe("Agent package in vite dev", () => {
   })
 
   it("hands the generated Server Env module to the native Agent and clears it when Env is removed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-dev-env-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-native-dev-env-")
     for (const plugins of [[{ name: "@vite-hub/env/vite" }], []]) {
       const plugin = hubAgent()
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ root, command: "serve", plugins, build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined })
