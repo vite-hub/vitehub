@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { join, relative, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -31,6 +31,8 @@ export interface QuotasImports {
   database: string
   /** The module that exports `useDatabase` and `afterBatchCommit`. */
   databases: string
+  /** The module that `.vitehub/quotas.d.ts` augments with the dialect of the app's Database. */
+  types: string
 }
 
 export interface HubQuotasOptions {
@@ -44,6 +46,7 @@ const defaultImports: QuotasImports = {
   operations: "@vite-hub/quotas/operations",
   database: "@vite-hub/quotas/database",
   databases: "@vite-hub/database",
+  types: "@vite-hub/quotas",
 }
 
 /** The generated Nitro plugin that installs `server/quotas.ts`. */
@@ -55,6 +58,19 @@ export function renderQuotasPlugin(file: string, imports: QuotasImports): string
     "",
     "const installed = installQuotas(definition, { useDatabase, afterBatchCommit })",
     "export default app => installed.registerUserData(app)",
+    "",
+  ].join("\n")
+}
+
+/** The declaration that types `hold.statements()` with the dialect of the app's Database. */
+export function renderQuotasTypes(dialect: "postgresql" | "sqlite", typesImport: string): string {
+  return [
+    `import ${JSON.stringify(typesImport)}`,
+    `declare module ${JSON.stringify(typesImport)} {`,
+    "  interface QuotasRegister {",
+    `    dialect: ${JSON.stringify(dialect === "postgresql" ? "pg" : "sqlite")}`,
+    "  }",
+    "}",
     "",
   ].join("\n")
 }
@@ -81,7 +97,7 @@ async function readDefaultDialect(context: QuotasDatabaseContext, root: string, 
 
 /**
  * Quotas in a ViteHub app: `server/quotas.ts` default-exports `defineQuotas()`. A Nitro plugin installs it at startup,
- * and its tables go to the default Database.
+ * its tables go to the default Database, and `.vitehub/quotas.d.ts` types `hold.statements()` with its dialect.
  */
 export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: QuotasDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: QuotasImports = { ...defaultImports, ...options.imports }
@@ -99,6 +115,9 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         if (!options.database || !findQuotasFile(root, context.serverDirs ?? serverDirs)) return []
         const dialect = await readDefaultDialect(context, root, serverDirs)
+        const typesFile = resolve(root, ".vitehub/quotas.d.ts")
+        await mkdir(dirname(typesFile), { recursive: true })
+        await writeFile(typesFile, renderQuotasTypes(dialect, imports.types))
         return [{
           definition: { export: dialect === "postgresql" ? "quotasPostgresSchema" : "quotasSchema", module: imports.database },
           dialect,
@@ -118,6 +137,7 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
         const file = findQuotasFile(projectRoot, serverDirs)
         if (!file) {
           await rm(directory, { force: true, recursive: true })
+          await rm(resolve(projectRoot, ".vitehub/quotas.d.ts"), { force: true })
           return
         }
         if (!options.database) throw quotasDiagnostics.QUOTAS_DATABASE_MISSING()

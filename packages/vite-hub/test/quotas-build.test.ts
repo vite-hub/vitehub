@@ -32,14 +32,10 @@ describe("Quotas in a built Nitro 3 app", () => {
         "import { defineEventHandler } from 'vite-hub/server'",
         "import { quotas } from 'vite-hub/quotas'",
         "",
-        "async function reserveRun(subject) {",
-        "  const [error, hold] = await quotas.reserve(subject, { runs: 1 })",
-        "  if (error) throw error",
-        "  return hold",
-        "}",
-        "",
         "export default defineEventHandler(async (event) => {",
-        "  await using hold = await reserveRun(event.req.headers.get('x-user'))",
+        "  const [error, hold] = await quotas.reserve(event.req.headers.get('x-user'), { runs: 1 })",
+        "  if (error) throw error",
+        "  await using _ = hold",
         "  const when = event.req.headers.get('x-when') === 'false' ? sql`1 = 0` : undefined",
         "  try {",
         "    await db.batch([...hold.statements({ when })])",
@@ -67,6 +63,7 @@ describe("Quotas in a built Nitro 3 app", () => {
     const sql = await readFile(join(migrations, migration, "migration.sql"), "utf8")
     expect(sql.match(/CREATE TABLE `\w+`/g)?.sort()).toEqual(["CREATE TABLE `vitehub_quota_holds`", "CREATE TABLE `vitehub_quota_usage`"])
     expect(sql).toContain("vitehub_quota_holds_when")
+    expect(await readFile(join(root, ".vitehub/quotas.d.ts"), "utf8")).toContain("interface QuotasRegister {\n    dialect: \"sqlite\"")
     const migrate = await runCli(root, app(), ["database", "migrate"])
     expect(migrate.stderr).toBe("")
     expect(migrate.exitCode).toBe(0)

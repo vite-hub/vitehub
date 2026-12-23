@@ -11,9 +11,10 @@ import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/ru
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
-import { createQuotas, defineQuotas, quotaHoldTtlMs } from "../src/index.ts"
+import { defineQuotas } from "../src/define.ts"
+import { createQuotas, quotaHoldTtlMs } from "../src/quotas.ts"
 
-import type { QuotasDatabase } from "../src/index.ts"
+import type { QuotasDatabase } from "../src/quotas.ts"
 
 const drops = {
   sqlite: "CREATE TABLE drops (id text PRIMARY KEY, owner text NOT NULL, size integer NOT NULL, version integer NOT NULL, writer text)",
@@ -100,7 +101,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", { timeout: 60_000 }, (_, open) => {
+describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", (_, open) => {
   it("never lets concurrent reserves pass the limit", async () => {
     const { db } = await open()
     const quotas = createQuotas(definition, { db })
@@ -230,6 +231,22 @@ describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)
     }
     expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(2)
     expect(await harness.rows(sql`SELECT id FROM vitehub_quota_holds`)).toEqual([])
+  })
+
+  it("sends no query when `await using` ends after a commit", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    {
+      const [error, hold] = await quotas.reserve("user", { publishes: 1 })
+      if (error) throw error
+      await using _ = hold
+      expect(await hold.commit()).toEqual([undefined, undefined])
+      await harness.exec("ALTER TABLE vitehub_quota_holds RENAME TO vitehub_quota_holds_moved")
+    }
+    await harness.exec("ALTER TABLE vitehub_quota_holds_moved RENAME TO vitehub_quota_holds")
+    expect(logged).not.toHaveBeenCalled()
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
   })
 
   it("deletes the older windows of a counter when it counts", async () => {

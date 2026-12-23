@@ -22,8 +22,8 @@ import type { AnyRelations, SQL } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
-import type { ResultError } from "@vite-hub/runtime"
-import type { QuotaAmounts, QuotaHold, QuotaMeter, QuotaPeriod, QuotaResult, Quotas, QuotasDefinition, QuotaState } from "./types.ts"
+import type { Result, ResultError } from "@vite-hub/runtime"
+import type { QuotaAmounts, QuotaHold, QuotaMeter, QuotaPeriod, Quotas, QuotasDefinition, QuotaState, QuotaStatement } from "./types.ts"
 
 interface SqliteBatch {
   batch(statements: readonly BatchItem<"sqlite">[]): Promise<readonly unknown[]>
@@ -77,7 +77,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       return {
         postgres: true,
         rows: async (query: SQL) => rowsOf(await pg.execute(query)),
-        statement: (query: SQL): object => pg.execute(query),
+        statement: (query: SQL): BatchItem => pg.execute(query),
         run: async (queries: readonly SQL[]) => {
           await pg.transaction(async (tx) => {
             for (const query of queries) await tx.execute(query)
@@ -95,7 +95,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return {
       postgres: false,
       rows: async (query: SQL) => rowsOf(await lite.all(query)),
-      statement: (query: SQL): object => lite.run(query),
+      statement: (query: SQL): BatchItem => lite.run(query),
       run: async (queries: readonly SQL[]) => {
         if (queries.length) await lite.batch(queries.map(query => lite.run(query)))
       },
@@ -103,7 +103,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     }
   }
 
-  async function attempt<T>(action: string, run: () => Promise<T>): Promise<QuotaResult<T>> {
+  async function attempt<T>(action: string, run: () => Promise<T>): Promise<Result<T>> {
     try {
       return [undefined, await run()]
     }
@@ -124,7 +124,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
 
   const defined = (name: string) => Object.hasOwn(meters, name) ? undefined : `No meter is named \`${name}\`.`
 
-  async function planOf(subject: string): Promise<QuotaResult<{ plan: string, limits: Readonly<Record<string, number | null>> }>> {
+  async function planOf(subject: string): Promise<Result<{ plan: string, limits: Readonly<Record<string, number | null>> }>> {
     const [error, plan] = await attempt("read the plan", async () => await definition.plan(subject))
     if (error) return [error, undefined]
     const limits = Object.hasOwn(definition.plans, plan) ? definition.plans[plan] : undefined
@@ -196,7 +196,8 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         const statements = queries(amounts, statementOptions.when).map(query => db.statement(query))
         const last = statements.at(-1)!
         if (options.afterBatchCommit) options.afterBatchCommit(last, () => { state = "committed" })
-        return statements
+        // SAFETY: the generated `.vitehub/quotas.d.ts` sets `QuotasDialect` to the dialect of the app's Database, which built them.
+        return statements as QuotaStatement[]
       },
       async commit(actual) {
         if (state !== "pending") return [quotasSettled(id), undefined]

@@ -62,21 +62,17 @@ import { quotas } from 'vite-hub/quotas'
 
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
-  await using hold = await reserveRun(userId)
+  const [error, hold] = await quotas.reserve(userId, { runs: 1 })
+  if (error) throw error
+  await using _ = hold
   const report = await buildReport(userId)
   const [commitError] = await hold.commit()
   if (commitError) throw commitError
   return report
 })
-
-async function reserveRun(userId: string) {
-  const [error, hold] = await quotas.reserve(userId, { runs: 1 })
-  if (error) throw error
-  return hold
-}
 ```
 
-The error of a refused reserve has status `429` and a `Retry-After` header, so Nitro answers with them. `await using` releases the hold when the work throws before the commit. A failed commit throws, so the user does not get the report without a count.
+The error of a refused reserve has status `429` and a `Retry-After` header, so Nitro answers with them. `await using` releases the hold when the work throws before the commit, and does nothing after a commit. A failed commit throws, so the user does not get the report without a count.
 
 ::
 

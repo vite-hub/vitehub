@@ -2076,7 +2076,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }))
   if (ownerModules.quotasVite) plugins.push(ownerModules.quotasVite.hubQuotas({
     database: Boolean(options.database),
-    imports: { runtime: "vite-hub/quotas/runtime", operations: "vite-hub/quotas/operations", database: "vite-hub/quotas/database", databases: "vite-hub/database" },
+    imports: { runtime: "vite-hub/quotas/runtime", operations: "vite-hub/quotas/operations", database: "vite-hub/quotas/database", databases: "vite-hub/database", types: "vite-hub/quotas" },
   }))
   if (ownerModules.syncVite) plugins.push(ownerModules.syncVite.hubSync({
     database: Boolean(options.database),

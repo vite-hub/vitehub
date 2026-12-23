@@ -12,7 +12,7 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/reports.post.ts",
-      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { quotas } from 'vite-hub/quotas'\n\nexport default defineEventHandler(async (event) => {\n  const userId = event.context.userId\n  const [error, hold] = await quotas.reserve(userId, { runs: 1 })\n  if (error) throw error\n  const report = await buildReport(userId)\n  await hold.commit()\n  return report\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { quotas } from 'vite-hub/quotas'\n\nexport default defineEventHandler(async (event) => {\n  const userId = event.context.userId\n  const [error, hold] = await quotas.reserve(userId, { runs: 1 })\n  if (error) throw error\n  await using _ = hold\n  const report = await buildReport(userId)\n  const [commitError] = await hold.commit()\n  if (commitError) throw commitError\n  return report\n})"
     }
   ],
   "code": [
@@ -29,7 +29,7 @@ const spec: RuleSpec = {
       "lines": [
         "const [error, hold] = await quotas.reserve(userId, { runs: 1 })",
         "if (error) throw error",
-        "await hold.commit()"
+        "const [commitError] = await hold.commit()"
       ]
     }
   ],

@@ -4,7 +4,8 @@ import * as v from "valibot"
 import { quotasDiagnostics } from "./errors.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
-import type { QuotaResult, Quotas, QuotaState, QuotaUsageRow } from "./types.ts"
+import type { Result } from "@vite-hub/runtime"
+import type { Quotas, QuotaState, QuotaUsageRow } from "./types.ts"
 
 async function engine(): Promise<Quotas> {
   const installed = (await import("./runtime.ts")).installedQuotas()
@@ -12,7 +13,7 @@ async function engine(): Promise<Quotas> {
   return installed.quotas
 }
 
-async function unwrap<T>(result: Promise<QuotaResult<T>>): Promise<T> {
+async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
   const [error, value] = await result
   if (error) throw error
   return value as T

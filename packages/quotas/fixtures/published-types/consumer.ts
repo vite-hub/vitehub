@@ -1,9 +1,20 @@
 import { sql } from "drizzle-orm"
-import { createQuotas, defineQuotas, quotaHoldTtlMs, quotas, type QuotaHold, type QuotaState } from "@vite-hub/quotas"
-import { quotasSchema, quotasPostgresTables, quotasTableNames } from "@vite-hub/quotas/database"
+import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { defineQuotas, quotas, type QuotaHold, type QuotaState, type QuotaStatement } from "@vite-hub/quotas"
+import { quotasTableNames } from "@vite-hub/quotas/database"
 import { quotasOperations } from "@vite-hub/quotas/operations"
-import { installedQuotas, installQuotas } from "@vite-hub/quotas/runtime"
 import { findQuotasFile, hubQuotas, quotasConsoleSection } from "@vite-hub/quotas/vite"
+
+import type { Result } from "@vite-hub/runtime"
+import type { LibSQLDatabase } from "drizzle-orm/libsql"
+
+declare module "@vite-hub/quotas" {
+  interface QuotasRegister {
+    dialect: "sqlite"
+  }
+}
+
+const reports = sqliteTable("reports", { id: text("id").primaryKey() })
 
 export const definition = defineQuotas({
   meters: { runs: { per: "day" }, bytes: { current: (subject: string) => sql`SELECT ${subject}` } },
@@ -14,20 +25,19 @@ export const definition = defineQuotas({
 // @ts-expect-error A plan needs a limit for each meter.
 defineQuotas({ meters: { runs: { per: "day" } }, plans: { free: {} }, plan: () => "free" })
 
-export async function run(): Promise<QuotaState | undefined> {
-  const [error, hold] = await quotas.reserve("user-1", { runs: 1 }, { key: "report" })
+export async function run(db: LibSQLDatabase): Promise<QuotaState | undefined> {
+  const reserved: Result<QuotaHold> = await quotas.reserve("user-1", { runs: 1 }, { key: "report" })
+  const [error, hold] = reserved
   if (error) return undefined
-  const kept: QuotaHold = hold
-  const statements: unknown[] = kept.statements({ when: sql`1 = 1` })
-  void statements
-  await kept.commit({ runs: 1 })
+  await using _ = hold
+  const statements: QuotaStatement[] = hold.statements({ when: sql`1 = 1` })
+  await db.batch([db.insert(reports).values({ id: "1" }), ...statements])
+  const [commitError] = await hold.commit({ runs: 1 })
+  if (commitError) return undefined
   const [, state] = await quotas.read("user-1")
   return state
 }
 
-export const ttl: number = quotaHoldTtlMs
-export const engine = createQuotas
-export const tables: string[] = [quotasTableNames.quotaUsage, quotasTableNames.quotaHolds, ...Object.keys(quotasSchema), quotasPostgresTables.length > 0 ? "pg" : ""]
+export const tables: string[] = [quotasTableNames.quotaUsage, quotasTableNames.quotaHolds]
 export const operations = quotasOperations
-export const runtime = [installQuotas, installedQuotas] as const
 export const vite = [findQuotasFile, hubQuotas, quotasConsoleSection] as const

@@ -6,9 +6,7 @@
 
 | Entry | Purpose |
 | --- | --- |
-| `@vite-hub/quotas` | `defineQuotas()`, `quotas`, `createQuotas()`, `quotaHoldTtlMs`, and the types |
-| `@vite-hub/quotas/database` | `quotasSchema`, `quotasPostgresSchema`, `quotasTables`, `quotasPostgresTables`, `quotasTableNames` |
-| `@vite-hub/quotas/runtime` | `installQuotas()`, `installedQuotas()` |
+| `@vite-hub/quotas` | `defineQuotas()`, `quotas`, and the types |
 | `@vite-hub/quotas/operations` | `quotasOperations` for `quotas.list`, `quotas.read`, and `quotas.reset` |
 | `@vite-hub/quotas/vite` | `hubQuotas()`, which `vitehub()` adds for you, `findQuotasFile()`, `quotasConsoleSection` |
 
@@ -34,11 +32,8 @@ import { quotas } from "vite-hub/quotas"
 
 const [error, hold] = await quotas.reserve(userId, { publishes: 1 })
 if (error) throw error
+await using _ = hold
 await db.batch([db.insert(pages).values(page), ...hold.statements()])
 ```
 
 A refused reserve returns `QUOTAS_EXCEEDED` with status 429 and `Retry-After`. Concurrent reserves never pass the limit together, on SQLite, libSQL, D1, and Postgres.
-
-## Without ViteHub
-
-`createQuotas(definition, { db })` runs the same engine on a Drizzle Database that has the tables of `@vite-hub/quotas/database`.

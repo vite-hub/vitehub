@@ -12,9 +12,7 @@ Check the signatures, options, and return values of `@vite-hub/quotas`.
 
 | Import path | Exports |
 | --- | --- |
-| `vite-hub/quotas` | `defineQuotas()`, `quotas`, `createQuotas()`, `quotaHoldTtlMs`, and the types |
-| `vite-hub/quotas/runtime` | `installQuotas()`, `installedQuotas()` |
-| `vite-hub/quotas/database` | `quotasSchema`, `quotasPostgresSchema`, `quotasTables`, `quotasPostgresTables`, `quotasTableNames` |
+| `vite-hub/quotas` | `defineQuotas()`, `quotas`, and the types |
 | `vite-hub/quotas/operations` | `quotasOperations` |
 
 ## `defineQuotas()`
@@ -45,10 +43,10 @@ A reserve passes when `used + amount <= limit` for each meter with an amount abo
 | --- | --- | --- |
 | `id`, `subject`, `amounts` | | The reserve. |
 | `createdAt`, `expiresAt` | `number` | Milliseconds since the epoch. A hold expires 15 minutes after the reserve. |
-| `statements(options?)` | `(options?: { when?: SQL }) => unknown[]` | The statements that count the hold and remove it, for `db.batch()`. [Commit with your writes](/docs/quotas/configure#commit-with-your-writes) |
+| `statements(options?)` | `(options?: { when?: SQL }) => QuotaStatement[]` | The statements that count the hold and remove it, for `db.batch()`. They have the type of the app's Database dialect. [Commit with your writes](/docs/quotas/configure#commit-with-your-writes) |
 | `commit(actual?)` | `(actual?: Record<meter, number>) => Promise<[error, undefined]>` | Counts the hold alone. `actual` replaces reserved amounts. |
 | `release()` | `() => Promise<void>` | Removes the hold without counting it. |
-| `[Symbol.asyncDispose]` | | `await using` releases the hold unless it was committed. |
+| `[Symbol.asyncDispose]` | | `await using` releases the hold unless it was committed. After a commit it does nothing. |
 
 A commit counts in the window of the reserve, also when the hold expired. A commit adds only `per` meters to the counters. A stock meter counts only while the hold is pending.
 

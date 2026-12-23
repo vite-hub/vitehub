@@ -53,13 +53,14 @@ import { pages } from '../database/schema'
 
 const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: body.length })
 if (error) throw error
+await using _ = hold
 await db.batch([
   db.insert(pages).values({ id, owner: userId, body, size: body.length }),
   ...hold.statements(),
 ])
 ```
 
-A committed batch marks the hold as done, so `await using` sends no release query.
+`await using` releases the hold when the batch fails. A committed batch marks the hold as done, so `await using` sends no release query.
 
 ## Abort the batch with `when`
 
@@ -91,6 +92,7 @@ The update changes no row when another request wrote first, so the condition is 
 ```ts
 const [error, hold] = await quotas.reserve(userId, { tokens: 4_000 })
 if (error) throw error
+await using _ = hold
 const answer = await generate(prompt)
 const [commitError] = await hold.commit({ tokens: answer.usage.totalTokens })
 if (commitError) throw commitError
@@ -104,6 +106,8 @@ Pass `key`, such as the id of the record that the work changes. A second pending
 
 ```ts
 const [error, hold] = await quotas.reserve(userId, { publishes: 1 }, { key: pageId })
+if (error) throw error
+await using _ = hold
 ```
 
 ## Limit a stock value

@@ -1,5 +1,6 @@
-import type { ResultError } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
 
 /** A UTC window. A `per` meter starts again at the start of each window. */
 export type QuotaPeriod = "hour" | "day" | "month"
@@ -55,7 +56,17 @@ export interface QuotaStatementsOptions {
   when?: SQL
 }
 
-export type QuotaResult<T> = [ResultError, undefined] | [undefined, T]
+/**
+ * The Database dialect of the app. The generated `.vitehub/quotas.d.ts` fills it, so `hold.statements()` returns
+ * statements for the `db.batch([...])` of the app's Database.
+ */
+export interface QuotasRegister {}
+
+/** The Drizzle dialect of the app's Database: `sqlite` (SQLite, libSQL, D1) or `pg` (Postgres). */
+export type QuotasDialect = QuotasRegister extends { dialect: infer Dialect extends "pg" | "sqlite" } ? Dialect : "sqlite"
+
+/** A statement for the app's `db.batch([...])`. */
+export type QuotaStatement = BatchItem<QuotasDialect>
 
 /**
  * Amounts that a reserve keeps for the subject until a commit or a release. A hold that nobody settles stops counting
@@ -68,9 +79,9 @@ export interface QuotaHold extends AsyncDisposable {
   readonly createdAt: number
   readonly expiresAt: number
   /** The statements that count the hold and remove it, for `db.batch([...yourWrites, ...hold.statements()])`. */
-  statements: (options?: QuotaStatementsOptions) => unknown[]
+  statements: (options?: QuotaStatementsOptions) => QuotaStatement[]
   /** Counts the hold alone. `actual` replaces the amounts of reserved meters, such as the real token count. */
-  commit: (actual?: QuotaAmounts) => Promise<QuotaResult<void>>
+  commit: (actual?: QuotaAmounts) => Promise<Result<void>>
   /** Removes the hold without counting it. `await using` calls it unless the hold was committed. */
   release: () => Promise<void>
 }
@@ -106,15 +117,15 @@ export interface QuotasExceededData {
 
 export interface Quotas {
   /** Keeps the amounts for the subject, or fails with `QUOTAS_EXCEEDED` when a meter would pass its limit. */
-  reserve: (subject: string, amounts: QuotaAmounts, options?: QuotaReserveOptions) => Promise<QuotaResult<QuotaHold>>
+  reserve: (subject: string, amounts: QuotaAmounts, options?: QuotaReserveOptions) => Promise<Result<QuotaHold>>
   /** Counts work that is already done. It never refuses. Only `per` meters. */
-  record: (subject: string, amounts: QuotaAmounts) => Promise<QuotaResult<void>>
+  record: (subject: string, amounts: QuotaAmounts) => Promise<Result<void>>
   /** The plan and the state of each meter. */
-  read: (subject: string) => Promise<QuotaResult<QuotaState>>
+  read: (subject: string) => Promise<Result<QuotaState>>
   /** The subjects that used the most of a `per` meter in its current window. */
-  list: (options?: { meter?: string, limit?: number }) => Promise<QuotaResult<QuotaUsageRow[]>>
+  list: (options?: { meter?: string, limit?: number }) => Promise<Result<QuotaUsageRow[]>>
   /** Sets a `per` meter of the subject to 0 for the current window. */
-  reset: (subject: string, meter: string) => Promise<QuotaResult<void>>
+  reset: (subject: string, meter: string) => Promise<Result<void>>
   /** The `QUOTAS_ABORTED` error when a batch failed because a `when` condition was false, else `undefined`. */
   aborted: (error: unknown) => ResultError<"QUOTAS_ABORTED"> | undefined
 }

@@ -1,7 +1,5 @@
 export { defineQuotas } from "./define.ts"
-export { createQuotas, quotaHoldTtlMs } from "./quotas.ts"
 export { quotas } from "./runtime.ts"
-export type { CreateQuotasOptions, QuotasDatabase } from "./quotas.ts"
 export type {
   DefineQuotasOptions,
   QuotaAmounts,
@@ -12,11 +10,13 @@ export type {
   QuotaPeriod,
   QuotaPlanLimits,
   QuotaReserveOptions,
-  QuotaResult,
   Quotas,
   QuotasDefinition,
+  QuotasDialect,
   QuotasExceededData,
+  QuotasRegister,
   QuotaState,
+  QuotaStatement,
   QuotaStatementsOptions,
   QuotaStockMeter,
   QuotaUsageRow,

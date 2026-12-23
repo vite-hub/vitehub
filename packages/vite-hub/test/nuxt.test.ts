@@ -4837,10 +4837,28 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/env", "checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"),
       ...names("vite-hub/kv", "kv"),
       ...names("vite-hub/queue", "defineQueue", "useQueue"),
+      ...names("vite-hub/quotas", "defineQuotas", "quotas"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"),
       ...names("vite-hub/schedule", "useSchedule"),
       ...names("vite-hub/source", "useSource"),
     ])
+  })
+
+  it("auto-imports Quotas only with the Database and @vite-hub/quotas", async () => {
+    const quotasImports = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
+      const { nuxt, runNitroConfigHook } = serverAutoImports(createNuxt())
+      await viteHubNuxtModule(options, nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await runNitroConfigHook(config)
+      return config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name)
+    }
+    expect(await quotasImports({ database: true, env: false, host: "node" })).toEqual(["defineQuotas", "quotas"])
+    expect(await quotasImports({ env: false, host: "node" })).toEqual([])
+
+    const installed = vi.mocked(isPackageInstalled).getMockImplementation()!
+    vi.mocked(isPackageInstalled).mockImplementation(name => name !== "@vite-hub/quotas" && installed(name))
+    onTestFinished(() => { vi.mocked(isPackageInstalled).mockImplementation(installed) })
+    expect(await quotasImports({ database: true, env: false, host: "node" })).toEqual([])
   })
 
   it("auto-imports Source and the server helpers of enabled features", async () => {
