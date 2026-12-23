@@ -27,6 +27,7 @@ icon: i-lucide-circle-alert
 | [`FLAGS_DATABASE_OFF`](/docs/flags/diagnostics/flags_database_off) | The app has `server/flags.ts` and `database: false`. |
 | [`FLAGS_DEFINITION_INVALID`](/docs/flags/diagnostics/flags_definition_invalid) | `server/flags.ts` has a wrong name, value, or default. |
 | [`FLAGS_NOT_INSTALLED`](/docs/flags/diagnostics/flags_not_installed) | Code calls Flags before the app installs it. |
+| [`FLAGS_REQUEST_FAILED`](/docs/flags/diagnostics/flags_request_failed) | The browser got no answer of Flags from the flags route. |
 | [`FLAGS_RULE_INVALID`](/docs/flags/diagnostics/flags_rule_invalid) | A rule has a wrong value or condition. |
 | [`FLAGS_SIGNED_OUT`](/docs/flags/diagnostics/flags_signed_out) | A choice without a signed-in user. |
 | [`FLAGS_UNKNOWN`](/docs/flags/diagnostics/flags_unknown) | No flag has this name. |

@@ -15,7 +15,7 @@ const flags = await useFlags(event)
 const forJob = await useFlags({ user: { id: 'user_1', role: 'admin' } })
 ```
 
-Pass the request event, or `{ user }` in jobs and scripts. With an event, Flags reads the signed-in user from [Auth](/docs/auth). It returns the value of every flag, with the type of `server/flags.ts`. One request reads the Database once, also when it calls `useFlags()` many times. When the Database or the Auth user read fails, the request gets the values of a visitor who is not signed in, and Flags logs one error.
+Pass the request event, or `{ user }` in jobs and scripts. With an event, Flags reads the signed-in user from [Auth](/docs/auth). It returns the value of every flag, with the type of `server/flags.ts`. One request reads the Database once, also when it calls `useFlags()` many times. When the Database fails, each flag gets its default for the user. When the Auth user read fails, the request gets the values of a visitor who is not signed in. Both log one error.
 
 ## `setFlagChoice()`
 
@@ -45,13 +45,13 @@ import { refreshFlags, setFlagChoice, useFlags } from 'vite-hub/flags/vue'
 
 - `useFlags()` returns a reactive object with the values of the `public` flags.
 - `refreshFlags()` asks the server again.
-- `setFlagChoice(name, value)` stores the user's choice and refreshes the values. It returns `[error, data]` with the codes of the server function. The browser can choose only flags with `public: true` and `userChoice: true`.
+- `setFlagChoice(name, value)` stores the user's choice and refreshes the values. It returns `[error, data]` with the codes of the server function, or `FLAGS_REQUEST_FAILED` when the route gives no answer of Flags. The browser can choose only flags with `public: true` and `userChoice: true`.
 
 Nuxt auto-imports `useFlags` and `refreshFlags`.
 
 ## HTTP route
 
-`GET /_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT /_vitehub/flags/<name>` with `{ "value": true }` sets a choice. Both answer `Cache-Control: private, no-store`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin, or for a flag that is not both `public` and `userChoice`, answers `403` with the same `FLAGS_CHOICE_REFUSED` for every name, so the browser learns no flag names.
+`GET /_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT /_vitehub/flags/<name>` with `{ "value": true }` sets a choice. Both answer `Cache-Control: private, no-store`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin answers `403`. A `PUT` for a flag that is not both `public` and `userChoice` answers `403` with the same `FLAGS_CHOICE_REFUSED` for every name, so the browser learns no flag names.
 
 ## Operations
 

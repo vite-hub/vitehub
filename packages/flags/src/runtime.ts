@@ -39,6 +39,7 @@ interface InstalledFlags {
 interface UserRead {
   user: FlagUser | null
   failed: boolean
+  cause?: unknown
 }
 
 interface RequestState {
@@ -97,9 +98,9 @@ async function readRequestUser(installed: InstalledFlags, request: FlagsRequest)
   try {
     return { user: await installed.readUser(request), failed: false }
   }
-  catch (error) {
-    installed.log("[vitehub] Flags could not read the signed-in user, so the request has the flags of a visitor who is not signed in.", flagsErrors.FLAGS_USER_FAILED({ cause: error }))
-    return { user: null, failed: true }
+  catch (cause) {
+    installed.log("[vitehub] Flags could not read the signed-in user, so the request has the flags of a visitor who is not signed in.", flagsErrors.FLAGS_USER_FAILED({ cause }))
+    return { user: null, failed: true, cause }
   }
 }
 
@@ -153,8 +154,8 @@ function knownFlag(installed: InstalledFlags, name: string): AnyFlag | undefined
 
 async function storeChoice(input: FlagsInput, name: string, value: unknown, fromBrowser: boolean): Promise<Result<{ flag: string, value: boolean | string | null }>> {
   const installed = installedFlags()
-  const { user, failed } = await readUser(installed, input)
-  if (failed) return [flagsErrors.FLAGS_USER_FAILED(), undefined]
+  const { user, failed, cause } = await readUser(installed, input)
+  if (failed) return [flagsErrors.FLAGS_USER_FAILED({ cause }), undefined]
   if (!user) return [flagsErrors.FLAGS_SIGNED_OUT(), undefined]
   const flag = knownFlag(installed, name)
   if (fromBrowser && !(flag?.public && flag.userChoice)) return [flagsErrors.FLAGS_CHOICE_REFUSED(), undefined]

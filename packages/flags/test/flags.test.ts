@@ -237,7 +237,11 @@ describe("flags when the Auth user read fails", () => {
     const [error] = await setFlagChoice(request, "newEditor", true)
     expect(error?.code).toBe("FLAGS_USER_FAILED")
     expect(error?.status).not.toBe(401)
+    expect(error?.cause).toMatchObject({ message: "session store down" })
     expect((await store.read("ada")).choices.size).toBe(0)
+    const response = await handleFlagsRequest(new Request("https://app.test/_vitehub/flags/newEditor", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: true }) }))
+    expect(response.status).toBe(503)
+    expect(await response.text()).not.toMatch(/session store down/)
   })
 })
 
@@ -262,6 +266,36 @@ describe("createFlagsState", () => {
     answers[0]!({ newEditor: false })
     await refreshed
     expect(state.values.newEditor).toBe(true)
+  })
+
+  it("applies a refresh that answers after a refused choice", async () => {
+    const answers: Array<() => void> = []
+    const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push(() => resolve(init?.method === "PUT"
+      ? Response.json({ code: "FLAGS_CHOICE_REFUSED", why: "No." }, { status: 403 })
+      : Response.json({ flags: { newEditor: true }, signedIn: true }))))
+    const state = createFlagsState({ url: "/_vitehub/flags", initial: { values: { newEditor: false }, personal: false }, fetch })
+    const refreshed = state.refresh()
+    const chosen = state.choose("internalTool", true)
+    answers[1]!()
+    expect((await chosen)[0]?.code).toBe("FLAGS_CHOICE_REFUSED")
+    answers[0]!()
+    await refreshed
+    expect(state.values.newEditor).toBe(true)
+  })
+
+  it("returns FLAGS_REQUEST_FAILED with the cause when the flags route does not answer as Flags", async () => {
+    const offline = new TypeError("Failed to fetch")
+    const answers: Array<() => Promise<Response>> = [
+      async () => { throw offline },
+      async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      async () => Response.json({ message: "nope" }, { status: 500 }),
+    ]
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch: () => answers.shift()!() })
+    const errors = [await state.choose("newEditor", true), await state.choose("newEditor", true), await state.choose("newEditor", true)].map(([error]) => error)
+    for (const error of errors) expect(error?.code).toBe("FLAGS_REQUEST_FAILED")
+    expect(errors[0]?.cause).toBe(offline)
+    expect(errors[1]?.cause).toBeInstanceOf(Error)
+    expect(errors[2]?.cause).toMatchObject({ message: expect.stringContaining("500") })
   })
 
   it("returns the error of the flags route as [error, data], with its code", async () => {
