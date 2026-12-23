@@ -5,6 +5,7 @@ import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQue
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
+import { deferred } from "./support/deferred.ts"
 
 import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
 
@@ -15,12 +16,6 @@ vi.mock("../src/drivers/postgres.ts", async (importOriginal) => {
 
 const actual = await vi.importActual<typeof import("../src/drivers/postgres.ts")>("../src/drivers/postgres.ts")
 const created: PostgresQueueEngine[] = []
-
-function gate() {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => { resolve = done })
-  return { promise, resolve }
-}
 
 beforeEach(() => {
   vi.stubEnv("QUEUE_POSTGRES_URL", "postgres://localhost/queue?application_name=before")
@@ -43,10 +38,10 @@ afterEach(async () => {
 })
 
 it("rejects a connection replacement from a send whose Definition finishes loading during shutdown", async () => {
-  const definition = gate()
-  const loading = gate()
-  const drain = gate()
-  const draining = gate()
+  const definition = deferred()
+  const loading = deferred()
+  const drain = deferred()
+  const draining = deferred()
   const config = { driver: "postgres" } as const
   let holdDefinition = false
   setQueueRuntimeRegistry({ jobs: async () => {
@@ -83,8 +78,8 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
 })
 
 it("does not publish a connection whose resolution was pending when shutdown began", async () => {
-  const resolving = gate()
-  const connection = gate()
+  const resolving = deferred()
+  const connection = deferred()
   const replacement = postgres("postgres://localhost/queue")
   const config = { database: "default", driver: "postgres" } as const
   startPostgresQueue(config, async () => { resolving.resolve(); await connection.promise; return { default: { db: { $client: replacement } } } })

@@ -160,6 +160,7 @@ export function validateAuthAccessPolicy(value: unknown): asserts value is AuthA
 
 export function defineAuth<const TOptions extends AuthResolvedDefinitionOptions>(
   options: AuthDefinitionResolver<TOptions>,
+  cache?: { cacheByInput: true },
 ): AuthDefinition<AuthDefinitionResolver<TOptions>>
 
 export function defineAuth<const TOptions extends AuthBetterAuthOptions & Pick<AuthViteHubOptions, "database" | "runtime">>(
@@ -168,7 +169,9 @@ export function defineAuth<const TOptions extends AuthBetterAuthOptions & Pick<A
 
 export function defineAuth(
   options: AuthDefinitionOptions | AuthDefinitionResolver,
+  cache?: { cacheByInput: true },
 ): AuthDefinition {
+  if (typeof options === "function" && cache?.cacheByInput) return { options, cacheByInput: true }
   return defineAuthOptions(options)
 }
 
