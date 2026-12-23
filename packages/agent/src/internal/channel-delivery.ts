@@ -226,8 +226,18 @@ async function deleteDeliveryRecords(state: StateAdapter, deliveryIds: string[])
         const source = await state.get<StoredAgentChannelDelivery>(sourceKey(delivery))
         if (source?.id === deliveryId) await state.delete(sourceKey(delivery))
       }
-      await state.delete(deliveryEventsKey(deliveryId))
       await state.delete(deliveryRecordKey(deliveryId))
+      const aliases = deliveryAliasesKey(deliveryId)
+      for (const key of new Set(await state.getList<string>(aliases))) {
+        const aliasLock = await acquireDeliveryLock(state, key)
+        try {
+          if (await state.get(key) === deliveryId) await state.delete(key)
+        } finally {
+          await state.releaseLock(aliasLock)
+        }
+      }
+      await state.delete(aliases)
+      await state.delete(deliveryEventsKey(deliveryId))
     }
   } finally {
     for (const lock of locks.values()) await state.releaseLock(lock)
@@ -469,7 +479,7 @@ export async function openAgentChannelDelivery(
   return opened
 }
 
-const untrackedWebhook = Symbol("vitehub.channel.webhook.untracked")
+const untrackedWebhook = Symbol.for("vitehub.channel.webhook.untracked")
 
 /**
  * Marks a webhook registration whose deliveries the route does not record, such as Gmail push notifications.
@@ -499,6 +509,20 @@ export async function resumeAgentChannelDelivery(state: StateAdapter, deliveryId
   return stored ? tracker(state, stored, false) : undefined
 }
 
+function deliveryAliasesKey(id: string): string {
+  return `deliveries:${id}:aliases`
+}
+
+async function bindDeliveryAlias(state: StateAdapter, id: string, key: string): Promise<void> {
+  const lock = await acquireDeliveryLock(state, key)
+  try {
+    await state.appendToList(deliveryAliasesKey(id), key, { ttlMs: retentionMs })
+    if (await state.get(deliveryRecordKey(id))) await state.set(key, id, retentionMs)
+  } finally {
+    await state.releaseLock(lock)
+  }
+}
+
 export async function bindAgentChannelDeliveryMessage(
   state: StateAdapter,
   delivery: AgentChannelDeliveryTracker,
@@ -506,7 +530,7 @@ export async function bindAgentChannelDeliveryMessage(
   threadId: string,
   messageId: string,
 ): Promise<void> {
-  await state.set(messageKey(provider, threadId, messageId), delivery.delivery.id, retentionMs)
+  await bindDeliveryAlias(state, delivery.delivery.id, messageKey(provider, threadId, messageId))
 }
 
 export async function resumeAgentChannelDeliveryMessage(
@@ -525,7 +549,7 @@ export async function bindAgentChannelDeliveryPayload(
   provider: string,
   fingerprints: readonly string[],
 ): Promise<void> {
-  await Promise.all(fingerprints.map(fingerprint => state.set(payloadKey(provider, fingerprint), delivery.delivery.id, retentionMs)))
+  await Promise.all(fingerprints.map(fingerprint => bindDeliveryAlias(state, delivery.delivery.id, payloadKey(provider, fingerprint))))
 }
 
 export async function resumeAgentChannelDeliveryPayload(

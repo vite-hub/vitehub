@@ -11,7 +11,7 @@ import {
   ModuleResolutionKind,
   ScriptTarget,
 } from "typescript"
-import { build } from "vite"
+import { build, type PluginOption } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { markdownTemplateMaterializationPath, parseMarkdownTemplateRequest, renderMarkdownTemplateModule, renderMarkdownTemplateTypes } from "../src/internal/vite.ts"
@@ -24,6 +24,22 @@ async function createRoot() {
   tempDirs.push(root)
   await writeFile(join(root, "package.json"), "{}", "utf8")
   return root
+}
+
+async function buildEntry(root: string, entry: string, options: { fileName?: string, minify?: boolean, plugins?: PluginOption[] } = {}) {
+  const fileName = options.fileName ?? "entry.mjs"
+  await build({
+    build: {
+      emptyOutDir: true,
+      lib: { entry, fileName: () => fileName, formats: ["es"] },
+      ...(options.minify === undefined ? {} : { minify: options.minify }),
+      outDir: join(root, "dist"),
+    },
+    logLevel: "silent",
+    plugins: [hubMarkdownTemplate(), ...(options.plugins ?? [])],
+    root,
+  })
+  return join(root, "dist", fileName)
 }
 
 afterEach(async () => {
@@ -112,7 +128,6 @@ describe("hubMarkdownTemplate", () => {
     const entry = join(root, "babysitter.schedule.ts")
     const template = join(root, "prompt.template.md")
     const partial = join(root, "context.template.md")
-    const outfile = join(root, "dist", "schedule.mjs")
     await writeFile(template, "# Babysitter\n\n:insert{:markdown=\"data.detail\"}\n\n[Policy](@./missing.md)\n\n`@./missing.md`\n\n`multiline\n@./missing.md\ncode`\n\n> ~~~md\n> @./missing.md\n> ~~~~\n\n    @./missing.md\n\n- Example\n\n    @./missing.md\n- Fenced example\n  ```md\n    @./missing.md\n  ```\n- Context\n@./missing.md\n\n{{ data.blocker }}\n", "utf8")
     await writeFile(partial, "Review PR {{ data.context.number }}.", "utf8")
     await writeFile(entry, [
@@ -122,21 +137,7 @@ describe("hubMarkdownTemplate", () => {
       ``,
     ].join("\n"), "utf8")
 
-    await build({
-      build: {
-        emptyOutDir: true,
-        lib: {
-          entry,
-          fileName: () => "schedule.mjs",
-          formats: ["es"],
-        },
-        minify: false,
-        outDir: join(root, "dist"),
-      },
-      logLevel: "silent",
-      plugins: [hubMarkdownTemplate()],
-      root,
-    })
+    const outfile = await buildEntry(root, entry, { fileName: "schedule.mjs", minify: false })
 
     await Promise.all([rm(template), rm(partial)])
     const bundled = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => Promise<string> }
@@ -174,21 +175,13 @@ describe("hubMarkdownTemplate", () => {
       ``,
     ].join("\n"), "utf8")
 
-    await build({
-      build: {
-        lib: { entry: join(app, "entry.ts"), fileName: () => "entry.mjs", formats: ["es"] },
-        outDir: join(app, "dist"),
-      },
-      logLevel: "silent",
-      plugins: [hubMarkdownTemplate()],
-      root: app,
-    })
+    const outfile = await buildEntry(app, join(app, "entry.ts"))
 
     await expect(readFile(join(root, ".vitehub", "types", "markdown-template.d.ts"), "utf8"))
       .resolves.toContain('declare module "*.template.md"')
     await expect(readFile(join(root, ".vitehub", "markdown-template", "templates.mjs"), "utf8")).rejects.toThrow()
     await expect(readFile(join(root, ".vitehub", "types", "templates.d.ts"), "utf8")).rejects.toThrow()
-    const bundled = await import(`${pathToFileURL(join(app, "dist", "entry.mjs")).href}?t=${Date.now()}`) as { default: () => Promise<string> }
+    const bundled = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("Hello ViteHub.")
   }, 15_000)
 
@@ -210,10 +203,8 @@ describe("hubMarkdownTemplate", () => {
     const load = vi.fn((source: string) => {
       if (source === id) return renderMarkdownTemplateModule("Hello {{ data.name }}.")
     })
-    await build({
-      build: { lib: { entry, fileName: () => "entry.mjs", formats: ["es"] }, outDir: join(root, "dist") },
-      logLevel: "silent",
-      plugins: [hubMarkdownTemplate(), {
+    const outfile = await buildEntry(root, entry, {
+      plugins: [{
         name: "virtual-template-owner",
         enforce: "pre",
         resolveId(source) {
@@ -221,10 +212,9 @@ describe("hubMarkdownTemplate", () => {
         },
         load,
       }],
-      root,
     })
     expect(load).toHaveBeenCalledWith(id, expect.anything())
-    const bundled = await import(pathToFileURL(join(root, "dist", "entry.mjs")).href) as { default: () => Promise<string> }
+    const bundled = await import(pathToFileURL(outfile).href) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("Hello ViteHub.")
   })
 
@@ -253,13 +243,8 @@ describe("hubMarkdownTemplate", () => {
     await writeFile(join(root, "prompt.template.md"), "@./missing.md\n", "utf8")
     await writeFile(entry, 'import prompt from "./prompt.template.md"\nexport default prompt\n', "utf8")
 
-    await build({
-      build: { lib: { entry, fileName: () => "entry.mjs", formats: ["es"] }, outDir: join(root, "dist") },
-      logLevel: "silent",
-      plugins: [hubMarkdownTemplate()],
-      root,
-    })
-    const bundled = await import(pathToFileURL(join(root, "dist", "entry.mjs")).href) as { default: () => Promise<string> }
+    const outfile = await buildEntry(root, entry)
+    const bundled = await import(pathToFileURL(outfile).href) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("@./missing.md")
   })
 })
