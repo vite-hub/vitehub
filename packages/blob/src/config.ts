@@ -8,6 +8,7 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { isAwsRegionName } from "@vite-hub/internal/runtime/oidc-exchange"
 
 import type {
+  AzureBlobStoreConfig,
   BlobOptions,
   BlobStoreConfig,
   BlobStoresConfig,
@@ -66,7 +67,7 @@ interface BlobDriverOptions {
 
 const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> = {
   azure: {
-    options: ["accountName", "container", "endpoint", "publicBaseUrl"],
+    options: ["accountName", "clientId", "container", "endpoint", "publicBaseUrl", "tenantId"],
     secrets: { accountKey: "AZURE_STORAGE_KEY", connectionString: "AZURE_STORAGE_CONNECTION_STRING", sasToken: "AZURE_STORAGE_SAS_TOKEN" },
   },
   "cloudflare": { ...S3_COMPATIBLE_OPTIONS("R2"), options: ["accountId", "binding", "bucketName", "jurisdiction", "publicBaseUrl"] },
@@ -353,6 +354,18 @@ function assertKeylessOptions(store: S3BlobStoreConfig | GcsBlobStoreConfig, pat
   }
 }
 
+function assertAzureIdentityOptions(store: AzureBlobStoreConfig, path: string): void {
+  const invalid = (message: string) => blobErrorDiagnostics.BLOB_KEYLESS_OPTIONS_INVALID({ message: `\`${path}\` ${message}` })
+  const blank = (["clientId", "tenantId"] as const).find(option => store[option] !== undefined && !trimmed(store[option]))
+  if (blank) throw invalid(`requires a non-empty \`${blank}\`.`)
+  if (store.managedIdentity && store.tenantId) throw invalid("sets both `managedIdentity` and `tenantId`. Use `managedIdentity` on an Azure host and `tenantId` with `clientId` on Vercel.")
+  if (store.tenantId && !store.clientId) throw invalid("sets `tenantId` without `clientId`. Set the client ID of the app registration.")
+  if (store.clientId && !store.tenantId && !store.managedIdentity) throw invalid("sets `clientId` without `managedIdentity` or `tenantId`.")
+  if (!store.managedIdentity && !store.tenantId) return
+  const conflict = (["accountKey", "connectionString", "sasToken"] as const).find(option => store[option] !== undefined)
+  if (conflict) throw invalid(`sets \`${conflict}\` with \`${store.managedIdentity ? "managedIdentity" : "tenantId"}\`. A store with an identity never uses a stored key.`)
+}
+
 function resolveExplicitStore(
   store: BlobStoreConfig,
   env: Record<string, string | undefined>,
@@ -379,6 +392,7 @@ function resolveExplicitStore(
       assertKeylessOptions(store, path)
       return store
     case "azure":
+      assertAzureIdentityOptions(store, path)
       return store
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
@@ -389,7 +403,7 @@ function resolveExplicitStore(
 }
 
 const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = {
-  "azure": ["accountKey", "accountName", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "sasToken"],
+  "azure": ["accountKey", "accountName", "clientId", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "managedIdentity", "publicBaseUrl", "sasToken", "tenantId"],
   "cloudflare": ["accessKeyId", "accountId", "binding", "bucketName", "defaultUrlExpiresIn", "jurisdiction", "publicBaseUrl", "secretAccessKey"],
   "fs": ["base", "urlBaseUrl"],
   "gcs": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "keyFilename", "projectId", "publicBaseUrl", "serviceAccount", "workloadIdentityProvider"],
