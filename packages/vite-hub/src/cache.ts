@@ -117,7 +117,28 @@ function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
   return cached
 }
 
+type HostLifetime = Pick<NitroCachedFunctionOptions, "waitUntil">
+
+let host: Promise<HostLifetime> | undefined
+function hostLifetime(): Promise<HostLifetime> {
+  return host ??= import("cloudflare:workers").then(({ waitUntil }) => ({ waitUntil }), () => ({}))
+}
+
 function defineTaggedFunction<T, ArgsT extends unknown[]>(
+  fn: (...args: ArgsT) => T | Promise<T>,
+  opts: Omit<CachedFunctionOptions<T, ArgsT>, "staleIfError">,
+): CachedFunction<T, ArgsT> {
+  if (opts.waitUntil) return defineHeldFunction(fn, opts)
+  let held: Promise<CachedFunction<T, ArgsT>> | undefined
+  const cached = () => held ??= hostLifetime().then(lifetime => defineHeldFunction(fn, { ...opts, ...lifetime }))
+  return Object.assign(async (...args: ArgsT) => (await cached())(...args), {
+    resolveKeys: async (...args: ArgsT) => (await cached()).resolveKeys(...args),
+    invalidate: async (...args: ArgsT) => (await cached()).invalidate(...args),
+    expire: async (...args: ArgsT) => (await cached()).expire(...args),
+  })
+}
+
+function defineHeldFunction<T, ArgsT extends unknown[]>(
   fn: (...args: ArgsT) => T | Promise<T>,
   opts: Omit<CachedFunctionOptions<T, ArgsT>, "staleIfError">,
 ): CachedFunction<T, ArgsT> {
