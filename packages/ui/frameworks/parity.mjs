@@ -15,6 +15,7 @@ const modes = ["client", "ssr"]
 const fields = ["tree", "accessibility", "focus", "styles"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
+const engines = { "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const ported = generate()
@@ -51,7 +52,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` } },
+  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })) },
   root,
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
 })
