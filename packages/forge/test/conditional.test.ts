@@ -252,6 +252,16 @@ describe("conditional Forge requests", () => {
     expect(github.calls.every(call => call.ifNoneMatch === null)).toBe(true)
   })
 
+  it("keeps other entries when a replacement exceeds the whole cache", () => {
+    const cache = forgeMemoryCache({ maxSize: 4 })
+    cache.set("a", { etag: "1", body: "12", headers: [] })
+    cache.set("b", { etag: "2", body: "34", headers: [] })
+    cache.set("b", { etag: "3", body: "12345", headers: [] })
+
+    expect(cache.get("b")).toBeUndefined()
+    expect(cache.get("a")).toMatchObject({ etag: "1" })
+  })
+
   it("drops the oldest entries past the size cap", async () => {
     const cache = forgeMemoryCache({ maxSize: 10 })
     cache.set("a", { etag: "1", body: "123456", headers: [] })
