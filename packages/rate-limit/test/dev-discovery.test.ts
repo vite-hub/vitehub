@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { parseSync, resolveConfig } from "vite"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { hubRateLimit } from "../src/vite.ts"
+import { tempRoot } from "./support/temp.ts"
 import { createRateLimitCatalogDiscovery } from "../src/discovery.ts"
 
 vi.mock("vite", async (importOriginal) => {
@@ -13,11 +13,8 @@ vi.mock("vite", async (importOriginal) => {
   return { ...vite, parseSync: vi.fn(vite.parseSync) }
 })
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.mocked(parseSync).mockClear()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 function guard(name: string, limit = 5): string {
@@ -25,8 +22,7 @@ function guard(name: string, limit = 5): string {
 }
 
 it("isolates cached declarations from mutations to previous results", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-catalog-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-rate-limit-catalog-")
   await mkdir(join(root, "server"))
   const file = join(root, "server", "upload.ts")
   await writeFile(file, guard("upload"))
@@ -50,8 +46,7 @@ it("isolates cached declarations from mutations to previous results", async () =
 })
 
 async function project() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-dev-discovery-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-rate-limit-dev-discovery-")
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server", "upload.ts"), guard("upload"))
   await writeFile(join(root, "server", "helper.ts"), "export const helper = 1\n")
