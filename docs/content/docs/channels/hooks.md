@@ -139,7 +139,7 @@ triggers: {
 - An item answered below 400 without a delivery, such as `ignored()`, is skipped as `handled`. An already-queued delivery ID is skipped as `duplicate`.
 - When a queued item fails its last attempt, ViteHub runs the `failed` callback of the receiving trigger.
 
-Queued dispatch needs the webhook route to run the calling trigger with a queue-capable State, such as SQLite or libSQL. `dryRun` and `queue` do not combine.
+Queued dispatch needs the webhook route to run the calling trigger with a State that has a webhook queue: SQLite, libSQL, or Postgres. `dryRun` and `queue` do not combine.
 
 Providers can resend changes or send them out of order. Give an item `order: { key, version }`, and ViteHub skips it as `stale` before the trigger runs unless `version` beats the last one that the trigger admitted or answered for `key`.
 
