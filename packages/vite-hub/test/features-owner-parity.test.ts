@@ -18,6 +18,7 @@ import { discoverConnectionDefinitions } from "../../connections/src/discovery.t
 import { discoverDatabaseDefinitions, resolveDBViteConfig } from "../../database/src/config.ts"
 import { findFlagsFile } from "../../flags/src/vite.ts"
 import { discoverForms } from "../../forms/src/vite.ts"
+import { findPaymentsEntry } from "../../payments/src/vite.ts"
 import { discoverQueueDefinitions } from "../../queue/src/discovery.ts"
 import { discoverRealtimeDefinitions } from "../../realtime/src/discovery.ts"
 import { discoverScheduleDefinitions } from "../../schedule/src/discovery.ts"
@@ -139,6 +140,7 @@ const owners: Record<string, (root: string, dir: string) => unknown> = {
   database: (root, dir) => discoverDatabaseDefinitions(root, { serverDirs: [join(root, dir)] }).length,
   flags: (root, dir) => findFlagsFile(root, [dir]),
   forms: (root, dir) => discoverForms(root, [dir]).length,
+  payments: (root, dir) => findPaymentsEntry(root, [dir]),
   queue: (root, dir) => discoverQueueDefinitions({ mode: "server-queues", scanDirs: [join(root, dir)] }).length,
   realtime: (root, dir) => discoverRealtimeDefinitions(root, [join(root, dir)]).length,
   schedule: (root, dir) => discoverScheduleDefinitions({ mode: "server-schedules", scanDirs: [join(root, dir)] }).length,
@@ -194,6 +196,7 @@ describe("feature discovery parity between `vitehub status` and owner readers", 
     ["comments", "{dir}/comments"],
     ["flags", "{dir}/flags"],
     ["forms", "{dir}/forms/contact"],
+    ["payments", "{dir}/payments"],
     ["sync", "{dir}/sync/todos"],
     ["webhooks", "{dir}/webhooks/notify"],
   ] as const
