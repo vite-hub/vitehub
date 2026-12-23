@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import type { AgentStateCacheMutation } from "../src/internal/state-lock.ts"
@@ -31,6 +29,7 @@ import { channelMessageRunId, createMemoryAgentInvocationStore, defineAgentInvoc
 import type { Lock, StateAdapter } from "chat"
 import type { GmailClient } from "@vite-hub/channels/adapters"
 import type { AgentRuntimeContext } from "../src/types.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 installChannelServerEnv({ useServerEnv: () => getActiveCloudflareEnv() ?? {} })
 
@@ -360,12 +359,10 @@ async function pendingMailState() {
   return { progress, state: await connectedMemoryState({ historyId: "100", progress }) }
 }
 
-const durableWebhookFixtures: Array<{ directory: string, state: ReturnType<typeof createLibsqlAgentState> }> = []
-
 async function durableState(name: string) {
-  const directory = await mkdtemp(join(tmpdir(), `vitehub-gmail-${name}-`))
+  const directory = await tempDir(`vitehub-gmail-${name}-`)
   const state = createLibsqlAgentState({ url: `file:${join(directory, "state.db")}` })
-  durableWebhookFixtures.push({ directory, state })
+  onTestFinished(() => state.disconnect())
   return state
 }
 
@@ -378,10 +375,6 @@ async function createDurableGmailWebhookHandler(...args: Parameters<typeof creat
 afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
-  for (const fixture of durableWebhookFixtures.splice(0)) {
-    await fixture.state.disconnect()
-    await rm(fixture.directory, { recursive: true, force: true })
-  }
 })
 
 describe("gmail() Channel", () => {
@@ -427,10 +420,11 @@ describe("gmail() Channel", () => {
 
   it.each([false, true])("checks the selected webhook State under Workflow custody, durable=%s", async durable => {
     const google = await createGoogleWithEnv()
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-gmail-workflow-state-"))
+    const directory = await tempDir("vitehub-gmail-workflow-state-")
     const chatState = createLibsqlAgentState({ url: `file:${join(directory, "chat.db")}` })
     const webhookState = createLibsqlAgentState({ url: durable ? `file:${join(directory, "webhook.db")}` : ":memory:" })
-    durableWebhookFixtures.push({ directory, state: chatState }, { directory, state: webhookState })
+    onTestFinished(() => chatState.disconnect())
+    onTestFinished(() => webhookState.disconnect())
     const chatSet = vi.spyOn(chatState, "set")
     const webhookSet = vi.spyOn(webhookState, "set")
     const driver = vi.fn(() => "ok")
@@ -450,7 +444,7 @@ describe("gmail() Channel", () => {
   it("resumes the stored Gmail cursor through a recreated webhook handler and SQLite connection", async () => {
     const google = await createGoogleWithEnv()
     google.history.set("100", { historyId: "105", ids: ["m1"] })
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-gmail-restart-route-"))
+    const directory = await tempDir("vitehub-gmail-restart-route-")
     const url = `file:${join(directory, "state.db")}`
     const driver = vi.fn(() => "ok")
     const createHandler = () => createChannelWebhookRouteHandler(defineAgent({
@@ -461,12 +455,12 @@ describe("gmail() Channel", () => {
       expect(response.status).toBe(204)
     }
     const first = createLibsqlAgentState({ url })
-    durableWebhookFixtures.push({ directory, state: first })
+    onTestFinished(() => first.disconnect())
     await push(createHandler(), first, 100)
     expect(driver).not.toHaveBeenCalled()
     await first.disconnect()
     const restarted = createLibsqlAgentState({ url })
-    durableWebhookFixtures.push({ directory, state: restarted })
+    onTestFinished(() => restarted.disconnect())
     await push(createHandler(), restarted, 105)
     expect(driver).toHaveBeenCalledTimes(1)
     expect(google.calls.filter(call => call.path === "history").map(call => call.query.get("startHistoryId"))).toContain("100")
@@ -474,7 +468,7 @@ describe("gmail() Channel", () => {
   })
 
   it.each(["initialize", "advance", "pending"] as const)("atomically fences %s after lease takeover before the write", async (phase) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-fencing-"))
+    const root = await tempDir("vitehub-gmail-fencing-")
     const url = `file:${join(root, "state.db")}`
     const first = createLibsqlAgentState({ url })
     const second = createLibsqlAgentState({ url })
@@ -515,7 +509,6 @@ describe("gmail() Channel", () => {
     finally {
       await first.disconnect()
       await second.disconnect()
-      await rm(root, { recursive: true, force: true })
     }
   })
 
@@ -1174,7 +1167,7 @@ describe("gmail() Channel", () => {
   })
 
   it.each(["history", "dispatch"] as const)("drains overlapping notifications after a %s exception", async failureKind => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-pending-error-"))
+    const root = await tempDir("vitehub-gmail-pending-error-")
     const url = `file:${join(root, "state.db")}`
     const first = createLibsqlAgentState({ url })
     const second = createLibsqlAgentState({ url })
@@ -1228,7 +1221,6 @@ describe("gmail() Channel", () => {
       await settled
       await first.disconnect()
       await second.disconnect()
-      await rm(root, { recursive: true, force: true })
     }
   })
 
