@@ -3,7 +3,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
 import frameworkPackageManifest from "../../../package.json" with { type: "json" }
 import { moduleSourceVisitors, vitehubModule } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { dependsOn } from "./integrations.ts"
 
 export const generatedFile: RegExp = /(?:^|\/)\.vitehub\//
@@ -13,13 +13,7 @@ const publicAliases = /^#vitehub\/(?:auth\/server|emails\/.+|env\/public|schedul
 const movedAliases = /^#vitehub\/env\/server$/
 
 export const noInternalImports: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-internal-imports",
-    title: "Import ViteHub through its public paths",
-    category: "imports",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-internal-imports", "Import ViteHub through its public paths", "warn", "imports"),
   create(ctx) {
     if (generatedFile.test(ctx.file.relativePath)) return
     return moduleSourceVisitors((node, { specifier }) => {
@@ -75,13 +69,7 @@ export function isClientFile(ctx: RuleContext): boolean {
 }
 
 export const noServerImportsInClient: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-server-imports-in-client",
-    title: "Keep server-only ViteHub imports out of client code",
-    category: "security",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-server-imports-in-client", "Keep server-only ViteHub imports out of client code", "error", "security"),
   create(ctx) {
     if (!isClientFile(ctx)) return
     return moduleSourceVisitors((node, source) => {
@@ -105,13 +93,7 @@ const h3Imports = new Set(["h3", "nitro/h3"])
 export const viteHubPackage: RegExp = /^(?:vite-hub|@vite-hub\/.+)$/
 
 export const preferViteHubImports: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/prefer-vite-hub-imports",
-    title: "Import ViteHub features from vite-hub/*",
-    category: "imports",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/prefer-vite-hub-imports", "Import ViteHub features from vite-hub/*", "warn", "imports"),
   create(ctx) {
     if (generatedFile.test(ctx.file.relativePath)) return
     if (viteHubPackage.test(ctx.project.packageName ?? "") || !dependsOn(ctx, "vite-hub")) return
