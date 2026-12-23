@@ -111,6 +111,28 @@ describe("FileTree", () => {
     expect(getInput()?.getAttribute("aria-label")).toBe("Search workspace files");
   });
 
+  it("keeps the model and calls the newest handlers when the options are new objects with the same content", async () => {
+    const calls: string[] = [];
+    const optionsOf = (turn: number) => ({
+      composition: { contextMenu: { enabled: true, onOpen: () => calls.push(`open ${turn}`) } },
+      initialExpandedPaths: ["src"],
+      onSelectionChange: () => calls.push(`select ${turn}`),
+    });
+    const wrapper = mountTest(FileTree, { props: { paths: ["src/index.ts", "README.md"], options: optionsOf(0) } });
+    const model: FileTreeModel = wrapper.vm.$.exposed?.getModel();
+    const cleanUp = vi.spyOn(model, "cleanUp");
+
+    for (let turn = 1; turn <= 10; turn++) await wrapper.setProps({ options: optionsOf(turn) });
+    expect(wrapper.vm.$.exposed?.getModel()).toBe(model);
+    expect(cleanUp).not.toHaveBeenCalled();
+    model.getItem("README.md")?.select();
+    expect(calls).toEqual(["select 10"]);
+
+    await wrapper.setProps({ options: { ...optionsOf(11), initialExpandedPaths: [] } });
+    expect(wrapper.vm.$.exposed?.getModel()).not.toBe(model);
+    expect(cleanUp).toHaveBeenCalledOnce();
+  });
+
   it("selects the file of selectedPath, opens its folders, and reports the viewer's selection", async () => {
     const wrapper = mountTest(FileTree, {
       props: {

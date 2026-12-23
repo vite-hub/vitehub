@@ -18,7 +18,7 @@ import {
   type SelectedLineRange,
   type UnresolvedFileOptions,
 } from "@pierre/diffs";
-import { copyShallow, sameShallow } from "./shallow.ts";
+import { copyShallow, createLatestFunctions, sameContent, sameShallow } from "./shallow.ts";
 
 export interface PierreDiffInput {
   fileDiff?: FileDiffMetadata;
@@ -57,7 +57,10 @@ export interface PierreCodeViewInput {
 /**
  * One Pierre instance behind a host element. Call `render` after each change of the input:
  * it reaches Pierre only when the content of the input changed, so a new object with the
- * same content costs nothing. `destroy` cleans up the instance; make a new view after it.
+ * same content costs nothing. An `on*` option is called at its newest version, and a new function
+ * there does not reach Pierre. Any other function in the options, such as `renderHeaderPrefix`, draws
+ * content, so a new one renders again: keep those the same between renders.
+ * `destroy` cleans up the instance; make a new view after it.
  */
 export interface PierreView<Input, Instance> {
   render: (host: HTMLElement | null, input: Input) => void;
@@ -200,6 +203,14 @@ function accessibleDiffOptions(
   };
 }
 
+function createLatestHandlers() {
+  return createLatestFunctions((key) => /^on[A-Z]/.test(key));
+}
+
+function sameViewOptions(left: object, right: object) {
+  return areOptionsEqual(left, right) || sameContent(left, right);
+}
+
 function watchContent() {
   let seen: unknown;
   return (value: unknown) => {
@@ -320,7 +331,7 @@ function createSelectionView<Instance extends SelectionModel>() {
       render: (current: Instance | undefined, force: boolean) => Instance,
     ) {
       const selected = selectionChanged(input.selectedLines);
-      const sameOptions = !!instance && areOptionsEqual(instance.options, options);
+      const sameOptions = !!instance && sameViewOptions(instance.options, options);
       const idle =
         instance &&
         !pending &&
@@ -348,6 +359,7 @@ export function createPierreDiff(
   const view = createSelectionView<SelectionDiffModel>();
   const resolve = createDiffSource();
   const annotate = createAnnotations<DiffLineAnnotation<unknown>>();
+  const withLatestHandlers = createLatestHandlers();
   let rendered = false;
   const request = () => {
     view.request();
@@ -365,7 +377,7 @@ export function createPierreDiff(
         rendered = false;
         return;
       }
-      const options = accessibleDiffOptions(input.options, input.selectedLines, diff);
+      const options = accessibleDiffOptions(withLatestHandlers(input.options), input.selectedLines, diff);
       const annotations = annotate(input.lineAnnotations);
       const diffChanged = rendered && source.changed;
       view.sync(
@@ -415,6 +427,7 @@ export function createPierreFile(
   const view = createSelectionView<SelectionFileModel>();
   const resolve = createFileSource();
   const annotate = createAnnotations<LineAnnotation<unknown>>();
+  const withLatestHandlers = createLatestHandlers();
   const request = () => {
     view.request();
     requestRender();
@@ -430,7 +443,7 @@ export function createPierreFile(
         view.clear();
         return;
       }
-      const options = accessibleOptions(input.options, input.selectedLines);
+      const options = accessibleOptions(withLatestHandlers(input.options), input.selectedLines);
       const annotations = annotate(input.lineAnnotations);
       view.sync(
         host,
@@ -461,6 +474,7 @@ export function createPierreUnresolvedFile(
   const view = createSelectionView<SelectionUnresolvedFileModel>();
   const resolve = createFileSource();
   const annotate = createAnnotations<DiffLineAnnotation<unknown>>();
+  const withLatestHandlers = createLatestHandlers();
   const request = () => {
     view.request();
     requestRender();
@@ -477,7 +491,7 @@ export function createPierreUnresolvedFile(
         return;
       }
       if (source.changed) view.clear();
-      const options = accessibleOptions(input.options, input.selectedLines);
+      const options = accessibleOptions(withLatestHandlers(input.options), input.selectedLines);
       const annotations = annotate(input.lineAnnotations);
       view.sync(
         host,
@@ -512,6 +526,7 @@ export function createPierreCodeView(): PierreView<
   const itemsChanged = watchItems();
   const selectionChanged = watchContent();
   const rangeChanged = watchContent();
+  const withLatestHandlers = createLatestHandlers();
   return {
     destroy() {
       instance?.cleanUp();
@@ -520,13 +535,13 @@ export function createPierreCodeView(): PierreView<
     getInstance: () => instance,
     render(host, input) {
       if (!host) return;
-      const options = accessibleOptions(input.options, input.selectedLines);
+      const options = accessibleOptions(withLatestHandlers(input.options), input.selectedLines);
       const changed = [
         itemsChanged(input.items),
         selectionChanged(input.selectedLines),
         rangeChanged(input.selectedLines?.range),
         scrolls !== !!input.scrollToSelectedLines,
-        !instance || !areOptionsEqual(instance.options, options),
+        !instance || !sameViewOptions(instance.options, options),
       ].includes(true);
       scrolls = !!input.scrollToSelectedLines;
       if (!changed) return;

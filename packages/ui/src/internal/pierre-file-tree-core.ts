@@ -1,5 +1,5 @@
 import { FileTree as PierreTreeModel, type FileTreeOptions as PierreFileTreeOptions } from "@pierre/trees";
-import { copyShallow, sameShallow } from "./shallow.ts";
+import { createLatestFunctions, sameContent, sameShallow } from "./shallow.ts";
 
 export type FileTreeModel = PierreTreeModel;
 
@@ -58,7 +58,10 @@ function selectFile(model: FileTreeModel, path: string) {
 export interface PierreFileTreeView {
   /** The model to show for this input: the caller's, or one that the view owns. */
   model: (input: PierreFileTreeInput) => FileTreeModel;
-  /** Shows the input in the host. New paths or options with the same content change nothing. */
+  /**
+   * Shows the input in the host. New paths or options with the same content change nothing, at any depth.
+   * A function in the options is called at its newest version, and a new function alone does not make a new model.
+   */
   render: (host: HTMLElement | null, input: PierreFileTreeInput) => void;
   /** Moves the selection to `selectedPath` without rendering. */
   select: (input: PierreFileTreeInput) => void;
@@ -77,7 +80,8 @@ export function createPierreFileTree(
   let mountedModel: FileTreeModel | undefined;
   let synced: { model: FileTreeModel; path: string | undefined } | undefined;
   let stopSelection: (() => void) | undefined;
-  let previous: { options: unknown; paths: readonly string[] } | undefined;
+  let previous: { options: PierreFileTreeInput["options"]; paths: readonly string[] } | undefined;
+  const withLatestFunctions = createLatestFunctions();
 
   const syncSelection = (model: FileTreeModel, input: PierreFileTreeInput) => {
     if (synced?.model !== model) {
@@ -95,13 +99,13 @@ export function createPierreFileTree(
     selectFile(model, input.selectedPath);
   };
   const createOwnedModel = (input: PierreFileTreeInput) => {
-    const model = adopt(new PierreTreeModel({ ...input.options, paths: input.paths }));
+    const model = adopt(new PierreTreeModel({ ...previous?.options, paths: input.paths }));
     if (input.selectedPath === undefined && input.defaultSelectedPath !== undefined)
       selectFile(model, input.defaultSelectedPath);
     return model;
   };
   const current = (input: PierreFileTreeInput) => {
-    previous ??= { options: copyShallow(input.options), paths: [...input.paths] };
+    previous ??= { options: withLatestFunctions(input.options), paths: [...input.paths] };
     return input.model ?? (ownedModel ??= createOwnedModel(input));
   };
   const releaseMountedModel = () => {
@@ -125,11 +129,12 @@ export function createPierreFileTree(
     },
     model: current,
     render(host, input) {
-      if (previous && !input.model && !sameShallow(previous.options, input.options)) {
+      const options = previous && withLatestFunctions(input.options);
+      if (previous && !input.model && !sameContent(previous.options, options)) {
         if (mountedModel === ownedModel) releaseMountedModel();
         else ownedModel?.cleanUp();
+        previous = { options, paths: [...input.paths] };
         ownedModel = createOwnedModel(input);
-        previous = { options: copyShallow(input.options), paths: [...input.paths] };
       }
       const model = current(input);
       if (!sameShallow(previous!.paths, input.paths)) {
