@@ -24,6 +24,7 @@ export interface DatabaseAnalyticsOptions {
 
 function isMissingTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
+    // provider-message-match: SQLite and Postgres error codes do not identify which Analytics table is missing.
     if (/no such table:?\s*[`"']?vitehub_analytics_|relation "vitehub_analytics_\w+" does not exist/i.test(current.message)) return true
   }
   return false
