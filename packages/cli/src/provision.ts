@@ -35,10 +35,6 @@ interface ParsedProvisionArgs {
 }
 
 const PROVISION_HOSTS = ["cloudflare", "vercel"] as const satisfies readonly ProvisionProvider[]
-const HOST_CREDENTIALS = {
-  cloudflare: "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)",
-  vercel: "VERCEL_TOKEN",
-} as const satisfies Record<ProvisionProvider, string>
 const USAGE = {
   run: "vitehub provision run [--host <cloudflare|vercel>] [--dry-run] [--json]",
   status: "vitehub provision status [--host <cloudflare|vercel>] [--json]",
@@ -185,6 +181,13 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
   return { host, ...(link ? { link } : {}) }
 }
 
+function requiredHostCredentials(host: ProvisionProvider): string {
+  switch (host) {
+    case "cloudflare": return "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)"
+    case "vercel": return "VERCEL_TOKEN"
+  }
+}
+
 function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContext["env"]): boolean {
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
@@ -309,16 +312,23 @@ export function writeProvisionActions(actions: readonly PlannedProvisionAction[]
   }
 }
 
-async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("run", args)
-  const resolved = await resolveHost("run", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
+async function loadProvisionContext(command: ProvisionCommand, args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision) {
+  const parsed = parseArgs(command, args)
+  const resolved = await resolveHost(command, parsed, cliContext)
+  if ("exitCode" in resolved) return resolved
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
   const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  return { context, parsed, provider, steps }
+}
+
+async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
+  const loaded = await loadProvisionContext("run", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
-    context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
+    context.stderr.write(`Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
     return 1
   }
 
@@ -369,12 +379,9 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
 }
 
 async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("status", args)
-  const resolved = await resolveHost("status", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
-  const { host: provider } = resolved
-  const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  const loaded = await loadProvisionContext("status", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
   const stateFile = provisionStateFile(context.rootDir, context.cwd)
@@ -382,7 +389,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
-    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${HOST_CREDENTIALS[provider]}.`] }
+    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
   const pending = actions.filter(({ action }) => action.pending ?? !action.exists).length
 
   if (parsed.json) {
