@@ -2,9 +2,10 @@
  * The token store of `useConnectStore()` without a framework. It keeps the credentials of the Connect providers in
  * memory, reads them from the browser storage on `load()`, and writes each change back. It calls `changed` with the
  * new credentials after each change, so the host can show them. A blocked or full storage never throws: the
- * credentials in memory still work. Tokens never leave the browser.
+ * credentials in memory still work. Tokens never leave the browser. It also has the labels and the states of the
+ * providers that `ConnectPanel` shows.
  */
-import type { ConnectCredentials, ConnectProviderName } from "@vite-hub/web-container/connect";
+import type { ConnectCredentials, ConnectProvider, ConnectProviderKind, ConnectProviderName } from "@vite-hub/web-container/connect";
 
 export interface UseConnectStoreOptions {
   /**
@@ -80,4 +81,47 @@ export function createConnectStore(options: UseConnectStoreOptions, changed: (cr
     },
     clear: () => save({}),
   };
+}
+
+/**
+ * - `idle`: no token yet.
+ * - `connecting`: the app checks the token.
+ * - `connected`: the token works. Set `account`.
+ * - `error`: the provider rejected the token. Set `message` to override the default copy.
+ * - `blocked`: the provider blocked a browser request. Offer a relay or a command to run locally.
+ * - `needs-relay`: the provider does not accept browser requests at all.
+ * - `unavailable`: this step cannot run in a browser. Set `command`.
+ */
+export type ConnectProviderStatus = "idle" | "connecting" | "connected" | "error" | "blocked" | "needs-relay" | "unavailable";
+
+export interface ConnectProviderState {
+  status: ConnectProviderStatus
+  /** The connected account, such as a user or team name. */
+  account?: string
+  message?: string
+  /** A command the reader runs on their machine, for `blocked` and `unavailable`. */
+  command?: string
+}
+
+export const providerInfo: Record<ConnectProviderName, { label: string, tokenUrl: string }> = {
+  anthropic: { label: "Anthropic", tokenUrl: "https://console.anthropic.com/settings/keys" },
+  cloudflare: { label: "Cloudflare", tokenUrl: "https://dash.cloudflare.com/profile/api-tokens" },
+  github: { label: "GitHub", tokenUrl: "https://github.com/settings/personal-access-tokens/new" },
+  netlify: { label: "Netlify", tokenUrl: "https://app.netlify.com/user/applications#personal-access-tokens" },
+  openai: { label: "OpenAI", tokenUrl: "https://platform.openai.com/api-keys" },
+  vercel: { label: "Vercel", tokenUrl: "https://vercel.com/account/settings/tokens" },
+};
+
+export const groups: readonly { kind: ConnectProviderKind, label: string }[] = [
+  { kind: "deploy", label: "Deploy" },
+  { kind: "source", label: "Source" },
+  { kind: "model", label: "Model keys" },
+];
+
+export function connectProviderLabel(name: ConnectProviderName): string {
+  return providerInfo[name].label;
+}
+
+export function defaultState(provider: ConnectProvider): ConnectProviderState {
+  return { status: provider.reach === "relay" ? "needs-relay" : "idle" };
 }

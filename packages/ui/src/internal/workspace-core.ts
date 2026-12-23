@@ -34,6 +34,13 @@ export interface WorkspaceExample {
   preview?: string;
 }
 
+/** One step of a lesson. The guide shows its title over the step's text, and the steps menu lists it. */
+export interface WorkspaceStep {
+  title: string;
+  /** A short line under the title in the steps menu. */
+  description?: string;
+}
+
 /** Files by project-relative path. */
 export type WorkspaceFiles = Record<string, string>;
 
