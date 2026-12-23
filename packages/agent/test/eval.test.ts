@@ -1,7 +1,7 @@
 import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { adapterDefinition } from "./adapter-definition.ts"
-import { claudeCodeDriver, codexDriver, defineAgent, defineCapability } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, geminiDriver } from "../src/index.ts"
 import { createMessage, getMessageText } from "../src/messages.ts"
 import { defineEval, hasCapabilityExtension, sourceMappedEvalFile, staysUnderTokenBudget, textContains } from "../src/eval.ts"
 import { skills } from "../src/capabilities.ts"
@@ -658,16 +658,30 @@ describe("agent eval", () => {
       expect(launchArgs[1]).toContain("xhigh")
     })
 
-    it("rejects reasoningEffort on a Claude Code Driver", async () => {
+    it("passes reasoningEffort to Claude Code launch args", async () => {
+      providerStarts.length = 0
+
+      await runVariants(defineAgent({ driver: claudeCodeDriver({ providerSettings: { launchArgs: "--effort low" } }) }), [
+        { name: "baseline" },
+        { name: "max", reasoningEffort: "max" },
+      ])
+
+      expect(providerStarts).toMatchObject([
+        { settings: { launchArgs: "--effort low" } },
+        { settings: { launchArgs: "--effort low --effort max" } },
+      ])
+    })
+
+    it("rejects reasoningEffort on a Driver without an effort setting", async () => {
       defineEval({
-        agent: defineAgent({ driver: claudeCodeDriver() }),
+        agent: defineAgent({ driver: geminiDriver({ permissions: "allow-all" }) }),
         name: "support",
         scenarios: helloScenarios,
         variants: [{ name: "high", reasoningEffort: "high" }],
       })
 
       await expect(runEval(evaliteCalls[0]!.variants![0]!.input))
-        .rejects.toThrow("the claude-code Driver has no reasoning effort setting")
+        .rejects.toThrow("the gemini Driver has no reasoning effort setting")
     })
   })
 

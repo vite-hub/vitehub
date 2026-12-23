@@ -363,6 +363,60 @@ Each build replaces the file. To add system packages, such as `git`, start your
 own Dockerfile `FROM` the image that you built. Set `docker: false` in
 `vitehub()` to write no Dockerfile.
 
+## Deploy to Google Cloud Run
+
+Cloud Run runs the image from [Run the server with Docker](#run-the-server-with-docker).
+Create the Artifact Registry repository and a service account for the app first,
+and run `gcloud auth configure-docker` for the registry host. Build the image on
+`linux/amd64`, push it, and deploy it:
+
+```bash [Terminal]
+PROJECT=my-project
+REGION=europe-west1
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/my-repo/my-app
+ACCOUNT=my-app@$PROJECT.iam.gserviceaccount.com
+
+pnpm build
+docker build -t $IMAGE .output
+docker push $IMAGE
+gcloud run deploy my-app --image $IMAGE --region $REGION --project $PROJECT \
+  --service-account $ACCOUNT --min-instances 1 --no-cpu-throttling \
+  --update-env-vars VITEHUB_TRUST_PROXY=1,VITEHUB_PUBLIC_URL=https://my-app.example.com
+```
+
+- Cloud Run answers `403` to anonymous visitors by default. Add
+  `--allow-unauthenticated` for a public app.
+- Cloud Run ends HTTPS before the container. Without `VITEHUB_TRUST_PROXY=1`,
+  request URLs start with `http://`.
+- Files in the container are lost when an instance stops. Use a Postgres
+  Default Database, which KV and Queue then share, and `gcs` for Blob.
+- Keep the Postgres URL and other secrets in Secret Manager, and pass each one
+  with `--update-secrets`, such as `DATABASE_URL=my-app-database-url:latest`. The
+  service account needs `roles/secretmanager.secretAccessor`.
+- `--min-instances 1 --no-cpu-throttling` keeps one server running between
+  requests. Queue workers, Schedules, and Daemons need it. An app that only
+  answers requests can leave both out.
+- Cloud Run starts more instances under load. Add `--max-instances 1`, or use
+  shared stores and set `VITEHUB_INSTANCES` to the highest count. Above 1, the
+  server stops at boot when a primitive still keeps its data on one instance.
+
+[Blob](/docs/blob/configure) with `driver: 'gcs'` uses the service account, so the app needs no
+key file. Give the account access to the bucket:
+
+```bash [Terminal]
+gcloud storage buckets add-iam-policy-binding gs://my-bucket \
+  --member serviceAccount:$ACCOUNT --role roles/storage.objectUser
+```
+
+`blob.sign()` also needs the account to sign as itself. Without this role, a
+signed link fails with `Permission 'iam.serviceAccounts.signBlob' denied`. A
+new role can take a few minutes to apply:
+
+```bash [Terminal]
+gcloud iam service-accounts add-iam-policy-binding $ACCOUNT --project $PROJECT \
+  --member serviceAccount:$ACCOUNT --role roles/iam.serviceAccountTokenCreator
+```
+
 ## Link the server in the Console
 
 The [Console](/docs/console/get-started#link-a-deployed-app) signs each call for the app origin. For an app at `https://app.example.com/portal`, link the full URL in the Console, and set `VITEHUB_PUBLIC_URL=https://app.example.com` or build-time `publicUrl` as in [Build and start the server](#build-and-start-the-server). Without either setting, signed Console calls fail with `500 CONSOLE_SIGNATURE_ORIGIN`; a mismatched origin fails with `401 CONSOLE_SIGNATURE_ORIGIN`.
