@@ -1,5 +1,7 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import vitehub from "vite-hub/package.json" with { type: "json" }
+import { releases } from "../modules/vitehub-docs/release-data.ts"
 import config from "../nuxt.config"
 import {
   formatGitHubReleaseBody,
@@ -24,9 +26,9 @@ describe("docs/releases", () => {
     }
   })
 
-  it("links the site badge to the release list and labels it with the newest release", () => {
-    const [latest] = loadReleases(releasesDir)
-    expect(config.docs?.site?.badge).toMatchObject({ label: latest?.version, to: "/releases" })
+  it("shows no release that is newer than the package, in the badge and in the list", () => {
+    expect(releases[0]?.version).toBe(`v${vitehub.version}`)
+    expect(config.docs?.site?.badge).toMatchObject({ label: `v${vitehub.version}`, to: "/releases" })
   })
 
   it.each([
