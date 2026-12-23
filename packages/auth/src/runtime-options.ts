@@ -300,7 +300,7 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const publicOrigin = client ? configuredAppOrigin(client) : undefined
+  const publicOrigin = configuredAppOrigin(client)
   const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
   const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
@@ -316,7 +316,7 @@ export function resolveAuthOptions(
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
-  const direct = resolveAt(clientUrlOrigin)
+  const direct = resolveAt(clientUrlOrigin ?? publicOrigin)
   let resolved = direct
   if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
@@ -340,6 +340,7 @@ export function resolveAuthOptions(
       baseURL,
     } as AuthRuntimeOptions & Record<string, unknown>
   }
+  else if (publicOrigin && !declared.baseURL) requestRuntimeOptions = { ...requestRuntimeOptions, baseURL: publicOrigin }
   let snapshot: AuthRuntimeOptions & Record<string, unknown> | undefined
   const resolveSnapshot = () => snapshot ??= callback ? requestRuntimeOptions : { ...declared, ...requestRuntimeOptions }
   let environment: ProviderEnvironment | undefined

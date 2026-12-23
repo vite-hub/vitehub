@@ -18,13 +18,12 @@ You need Node.js 24.15 or newer and pnpm. For Nuxt, use Node.js 24.15 or newer o
 :::tabs{sync="vue-app"}
 ::::tabs-item{label="Nuxt"}
 ```bash [commands/install-nuxt]
-pnpm add @ui-sdk/vue @ui-sdk/core @vite-hub/kit
+pnpm add @ui-sdk/vue @ui-sdk/core @vite-hub/kit vite-hub nitro
 ```
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ["@ui-sdk/vue/nuxt", "@vite-hub/kit/nuxt", "vite-hub/nuxt"],
-  css: ["~/assets/css/main.css"],
 })
 ```
 
@@ -33,7 +32,7 @@ The modules auto-import parts like `<Dialog>` and `<TagsInput>`.
 
 ::::tabs-item{label="Vue"}
 ```bash [commands/install-vue]
-pnpm add @ui-sdk/vue @ui-sdk/core @vite-hub/kit vite-hub vue
+pnpm add @ui-sdk/vue @ui-sdk/core @vite-hub/kit vite-hub nitro vue
 pnpm add -D vite @vitejs/plugin-vue
 ```
 
@@ -133,7 +132,6 @@ Turn them on in `nuxt.config.ts` or `vite.config.ts`. This Node setup keeps room
 ```diff
  export default defineNuxtConfig({
    modules: ["@ui-sdk/vue/nuxt", "@vite-hub/kit/nuxt", "vite-hub/nuxt"],
-   css: ["~/assets/css/main.css"],
 +  vitehub: { agent: true, realtime: { driver: "memory" } },
  })
 ```
