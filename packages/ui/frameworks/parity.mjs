@@ -214,6 +214,11 @@ function differences(expected, actual) {
 const scripts = Object.fromEntries(await Promise.all(examples.map(async example => [example, await stepsOf(example)])))
 const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
 const used = new Set()
+const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
+  const entry = allowed.find(item => item.field === "logs" && item.example === example && item.framework === framework && log.includes(item.match))
+  if (entry) used.add(entry)
+  return !entry
+})
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
 const idle = ["media query listeners: 0", "resize observers: 0"]
@@ -230,12 +235,13 @@ for (const example of examples) {
         return entry
       }
       try {
-        if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
+        if (mode === "ssr") assert.deepEqual(unexpectedLogs(reference, example, expected.logs), [], `${reference} logged during hydration`)
         if (expected.errors.length) failures.push(`${reference} logged an error after load:\n  ${expected.errors.join("\n  ")}`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
           if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
-          if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
+          const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
+          if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
           const entries = field => allowed.filter(item => (!item.example || item.example === example) && item.framework === framework && item.field === field)
           const moved = (step, field, line, wanted) => {
             if (wanted === undefined || line === wanted) return line

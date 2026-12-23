@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { SyncStatus, SyncStatusIndicator, SyncStatusLabel } from "../sync-status/index.ts";
+import "./sync-status-example.css";
+import { ref } from "vue";
+import { Button } from "../button/index.ts";
+import { SyncStatus, SyncStatusIndicator, SyncStatusLabel, type SyncStatusValue } from "../sync-status/index.ts";
+
+const order: SyncStatusValue[] = ["synchronizing", "synchronized", "error", "loading"];
+const turn = ref(0);
 </script>
 
 <template>
-  <div data-slot="example-sync-status" style="display: flex; flex-direction: column; gap: 0.5rem">
+  <div data-slot="example-sync-status" class="example-sync-status">
     <SyncStatus status="loading" />
     <SyncStatus status="synchronizing" />
     <SyncStatus status="synchronized" />
@@ -12,5 +18,7 @@ import { SyncStatus, SyncStatusIndicator, SyncStatusLabel } from "../sync-status
       <SyncStatusIndicator />
       <SyncStatusLabel>Saved 2 min ago</SyncStatusLabel>
     </SyncStatus>
+    <SyncStatus :status="order[turn % order.length] ?? 'loading'" />
+    <div><Button size="sm" label="Next status" @click="turn += 1" /></div>
   </div>
 </template>

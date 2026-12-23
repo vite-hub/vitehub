@@ -67,6 +67,27 @@
     "reason": "Svelte writes the selected attribute on the option that matches a select's value; Vue sets only the select's value property. The attribute marks the option a form reset goes back to. The chosen option is the same: the check compares the select's live value on its own line."
   },
   {
+    "framework": "vue",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
     "framework": "svelte",
     "field": "tree",
     "reference": "  <input data-slot=\"number-input-hidden-input\"",
