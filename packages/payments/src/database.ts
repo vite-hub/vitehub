@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, is, isNull, lte, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
-import { paymentsDiagnostics } from "./errors.ts"
+import { paymentsErrors } from "./errors.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
@@ -154,7 +154,7 @@ export interface PaymentsStore {
   setSession: (order: string, attempt: number, session: { id: string, url: string, expiresAt: number | null }, now: number) => Promise<boolean>
   /** The session completed, and the money is on its way: keep the row open, and stop offering its URL. */
   processing: (session: string, now: number) => Promise<void>
-  /** Marks the row of `session` paid and takes it for `onPaid`. Returns the row, or `undefined` when it is not open, not paid, or claimed. */
+  /** Marks the row of `session` paid and takes it for `onPaid`. A failed row can still get its paid event. Returns the row, or `undefined` when it is fulfilled, refunded, or claimed. */
   claim: (session: string, paid: PaidFields, token: string, now: number, claimMs?: number) => Promise<PaymentRecord | undefined>
   /** Takes a paid row for `onPaid` by order, for `payments.retry`. */
   claimOrder: (order: string, token: string, now: number, claimMs?: number) => Promise<PaymentRecord | undefined>
@@ -179,7 +179,7 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
     return await run()
   }
   catch (cause) {
-    throw paymentsDiagnostics.PAYMENTS_STORE_FAILED({ action: isMissingTable(cause) ? `${action}: the table vitehub_payments is missing` : action, cause })
+    throw paymentsErrors.PAYMENTS_STORE_FAILED({ action: isMissingTable(cause) ? `${action}: the table vitehub_payments is missing` : action, cause })
   }
 }
 
@@ -242,7 +242,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
     }),
     claim: (session, paid, token, now, claimMs = paymentsClaimMs) => guarded("claim a payment", () => {
       const t = table()
-      return claimWhere(and(eq(t.session, session), inArray(t.status, ["open", "paid"])), paid, token, now, claimMs)
+      return claimWhere(and(eq(t.session, session), inArray(t.status, ["open", "failed", "paid"])), paid, token, now, claimMs)
     }),
     claimOrder: (order, token, now, claimMs = paymentsClaimMs) => guarded("claim a payment", () => {
       const t = table()

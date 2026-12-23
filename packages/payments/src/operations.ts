@@ -1,22 +1,23 @@
 import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { paymentsDiagnostics } from "./errors.ts"
+import { paymentsErrors } from "./errors.ts"
 import { formatAmount } from "./money.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
-import type { Payment, PaymentsResult } from "./types.ts"
+import type { Result } from "@vite-hub/runtime"
+import type { Payment } from "./types.ts"
 
 async function runtime() {
   const installed = (await import("./runtime.ts")).installedPayments()
-  if (!installed) throw paymentsDiagnostics.PAYMENTS_NOT_INSTALLED()
+  if (!installed) throw paymentsErrors.PAYMENTS_NOT_INSTALLED()
   return installed
 }
 
-async function unwrap<T>(result: Promise<PaymentsResult<T>>): Promise<T> {
+async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
   const [error, value] = await result
   if (error) throw error
-  return value as T
+  return value
 }
 
 function definePaymentsOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {

@@ -72,7 +72,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const [a, b] = await Promise.all([holder.runtime.checkout(order()), holder.runtime.checkout(order())])
     expect(a[1]!.session).toBe(b[1]!.session)
     expect(new Set(seen.keys).size).toBe(1)
-    expect(seen.keys[0]).toMatch(/^vitehub-payments:order-1:1:[0-9a-f]{24}$/)
+    expect(seen.keys[0]).toMatch(/^vitehub-payments:[0-9a-f]{24}:1:[0-9a-f]{24}$/)
     expect(seen.rowsAtCall.every(Boolean)).toBe(true)
     const [, third] = await holder.runtime.checkout(order())
     expect(third).toEqual(a[1])
@@ -84,16 +84,26 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     vi.stubEnv("STRIPE_SECRET_KEY", "")
     const { runtime } = makeRuntime(await open(), () => {})
     const [, first] = await runtime.checkout(order())
-    expect((await runtime.checkout({ ...order(), amount: 2990 }))[0]).toMatchObject({ code: "PAYMENTS_ORDER_CHANGED" })
+    const [changed] = await runtime.checkout({ ...order(), amount: 2990 })
+    expect(changed).toMatchObject({ code: "PAYMENTS_ORDER_CHANGED" })
+    expect(changed?.status).toBe(409)
     await runtime.fetch(await signedRequest(completed(first!.session)))
-    expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_ALREADY_PAID" })
+    const [paid] = await runtime.checkout(order())
+    expect(paid).toMatchObject({ code: "PAYMENTS_ALREADY_PAID" })
+    expect(paid?.status).toBe(409)
+    const [missing] = await runtime.get("order-2")
+    expect(missing?.status).toBe(404)
   })
 
   it("needs the secret key outside a development server", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "")
     const { runtime } = makeRuntime(await open(), () => {}, { local: false })
-    expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_NOT_CONFIGURED" })
-    expect((await runtime.checkout({ ...order(), amount: 1.5 }))[0]).toMatchObject({ code: "PAYMENTS_INPUT_INVALID" })
+    const [configured] = await runtime.checkout(order())
+    expect(configured).toMatchObject({ code: "PAYMENTS_NOT_CONFIGURED" })
+    expect(configured?.status).toBe(503)
+    const [invalid] = await runtime.checkout({ ...order(), amount: 1.5 })
+    expect(invalid).toMatchObject({ code: "PAYMENTS_INPUT_INVALID" })
+    expect(invalid?.status).toBe(400)
   })
 
   it("pays on the local page and sends the payer to the success URL", async () => {
@@ -170,7 +180,9 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const stripe = stripeServer()
     const { runtime } = makeRuntime(await open(), () => {}, { fetch: stripe.fetcher })
     stripe.dropNextResponse()
-    expect((await runtime.checkout(order()))[0]).toBeInstanceOf(Error)
+    const [unreachable] = await runtime.checkout(order())
+    expect(unreachable).toMatchObject({ code: "PAYMENTS_STRIPE_UNREACHABLE" })
+    expect(unreachable?.status).toBe(502)
     const [error, checkout] = await runtime.checkout({ ...order(), successUrl: "https://shop.test/thanks", stripe: { locale: "es" } })
     expect(error).toBeUndefined()
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: checkout!.session })
@@ -208,4 +220,42 @@ it("passes Stripe options through and keeps the order fields", () => {
     "line_items[0][price_data][unit_amount]": "1990",
     "client_reference_id": "o1",
   })
+})
+
+it("drops the Stripe options that would change the charge or the order fields", () => {
+  const form = checkoutSessionForm({
+    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
+    params: {
+      "line_items": [{ quantity: 1 }, { price: "price_extra", quantity: 3 }],
+      "line_items[0][adjustable_quantity][enabled]": true,
+      "client_reference_id": "other",
+      "success_url": "https://evil.test",
+      "cancel_url[x]": "y",
+      "customer_email": "other@example.com",
+      "metadata": { vitehub_order: "other", campaign: "spring" },
+      "metadata[vitehub_order]": "other",
+    },
+  })
+  expect([...form.keys()].filter(key => key.startsWith("line_items")).sort()).toEqual([
+    "line_items[0][price_data][currency]",
+    "line_items[0][price_data][product_data][name]",
+    "line_items[0][price_data][unit_amount]",
+    "line_items[0][quantity]",
+  ])
+  expect(Object.fromEntries(form)).toMatchObject({ "client_reference_id": "o1", "success_url": "https://a.test/ok", "metadata[vitehub_order]": "o1", "metadata[campaign]": "spring" })
+  expect(form.has("cancel_url[x]")).toBe(false)
+  expect(form.has("customer_email")).toBe(false)
+})
+
+it("sends an idempotency key that fetch accepts for a non-Latin order id", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
+  const keys: string[] = []
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    keys.push(new Headers(init?.headers).get("idempotency-key") ?? "")
+    return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_900_000_000 })
+  })
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const [error] = await runtime.checkout(order("заказ-1"))
+  expect(error).toBeUndefined()
+  expect(keys[0]).toMatch(/^vitehub-payments:[0-9a-f]{24}:1:[0-9a-f]{24}$/)
 })

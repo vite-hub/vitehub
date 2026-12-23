@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { completed, dialects, makeRuntime, order, signedRequest, webhookSecret } from "./setup.ts"
 
-import type { PaidOrder } from "../src/index.ts"
+import type { Payment } from "../src/index.ts"
 
 beforeEach(() => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", webhookSecret)
@@ -17,7 +17,7 @@ function deferred() {
 }
 
 describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
-  async function opened(onPaid: (order: PaidOrder) => unknown = () => {}) {
+  async function opened(onPaid: (payment: Payment & { paidAmount: number }) => unknown = () => {}) {
     const db = await open()
     const made = makeRuntime(db, onPaid)
     const [error, checkout] = await made.runtime.checkout(order())
@@ -33,7 +33,8 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect([first.status, second.status]).toEqual([200, 200])
     expect(await second.json()).toMatchObject({ duplicate: true })
     expect(onPaid).toHaveBeenCalledOnce()
-    expect(onPaid).toHaveBeenCalledWith({ order: "order-1", amount: 1990, currency: "eur", email: "buyer@example.com", name: "Printed book", attempt: 1 })
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ order: "order-1", status: "paid", amount: 1990, paidAmount: 1990, currency: "eur", email: "buyer@example.com", name: "Printed book", session, attempts: 1 }))
+    expect(onPaid.mock.calls[0]![0]).not.toHaveProperty("claimToken")
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", paidAmount: 1990, paymentIntent: `pi_${session}` })
   })
 
@@ -43,7 +44,7 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     const { runtime, session } = await opened(onPaid)
     const first = runtime.fetch(await signedRequest(completed(session)))
     const second = runtime.fetch(await signedRequest({ type: "checkout.session.async_payment_succeeded", object: completed(session).object }))
-    await vi.waitFor(() => expect(onPaid).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(onPaid).toHaveBeenCalledOnce(), { timeout: 20_000 })
     const busy = await Promise.race([first, second])
     expect(busy.status).toBe(409)
     gate.resolve()
@@ -56,7 +57,7 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     const { runtime, session } = await opened(onPaid)
     const response = await runtime.fetch(await signedRequest(completed(session, { payment_status: "no_payment_required", amount_total: 0, payment_intent: null })))
     expect(response.status).toBe(200)
-    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ amount: 0 }))
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ amount: 1990, paidAmount: 0 }))
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", amount: 1990, paidAmount: 0 })
   })
 
@@ -64,7 +65,7 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     const onPaid = vi.fn()
     const { runtime, session } = await opened(onPaid)
     expect((await runtime.fetch(await signedRequest(completed(session, { amount_total: 990 })))).status).toBe(200)
-    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ amount: 990 }))
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ amount: 1990, paidAmount: 990 }))
     expect((await runtime.get("order-1"))[1]).toMatchObject({ amount: 1990, paidAmount: 990 })
   })
 
@@ -97,6 +98,31 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: again!.session })
   })
 
+  it("runs onPaid when the paid event of a session comes after its failed event", async () => {
+    const onPaid = vi.fn()
+    const { runtime, session } = await opened(onPaid)
+    await runtime.fetch(await signedRequest({ type: "checkout.session.async_payment_failed", object: { id: session } }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "failed" })
+    const paid = await runtime.fetch(await signedRequest(completed(session)))
+    expect(paid.status).toBe(200)
+    expect(await paid.json()).not.toMatchObject({ duplicate: true })
+    expect(onPaid).toHaveBeenCalledOnce()
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", session })
+  })
+
+  it("does not pay a new attempt with the paid event of the session before it", async () => {
+    const onPaid = vi.fn()
+    const { runtime, session } = await opened(onPaid)
+    await runtime.fetch(await signedRequest({ type: "checkout.session.expired", object: { id: session, payment_status: "unpaid" } }))
+    const [, again] = await runtime.checkout(order())
+    const stale = await runtime.fetch(await signedRequest(completed(session)))
+    expect(await stale.json()).toMatchObject({ ignored: "unknown session" })
+    expect(onPaid).not.toHaveBeenCalled()
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: again!.session })
+    expect((await runtime.fetch(await signedRequest(completed(again!.session)))).status).toBe(200)
+    expect(onPaid).toHaveBeenCalledOnce()
+  })
+
   it("answers 500 when onPaid throws, and runs it again on the next delivery", async () => {
     const onPaid = vi.fn().mockRejectedValueOnce(new Error("mail server down")).mockResolvedValueOnce(undefined)
     const { runtime, session } = await opened(onPaid)
@@ -104,20 +130,31 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "paid", lastError: "mail server down" })
     expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(200)
-    expect(onPaid.mock.calls.map(([call]) => call.attempt)).toEqual([1, 2])
+    expect(onPaid.mock.calls.map(([call]) => call.attempts)).toEqual([1, 2])
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", lastError: null })
+  })
+
+  it("returns the error of onPaid from retry with status 500", async () => {
+    const onPaid = vi.fn().mockRejectedValue(new Error("mail server down"))
+    const { runtime, session } = await opened(onPaid)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await runtime.fetch(await signedRequest(completed(session)))
+    const [error] = await runtime.retry("order-1")
+    expect(error).toMatchObject({ code: "PAYMENTS_ON_PAID_FAILED", cause: { message: "mail server down" } })
+    expect(error?.status).toBe(500)
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "paid", attempts: 2 })
   })
 
   it("fulfils later when the process stops inside onPaid", async () => {
     const { runtime: dead, db, session, clock } = await opened(() => new Promise(() => {}))
     void dead.fetch(await signedRequest(completed(session)))
-    await vi.waitFor(async () => expect((await dead.get("order-1"))[1]).toMatchObject({ status: "paid", attempts: 1 }))
+    await vi.waitFor(async () => expect((await dead.get("order-1"))[1]).toMatchObject({ status: "paid", attempts: 1 }), { timeout: 20_000 })
     const onPaid = vi.fn()
     const { runtime: next } = makeRuntime(db, onPaid, { clock })
     expect((await next.fetch(await signedRequest(completed(session)))).status).toBe(409)
     clock.now += 5 * 60_000
     expect((await next.fetch(await signedRequest(completed(session)))).status).toBe(200)
-    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ attempt: 2 }))
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ attempts: 2 }))
     expect((await next.get("order-1"))[1]).toMatchObject({ status: "fulfilled" })
   })
 

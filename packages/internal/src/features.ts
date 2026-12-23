@@ -191,8 +191,8 @@ const paymentsStarter: FeatureStarter = {
 
 export default definePayments({
   provider: stripe(),
-  async onPaid(order) {
-    console.log("paid", order.order, order.amount, order.currency)
+  async onPaid(payment) {
+    console.log("paid", payment.order, payment.paidAmount, payment.currency)
   },
 })
 `,

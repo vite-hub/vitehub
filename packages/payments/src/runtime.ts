@@ -3,8 +3,8 @@
  * completion event marks the order paid and claims it in one statement, then runs `onPaid` while the request waits. The
  * route answers 200 only after `onPaid` returned. When `onPaid` throws, when another claim holds the order, or when the
  * process stops, Stripe gets no 200 and sends the event again, so Stripe's retries deliver `onPaid` with the Database
- * alone and no Queue or Schedule. The local pay page runs the same code with an event that it builds itself, and
- * exists only when the generated handler passes `local` on a development server.
+ * alone and no Queue or Schedule. The local pay page calls the same completion code with a session that it builds
+ * itself, with no signed event, and exists only when the generated handler passes `local` on a development server.
  */
 import { verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
@@ -12,7 +12,7 @@ import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { createPaymentsStore, paymentsClaimMs } from "./database.ts"
 import { isPaymentsDefinition } from "./define.ts"
-import { paymentsDiagnostics } from "./errors.ts"
+import { paymentsErrors } from "./errors.ts"
 import { formatAmount } from "./money.ts"
 import { readServerEnv } from "./server-env.ts"
 import { createStripeSession, parseStripeEvent, readStripeSessionState, sessionEmail, sessionPaymentIntent } from "./stripe.ts"
@@ -20,7 +20,9 @@ import { paymentsTableNames } from "./table-names.ts"
 
 import type { PaymentRecord, PaymentsDatabase, PaymentsStore } from "./database.ts"
 import type { StripeCheckoutSession, StripeEvent } from "./stripe.ts"
-import type { Checkout, CheckoutInput, Payment, PaymentsDefinition, PaymentsResult, PaymentStatus } from "./types.ts"
+import type { Result, ResultError } from "@vite-hub/runtime"
+
+import type { Checkout, CheckoutInput, Payment, PaymentsDefinition, PaymentStatus } from "./types.ts"
 
 export interface PaymentsRuntimeOptions {
   /** The default export of `server/payments.ts`. */
@@ -36,11 +38,11 @@ export interface PaymentsRuntimeOptions {
 }
 
 export interface PaymentsRuntime {
-  checkout: (input: CheckoutInput) => Promise<PaymentsResult<Checkout>>
-  get: (order: string) => Promise<PaymentsResult<Payment>>
+  checkout: (input: CheckoutInput) => Promise<Result<Checkout>>
+  get: (order: string) => Promise<Result<Payment>>
   list: (options?: { status?: PaymentStatus, limit?: number }) => Promise<Payment[]>
   /** Runs `onPaid` now for a paid order that no claim holds. */
-  retry: (order: string) => Promise<PaymentsResult<Payment>>
+  retry: (order: string) => Promise<Result<Payment>>
   fetch: (request: Request) => Promise<Response>
   registerUserData: (app: unknown) => void
 }
@@ -53,8 +55,16 @@ export function installedPayments(): PaymentsRuntime | undefined {
   return scope[installedKey]
 }
 
-const fail = (error: Error): [Error, undefined] => [error, undefined]
-const ok = <T>(value: T): PaymentsResult<T> => [undefined, value]
+const secretKeyEnv = "STRIPE_SECRET_KEY"
+const webhookSecretEnv = "STRIPE_WEBHOOK_SECRET"
+const fail = (error: ResultError): [ResultError, undefined] => [error, undefined]
+const ok = <T>(value: T): Result<T> => [undefined, value]
+
+function failed(error: unknown): [ResultError, undefined] {
+  if (paymentsErrors.is(error)) return fail(error)
+  throw error
+}
+
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
 
@@ -93,9 +103,9 @@ function localPage(row: PaymentRecord, action: string): string {
 }
 
 export function createPaymentsRuntime(options: PaymentsRuntimeOptions): PaymentsRuntime {
-  if (!isPaymentsDefinition(options.definition)) throw paymentsDiagnostics.PAYMENTS_DEFINITION_INVALID({ message: "`server/payments.ts` must default-export `definePayments({ provider, onPaid })`." })
+  if (!isPaymentsDefinition(options.definition)) throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`server/payments.ts` must default-export `definePayments({ provider, onPaid })`." })
   const definition: PaymentsDefinition = options.definition
-  const { provider, onPaid } = definition.options
+  const { onPaid } = definition.options
   const route = options.route ?? "/_vitehub/payments"
   const now = options.now ?? Date.now
   const claimMs = options.claimMs ?? paymentsClaimMs
@@ -103,11 +113,11 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   const localReturns = new Map<string, { successUrl: string, cancelUrl: string }>()
 
   async function createSession(row: PaymentRecord, input: CheckoutInput) {
-    const secretKey = readServerEnv(provider.secretKeyEnv)
+    const secretKey = readServerEnv(secretKeyEnv)
     if (secretKey) {
       return await createStripeSession(secretKey, { ...row, attempt: row.checkoutAttempt, successUrl: input.successUrl, cancelUrl: input.cancelUrl, params: input.stripe }, options.fetch)
     }
-    if (!options.local) throw paymentsDiagnostics.PAYMENTS_NOT_CONFIGURED({ variable: provider.secretKeyEnv })
+    if (!options.local) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
     const id = `cs_local_${await sessionHash(`${row.order}:${row.checkoutAttempt}`)}`
     localReturns.set(id, { successUrl: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancelUrl: input.cancelUrl })
     return { id, url: `${route}/local/${id}`, expiresAt: now() + 86_400_000 }
@@ -116,33 +126,33 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   /** The clock can be wrong and an event can be late, so only Stripe can say that a session expired. A local session has no Stripe. */
   async function sessionState(session: string): Promise<"complete" | "expired" | "open"> {
     if (session.startsWith("cs_local_")) return "expired"
-    const secretKey = readServerEnv(provider.secretKeyEnv)
-    if (!secretKey) throw paymentsDiagnostics.PAYMENTS_NOT_CONFIGURED({ variable: provider.secretKeyEnv })
+    const secretKey = readServerEnv(secretKeyEnv)
+    if (!secretKey) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
     return await readStripeSessionState(secretKey, session, options.fetch)
   }
 
-  async function checkout(input: CheckoutInput): Promise<PaymentsResult<Checkout>> {
+  async function checkout(input: CheckoutInput): Promise<Result<Checkout>> {
     const issue = inputIssue(input)
-    if (issue) return fail(paymentsDiagnostics.PAYMENTS_INPUT_INVALID({ message: issue }))
+    if (issue) return fail(paymentsErrors.PAYMENTS_INPUT_INVALID({ message: issue }))
     const currency = input.currency.toLowerCase()
     try {
       await store.open({ order: input.order, amount: input.amount, currency, name: input.name.trim(), email: input.email ?? null, user: input.user ?? null }, now())
       for (let round = 0; round < 4; round++) {
         const row = await store.get(input.order)
         if (!row) break
-        if (paidStatuses.has(row.status)) return fail(paymentsDiagnostics.PAYMENTS_ALREADY_PAID({ order: row.order }))
-        if (row.amount !== input.amount || row.currency !== currency) return fail(paymentsDiagnostics.PAYMENTS_ORDER_CHANGED({ order: row.order }))
+        if (paidStatuses.has(row.status)) return fail(paymentsErrors.PAYMENTS_ALREADY_PAID({ order: row.order }))
+        if (row.amount !== input.amount || row.currency !== currency) return fail(paymentsErrors.PAYMENTS_ORDER_CHANGED({ order: row.order }))
         if (row.status === "failed") {
           await store.reopen(row.order, row.checkoutAttempt, now())
           continue
         }
         if (row.session) {
-          if (!row.sessionUrl) return fail(paymentsDiagnostics.PAYMENTS_PROCESSING({ order: row.order }))
+          if (!row.sessionUrl) return fail(paymentsErrors.PAYMENTS_PROCESSING({ order: row.order }))
           if (row.sessionExpiresAt !== null && row.sessionExpiresAt <= now()) {
             const state = await sessionState(row.session)
             if (state === "complete") {
               await store.processing(row.session, now())
-              return fail(paymentsDiagnostics.PAYMENTS_PROCESSING({ order: row.order }))
+              return fail(paymentsErrors.PAYMENTS_PROCESSING({ order: row.order }))
             }
             if (state === "expired") {
               await store.reopen(row.order, row.checkoutAttempt, now())
@@ -154,16 +164,16 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
         const session = await createSession(row, input)
         if (await store.setSession(row.order, row.checkoutAttempt, session, now())) return ok({ url: session.url, session: session.id })
       }
-      return fail(paymentsDiagnostics.PAYMENTS_STORE_FAILED({ action: "start a checkout: the order changed during the call" }))
+      return fail(paymentsErrors.PAYMENTS_STORE_FAILED({ action: "start a checkout: the order changed during the call" }))
     }
     catch (error) {
-      return fail(error instanceof Error ? error : new Error(String(error)))
+      return failed(error)
     }
   }
 
   async function runOnPaid(row: PaymentRecord, token: string): Promise<{ ok: true } | { ok: false, error: unknown }> {
     try {
-      await onPaid({ order: row.order, amount: row.paidAmount ?? row.amount, currency: row.currency, email: row.email, name: row.name, attempt: row.attempts })
+      await onPaid({ ...publicPayment(row), paidAmount: row.paidAmount ?? row.amount })
     }
     catch (error) {
       await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
@@ -210,8 +220,8 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   }
 
   async function webhook(request: Request): Promise<Response> {
-    const secret = readServerEnv(provider.webhookSecretEnv)
-    if (!secret) return json(503, { error: `${provider.webhookSecretEnv} is not set` })
+    const secret = readServerEnv(webhookSecretEnv)
+    if (!secret) return json(503, { error: `${webhookSecretEnv} is not set` })
     const body = new Uint8Array(await request.arrayBuffer())
     if (!await verifyViteHubStripeSignature(secret, request.headers.get("stripe-signature"), body)) return json(400, { error: "bad signature" })
     const event = parseStripeEvent(new TextDecoder().decode(body))
@@ -253,10 +263,10 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     async get(order) {
       try {
         const row = await store.get(order)
-        return row ? ok(publicPayment(row)) : fail(paymentsDiagnostics.PAYMENTS_NOT_FOUND({ order }))
+        return row ? ok(publicPayment(row)) : fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
       }
       catch (error) {
-        return fail(error instanceof Error ? error : new Error(String(error)))
+        return failed(error)
       }
     },
     list: listOptions => store.list(listOptions),
@@ -266,15 +276,15 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
         const claimed = await store.claimOrder(order, token, now(), claimMs)
         if (!claimed) {
           const row = await store.get(order)
-          return row ? ok(publicPayment(row)) : fail(paymentsDiagnostics.PAYMENTS_NOT_FOUND({ order }))
+          return row ? ok(publicPayment(row)) : fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
         }
         const result = await runOnPaid(claimed, token)
-        if (!result.ok) return fail(result.error instanceof Error ? result.error : new Error(String(result.error)))
+        if (!result.ok) return fail(paymentsErrors.PAYMENTS_ON_PAID_FAILED({ order, cause: result.error }))
         const row = await store.get(order)
-        return row ? ok(publicPayment(row)) : fail(paymentsDiagnostics.PAYMENTS_NOT_FOUND({ order }))
+        return row ? ok(publicPayment(row)) : fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
       }
       catch (error) {
-        return fail(error instanceof Error ? error : new Error(String(error)))
+        return failed(error)
       }
     },
     fetch: routeRequest,

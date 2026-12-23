@@ -1,12 +1,13 @@
 /**
  * The Stripe calls of Payments, over `fetch` with no SDK: one Checkout Session per order attempt, the state of a
- * session, and the parse of a signed webhook body. The Idempotency-Key names the order, the attempt, and a digest of the
- * body, so two concurrent calls with one body get the same session from Stripe, and a call with another body never gets
- * the 400 that Stripe answers for a reused key. This module stores nothing.
+ * session, and the parse of a signed webhook body. The Idempotency-Key has a digest of the order, the attempt, and a
+ * digest of the body, so two concurrent calls with one body get the same session from Stripe, and a call with another
+ * body never gets the 400 that Stripe answers for a reused key. The order id is a digest because a header holds only
+ * Latin-1. This module stores nothing.
  */
 import * as v from "valibot"
 
-import { paymentsDiagnostics } from "./errors.ts"
+import { paymentsErrors } from "./errors.ts"
 
 import type { StripeCheckoutParams, StripeParam } from "./types.ts"
 
@@ -37,10 +38,17 @@ export interface StripeSessionRequest {
   params?: StripeCheckoutParams
 }
 
-/** The form body of `POST /v1/checkout/sessions`. App parameters come first, so the order fields always win. */
+const orderParams = new Set(["cancel_url", "client_reference_id", "customer_email", "line_items", "mode", "success_url"])
+
+/**
+ * The form body of `POST /v1/checkout/sessions`. The app parameters cannot set the fields of the order, in any form, so
+ * Stripe charges `amount` once. The order id in `metadata` also stays.
+ */
 export function checkoutSessionForm(input: StripeSessionRequest): URLSearchParams {
   const form = new URLSearchParams()
-  for (const [key, value] of Object.entries(input.params ?? {})) appendParam(form, key, value)
+  for (const [key, value] of Object.entries(input.params ?? {})) {
+    if (!orderParams.has(key.split("[", 1)[0]!)) appendParam(form, key, value)
+  }
   form.set("mode", "payment")
   form.set("line_items[0][quantity]", "1")
   form.set("line_items[0][price_data][currency]", input.currency)
@@ -62,22 +70,31 @@ async function digest(value: string): Promise<string> {
   return Array.from(bytes.slice(0, 12), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
+async function callStripe(fetcher: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetcher(url, init)
+  }
+  catch (cause) {
+    throw paymentsErrors.PAYMENTS_STRIPE_UNREACHABLE({ cause })
+  }
+}
+
 async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
   const body: unknown = await response.json().catch(() => undefined)
   const parsed = v.safeParse(schema, body)
   if (response.ok && parsed.success) return parsed.output
   const error = v.safeParse(errorResponse, body)
-  throw paymentsDiagnostics.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
+  throw paymentsErrors.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
 }
 
 export async function createStripeSession(secretKey: string, input: StripeSessionRequest, fetcher: typeof fetch = fetch): Promise<{ id: string, url: string, expiresAt: number | null }> {
   const body = checkoutSessionForm(input).toString()
-  const response = await fetcher(`${stripeApi}/checkout/sessions`, {
+  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions`, {
     method: "POST",
     headers: {
       "authorization": `Bearer ${secretKey}`,
       "content-type": "application/x-www-form-urlencoded",
-      "idempotency-key": `vitehub-payments:${input.order}:${input.attempt}:${await digest(body)}`,
+      "idempotency-key": `vitehub-payments:${await digest(input.order)}:${input.attempt}:${await digest(body)}`,
     },
     body,
   })
@@ -89,7 +106,7 @@ const sessionState = v.object({ status: v.picklist(["open", "complete", "expired
 
 /** The state of a Checkout Session in Stripe: `open`, `complete`, or `expired`. */
 export async function readStripeSessionState(secretKey: string, session: string, fetcher: typeof fetch = fetch): Promise<"complete" | "expired" | "open"> {
-  const response = await fetcher(`${stripeApi}/checkout/sessions/${encodeURIComponent(session)}`, { headers: { authorization: `Bearer ${secretKey}` } })
+  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions/${encodeURIComponent(session)}`, { headers: { authorization: `Bearer ${secretKey}` } })
   return (await readStripe(response, sessionState)).status
 }
 

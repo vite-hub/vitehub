@@ -1,11 +1,13 @@
-import { paymentsDiagnostics } from "./errors.ts"
+import { paymentsErrors } from "./errors.ts"
 import { installedPayments } from "./runtime.ts"
 
-import type { Checkout, CheckoutInput, Payment, PaymentsResult } from "./types.ts"
+import type { Result } from "@vite-hub/runtime"
+
+import type { Checkout, CheckoutInput, Payment } from "./types.ts"
 
 function runtime() {
   const installed = installedPayments()
-  if (!installed) throw paymentsDiagnostics.PAYMENTS_NOT_INSTALLED()
+  if (!installed) throw paymentsErrors.PAYMENTS_NOT_INSTALLED()
   return installed
 }
 
@@ -14,6 +16,6 @@ function runtime() {
  * an order, and a paid order returns `PAYMENTS_ALREADY_PAID`. `get()` reads the stored state of an order.
  */
 export const payments = {
-  checkout: (input: CheckoutInput): Promise<PaymentsResult<Checkout>> => runtime().checkout(input),
-  get: (order: string): Promise<PaymentsResult<Payment>> => runtime().get(order),
+  checkout: (input: CheckoutInput): Promise<Result<Checkout>> => runtime().checkout(input),
+  get: (order: string): Promise<Result<Payment>> => runtime().get(order),
 }

@@ -31,7 +31,7 @@ Payments runs on every host with a ViteHub [Database](/docs/database). Read [Pay
 ## What you get
 
 - [`payments.checkout()`](/docs/payments/server-api#checkout) opens one Stripe Checkout Session for each order, also when two requests start at the same time.
-- A signed webhook route at `/_vitehub/payments/webhook`. It runs [`onPaid`](/docs/payments/configure#onpaid) once for each paid order.
+- A signed webhook route at `/_vitehub/payments/webhook`. It runs [`onPaid`](/docs/payments/configure#onpaid) for each paid order until `onPaid` returns.
 - A local checkout page on the dev server, so you can pay with no Stripe account.
 - The `vitehub payments` commands, MCP tools, and a Console section that list orders and run `onPaid` again.
 - [Diagnostics](/docs/payments/diagnostics) for each error.
@@ -55,5 +55,5 @@ Call `payments.checkout({ order, amount, currency, name, successUrl, cancelUrl }
 
 Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the server. Point the Stripe webhook at `<origin>/_vitehub/payments/webhook` with the events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `charge.refunded`. On the dev server without `STRIPE_SECRET_KEY`, `checkout()` returns a local page that pays the order.
 
-`onPaid(order)` runs once for each order after Stripe confirms the payment. If it throws or the process stops, the webhook answers 500 or 409, and the next Stripe retry runs it again. Make it safe to repeat. `vitehub payments retry <order>` runs it again for a paid order.
+`onPaid(payment)` runs after Stripe confirms the payment, until it returns. It gets the stored order, and `paidAmount` is what the payer paid. If it throws or the process stops, the webhook answers 500 or 409, and the next Stripe retry runs it again. Make it safe to repeat. `vitehub payments retry <order>` runs it again for a paid order.
 ::

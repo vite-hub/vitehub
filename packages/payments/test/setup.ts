@@ -18,7 +18,7 @@ import { createPaymentsRuntime } from "../src/runtime.ts"
 import { definePayments, stripe } from "../src/index.ts"
 
 import type { PaymentsDatabase } from "../src/database.ts"
-import type { PaidOrder } from "../src/index.ts"
+import type { DefinePaymentsOptions } from "../src/index.ts"
 import type { PaymentsRuntimeOptions } from "../src/runtime.ts"
 
 async function generateSqliteMigration(): Promise<string[]> {
@@ -86,7 +86,7 @@ export function completed(session: string, fields: Record<string, unknown> = {})
   return { type: "checkout.session.completed", object: { id: session, object: "checkout.session", payment_status: "paid", amount_total: 1990, currency: "eur", payment_intent: `pi_${session}`, customer_details: { email: "payer@example.com" }, ...fields } }
 }
 
-export function makeRuntime(db: PaymentsDatabase, onPaid: (order: PaidOrder) => unknown, options: Partial<PaymentsRuntimeOptions> & { clock?: { now: number } } = {}) {
+export function makeRuntime(db: PaymentsDatabase, onPaid: DefinePaymentsOptions["onPaid"], options: Partial<PaymentsRuntimeOptions> & { clock?: { now: number } } = {}) {
   const clock = options.clock ?? { now: 1_800_000_000_000 }
   const runtime = createPaymentsRuntime({ definition: definePayments({ provider: stripe(), onPaid }), useDatabase: () => ({ db }), local: true, now: () => clock.now, ...options })
   return { runtime, clock }

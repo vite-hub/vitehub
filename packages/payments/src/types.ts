@@ -17,24 +17,13 @@ export interface Payment {
   /** The Stripe Checkout Session of the current attempt. */
   session: string | null
   paymentIntent: string | null
-  /** How many times `onPaid` started. */
+  /** How many times `onPaid` started. The first run sees 1. */
   attempts: number
   lastError: string | null
   createdAt: number
   updatedAt: number
   paidAt: number | null
   fulfilledAt: number | null
-}
-
-/** What `onPaid` gets. */
-export interface PaidOrder {
-  order: string
-  amount: number
-  currency: string
-  email: string | null
-  name: string
-  /** 1 the first time. A higher number means an earlier run did not finish, so do the work again without a second effect. */
-  attempt: number
 }
 
 export interface CheckoutInput {
@@ -66,24 +55,21 @@ export interface Checkout {
   session: string
 }
 
-/** `[error, undefined]` or `[undefined, value]`. Payments throws only for a wrong Definition. */
-export type PaymentsResult<T> = [Error, undefined] | [undefined, T]
-
+/** Stripe reads `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the server env. */
 export interface StripeProvider {
   readonly kind: "stripe"
-  /** Default `STRIPE_SECRET_KEY`. */
-  readonly secretKeyEnv: string
-  /** Default `STRIPE_WEBHOOK_SECRET`. */
-  readonly webhookSecretEnv: string
 }
 
 export interface DefinePaymentsOptions {
   provider: StripeProvider
   /**
-   * Runs after a payment, at least once per order and never two times at the same moment. Return when the work is done.
-   * When it throws, or the process stops, the webhook answers with an error and Stripe sends the event again.
+   * Runs after a payment, at least once per order. Return when the work is done. It gets the paid order, and
+   * `paidAmount` is what the payer paid. When it throws, or the process stops, the webhook answers with an error and
+   * Stripe sends the event again. A run holds the order for 5 minutes. A run that takes longer can overlap the next one,
+   * so make the work safe to do two times, for example with the order id as a key. `attempts` above 1 means that an
+   * earlier run did not finish.
    */
-  onPaid: (order: PaidOrder) => unknown
+  onPaid: (payment: Payment & { paidAmount: number }) => unknown
 }
 
 export interface PaymentsDefinition {

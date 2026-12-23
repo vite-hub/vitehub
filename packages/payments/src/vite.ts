@@ -7,6 +7,7 @@ import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/inter
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
+import { paymentsErrors } from "./errors.ts"
 import { paymentsTableNames } from "./table-names.ts"
 
 import type { DatabaseContributionContext } from "@vite-hub/database/vite"
@@ -52,6 +53,8 @@ const defaultImports: PaymentsImports = {
 }
 
 export interface HubPaymentsOptions {
+  /** The app has a ViteHub Database. Without it, an app with `server/payments.ts` does not build. */
+  database?: boolean
   imports?: Partial<PaymentsImports>
 }
 
@@ -107,7 +110,8 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
         : [],
       async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        if (!usesPayments({ projectRoot: root, ...(serverDirs ? { serverDirs } : {}) })) return []
+        const dirs = context.serverDirs ?? serverDirs
+        if (!options.database || !usesPayments({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
         const dialect = await readDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "paymentsPostgresSchema" : "paymentsSchema", module: imports.database },
@@ -130,6 +134,7 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
           await rm(directory, { force: true, recursive: true })
           return
         }
+        if (!options.database) throw paymentsErrors.PAYMENTS_DATABASE_OFF()
         const { mount } = viteHubPageToolsBase(config)
         await mkdir(directory, { recursive: true })
         const handler = join(directory, "handler.mjs")

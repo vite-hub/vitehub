@@ -29,13 +29,17 @@ icon: i-lucide-code-2
 
 ViteHub stores the order before it calls Stripe, and sends an idempotency key. Two calls for the same order give the same session. After the session fails, or Stripe says that it expired, the next call opens a new one. A changed `successUrl`, `email`, or `stripe` option on the next call opens a new session only when no session is stored yet.
 
-| Error code | When |
-| --- | --- |
-| `PAYMENTS_ALREADY_PAID` | The order is paid. |
-| `PAYMENTS_ORDER_CHANGED` | The order exists with another amount or currency. Use a new order id. |
-| `PAYMENTS_PROCESSING` | Stripe is still clearing a bank payment for the order, or the session is complete and its event did not arrive yet. |
-| `PAYMENTS_NOT_CONFIGURED` | A built app has no secret key. |
-| `PAYMENTS_CHECKOUT_FAILED` | Stripe refused the session. |
+| Error code | Status | When |
+| --- | --- | --- |
+| `PAYMENTS_INPUT_INVALID` | 400 | An input field is missing or wrong. |
+| `PAYMENTS_ALREADY_PAID` | 409 | The order is paid. |
+| `PAYMENTS_ORDER_CHANGED` | 409 | The order exists with another amount or currency. Use a new order id. |
+| `PAYMENTS_PROCESSING` | 409 | Stripe is still clearing a bank payment for the order, or the session is complete and its event did not arrive yet. |
+| `PAYMENTS_NOT_CONFIGURED` | 503 | A built app has no secret key. |
+| `PAYMENTS_CHECKOUT_FAILED` | 502 | Stripe refused the session. |
+| `PAYMENTS_STRIPE_UNREACHABLE` | 502 | The server could not reach Stripe. |
+
+Each error has its HTTP status, so `throw error` in a route answers with that status.
 
 ## get
 
