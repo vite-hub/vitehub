@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "../src/babysitter/base-freshness.ts";
+import { createCiQueueLimit } from "../src/babysitter/ci-queue.ts";
 import { failedConclusions } from "../src/babysitter/wait.ts";
 
 const head = "a".repeat(40);
@@ -17,14 +18,13 @@ function snapshot(conclusion = "success"): Snapshot {
   };
 }
 
-function reader(responses: { files?: string[][]; compare?: { ahead: number; files?: unknown[] }; activity?: unknown; baseFailures?: string[] }): BaseFreshnessReader & { paths: string[] } {
+function reader(responses: { files?: string[][]; compare?: { ahead: number; files?: unknown[] }; activity?: unknown; base?: Record<string, string | null>[] }): BaseFreshnessReader & { paths: string[] } {
   const paths: string[] = [];
   return {
     paths,
     async rest(path) {
       paths.push(path);
       if (path.includes("/files?")) return (responses.files ?? []).map(([filename, previous_filename]) => ({ filename, previous_filename }));
-      if (path.includes("/check-runs?")) return (responses.baseFailures ?? []).map(name => ({ name, conclusion: "failure" }));
       return [];
     },
     async page(path) {
@@ -39,6 +39,9 @@ function reader(responses: { files?: string[][]; compare?: { ahead: number; file
       }
       return undefined;
     },
+    graphql: () => async () => ({ data: { repository: { object: { history: { nodes: (responses.base ?? []).map(checks => ({
+      statusCheckRollup: { contexts: { nodes: Object.entries(checks).map(([name, conclusion]) => ({ name, conclusion })) } },
+    })) } } } } }),
   };
 }
 
@@ -56,7 +59,7 @@ describe("Babysitter base freshness", () => {
     };
     const base = reader({ files: [["src/a.ts"]], compare: { ahead: 1, files: ["src/b.ts"] }, activity: activityAvailable ? undefined : [] });
     const read: BaseFreshnessReader = {
-      rest: base.rest,
+      ...base,
       async page(path, s) {
         if (path.endsWith("/actions/runs/77")) return { event: "pull_request", pull_requests: [], head_sha: head, head_branch: "fix", head_repository: { full_name: "contributor/app" }, created_at: "2026-10-18T10:00:00Z" };
         if (path.endsWith("/actions/runs/78")) return { event: "push", pull_requests: [], created_at: "2026-10-16T10:00:00Z" };
@@ -112,16 +115,52 @@ describe("Babysitter base freshness", () => {
     const overlap = reader({ files: [["src/a.ts"]], compare: { ahead: 1, files: ["src/a.ts"] } });
     expect(await staleBaseOverlap(overlap, snapshot(), live, signal)).toEqual(["src/a.ts"]);
     expect(overlap.paths.filter(path => path.includes("/compare/"))).toEqual([`repos/acme/app/compare/main...${head}?per_page=1&page=2`, `repos/acme/app/compare/${tested}...main?per_page=1`]);
-    const fixed = reader({ compare: { ahead: 3, files: ["src/a.ts"] } });
+    const fixed = reader({ compare: { ahead: 3, files: ["src/a.ts"] }, base: [{ test: "SUCCESS" }, { test: "FAILURE" }] });
     expect(await baseFixedSinceFailure(fixed, snapshot("failure"), failedConclusions, signal)).toBe(3);
     expect(fixed.paths.filter(path => path.includes("/compare/"))).toEqual([`repos/acme/app/compare/${tested}...main?per_page=1&page=2`]);
   });
 
-  it("retests failed checks only after the base moved and passes again", async () => {
-    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 } }), snapshot("failure"), failedConclusions, signal)).toBe(3);
-    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 0 } }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
-    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["test"] }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
-    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["release"] }), snapshot("failure"), failedConclusions, signal)).toBe(3);
-    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 } }), snapshot("success"), failedConclusions, signal)).toBeUndefined();
+  it.each<[string, number, Record<string, string | null>[], number | undefined]>([
+    ["the base failed the check and passes it now", 3, [{ test: "SUCCESS" }, { test: "FAILURE" }], 3],
+    ["cancelled, unfinished and missing results sit around the evidence", 3, [{ test: null }, { test: "CANCELLED" }, { test: "SUCCESS" }, {}, { test: "FAILURE" }], 3],
+    ["another check fails on the base", 3, [{ test: "SUCCESS", release: "FAILURE" }, { test: "FAILURE" }], 3],
+    ["the base did not move", 0, [{ test: "SUCCESS" }, { test: "FAILURE" }], undefined],
+    ["the base never failed the check", 3, [{ test: "SUCCESS" }, { test: "SUCCESS" }], undefined],
+    ["the base has not finished the check", 3, [{ test: null }, { test: "FAILURE" }], undefined],
+    ["the base does not run the check", 3, [{ test: "SKIPPED" }, {}], undefined],
+    ["the base fails the check again", 3, [{ test: "FAILURE" }, { test: "SUCCESS" }, { test: "FAILURE" }], undefined],
+    ["the PR already ran on the commit that recovered", 1, [{}, { test: "SUCCESS" }, { test: "FAILURE" }], undefined],
+  ])("decides a retest when %s", async (_, ahead, base, expected) => {
+    expect(await baseFixedSinceFailure(reader({ compare: { ahead }, base }), snapshot("failure"), failedConclusions, signal)).toBe(expected);
+  });
+
+  it("recognizes commit statuses alongside check runs", async () => {
+    const source = reader({ compare: { ahead: 2 } });
+    source.graphql = () => async query => {
+      expect(query).toMatch(/StatusContext\s*\{\s*context\s+state\s*\}/);
+      const nodes = ["SUCCESS", "FAILURE"].map(state => ({
+        statusCheckRollup: { contexts: { nodes: [{ context: "test", state }, { name: "other", conclusion: null }] } },
+      }));
+      return { data: { repository: { object: { history: { nodes } } } } };
+    };
+    expect(await baseFixedSinceFailure(source, snapshot("failure"), failedConclusions, signal)).toBe(2);
+  });
+
+  it("reserves the last queue slot only once across concurrent reads", async () => {
+    const room = createCiQueueLimit(async () => ({ total_count: 19 }), error => { throw error; });
+    const admitted = await Promise.all([room("acme/app", signal), room("acme/app", signal)]);
+    expect(admitted.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("needs one recovered check and no check that still fails on the base", async () => {
+    const two = snapshot("failure");
+    two.checks["check_run:2"] = { ...two.checks["check_run:1"]!, id: 2, name: "ci" };
+    const decide = async (base: Record<string, string | null>[]) => await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, base }), two, failedConclusions, signal);
+    expect(await decide([{ test: "SUCCESS", ci: null }, { test: "FAILURE" }])).toBe(3);
+    expect(await decide([{ test: "SUCCESS", ci: "FAILURE" }, { test: "FAILURE" }])).toBeUndefined();
+  });
+
+  it("does not retest a PR without failed checks", async () => {
+    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, base: [{ test: "SUCCESS" }, { test: "FAILURE" }] }), snapshot("success"), failedConclusions, signal)).toBeUndefined();
   });
 });
