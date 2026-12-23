@@ -8,7 +8,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
@@ -98,13 +98,7 @@ function hasValue(object: unknown, name: string): boolean {
 const caretExtension = "@tiptap/extension-collaboration-caret"
 
 export const realtimeCarets: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/realtime-carets",
-    title: "Use the Realtime carets option instead of CollaborationCaret",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/realtime-carets", "Use the Realtime carets option instead of CollaborationCaret", "warn"),
   create(ctx) {
     const usesRealtime = importsOf(ctx).some(declaration => vitehubModule(declaration.source)?.startsWith("realtime")
       && !declaration.typeOnly && declaration.specifiers.some(specifier => !specifier.typeOnly))
@@ -123,13 +117,7 @@ export const realtimeCarets: DoctorRule = createRule({
 const persistenceDefaults = { debounce: 2_000, maxWait: 10_000 }
 
 export const realtimePersistence: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/realtime-persistence",
-    title: "Give Realtime persistence valid timings",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/realtime-persistence", "Give Realtime persistence valid timings", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -171,13 +159,7 @@ export const realtimePersistence: DoctorRule = createRule({
 const forgeClasses = new Set(["BranchMovedError", "ForgeApiError", "ForgeTimeoutError", "MergeBlockedError", "NotFoundError", "RateLimitedError"])
 
 export const forgeErrorImports: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/forge-error-imports",
-    title: "Import Forge error classes from @vite-hub/forge",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/forge-error-imports", "Import Forge error classes from @vite-hub/forge", "warn"),
   create(ctx) {
     if (!dependsOn(ctx, "@vite-hub/forge")) return
     return {
@@ -243,13 +225,7 @@ function checkSandboxDefinition(ctx: RuleContext, definition: unknown, key: "dri
 }
 
 export const sandboxRuntimeOptions: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/sandbox-runtime-options",
-    title: "Give Sandbox definitions a valid runtime",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/sandbox-runtime-options", "Give Sandbox definitions a valid runtime", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -263,13 +239,7 @@ export const sandboxRuntimeOptions: DoctorRule = createRule({
 
 
 export const rateLimitCapabilityLimiter: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/rate-limit-capability-limiter",
-    title: "Give the rateLimit Capability a limiter",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/rate-limit-capability-limiter", "Give the rateLimit Capability a limiter", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -289,13 +259,7 @@ export const rateLimitCapabilityLimiter: DoctorRule = createRule({
 
 
 export const noViteHubPluginInNuxt: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-vitehub-plugin-in-nuxt",
-    title: "Configure ViteHub in Nuxt through the module only",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-vitehub-plugin-in-nuxt", "Configure ViteHub in Nuxt through the module only", "warn"),
   create(ctx) {
     if (!nuxtConfigFile.test(ctx.file.relativePath)) return
     const config = configObject(ctx)
@@ -337,13 +301,7 @@ function ownerPluginFix(ctx: RuleContext, name: string, plugin: OwnerPlugin, nux
 }
 
 export const noOwnerPlugins: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-owner-plugins",
-    title: "Turn features on through vitehub() only",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-owner-plugins", "Turn features on through vitehub() only", "error"),
   create(ctx) {
     const nuxt = nuxtConfigFile.test(ctx.file.relativePath)
     if ((!nuxt && !viteConfigFile.test(ctx.file.relativePath)) || !dependsOn(ctx, "vite-hub")) return
@@ -396,13 +354,7 @@ function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string, 
 }
 
 export const validViteHubOptions: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/valid-vitehub-options",
-    title: "Use ViteHub options that take effect",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/valid-vitehub-options", "Use ViteHub options that take effect", "warn"),
   create(ctx) {
     if (nuxtConfigFile.test(ctx.file.relativePath)) {
       const config = configObject(ctx)
@@ -472,13 +424,7 @@ const nuxtHubHelpers = new Map([
 ])
 
 export const noNuxtHubLeftovers: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-nuxthub-leftovers",
-    title: "Finish the move from NuxtHub",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-nuxthub-leftovers", "Finish the move from NuxtHub", "warn"),
   create(ctx) {
     const config = nuxtConfigFile.test(ctx.file.relativePath) ? configObject(ctx) : undefined
     const modules = config ? nuxtModules(config) : []
@@ -548,13 +494,7 @@ function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
 }
 
 export const workflowApiRemoved: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/workflow-api-removed",
-    title: "Use the current Workflow API",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/workflow-api-removed", "Use the current Workflow API", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -578,13 +518,7 @@ export const workflowApiRemoved: DoctorRule = createRule({
 })
 
 export const markdownFilePath: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/markdown-file-path",
-    title: "Pass renderMarkdownFile a path that does not depend on the working directory",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/markdown-file-path", "Pass renderMarkdownFile a path that does not depend on the working directory", "warn"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -625,13 +559,7 @@ function namedExports(ctx: RuleContext): Map<string, AstNode> {
 }
 
 export const commentsEntry: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/comments-entry",
-    title: "Export the live Comments API as `comments`",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/comments-entry", "Export the live Comments API as `comments`", "error"),
   create(ctx) {
     if (!commentsEntryFile.test(ctx.file.relativePath)) return
     const r = resolver(ctx)
