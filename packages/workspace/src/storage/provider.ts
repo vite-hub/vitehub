@@ -1,6 +1,7 @@
 import { defu } from "defu"
 import { resolve } from "node:path"
 
+import { detectHost, hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 
@@ -181,13 +182,18 @@ export function resolveWorkspaceDefinitionStore(
   if (isWorkspaceStore(definition.store)) return definition.store
   const rootDir = definition.rootDir || process.cwd()
   const runtimeStore = runtimeConfig ? runtimeConfig.store : undefined
-  return normalizeWorkspaceStoreOptions(definition.store || runtimeStore, {
-    env: typeof process !== "undefined" ? process.env : {},
+  const env = input.env ?? (typeof process !== "undefined" ? process.env : {})
+  const store = normalizeWorkspaceStoreOptions(definition.store || runtimeStore, {
+    env,
     hosting: (typeof process !== "undefined" ? process.env.VITEHUB_HOST : undefined) || (globalThis.navigator?.userAgent === "Cloudflare-Workers" ? "cloudflare" : undefined),
     rootDir,
     runtime: true,
     ...input,
   })
+  if (store?.driver === "local" && !input.dev && (hostFromNitroPreset(input.hosting) ?? detectHost(env)) === "aws-lambda") {
+    throw workspaceErrorDiagnostics.WORKSPACE_LAMBDA_LOCAL_STORE()
+  }
+  return store
 }
 
 const workspaceDriverCapabilities = new Map<string, WorkspaceCapabilities>([

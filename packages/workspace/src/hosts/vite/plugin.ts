@@ -8,7 +8,7 @@ import { createNativePackageLoading, createNoExternalAddition, isProductionBuild
 import { registerViteHubDevEndpoint, setViteHubDevResponseHeaders } from "@vite-hub/internal/dev-endpoint"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
-import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hosting"
+import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
 import { collectWorkspaceContributions } from "../../build/contributions.ts"
@@ -239,7 +239,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       }
       options.storeUsage?.add("unknown")
       if (store.usage) options.storeUsage?.add(store.usage)
-      if (store.driver === "github" || store.driver === "database") options.storeUsage?.add(store.driver)
+      if (store.driver === "github" || store.driver === "database" || store.driver === "local") options.storeUsage?.add(store.driver)
       continue
     }
     if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, definition.export)) {
@@ -255,7 +255,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       hosting: options.hosting ?? process.env.VITEHUB_HOST,
       rootDir: workspace.rootDir || rootDir,
     })
-    if (config && isHostedWorkspaceStore(config.store)) options.storeUsage?.add(config.store.driver)
+    if (config && (isHostedWorkspaceStore(config.store) || config.store.driver === "local")) options.storeUsage?.add(config.store.driver)
     if (config && config.store.driver === "cloudflare") {
       configs.push(config)
       options.definitionOverrides?.set(definition.name, config)
@@ -291,10 +291,15 @@ async function resolveCloudflareArtifactsConfigs(
     storeUsage?: WorkspaceDefinitionStoreUsage
   } = {},
 ): Promise<ResolvedWorkspaceModuleOptions[]> {
-  return [
-    ...(config.store.driver === "cloudflare" ? [config] : []),
-    ...await resolveDefinitionCloudflareArtifactsConfigs(definitions, rootDir, options),
-  ]
+  const artifacts = await resolveDefinitionCloudflareArtifactsConfigs(definitions, rootDir, options)
+  const usage = options.storeUsage
+  if (usage && resolveHost(options) === "aws-lambda") {
+    const usesDefault = definitions.length === 0 || usage.has("default")
+    if (usage.has("local") || usage.has("implicit") || (usesDefault && config.store.driver === "local")) {
+      throw workspaceErrorDiagnostics.WORKSPACE_LAMBDA_LOCAL_STORE()
+    }
+  }
+  return config.store.driver === "cloudflare" ? [config, ...artifacts] : artifacts
 }
 
 async function writeCloudflareArtifactsProviderOutput(
@@ -437,7 +442,7 @@ type HostedWorkspaceStoreDriver = "cloudflare" | "database" | "github" | "vercel
 
 const hostedWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = ["cloudflare", "github", "vercel"]
 
-type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "implicit" | "unknown">
+type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "local" | "default" | "implicit" | "unknown">
 
 function isHostedWorkspaceStore(store: ResolvedWorkspaceModuleOptions["store"]): store is Extract<ResolvedWorkspaceModuleOptions["store"], { driver: HostedWorkspaceStoreDriver }> {
   return store.driver === "cloudflare" || store.driver === "database" || store.driver === "github" || store.driver === "vercel"
@@ -455,7 +460,7 @@ function resolveNitroHostedStoreProviders(
   if (storeUsage.has("unknown")) return new Set([...hostedWorkspaceStoreDrivers, ...database, ...storeUsage.has("database") ? ["database" as const] : []])
   const providers = new Set<HostedWorkspaceStoreDriver>(configProvider ? [configProvider] : [])
   for (const usage of storeUsage) {
-    if (usage === "unknown" || usage === "implicit") continue
+    if (usage === "unknown" || usage === "implicit" || usage === "local") continue
     if (usage === "default") {
       if (!config) providers.add("vercel")
       continue

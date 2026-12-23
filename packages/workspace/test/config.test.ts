@@ -89,6 +89,16 @@ describe("workspace config", () => {
     expect(createWorkspaceStoreFromProvider({ name: "memory", store })).toBe(store)
   })
 
+  it("rejects local Workspace files on AWS Lambda after applying the Definition Store", () => {
+    const input = { hosting: "aws-lambda" }
+    const config = normalizeWorkspaceOptions({}, input)
+    expect(() => resolveWorkspaceDefinitionStore({ name: "docs" }, config, { env: { AWS_LAMBDA_FUNCTION_NAME: "docs" } })).toThrow(/AWS Lambda/)
+    expect(() => resolveWorkspaceDefinitionStore({ name: "docs" }, config, input)).toThrow(/AWS Lambda/)
+    expect(() => resolveWorkspaceDefinitionStore({ name: "docs", store: { driver: "local" } }, config, input)).toThrow(/AWS Lambda/)
+    expect(resolveWorkspaceDefinitionStore({ name: "docs", store: { driver: "memory" } }, config, input)).toEqual({ driver: "memory" })
+    expect(resolveWorkspaceDefinitionStore({ name: "docs" }, config, { ...input, dev: true })).toEqual({ driver: "local" })
+  })
+
   it("uses the memory Store inside workerd without VITEHUB_HOST", async () => {
     vi.stubEnv("VITEHUB_HOST", "")
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })

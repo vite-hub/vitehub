@@ -946,6 +946,14 @@ describe("hubWorkspace", () => {
     expect(pluginSource).toContain('"driver": "local"')
   })
 
+  it("checks the effective Workspace Store when building for AWS Lambda", async () => {
+    const root = await createViteRoot()
+    const build = () => nitroConfigHook(hubWorkspace())({ nitro: { preset: "aws-lambda" }, root }, { command: "build", mode: "production" })
+    await expect(build()).rejects.toThrow(/AWS Lambda/)
+    await writeFile(join(root, "src/docs.workspace.ts"), 'export default { store: { driver: "memory" } }\n')
+    await expect(build()).resolves.toHaveProperty("nitro")
+  })
+
   it("imports Workspace runtime files by path in the Nitro plugin", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
