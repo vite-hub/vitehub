@@ -127,6 +127,20 @@ it("keeps conflict details and the callback cause in the public tuple", async ()
   expect(onHeadConflict).toHaveBeenCalledExactlyOnceWith(error?.cause)
 }, 30_000)
 
+it("deletes stored objects in batches, also when some are already gone", async () => {
+  const { store, blob } = await setup("libsql")
+  await store.history.commit({ ifHead: null, files: rawFiles(Object.fromEntries(Array.from({ length: 120 }, (_, index) => [`docs/${index}.md`, `Page ${index}`]))) })
+  const [, stored] = await blob.list({ limit: 1 })
+  await blob.delete(stored!.items[0]!.pathname)
+  const heads = vi.spyOn(blob, "head")
+  const deletes = vi.spyOn(blob, "delete")
+  await store.delete()
+
+  expect(heads).not.toHaveBeenCalled()
+  expect(deletes).toHaveBeenCalledTimes(2)
+  expect((await blob.list())[1]?.items).toEqual([])
+}, 30_000)
+
 describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { timeout: 30_000 }, (driver) => {
   it("commits, lists, opens, and reads immutable text and binary files after a reopen", async () => {
     const { store, facade, fresh } = await setup(driver)
