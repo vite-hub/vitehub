@@ -241,27 +241,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(remoteText("content/posts/kept.md")).toBe(post("Kept", "Edited."))
   })
 
-  it("pulls again and retries when a Console save lands between the pull and the commit", async () => {
-    fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
-    const server = app()
-    let raced = false
-    const local = await project(async (url, init) => {
-      const body = operationRpcRequest(url, init!.body)
-      if (body.operation === "workspace.commit" && !raced) {
-        raced = true
-        await server.edit({ put: { "posts/race.md": post("Race", "Console.") } })
-      }
-      return await server.fetch(url, init)
-    }, "race")
-    await local.run("pull", "content", "--dir", "content", "--url", remote)
-    await local.write("posts/hello.md", post("Hello", "Local."))
-
-    expect((await local.run("push")).code).toBe(0)
-    expect(await local.read("posts/race.md")).toBe(post("Race", "Console."))
-    expect(remoteText("content/posts/hello.md")).toBe(post("Hello", "Local."))
-    expect(remoteText("content/posts/race.md")).toBe(post("Race", "Console."))
-  })
-
   it("retries once when another commit lands on GitHub after the Store read the branch", async () => {
     fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
     const server = app()

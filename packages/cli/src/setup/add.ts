@@ -1,7 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
 
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -9,7 +7,7 @@ import { createTwoFilesPatch } from "diff"
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
@@ -69,7 +67,7 @@ const usage = "vitehub add <feature...> [--name <definition>] [--option <key=val
 
 const optionChoices: Partial<Record<string, { values: readonly [string, ...string[]], requires?: FeatureId }>> = {
   "cache.driver": { requires: "kv", values: ["kv"] },
-  "email.driver": { values: ["resend", "log"] },
+  "email.driver": { values: ["resend", "posthog", "log"] },
   "kv.driver": { values: ["upstash"] },
   "realtime.driver": { values: ["memory"] },
   "sandbox.tasks.driver": { values: ["vercel"] },
@@ -723,13 +721,7 @@ function writeResult(plan: SetupAddPlan, context: ViteHubCliContext): void {
 
 /** Asks on the terminal whether to apply the changes. */
 export async function confirmSetupChange(): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question("Apply these changes? [y/N] ")).trim())
-  }
-  finally {
-    terminal.close()
-  }
+  return await confirmOnTerminal("Apply these changes? [y/N] ")
 }
 
 async function runAdd(args: string[], context: ViteHubCliContext): Promise<number> {

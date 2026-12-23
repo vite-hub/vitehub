@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import { runViteHubCli } from "@vite-hub/cli"
 import { hubDatabase } from "@vite-hub/database/vite"
+import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { build, resolveConfig, type InlineConfig, type Plugin, type PluginOption } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -155,6 +156,18 @@ export default defineAuth({ database: "memory" })` } : {},
     vi.spyOn(process, "cwd").mockReturnValue(root)
     const config = await resolveConfig(serverBuild(root, vitehub({ host: "node", database: { cli: { generate: false } }, env: false })), "build")
     expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
+  })
+
+  it.each(["serve", "build"] as const)("keeps its Database plugin when a framework copies the plugin objects in %s", async (command) => {
+    const root = await createProject({ "package.json": "{}\n", "server/databases/default.ts": databaseDefinition })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    const plugins = await flattenPluginOptions(vitehub({ host: "node", database: { cli: { generate: false } }, env: false }))
+    const copies = plugins.map(plugin => ({ ...plugin }) as Plugin)
+
+    const config = await resolveConfig(serverBuild(root, copies), command)
+    expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
+    await expect(resolveConfig(serverBuild(root, [...copies, hubDatabase() as unknown as Plugin]), command))
+      .rejects.toMatchObject({ code: "VITE_HUB_DATABASE_PLUGIN_CONFLICT" })
   })
 
   it.each(["serve", "build"] as const)("rejects promised Database owners before configResolved in %s", async (command) => {
