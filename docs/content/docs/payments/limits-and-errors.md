@@ -17,6 +17,19 @@ icon: i-lucide-circle-alert
 - A repeated paid event does not run `onPaid` again.
 - An `expired` or `async_payment_failed` event changes only an open order with that session. A late one leaves a paid order as it is.
 - An event for a session that ViteHub did not open answers 200 and changes nothing.
+- When the clock says that a session expired, `checkout()` asks Stripe for the state of the session before it opens a new one. If Stripe completed the session, `checkout()` returns `PAYMENTS_PROCESSING` and keeps the session, so its late event still completes the order. If the Stripe call fails, `checkout()` returns `PAYMENTS_CHECKOUT_FAILED` and changes nothing.
+- A bank payment that Stripe is still clearing keeps its session after the session expires. Only an `async_payment_failed` event opens the order again.
+
+## When Stripe stops sending an event
+
+In live mode, Stripe sends an event again for up to 3 days. In a sandbox, it tries 3 more times in a few hours. After that:
+
+- If `onPaid` failed each time, the order stays `paid`. `vitehub payments list --status paid` shows it. Fix the cause, then run `vitehub payments retry <order>` to run `onPaid` again.
+- If your endpoint was down and no paid event arrived, the order stays `open`. Resend its `checkout.session.completed` event from the Stripe Dashboard.
+
+## Long `onPaid` runs
+
+ViteHub holds an order for 5 minutes while `onPaid` runs. If `onPaid` is still running after 5 minutes, the next Stripe retry or `payments retry` starts a second `onPaid` for the same order at the same time. Keep `onPaid` short, or send long work to a [Queue](/docs/queue).
 
 ## Errors
 

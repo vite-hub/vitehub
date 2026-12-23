@@ -27,13 +27,13 @@ icon: i-lucide-code-2
 | `successUrl`, `cancelUrl` | Absolute URLs. `{CHECKOUT_SESSION_ID}` becomes the session id. |
 | `stripe` | Optional. More [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
 
-ViteHub stores the order before it calls Stripe, and sends an idempotency key. Two calls for the same order give the same session. After the session expires or fails, the next call opens a new one.
+ViteHub stores the order before it calls Stripe, and sends an idempotency key. Two calls for the same order give the same session. After the session fails, or Stripe says that it expired, the next call opens a new one. A changed `successUrl`, `email`, or `stripe` option on the next call opens a new session only when no session is stored yet.
 
 | Error code | When |
 | --- | --- |
 | `PAYMENTS_ALREADY_PAID` | The order is paid. |
 | `PAYMENTS_ORDER_CHANGED` | The order exists with another amount or currency. Use a new order id. |
-| `PAYMENTS_PROCESSING` | Stripe is still clearing a bank payment for the order. |
+| `PAYMENTS_PROCESSING` | Stripe is still clearing a bank payment for the order, or the session is complete and its event did not arrive yet. |
 | `PAYMENTS_NOT_CONFIGURED` | A built app has no secret key. |
 | `PAYMENTS_CHECKOUT_FAILED` | Stripe refused the session. |
 

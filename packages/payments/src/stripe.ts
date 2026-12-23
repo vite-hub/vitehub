@@ -1,7 +1,8 @@
 /**
- * The Stripe calls of Payments, over `fetch` with no SDK: one Checkout Session per order attempt, and the parse of a
- * signed webhook body. The Idempotency-Key names the order and the attempt, so two concurrent calls for one attempt get
- * the same session from Stripe. This module stores nothing.
+ * The Stripe calls of Payments, over `fetch` with no SDK: one Checkout Session per order attempt, the state of a
+ * session, and the parse of a signed webhook body. The Idempotency-Key names the order, the attempt, and a digest of the
+ * body, so two concurrent calls with one body get the same session from Stripe, and a call with another body never gets
+ * the 400 that Stripe answers for a reused key. This module stores nothing.
  */
 import * as v from "valibot"
 
@@ -56,24 +57,40 @@ export function checkoutSessionForm(input: StripeSessionRequest): URLSearchParam
 const sessionResponse = v.object({ id: v.string(), url: v.string(), expires_at: v.optional(v.nullable(v.number())) })
 const errorResponse = v.object({ error: v.object({ message: v.optional(v.string()) }) })
 
+async function digest(value: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))
+  return Array.from(bytes.slice(0, 12), byte => byte.toString(16).padStart(2, "0")).join("")
+}
+
+async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
+  const body: unknown = await response.json().catch(() => undefined)
+  const parsed = v.safeParse(schema, body)
+  if (response.ok && parsed.success) return parsed.output
+  const error = v.safeParse(errorResponse, body)
+  throw paymentsDiagnostics.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
+}
+
 export async function createStripeSession(secretKey: string, input: StripeSessionRequest, fetcher: typeof fetch = fetch): Promise<{ id: string, url: string, expiresAt: number | null }> {
+  const body = checkoutSessionForm(input).toString()
   const response = await fetcher(`${stripeApi}/checkout/sessions`, {
     method: "POST",
     headers: {
       "authorization": `Bearer ${secretKey}`,
       "content-type": "application/x-www-form-urlencoded",
-      "idempotency-key": `vitehub-payments:${input.order}:${input.attempt}`,
+      "idempotency-key": `vitehub-payments:${input.order}:${input.attempt}:${await digest(body)}`,
     },
-    body: checkoutSessionForm(input),
+    body,
   })
-  const body: unknown = await response.json().catch(() => undefined)
-  const session = v.safeParse(sessionResponse, body)
-  if (!response.ok || !session.success) {
-    const error = v.safeParse(errorResponse, body)
-    throw paymentsDiagnostics.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
-  }
-  const { id, url, expires_at } = session.output
+  const { id, url, expires_at } = await readStripe(response, sessionResponse)
   return { id, url, expiresAt: typeof expires_at === "number" ? expires_at * 1000 : null }
+}
+
+const sessionState = v.object({ status: v.picklist(["open", "complete", "expired"]) })
+
+/** The state of a Checkout Session in Stripe: `open`, `complete`, or `expired`. */
+export async function readStripeSessionState(secretKey: string, session: string, fetcher: typeof fetch = fetch): Promise<"complete" | "expired" | "open"> {
+  const response = await fetcher(`${stripeApi}/checkout/sessions/${encodeURIComponent(session)}`, { headers: { authorization: `Bearer ${secretKey}` } })
+  return (await readStripe(response, sessionState)).status
 }
 
 const checkoutSession = v.object({

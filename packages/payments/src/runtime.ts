@@ -13,8 +13,9 @@ import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { createPaymentsStore, paymentsClaimMs } from "./database.ts"
 import { isPaymentsDefinition } from "./define.ts"
 import { paymentsDiagnostics } from "./errors.ts"
+import { formatAmount } from "./money.ts"
 import { readServerEnv } from "./server-env.ts"
-import { createStripeSession, parseStripeEvent, sessionEmail, sessionPaymentIntent } from "./stripe.ts"
+import { createStripeSession, parseStripeEvent, readStripeSessionState, sessionEmail, sessionPaymentIntent } from "./stripe.ts"
 import { paymentsTableNames } from "./table-names.ts"
 
 import type { PaymentRecord, PaymentsDatabase, PaymentsStore } from "./database.ts"
@@ -82,7 +83,7 @@ function escapeHtml(value: string): string {
 }
 
 function localPage(row: PaymentRecord, action: string): string {
-  const price = new Intl.NumberFormat("en", { style: "currency", currency: row.currency }).format(row.amount / 100)
+  const price = formatAmount(row.amount, row.currency)
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Local payment</title></head>
 <body style="font-family:system-ui;max-width:28rem;margin:4rem auto;padding:0 1rem">
 <p>Local payment. Stripe is not called, and no money moves.</p>
@@ -112,6 +113,14 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     return { id, url: `${route}/local/${id}`, expiresAt: now() + 86_400_000 }
   }
 
+  /** The clock can be wrong and an event can be late, so only Stripe can say that a session expired. A local session has no Stripe. */
+  async function sessionState(session: string): Promise<"complete" | "expired" | "open"> {
+    if (session.startsWith("cs_local_")) return "expired"
+    const secretKey = readServerEnv(provider.secretKeyEnv)
+    if (!secretKey) throw paymentsDiagnostics.PAYMENTS_NOT_CONFIGURED({ variable: provider.secretKeyEnv })
+    return await readStripeSessionState(secretKey, session, options.fetch)
+  }
+
   async function checkout(input: CheckoutInput): Promise<PaymentsResult<Checkout>> {
     const issue = inputIssue(input)
     if (issue) return fail(paymentsDiagnostics.PAYMENTS_INPUT_INVALID({ message: issue }))
@@ -123,12 +132,23 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
         if (!row) break
         if (paidStatuses.has(row.status)) return fail(paymentsDiagnostics.PAYMENTS_ALREADY_PAID({ order: row.order }))
         if (row.amount !== input.amount || row.currency !== currency) return fail(paymentsDiagnostics.PAYMENTS_ORDER_CHANGED({ order: row.order }))
-        if (row.status === "failed" || (row.session && row.sessionExpiresAt !== null && row.sessionExpiresAt <= now())) {
+        if (row.status === "failed") {
           await store.reopen(row.order, row.checkoutAttempt, now())
           continue
         }
         if (row.session) {
           if (!row.sessionUrl) return fail(paymentsDiagnostics.PAYMENTS_PROCESSING({ order: row.order }))
+          if (row.sessionExpiresAt !== null && row.sessionExpiresAt <= now()) {
+            const state = await sessionState(row.session)
+            if (state === "complete") {
+              await store.processing(row.session, now())
+              return fail(paymentsDiagnostics.PAYMENTS_PROCESSING({ order: row.order }))
+            }
+            if (state === "expired") {
+              await store.reopen(row.order, row.checkoutAttempt, now())
+              continue
+            }
+          }
           return ok({ url: row.sessionUrl, session: row.session })
         }
         const session = await createSession(row, input)

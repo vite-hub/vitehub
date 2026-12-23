@@ -2,6 +2,7 @@ import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import { paymentsDiagnostics } from "./errors.ts"
+import { formatAmount } from "./money.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { Payment, PaymentsResult } from "./types.ts"
@@ -23,7 +24,7 @@ function definePaymentsOperation<Input, Output>(definition: Omit<OperationInit<I
 }
 
 function money(amount: number | null, currency: string): string {
-  return amount === null ? "-" : `${(amount / 100).toFixed(2)} ${currency.toUpperCase()}`
+  return amount === null ? "-" : formatAmount(amount, currency)
 }
 
 function formatList(rows: Payment[]): string {

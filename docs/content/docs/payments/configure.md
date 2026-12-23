@@ -41,7 +41,7 @@ A build needs no key. On the dev server without a secret key, `checkout()` retur
 | `name` | The line that the payer saw. |
 | `attempt` | `1` on the first run, then `2`, `3`, and so on. |
 
-ViteHub marks the order `fulfilled` when `onPaid` returns. When `onPaid` throws, the webhook answers 500, and Stripe sends the event again later. When the process stops inside `onPaid`, ViteHub holds the order for 5 minutes, then the next Stripe retry runs `onPaid` again. So make `onPaid` safe to run twice for the same order.
+ViteHub marks the order `fulfilled` when `onPaid` returns. When `onPaid` throws, the webhook answers 500, and Stripe sends the event again later. When the process stops inside `onPaid`, ViteHub holds the order for 5 minutes, then the next Stripe retry runs `onPaid` again. So make `onPaid` safe to run twice for the same order. An `onPaid` that runs longer than 5 minutes can run two times at the same moment. Read [Limits and errors](/docs/payments/limits-and-errors#long-onpaid-runs).
 
 ## Stripe Checkout options
 

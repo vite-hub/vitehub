@@ -23,6 +23,8 @@ const ddl = (big: string) => [
   "CREATE INDEX vitehub_payments_intent ON vitehub_payments (payment_intent)",
 ].join(";\n")
 
+let sharedPglite: Promise<PGlite> | undefined
+
 export const dialects = {
   sqlite: async (): Promise<PaymentsDatabase> => {
     const client = createClient({ url: ":memory:" })
@@ -30,8 +32,13 @@ export const dialects = {
     return drizzle({ client })
   },
   postgres: async (): Promise<PaymentsDatabase> => {
-    const client = new PGlite()
-    await client.exec(`${ddl("bigint")};`)
+    sharedPglite ??= (async () => {
+      const client = new PGlite()
+      await client.exec(`${ddl("bigint")};`)
+      return client
+    })()
+    const client = await sharedPglite
+    await client.exec("DELETE FROM vitehub_payments;")
     return drizzlePostgres({ client })
   },
 }

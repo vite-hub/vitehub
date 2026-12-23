@@ -36,8 +36,8 @@ export const paymentsDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Keep the amount and currency of an order. Make a new order id for a new price.",
     },
     PAYMENTS_PROCESSING: {
-      why: ({ order }: { order: string }) => `[vitehub] The order ${JSON.stringify(order)} waits for a bank payment to clear.`,
-      fix: "Wait for the webhook. Stripe sends `checkout.session.async_payment_succeeded` or `async_payment_failed`.",
+      why: ({ order }: { order: string }) => `[vitehub] The order ${JSON.stringify(order)} waits for Stripe: a bank payment is clearing, or the session is complete and its event did not arrive yet.`,
+      fix: "Wait for the webhook. Stripe sends `checkout.session.completed`, `async_payment_succeeded`, or `async_payment_failed`. When the event does not arrive, resend it from the Stripe Dashboard.",
     },
     PAYMENTS_STORE_FAILED: {
       why: ({ action }: { action: string }) => `[vitehub] Payments could not ${action}.`,
