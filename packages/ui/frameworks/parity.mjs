@@ -15,6 +15,7 @@ const modes = ["client", "ssr"]
 const fields = ["tree", "accessibility", "focus", "styles", "forms"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
+const engines = { "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const ported = generate()
@@ -51,7 +52,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` }, dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -66,7 +67,7 @@ const base = server.resolvedUrls.local[0]
 
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
-  return existsSync(file) ? (await import(file)).default : tabs
+  return existsSync(file) ? await import(file) : { default: tabs }
 }
 
 async function settle(page) {
@@ -112,6 +113,10 @@ function readPage() {
         if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
       } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
         lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
+        if (child.shadowRoot) {
+          lines.push(`${"  ".repeat(depth + 1)}#shadow-root`)
+          walk(child.shadowRoot, depth + 2)
+        }
         if (child.localName !== "svg" && child.localName !== "textarea") walk(child, depth + 1)
       }
     }
@@ -154,9 +159,11 @@ async function run(framework, example, mode) {
     }
     return { step, ...reading }
   }
+  const script = await stepsOf(example)
+  await script.ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const steps = [await record("load")]
   const hydration = [...logs]
-  for (const { name, run: act } of await stepsOf(example)) {
+  for (const { name, run: act } of script.default) {
     await act(page)
     steps.push(await record(name))
   }
