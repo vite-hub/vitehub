@@ -101,7 +101,8 @@ provide(promptInputKey, {
   press: () => {
     const action = pressAction(status);
     if (action === "submit") form.value?.requestSubmit();
-    else emit(action);
+    else if (action === "stop") emit("stop");
+    else emit("retry");
   },
 });
 </script>
