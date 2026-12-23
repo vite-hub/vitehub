@@ -30,7 +30,7 @@ async function app(): Promise<string> {
 
 async function outputText(directory: string): Promise<string> {
   const files = await readdir(directory, { recursive: true, withFileTypes: true })
-  const texts = await Promise.all(files.filter(file => file.isFile() && file.name.endsWith(".mjs")).map(file => readFile(join(file.parentPath, file.name), "utf8")))
+  const texts = await Promise.all(files.filter(file => file.isFile() && /\.m?js$/.test(file.name)).map(file => readFile(join(file.parentPath, file.name), "utf8")))
   return texts.join("\n")
 }
 
@@ -105,6 +105,48 @@ describe("the build half of the framework host", () => {
       expect(built, "A route of the framework starts this Agent as a Workflow run, as a route of server/api does.").toMatch(/withDiscoveredAgentName\(\s*defineAgent\([^]*?\),\s*"durable"\s*\)/)
       expect(built, "Nitro bundles the Agent runtime one time, in phase two.").toMatch(/import \{[^}]*withDiscoveredAgentName[^}]*\} from "[^"]*\/server\/internal\.[jt]s"/)
       expect(JSON.parse(process.env.VITEHUB_PRERENDER_KV ?? "null")).toMatchObject({ store: { base: ".custom-kv", driver: "fs-lite" } })
+    }
+    finally {
+      delete process.env.VITEHUB_PRERENDER
+      delete process.env.VITEHUB_PRERENDER_KV
+    }
+  })
+
+  it("gives the framework's build the app's own modules behind a #vitehub import", { timeout: 240_000 }, async () => {
+    const root = await app()
+    await mkdir(join(root, "shared"))
+    await writeFile(join(root, "shared/abilities.ts"), `
+      import { defineAbilities } from "vite-hub/auth/abilities"
+      export default defineAbilities({ "posts.edit": () => "rule-of-the-app" })
+    `)
+    await writeFile(join(root, "server/auth.ts"), `
+      import { defineAuth } from "vite-hub/auth"
+      export default defineAuth({ emailAndPassword: { enabled: true } })
+    `)
+    await writeFile(join(root, "framework/entry.ts"), `
+      import { useAbility } from "vite-hub/auth/vue"
+      globalThis.addEventListener("load", () => useAbility("posts.edit"))
+      export default { fetch: async () => Response.json({ ability: typeof useAbility }) }
+    `)
+    const host = frameworkBuild({ ...options, auth: true })
+
+    try {
+      const phaseOne = await createBuilder({
+        configFile: false, logLevel: "silent", root,
+        plugins: [host.plugins()],
+        environments: {
+          client: { build: { outDir: "framework-out/client", rollupOptions: { input: join(root, "framework/entry.ts") } } },
+          ssr: { build: { outDir: "framework-out/ssr", rollupOptions: { input: join(root, "framework/entry.ts") } } },
+        },
+      })
+      const names = phaseOne.config.plugins.map(plugin => plugin.name)
+      expect(names, "No ViteHub plugin answers the import in the framework's build.").not.toContain("@vite-hub/auth/vite")
+      expect(names.indexOf("vite-hub/framework-build"), "The host answers before Vite reads the fallback in the package's imports.").toBeLessThan(names.indexOf("vite:resolve-builtin"))
+
+      for (const name of ["client", "ssr"]) {
+        await phaseOne.build(phaseOne.environments[name]!)
+        expect(await outputText(join(root, "framework-out", name)), `The ${name} bundle holds the rules of shared/abilities.ts.`).toContain("rule-of-the-app")
+      }
     }
     finally {
       delete process.env.VITEHUB_PRERENDER

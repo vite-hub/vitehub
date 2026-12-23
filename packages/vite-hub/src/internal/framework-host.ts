@@ -19,6 +19,9 @@
  * - Phase one bundles its own copy of the app's `server/` modules that a framework route imports. It runs the Agent
  *   plugin's transform on them, so an Agent Definition has the same discovered name in both copies, and keeps the
  *   Agent runtime file of that transform external.
+ * - A client entry such as `vite-hub/auth/vue` is bundled in phase one. With the plugins off, Vite resolves its
+ *   `#vitehub` imports to the fallback of the package, such as an empty set of Auth rules. So phase one asks the plugins
+ *   of the Nuxt replay whose hook filter matches the id, after their `configResolved` with the config of phase one.
  * - Phase two keeps each prerendered page as `about.html` and as `about/index.html`. Nitro's Node server serves
  *   `/about` only from the second. Cloudflare serves it from the first and redirects to `/about/` without it.
  *
@@ -30,7 +33,7 @@ import { dirname, resolve } from "node:path"
 import { createBuilder, mergeConfig, type ConfigEnv, type Environment, type Plugin, type PluginOption, type InlineConfig, type ResolvedConfig } from "vite"
 
 import { vitehub, type ViteHubOptions } from "../index.ts"
-import type { AgentDefinitionTransform } from "./nitro-replay.ts"
+import { nitroRuntimeResolverNames, type AgentDefinitionTransform } from "./nitro-replay.ts"
 import { isSharedRuntimeImport } from "./shared-runtime.ts"
 import { flattenPlugins } from "./vite-config-file.ts"
 
@@ -39,6 +42,10 @@ type ContributingPlugin = Plugin & {
     agent?: { transformAgentDefinition?: AgentDefinitionTransform, workflowModules?: { serverInternal?: string } }
     frameworkPrerenderEnv?: () => Record<string, string>
   }
+}
+
+function filterMatches(hook: { filter?: { id?: unknown } }, id: string): boolean {
+  return [hook.filter?.id].flat().some(pattern => pattern instanceof RegExp && pattern.test(id))
 }
 
 async function gated(option: PluginOption, wanted: (env: ConfigEnv) => boolean): Promise<Plugin[]> {
@@ -87,6 +94,13 @@ export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
   let beside: PluginOption[] = []
   let hub: Promise<ContributingPlugin[]> = Promise.resolve([])
   let prerenderEnv: Record<string, string> = {}
+  const answering = new Map<Plugin, Promise<void>>()
+  const configured = (plugin: Plugin, config: ResolvedConfig) => {
+    const hook = typeof plugin.configResolved === "function" ? plugin.configResolved : plugin.configResolved?.handler
+    // SAFETY: the plugin is off in this build, so Vite gives it no context; a ViteHub `configResolved` reads only the config.
+    if (!answering.has(plugin)) answering.set(plugin, Promise.resolve(hook?.call({} as never, config)))
+    return answering.get(plugin)
+  }
   const builds = (environment: Environment) => environment.mode === "build" && environment.config.consumer === "server"
 
   const phaseOne: Plugin = {
@@ -106,10 +120,30 @@ export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
     },
     resolveId: {
       order: "pre",
-      async handler(id) {
+      async handler(id, importer, options) {
+        if (this.environment.mode !== "build" || !resolved) return
+        if (id.startsWith("#vitehub")) {
+          for (const plugin of await hub) {
+            const hook = plugin.resolveId
+            if (!nitroRuntimeResolverNames.has(plugin.name) || typeof hook !== "object" || !filterMatches(hook, id)) continue
+            await configured(plugin, resolved)
+            const answer = await hook.handler.call(this, id, importer, options)
+            if (answer) return answer
+          }
+        }
         if (!builds(this.environment)) return
         if (isSharedRuntimeImport(id)) return { id, external: true }
         if ((await hub).some(plugin => plugin.vitehub?.agent?.workflowModules?.serverInternal === id)) return { id, external: true }
+      },
+    },
+    load: {
+      filter: { id: /^\0/ },
+      async handler(id, options) {
+        for (const plugin of answering.keys()) {
+          const hook = plugin.load
+          const answer = typeof hook === "object" && filterMatches(hook, id) && await hook.handler.call(this, id, options)
+          if (answer) return answer
+        }
       },
     },
     transform: {
