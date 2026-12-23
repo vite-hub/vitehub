@@ -49,6 +49,11 @@ the same behavior.
 | `vite-hub/choices/testing` | [`selectionGateway()` and `wordGateway()`](/docs/choices/server-api#test-without-a-model): gateways that answer without a model, for tests and examples. Re-exports `@vite-hub/choices/testing`. |
 | `vite-hub/device` | [`openDevice()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()`](/docs/device/browser-api): the stored copies of server answers in the browser, for one account. Re-exports `@vite-hub/device`. |
 | `vite-hub/device/vue` | [`useStoredData()`](/docs/device/browser-api#usestoreddata) and [`useStoredFetch()`](/docs/device/browser-api#usestoredfetch): the last answer at once from the device, then a fresh one. Re-exports `@vite-hub/device/vue`. |
+| `vite-hub/flags` | `defineFlags()` for `server/flags.ts`, and `useFlags()` and `setFlagChoice()` for server code. Re-exports `@vite-hub/flags`. |
+| `vite-hub/flags/database` | The `vitehub_flags` and `vitehub_flag_users` tables and `createDrizzleFlagsStore()`. Re-exports `@vite-hub/flags/database`. |
+| `vite-hub/flags/operations` | The `flags.list`, `flags.set`, `flags.clear`, and `flags.explain` operations of the Console, `vitehub flags`, and MCP. Re-exports `@vite-hub/flags/operations`. |
+| `vite-hub/flags/runtime` | The installed flags of the running app: `listFlags()`, `setFlagRule()`, `clearFlagRule()`, and `explainFlag()`. Re-exports `@vite-hub/flags/runtime`. |
+| `vite-hub/flags/vue` | `useFlags()`, `refreshFlags()`, and `setFlagChoice()` for the `public` flags of the current user. Needs only `vue`. Re-exports `@vite-hub/flags/vue`; `useFlags()` and `refreshFlags()` are auto-imported in Nuxt. |
 | `vite-hub/forms` | `defineForm()` for `server/forms/<name>.ts`: a form that visitors send to the site owner. `formFields()`, `toElicitation()`, and `toChatModal()` draw the same schema as an MCP elicitation or a Slack or Teams modal, and `checkForm()` checks the answers. Re-exports `@vite-hub/forms`. |
 | `vite-hub/forms/client` | `submitForm()`: posts the values of a form to its route and returns the issue of each field. `fieldErrors()` gives them by field name. Re-exports `@vite-hub/forms/client`. |
 | `vite-hub/forms/database` | The `vitehub_form_submissions` table and `createDrizzleFormsStore()`. Re-exports `@vite-hub/forms/database`. |
@@ -160,6 +165,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
+| `vite-hub/payments` | [Payments](/docs/payments): `payments.checkout()` and `payments.get()` for one-time Stripe Checkout orders, and `definePayments()` and `stripe()` for `server/payments.ts`. Requires `@vite-hub/payments`. |
+| `vite-hub/payments/database` | The `vitehub_payments` table and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
+| `vite-hub/payments/operations` | The `payments.list`, `payments.get`, and `payments.retry` operations of the Console, `vitehub payments`, and MCP. Re-exports `@vite-hub/payments/operations`. |
+| `vite-hub/payments/runtime` | `installedPayments()`: the Payments runtime of the running app, for server code. Re-exports `@vite-hub/payments/runtime`. |
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |

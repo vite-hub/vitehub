@@ -18,12 +18,14 @@ import docsSite from "./specs/docs-site";
 import email from "./specs/email";
 import env from "./specs/env";
 import forge from "./specs/forge";
+import flags from "./specs/flags";
 import forms from "./specs/forms";
 import gateways from "./specs/gateways";
 import i18n from "./specs/i18n";
 import kv from "./specs/kv";
 import logs from "./specs/logs";
 import mcp from "./specs/mcp";
+import payments from "./specs/payments";
 import queue from "./specs/queue";
 import quotas from "./specs/quotas";
 import rateLimit from "./specs/rate-limit";
@@ -58,12 +60,14 @@ export const landingDemos = {
   email,
   env,
   forge,
+  flags,
   forms,
   gateways,
   i18n,
   kv,
   logs,
   mcp,
+  payments,
   queue,
   quotas,
   "rate-limit": rateLimit,

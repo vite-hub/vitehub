@@ -18,6 +18,6 @@ Pass a valid `Date`, or a duration string such as `"5m"` or `"1 day"`.
 
 ## Source
 
-`RUNTIME_DELAY_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L98). It is raised in [`src/duration.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/duration.ts#L137), [`src/duration.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/duration.ts#L141).
+`RUNTIME_DELAY_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L98). It is raised in [`src/duration.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/duration.ts#L141), [`src/duration.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/duration.ts#L145).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

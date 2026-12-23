@@ -28,6 +28,7 @@ const labels = {
   "content": "`server/content.ts`",
   "database": "`database`, and a Database Definition, Connections, or Comments, which turn Database on",
   "device": "`vite-hub/device`",
+  "flags": "`server/flags.ts`",
   "forge": "`vite-hub/forge`",
   "forms": "Forms",
   "gateways": "`vite-hub/gateways`",

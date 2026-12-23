@@ -92,6 +92,7 @@ describe("ViteHub server auto-imports", () => {
         expect(await declarations()).toMatch(fallback)
         expect(await declarations()).toMatch(/const kv: typeof import\([^\n]*server\/values/)
         expect(await declarations()).toMatch(/const useQueue: typeof import\(['"]vite-hub\/queue['"]\)/)
+        expect(await declarations()).toMatch(/const payments: typeof import\(['"]vite-hub\/payments['"]\)/)
 
         const barrel = join(root, "server/utils/source.ts")
         const path = relative(nuxt.options.srcDir, barrel)

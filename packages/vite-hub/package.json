@@ -627,6 +627,31 @@
       "import": "./dist/forge.js",
       "default": "./dist/forge.js"
     },
+    "./flags": {
+      "types": "./dist/flags.d.ts",
+      "import": "./dist/flags.js",
+      "default": "./dist/flags.js"
+    },
+    "./flags/database": {
+      "types": "./dist/flags/database.d.ts",
+      "import": "./dist/flags/database.js",
+      "default": "./dist/flags/database.js"
+    },
+    "./flags/operations": {
+      "types": "./dist/flags/operations.d.ts",
+      "import": "./dist/flags/operations.js",
+      "default": "./dist/flags/operations.js"
+    },
+    "./flags/runtime": {
+      "types": "./dist/flags/runtime.d.ts",
+      "import": "./dist/flags/runtime.js",
+      "default": "./dist/flags/runtime.js"
+    },
+    "./flags/vue": {
+      "types": "./dist/flags/vue.d.ts",
+      "import": "./dist/flags/vue.js",
+      "default": "./dist/flags/vue.js"
+    },
     "./forms": {
       "types": "./dist/forms.d.ts",
       "import": "./dist/forms.js",
@@ -736,6 +761,26 @@
       "types": "./dist/observability.d.ts",
       "import": "./dist/observability.js",
       "default": "./dist/observability.js"
+    },
+    "./payments": {
+      "types": "./dist/payments.d.ts",
+      "import": "./dist/payments.js",
+      "default": "./dist/payments.js"
+    },
+    "./payments/database": {
+      "types": "./dist/payments/database.d.ts",
+      "import": "./dist/payments/database.js",
+      "default": "./dist/payments/database.js"
+    },
+    "./payments/operations": {
+      "types": "./dist/payments/operations.d.ts",
+      "import": "./dist/payments/operations.js",
+      "default": "./dist/payments/operations.js"
+    },
+    "./payments/runtime": {
+      "types": "./dist/payments/runtime.d.ts",
+      "import": "./dist/payments/runtime.js",
+      "default": "./dist/payments/runtime.js"
     },
     "./queue": {
       "types": "./dist/queue.d.ts",
@@ -1287,6 +1332,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1297,6 +1343,7 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/quotas": "workspace:*",
@@ -1381,6 +1428,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1388,6 +1436,7 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/quotas": "workspace:*",
@@ -1519,6 +1568,9 @@
     "@vite-hub/email": {
       "optional": true
     },
+    "@vite-hub/flags": {
+      "optional": true
+    },
     "@vite-hub/forge": {
       "optional": true
     },
@@ -1538,6 +1590,9 @@
       "optional": true
     },
     "@vite-hub/mcp": {
+      "optional": true
+    },
+    "@vite-hub/payments": {
       "optional": true
     },
     "@vite-hub/presets": {
