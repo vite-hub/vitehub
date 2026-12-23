@@ -20,7 +20,7 @@ export function TableExample() {
         <TableBody>
           {rows.map((row) => (
             <TableRow key={row.branch}>
-              <TableCell>{row.branch}</TableCell>
+              <TableHead scope="row">{row.branch}</TableHead>
               <TableCell>{row.status}</TableCell>
               <TableCell>{row.age}</TableCell>
             </TableRow>
