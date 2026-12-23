@@ -98,7 +98,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Workspace | `workspace` | `server/workspaces/` | `useWorkspace` |
 
 - A feature that is off adds no auto-imports. A host without the service adds
-  none either. For example, `queue: true` on Netlify adds no Queue helpers.
+  none either.
 - [File conventions](/docs/reference/file-conventions) shows the file names in
   each folder and the suffix form, such as `<path>.queue.ts`.
 - `useServerEnv` comes from `vite-hub/env`. Its
