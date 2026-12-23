@@ -142,7 +142,7 @@ describe("seo.mcp for collections", () => {
     expect(initialize.body.result).toMatchObject({ serverInfo: { name: "Shop blog" }, capabilities: { tools: { listChanged: false } } })
     const tools = (await call(handler, "tools/list")).body.result!.tools!
     expect(tools.map(entry => entry.name)).toEqual(["list-pages", "get-page"])
-    expect(tools.map(entry => entry.annotations?.title)).toEqual(["List pages", "Read a page"])
+    expect(tools.map(entry => entry.annotations?.title)).toEqual(["List Pages", "Get Page"])
     expect(JSON.stringify(tools[0]!.inputSchema)).toContain("at most 200 characters")
     const text = (await call(handler, "tools/call", { name: "list-pages", arguments: { offset: 2 } }, "https://shop.test")).body.result!.content![0]!.text
     expect(JSON.parse(text)).toEqual([{ title: "C", path: "/blog/c", url: "https://shop.test/blog/c" }])

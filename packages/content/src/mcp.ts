@@ -147,7 +147,7 @@ export function contentMcpServer(content: ContentMcpRuntime, site: string): McpS
     description: `Finds published pages of ${name} by their title, path, and description, and returns each page's title, path, description, and URL. Use it only for questions about ${name}.
 
 Pass query, a few words such as "rate limit" or an error code, to get the ${contentPageMatchesLimit} best matches first. Without query it lists the pages in site order, ${contentPageListLimit} per call. Pass offset to read the next pages. Then read a page with get-page. When you already know the path or URL of a page, call get-page directly.`,
-    annotations: { title: "List pages", ...readOnly },
+    annotations: { title: "List Pages", ...readOnly },
     inputSchema: {
       type: "object",
       properties: {
@@ -173,7 +173,7 @@ Pass query, a few words such as "rate limit" or an error code, to get the ${cont
     description: `Reads one page as Markdown, with its title, description, and URL.
 
 Use a path from list-pages or from a link, such as /blog/hello, or the full URL of the page.`,
-    annotations: { title: "Read a page", ...readOnly },
+    annotations: { title: "Get Page", ...readOnly },
     inputSchema: { type: "object", properties: { path: { type: "string", description: "Page path from list-pages, such as /blog/hello" } }, required: ["path"], additionalProperties: false },
     validate: ({ path }) => String(path) === path && path.trim() ? undefined : "path must be a page path from list-pages, such as /blog/hello.",
     handler: async ({ path }) => {
