@@ -21,7 +21,7 @@ export function generate(): Record<Port, string[]> {
     }
   }
   const ported = [...new Set(ports.flatMap((port) => examples[port]))].sort();
-  const fixtures = readdirSync(new URL("./fixtures/", import.meta.url)).sort();
+  const fixtures = readdirSync(new URL("./fixtures/", import.meta.url), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
   for (const port of ports) examples[port].push(...fixtures);
   const imports = [
     ...ported.map((name) => `  ${JSON.stringify(name)}: () => import("../../registry/example-${name}/${componentName(name)}.vue"),\n`),
