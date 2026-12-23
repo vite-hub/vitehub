@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { runQueueJob } from "../src/internal/run-handler.ts"
 import { QueueRetryLater } from "../src/internal/retry-later.ts"
@@ -7,20 +7,16 @@ const job = { attempts: 1, id: "job", payload: {} }
 
 it("rejects a late result before the timer callback runs", async () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(0)
+  onTestFinished(() => clock.mockRestore())
   const onAbort = vi.fn()
-  try {
-    await expect(runQueueJob({
-      timeout: "10ms",
-      run: ({ signal }) => {
-        signal.addEventListener("abort", () => onAbort(signal.reason))
-        clock.mockReturnValue(11)
-      },
-    }, job, "test")).rejects.toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
-    expect(onAbort).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }))
-  }
-  finally {
-    clock.mockRestore()
-  }
+  await expect(runQueueJob({
+    timeout: "10ms",
+    run: ({ signal }) => {
+      signal.addEventListener("abort", () => onAbort(signal.reason))
+      clock.mockReturnValue(11)
+    },
+  }, job, "test")).rejects.toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
+  expect(onAbort).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }))
 })
 
 it("aborts the job signal with the claim's reason and fails the attempt", async () => {
@@ -47,16 +43,12 @@ it("does not call the handler when the claim is already lost", async () => {
 
 it("does not keep Node alive while waiting for a job", async () => {
   const schedule = vi.spyOn(globalThis, "setTimeout")
-  try {
-    await runQueueJob({
-      run: () => {
-        expect(schedule.mock.results.at(-1)?.value.hasRef()).toBe(false)
-      },
-    }, job, "test")
-  }
-  finally {
-    schedule.mockRestore()
-  }
+  onTestFinished(() => schedule.mockRestore())
+  await runQueueJob({
+    run: () => {
+      expect(schedule.mock.results.at(-1)?.value.hasRef()).toBe(false)
+    },
+  }, job, "test")
 })
 
 it.each([["0s", 0], ["30s", 30], ["1200ms", 2], ["90s", 90], ["1h", 3600]] as const)("returns a retry request for job.retry({ delay: %j })", async (delay, delaySeconds) => {
@@ -82,12 +74,8 @@ it.each([["2h", "2h"], ["3601s", "3601s"]] as const)("rejects job.retry({ delay:
 
 it("returns a retry request for job.retry() with a Date", async () => {
   vi.useFakeTimers({ now: 0, toFake: ["Date"] })
-  try {
-    await expect(runQueueJob({ run: ({ retry }) => retry({ delay: new Date(90_000) }) }, job, "test")).resolves.toEqual(new QueueRetryLater(90))
-  }
-  finally {
-    vi.useRealTimers()
-  }
+  onTestFinished(() => { vi.useRealTimers() })
+  await expect(runQueueJob({ run: ({ retry }) => retry({ delay: new Date(90_000) }) }, job, "test")).resolves.toEqual(new QueueRetryLater(90))
 })
 
 it.each([60, "-1s", "soon"])("rejects job.retry({ delay: %j }) with RUNTIME_DURATION_INVALID", async (delay) => {

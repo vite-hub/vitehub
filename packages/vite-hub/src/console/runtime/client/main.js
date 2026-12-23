@@ -517,6 +517,14 @@ if (deferSignInMotion) {
     uninstall?.();
   });
 }
+if (document.modelContext?.registerTool && !isConsoleEmbed()) {
+  watch(() => projects.gate.value.kind === "ready" ? projects.current.value?.id ?? "" : undefined, (project, _previous, onCleanup) => {
+    if (project === undefined) return;
+    const tools = new AbortController();
+    onCleanup(() => tools.abort());
+    void import("./web-mcp").then(({ registerConsoleWebMcp }) => registerConsoleWebMcp(document.modelContext, tools.signal)).catch(() => undefined);
+  }, { immediate: true });
+}
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
 app.mount("#app");
 if (account && !isConsoleEmbed()) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });

@@ -547,7 +547,10 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
         try {
           if (!reuseClone) {
             if (persistent) await Promise.all((await readdir(checkout)).map(entry => rm(join(checkout, entry), { recursive: true, force: true, maxRetries: 3 })))
-            await exec("git", ["clone", "--no-checkout", "--", cloneUrl, checkout], commandOptions)
+            await exec("git", ["clone", "--no-checkout", "--no-tags", "--single-branch", "--", cloneUrl, checkout], commandOptions)
+          }
+          if (pullRequest.baseRef) {
+            await exec("git", ["-C", checkout, ...fetchConfig, "fetch", "--no-tags", "--", "origin", `+refs/heads/${pullRequest.baseRef}:refs/remotes/origin/${pullRequest.baseRef}`], commandOptions)
           }
           if (pullRequest.headRef) {
             const sourceRepository = pullRequest.headRepository ?? pullRequest.repository
