@@ -222,3 +222,16 @@ describe("lazy Pierre renderer", () => {
     }
   });
 });
+
+describe("React and Svelte ports", () => {
+  it("render the host tags that Pierre registers", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { DIFFS_TAG_NAME } = await import("@pierre/diffs");
+    const { FILE_TREE_TAG_NAME } = await import("@pierre/trees");
+    const read = (path: string) => readFileSync(`${import.meta.dirname}/../registry/${path}`, "utf8");
+    expect(read("code-view/react/code-view.tsx")).toContain(`const hostTag = "${DIFFS_TAG_NAME}"`);
+    expect(read("code-view/svelte/PatchDiff.svelte")).toContain(`<${DIFFS_TAG_NAME} `);
+    expect(read("file-tree/react/file-tree.tsx")).toContain(`createElement("${FILE_TREE_TAG_NAME}"`);
+    expect(read("file-tree/svelte/FileTree.svelte")).toContain(`<${FILE_TREE_TAG_NAME} `);
+  });
+});

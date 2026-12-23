@@ -49,6 +49,9 @@ Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links 
 | `@vite-hub/ui/workspace` | A live app in the browser: editor, terminal, preview, boot checklist, Connect, and `Workspace` with the `webContainer()` and `render()` runners, with CodeMirror and xterm | Files, tokens, and the cross-origin isolated route |
 | `@vite-hub/ui/motion` | The motion layer: press, toggle, select, drag, and appear motion by role, the shared spring engine, and reduced motion. No Vue, so a plain TypeScript page or a shadow root can use it | Nothing: `createViteHubUI()` and the Nuxt module install it |
 | `@vite-hub/ui/motion/core` | The same layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those | Which effects the script runs |
+| `@vite-hub/ui/highlight/core` | The Shiki highlighting behind Code-block with no Vue in it: `highlightCode`, and `createCodeHighlight`, where the last code you set wins | Where the lines go |
+| `@vite-hub/ui/diffs/core` | The Pierre diff and file views with no Vue in it: `createPierreDiff`, `createPierreFile`, `createPierreUnresolvedFile` and `createPierreCodeView` render into a host element and skip input with the same content | The host element and when to render |
+| `@vite-hub/ui/file-tree/core` | The Pierre file tree with no Vue in it: `createPierreFileTree` and `createFileTree` | The host element and the selected path |
 | `@vite-hub/ui/playground` | Share links and zips for any playground, with no UI. It runs in Node too | Where the links and zips go |
 | `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Comark Vite plugin                                                              |
 | `@vite-hub/ui/styles.css` | The styles of every part | The `@vite-hub/kit` style family: `default.css`, or `default.scoped.css` next to Nuxt UI |
@@ -508,6 +511,8 @@ The parity check renders each example in Chromium with Vue and with each port, o
 `frameworks/` is outside the pnpm workspace and has its own lockfile. As a workspace member, its React and Svelte packages changed the peers that pnpm resolves for other packages. The checks read the ports from `frameworks/.generated/`, in the layout that the CLI writes, so they check the code that installs.
 
 `shadcn-svelte` has no registry namespaces. A Svelte item names its dependencies as relative URLs, and a project adds an item by its URL: `shadcn-svelte add https://vitehub.dev/r/svelte/button.json`. A React project adds `"@vitehub": "https://vitehub.dev/r/react/{name}.json"` to `registries` in `components.json`, then runs `shadcn add @vitehub/button`.
+
+The code and diff ports (Code-block, Code-view, Review-diff, File-tree) use the `/core` entries above, so React and Svelte are not peers of `@vite-hub/ui`. Three things differ from Vue. In Svelte, `CodeBlockContent` cannot read its children, so `lineNumbers` numbers only the `CodeBlockLine` parts you render; `CodeBlockLine` takes one highlighted line in `tokens`. In React, the diff views call the latest `on*` option without rendering again, but a new `render*` function renders the diff again, so keep those stable. In Svelte, keep large diff data in `$state.raw`.
 
 ## Verify the setup
 
