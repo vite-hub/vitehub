@@ -222,7 +222,7 @@ const router = createRouter({
       props: { ...projectProps },
     },
     {
-      component: ConsoleApp,
+      component: () => Promise.all([ConsoleApp(), import("../components/console-usage.vue")]).then(([app]) => app),
       name: "vitehub-console-usage",
       path: "/usage",
       meta: { consoleSection: "usage", title: "Usage · ViteHub Console" },
