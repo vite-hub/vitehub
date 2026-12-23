@@ -37,6 +37,7 @@ export const siteEntryReservedNames: ReadonlySet<string> = new Set([
   "connections",
   "console",
   "content",
+  "flags",
   "forms",
   "health",
   "host",

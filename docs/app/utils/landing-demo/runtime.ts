@@ -24,6 +24,7 @@ const landingDemoLoaders = {
   "docs-site": () => import("./specs/docs-site"),
   email: () => import("./specs/email"),
   env: () => import("./specs/env"),
+  flags: () => import("./specs/flags"),
   forge: () => import("./specs/forge"),
   forms: () => import("./specs/forms"),
   gateways: () => import("./specs/gateways"),

@@ -22,6 +22,7 @@ export const viteHubServerImports = {
   connections: { "vite-hub/connections": ["defineConnection", "useConnection"] },
   database: { "vite-hub/database": ["db", "schema", "useDatabase"] },
   email: { "vite-hub/email": ["email"] },
+  flags: { "vite-hub/flags": ["setFlagChoice", "useFlags"] },
   env: { "vite-hub/env": ["checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"] },
   i18n: { "vite-hub/i18n/server": ["getRequestI18n", "useTranslations"] },
   kv: { "vite-hub/kv": ["kv"] },

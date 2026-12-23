@@ -29,6 +29,7 @@ const [
   databaseConfig,
   databaseVite,
   emailVite,
+  flagsVite,
   formsVite,
   i18nNuxt,
   i18nVite,
@@ -62,6 +63,7 @@ const [
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/config")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/vite")),
   importOptionalOwner("@vite-hub/email", () => import("@vite-hub/email/vite")),
+  importOptionalOwner("@vite-hub/flags", () => import("@vite-hub/flags/vite")),
   importOptionalOwner("@vite-hub/forms", () => import("@vite-hub/forms/vite")),
   importOptionalOwner("@vite-hub/i18n", () => import("@vite-hub/i18n/nuxt")),
   importOptionalOwner("@vite-hub/i18n", () => import("@vite-hub/i18n/vite")),
@@ -97,6 +99,7 @@ export const ownerModules = {
   databaseConfig,
   databaseVite,
   emailVite,
+  flagsVite,
   formsVite,
   i18nNuxt,
   i18nVite,
@@ -146,8 +149,9 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
       const features: OptionalFeature[] = []
-      const has = (id: "comments" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
+      const has = (id: "comments" | "flags" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
       if (has("comments")) features.push("comments", "database")
+      if (has("flags")) features.push("flags", "database")
       if (has("forms")) {
         features.push("forms")
         if (options.database !== false) features.push("database")

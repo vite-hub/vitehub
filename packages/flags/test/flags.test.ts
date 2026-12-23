@@ -1,0 +1,177 @@
+import { createClient } from "@libsql/client"
+import { PGlite } from "@electric-sql/pglite"
+import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
+import { describe, expect, it, vi } from "vitest"
+
+import { createDrizzleFlagsStore, flagsPostgresTables, flagsTables } from "../src/database.ts"
+import { defineFlags, percentBucket, setFlagChoice, useFlags } from "../src/index.ts"
+import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, setFlagRule } from "../src/runtime.ts"
+
+import type { FlagsStore } from "../src/database.ts"
+
+const definition = defineFlags({
+  newEditor: { description: "The block editor", default: false, public: true, userChoice: true },
+  listLayout: { values: ["list", "grid"], default: "list", public: true },
+  fastImport: { default: ({ user }) => user?.role?.split(",").includes("admin") ?? false },
+  internalTool: { default: false },
+})
+
+const ada = { id: "ada", role: "user" }
+const grace = { id: "grace", role: "admin,user" }
+
+async function sqliteStore(): Promise<FlagsStore> {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${flagsTables.join(";\n")};`)
+  return createDrizzleFlagsStore(drizzle({ client }))
+}
+
+async function postgresStore(): Promise<FlagsStore> {
+  const client = new PGlite()
+  await client.exec(`${flagsPostgresTables.join(";\n")};`)
+  return createDrizzleFlagsStore(drizzlePostgres({ client }))
+}
+
+function counted(store: FlagsStore): FlagsStore & { reads: number } {
+  const wrapped = { ...store, reads: 0, read: async (userId: string | null) => {
+    wrapped.reads++
+    return await store.read(userId)
+  } }
+  return wrapped
+}
+
+describe.each([["SQLite", sqliteStore], ["Postgres", postgresStore]])("flags on %s", (_, createStore) => {
+  async function install(users: Record<string, typeof ada> = {}) {
+    const store = counted(await createStore())
+    installFlags({ definition, store, readUser: async request => users[(request as Request).headers.get("x-user") ?? ""] ?? null })
+    return store
+  }
+
+  it("lets a rule without conditions win over a user's own choice (a kill switch)", async () => {
+    await install()
+    expect((await setFlagChoice({ user: ada }, "newEditor", true))[0]).toBeUndefined()
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+    await setFlagRule("newEditor", { value: false })
+    expect((await useFlags({ user: ada })).newEditor).toBe(false)
+    expect((await explainFlag("newEditor", ada))[1]?.source).toBe("everyone")
+    await clearFlagRule("newEditor")
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+  })
+
+  it("counts a user's own choice when the flag has no stored rule, and before a rule with conditions", async () => {
+    await install()
+    await setFlagChoice({ user: ada }, "newEditor", true)
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+    await setFlagRule("newEditor", { value: false, users: ["ada"] })
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+    await setFlagChoice({ user: ada }, "newEditor", null)
+    expect((await useFlags({ user: ada })).newEditor).toBe(false)
+  })
+
+  it("refuses a user's choice for a flag without userChoice, and stores nothing", async () => {
+    const store = await install()
+    const [error] = await setFlagChoice({ user: ada }, "internalTool", true)
+    expect(error?.code).toBe("FLAGS_CHOICE_REFUSED")
+    expect(error?.status).toBe(403)
+    expect((await store.read("ada")).choices.size).toBe(0)
+    expect((await setFlagChoice({ user: null }, "newEditor", true))[0]?.code).toBe("FLAGS_SIGNED_OUT")
+    expect((await setFlagChoice({ user: ada }, "newEditor", "yes" as never))[0]?.code).toBe("FLAGS_CHOICE_INVALID")
+    expect((await setFlagChoice({ user: ada }, "nope" as never, true))[0]?.code).toBe("FLAGS_UNKNOWN")
+  })
+
+  it("matches the conditions of a rule as OR, and gives anonymous visitors the default", async () => {
+    await install()
+    await setFlagRule("listLayout", { value: "grid", users: ["ada"], roles: ["admin"] })
+    expect((await useFlags({ user: ada })).listLayout).toBe("grid")
+    expect((await useFlags({ user: grace })).listLayout).toBe("grid")
+    expect((await useFlags({ user: { id: "linus" } })).listLayout).toBe("list")
+    expect((await useFlags({ user: null })).listLayout).toBe("list")
+    expect((await useFlags({ user: grace })).fastImport).toBe(true)
+  })
+
+  it("treats a stored value that the flag does not have as absent", async () => {
+    const store = await install()
+    await store.setRule("listLayout", { value: "table" })
+    await store.setChoice("newEditor", "ada", "on")
+    const flags = await useFlags({ user: ada })
+    expect(flags.listLayout).toBe("list")
+    expect(flags.newEditor).toBe(false)
+    expect((await setFlagRule("listLayout", { value: "table" }))[0]?.code).toBe("FLAGS_RULE_INVALID")
+  })
+
+  it("reads the Database one time per request", async () => {
+    const store = await install({ ada })
+    const request = new Request("https://app.test/", { headers: { "x-user": "ada" } })
+    await useFlags(request)
+    await useFlags(request)
+    expect(store.reads).toBe(1)
+  })
+
+  it("lists stale stored rules and removes a user's choices on deletion", async () => {
+    const store = await install()
+    await store.setRule("oldBanner", { value: true })
+    await setFlagChoice({ user: ada }, "newEditor", true)
+    const [, rows] = await listFlags()
+    expect(rows?.find(row => row.name === "oldBanner")?.stale).toBe(true)
+    expect(rows?.find(row => row.name === "newEditor")?.stale).toBe(false)
+    await store.deleteUser("ada")
+    expect((await useFlags({ user: ada })).newEditor).toBe(false)
+  })
+})
+
+describe("flags without a Database", () => {
+  it("gives each flag its default and logs one error", async () => {
+    const log = vi.fn()
+    const broken: FlagsStore = { ...(await sqliteStore()), read: async () => { throw new Error("offline") } }
+    installFlags({ definition, store: broken, log })
+    expect(await useFlags({ user: grace })).toEqual({ newEditor: false, listLayout: "list", fastImport: true, internalTool: false })
+    expect(log).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("the flags route", () => {
+  async function route() {
+    installFlags({ definition, store: await sqliteStore(), readUser: async request => (request as Request).headers.get("x-user") === "ada" ? ada : null })
+  }
+
+  it("answers only public flags, never into a shared cache", async () => {
+    await route()
+    const response = await handleFlagsRequest(new Request("https://app.test/_vitehub/flags", { headers: { "x-user": "ada" } }))
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+    expect(await response.json()).toEqual({ flags: { newEditor: false, listLayout: "list" }, signedIn: true })
+  })
+
+  it("stores a choice only for a userChoice flag from the same origin", async () => {
+    await route()
+    const put = (name: string, origin = "https://app.test") => handleFlagsRequest(new Request(`https://app.test/_vitehub/flags/${name}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "origin": origin, "x-user": "ada" },
+      body: JSON.stringify({ value: true }),
+    }))
+    expect((await put("internalTool")).status).toBe(403)
+    expect((await put("newEditor", "https://evil.test")).status).toBe(403)
+    const response = await put("newEditor")
+    expect(response.status).toBe(200)
+    expect((await response.json()).flags.newEditor).toBe(true)
+  })
+})
+
+describe("defineFlags", () => {
+  it("refuses a default that is not a value of the flag", () => {
+    expect(() => defineFlags({ layout: { values: ["a", "b"], default: "c" as "a" } })).toThrow(/one of its values/)
+    expect(() => defineFlags({ beta: { default: "yes" as never } })).toThrow(/true, false, or a function/)
+    expect(() => defineFlags({ "new-editor": { default: false } })).toThrow(/JavaScript name/)
+  })
+})
+
+describe("percent", () => {
+  it("keeps each user in the same bucket, so 10 percent stays inside 20 percent", () => {
+    const users = Array.from({ length: 2000 }, (_, index) => `user-${index}`)
+    const inside = (percent: number) => new Set(users.filter(user => percentBucket("newEditor", user) < percent * 100))
+    const ten = inside(10)
+    const twenty = inside(20)
+    for (const user of ten) expect(twenty.has(user)).toBe(true)
+    expect(ten.size / users.length).toBeGreaterThan(0.07)
+    expect(ten.size / users.length).toBeLessThan(0.13)
+  })
+})

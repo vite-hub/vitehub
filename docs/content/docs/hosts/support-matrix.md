@@ -66,6 +66,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
 | Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
+| Flags | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Forge | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea |
 | Forms | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |

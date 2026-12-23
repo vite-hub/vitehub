@@ -176,6 +176,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     content.connections = await readViteHubConsoleSection(connectionsVite.connectionsConsoleSection, undefined)
     sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite.connectionsConsoleSection)
   }
+  const flagsVite = ownerModules.flagsVite
+  if (flagsVite?.usesFlags({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content.flags = await readViteHubConsoleSection(flagsVite.flagsConsoleSection, undefined)
+    sectionOverrides.flags = describeViteHubConsoleSection(flagsVite.flagsConsoleSection)
+    if (!entries.includes("flags")) entries.push("flags")
+  }
   const formsVite = ownerModules.formsVite
   if (formsVite?.usesForms({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content.forms = await readViteHubConsoleSection(formsVite.formsConsoleSection, undefined)

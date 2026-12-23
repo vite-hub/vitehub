@@ -43,6 +43,7 @@ import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-not
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
 import { addViteHubUIStyles } from "./internal/nuxt-ui-styles.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
+import { addDevicePlugin, addFlagsPlugins, addSyncSignOutPlugin } from "./internal/nuxt-user-plugins.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
 import { discoverConsoleBuildCatalog, type ConsoleBuildCatalog } from "./console/build.ts"
 import { consoleAppModuleHasDocumentEditors, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./console/app-module.ts"
@@ -380,33 +381,6 @@ function configuredProjectRoots(options: ViteHubOptions, rootDir: string, viteRo
     .map(([name, value]) => resolve(name === "database" ? rootDir : viteRoot, value.projectRoot))
 }
 
-async function addDevicePlugin(nuxt: NuxtLike, projectRoot: string, options: { version: string | undefined, auth: boolean }): Promise<void> {
-  const src = join(projectRoot, ".vitehub/device/nuxt-plugin.mjs")
-  const open = `openDevice(${options.version === undefined ? "" : JSON.stringify({ version: options.version })})`
-  const account = `
-    const report = ([error]) => error && console.warn(error)
-    const session = useUserSession()
-    // A session read that failed names nobody, so an offline reload keeps the copies.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (account) => {
-      if (account !== undefined) setDeviceAccount(account).then(report)
-    }, { immediate: true, flush: "sync" })
-    onSignOut(() => setDeviceAccount(null).then(report))`
-  await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
-import { openDevice, setDeviceAccount } from "vite-hub/device"
-${options.auth ? `import { onSignOut, useUserSession } from "vite-hub/auth/vue"\n` : ""}
-export default defineNuxtPlugin({
-  name: "vitehub:device",${options.auth ? `\n  dependsOn: ["vitehub:auth"],` : ""}
-  async setup(nuxtApp) {${options.auth ? account : ""}
-    // Hydration does not wait for IndexedDB. A read that hydrates renders what the server rendered either way.
-    if (nuxtApp.payload.serverRendered) nuxtApp.hooks.hookOnce("app:suspense:resolve", () => void ${open})
-    else await ${open}
-  },
-})
-`)
-  const plugins = (nuxt.options.plugins ??= [])
-  if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
-}
-
 async function addWebContainerBoundaryPlugin(nuxt: NuxtLike, projectRoot: string, routes: readonly string[]): Promise<void> {
   const src = join(projectRoot, ".vitehub/web-container/nuxt-boundary.mjs")
   await writeFileIfChanged(src, `import { addRouteMiddleware, defineNuxtPlugin, navigateTo, useRouter } from "#imports"
@@ -444,32 +418,6 @@ function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
     const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && isFlatDefinitionSourceFile(file)
     if (definition) await nuxt.callHook?.("restart")
   })
-}
-
-async function addSyncSignOutPlugin(nuxt: NuxtLike, projectRoot: string): Promise<void> {
-  const src = join(projectRoot, ".vitehub/sync/nuxt-sign-out.mjs")
-  await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
-import { onSignOut, useUserSession } from "vite-hub/auth/vue"
-import { clearSync, setSyncUser } from "vite-hub/sync/client"
-
-export default defineNuxtPlugin({
-  name: "vite-hub:sync-sign-out",
-  dependsOn: ["vitehub:auth"],
-  setup() {
-    const session = useUserSession()
-    // A session read that failed names nobody, so an offline reload keeps the user.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (id) => {
-      if (id !== undefined) setSyncUser(id)
-    }, { immediate: true, flush: "sync" })
-    onSignOut(async () => {
-      await clearSync({ keepWrites: true })
-      setSyncUser(null)
-    })
-  },
-})
-`)
-  const plugins = (nuxt.options.plugins ??= [])
-  if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
 interface NuxtConsoleInstallOptions {
@@ -1018,6 +966,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     auth: effectiveAuth,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
+    flags: isPackageInstalled("@vite-hub/flags"),
     kv: effectiveKV,
     queue: effectiveQueue && plan.services.queue.supported,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
@@ -1571,6 +1520,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
   if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
+  if (ownerModules.flagsVite?.usesFlags({ projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })) {
+    addNuxtVueImports(nuxt, "vite-hub/flags/vue", ["refreshFlags", "useFlags"])
+    await addFlagsPlugins(nuxt, projectRoot, { auth: Boolean(effectiveAuth) })
+  }
   if (isPackageInstalled("@vite-hub/forms")) {
     addNuxtVueImports(nuxt, "vite-hub/forms/vue", ["useFormAction"])
     if (isPackageInstalled("@formisch/vue")) addNuxtVueImports(nuxt, "vite-hub/forms/formisch", ["useFormSubmit"])

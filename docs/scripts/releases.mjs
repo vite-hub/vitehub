@@ -24,6 +24,7 @@ export const VALID_PRIMITIVES = [
   "docs",
   "email",
   "env",
+  "flags",
   "forge",
   "forms",
   "gateways",
