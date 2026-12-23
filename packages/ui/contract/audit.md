@@ -10,6 +10,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | --- | --- | --- | --- | --- |
 | `PrimitiveRailLayout`, `PrimitiveRailSidebar`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots, a sidebar set from the page, a drawer sidebar beside the rail | Use the render slot for links and the default slot for icons | none | U4 |
 | `SidebarFooter` | Registry footer with a default slot | Export the footer and add `stacked`, `#actions` and `#trailing` | none | U4 |
+| `PagePill` | new | `label`, default actions and an optional `#tab` | none | U4 |
 | `Button`, `Icon`, `Tooltip`, `TabList` | Shared actions, icon provider, hints and view switches | Use slots for the button icons and tab labels | none | U4 |
 | `Empty` | `title`, `description`, `tone`, `size`, `variant` | Keep the default slot and add icon and action slots | none | U4 |
 | `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
@@ -77,6 +78,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `PullRequestView` | New in this unit | `pull`, `checks`, `mergeState`, `canReview`, `v-model:summary`; events `submit`, `open`; slots `review-note`, `before`, `description`, default | none | U8 |
 | `TicketView` | New in this unit | `ticket`, `canSetState`, `canCheck`; events `move`, `check`, `open`; slots `before`, `description`, default | none | U8 |
 | `ActivityTimeline` | New in this unit | `events`, `order`, `timeZone`; event `select`; slots `icon`, `empty`; `mergeActivity()` and `groupActivityByDay()` | none | U8 |
+| `LineChart` | New in this unit | `series`, `max`, `ticks`, `bands`, `markers`, `legend`, `format`, `formatX`; slot `tooltip`; `lineChartTicks()` | none | U8 |
 | `Workbench` | Main content and a resizable panel with tabs | `v-model:panel-open`, `v-model:surface`, `surfaces`, `#surface`, `#panel-controls`, `#launcher` | none | U8 |
 | `AgentSession`, `AgentSessionDetailsRow`, `AgentSessionDetailsSection`, `AgentSessionTimeline`, `AgentSessionWorkGroup` | `AgentSession`: `maximized`, `panelOpen`, `surface` with `update:*`, `defaultDetailsOpen` (default `true`), `defaultPanelOpen`, `defaultSurface`, `defaultWidth`; `AgentSessionDetailsRow`: `icon: string`, `tone: "default" \| "muted" \| ...` | `v-model:maximized`, `v-model:panel-open`, `v-model:surface`, each with `default<Key>`; `defaultDetailsClosed` (default `false`); `AgentSessionDetailsRow`: `#icon` slot, `tone` from the vocabulary | `defaultDetailsOpen` to `defaultDetailsClosed`, `icon` to `#icon`, `tone="default"` and `"muted"` to `"neutral"` | U8 |
 | `Trace`, `TraceCollapsible`, `TraceCollapsibleContent`, `TraceCollapsibleTrigger`, `TraceDescription`, `TraceIcon`, `TraceLine`, `TraceTitle`, `TraceRun` | `TraceCollapsible`: `open`, `defaultOpen`; `TraceLine`: `status`; `TraceRun`: `run`, `defaultOpen`, no `data-slot` | Same; `TraceRun` renders `data-slot="trace-run"`; exported types | none | U8 |

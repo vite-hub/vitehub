@@ -21,6 +21,10 @@ Import `Button` and `Icon` from `@vite-hub/ui`. Use the kit styles. Give an icon
 
 In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you pass a router link to `createViteHubUI({ linkComponent })`. Use `Tooltip` for a hint on an existing control and `TabList` to select an item for an external panel.
 
+## Floating page pill
+
+Import [`PagePill`](https://vitehub.dev/docs/ui/page-pill) from `@vite-hub/ui`. Put the main buttons in the default slot and use `<template v-if="design" #tab>` for contextual actions such as Undo, Redo and Reset. Both rows keep the dark colors of the Drop toolbar in light and dark mode.
+
 ## Sidebar footer
 
 Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links and buttons in `#actions`, and the last action in `#trailing`. The last action sits at the far end of the row. The registry sidebar stacks the actions when it collapses to icons. In a custom sidebar, set `stacked` when you collapse it.
@@ -477,7 +481,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `review-diff`, `file-tree`, `markdown`, `markdown-editor`, `editor-preview`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session`, `pull-request-view`, `ticket-view`, `activity-timeline` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `review-diff`, `file-tree`, `markdown`, `markdown-editor`, `editor-preview`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session`, `pull-request-view`, `ticket-view`, `activity-timeline`, `line-chart` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `chat-app` | `registry:block` | A chat page with a session list, `chat-session`, and `prompt-input` |
 
