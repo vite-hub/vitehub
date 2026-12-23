@@ -9,10 +9,11 @@ function runtime() {
   return installed
 }
 
-/** The payments of the app. Each call returns `[error, value]`. */
+/**
+ * The payments of the app. Each call returns `[error, value]`. `checkout()` opens or reuses the Checkout Session of
+ * an order, and a paid order returns `PAYMENTS_ALREADY_PAID`. `get()` reads the stored state of an order.
+ */
 export const payments = {
-  /** Opens or reuses the Checkout Session of an order. A paid order returns `PAYMENTS_ALREADY_PAID`. */
   checkout: (input: CheckoutInput): Promise<PaymentsResult<Checkout>> => runtime().checkout(input),
-  /** The stored state of an order. */
   get: (order: string): Promise<PaymentsResult<Payment>> => runtime().get(order),
 }

@@ -1,7 +1,5 @@
 import { defineDiagnostics } from "nostics"
 
-import type { Diagnostic } from "nostics"
-
 export const paymentsDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/payments/diagnostics",
   codes: {
@@ -47,21 +45,3 @@ export const paymentsDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
   },
 })
-
-export type PaymentsDiagnostic = Diagnostic
-
-const statuses: Record<string, number> = {
-  PAYMENTS_ALREADY_PAID: 409,
-  PAYMENTS_CHECKOUT_FAILED: 502,
-  PAYMENTS_INPUT_INVALID: 400,
-  PAYMENTS_NOT_CONFIGURED: 503,
-  PAYMENTS_NOT_FOUND: 404,
-  PAYMENTS_ORDER_CHANGED: 409,
-  PAYMENTS_PROCESSING: 409,
-}
-
-/** The HTTP status that a route answers for a Payments error. */
-export function paymentsErrorStatus(error: unknown): number {
-  const code = error instanceof Error ? Reflect.get(error, "code") : undefined
-  return typeof code === "string" ? statuses[code] ?? 500 : 500
-}

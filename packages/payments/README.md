@@ -1,0 +1,58 @@
+# @vite-hub/payments
+
+`@vite-hub/payments` takes one-time payments with Stripe Checkout and runs your fulfilment code once per paid order. See the [Payments docs](https://vitehub.dev/docs/payments) for ViteHub app setup and guides.
+
+## Exports
+
+| Entry | Purpose |
+| --- | --- |
+| `@vite-hub/payments` | `definePayments()`, `stripe()`, `payments.checkout()`, `payments.get()`, `paymentsDiagnostics` |
+| `@vite-hub/payments/database` | `paymentsSchema`, `paymentsPostgresSchema`, `paymentsTableNames`, `createPaymentsStore()` |
+| `@vite-hub/payments/runtime` | `createPaymentsRuntime()`, `installPayments()`, `installedPayments()` |
+| `@vite-hub/payments/operations` | `paymentsOperations` for `payments.list`, `payments.get`, and `payments.retry` |
+| `@vite-hub/payments/vite` | `hubPayments()`, which `vitehub()` adds for you, `usesPayments()`, `paymentsConsoleSection` |
+
+## Server
+
+Default-export a definition from `server/payments.ts`:
+
+```ts
+import { definePayments, stripe } from "@vite-hub/payments"
+
+export default definePayments({
+  provider: stripe(),
+  async onPaid(order) {
+    await sendTheBook(order.email, order.order)
+  },
+})
+```
+
+Open a Checkout Session from a route:
+
+```ts fragment
+import { payments } from "@vite-hub/payments"
+
+const [error, checkout] = await payments.checkout({
+  order: "order_1",
+  amount: 1990,
+  currency: "eur",
+  name: "The book",
+  successUrl: "https://example.com/thanks?session={CHECKOUT_SESSION_ID}",
+  cancelUrl: "https://example.com/cart",
+})
+if (!error) return Response.redirect(checkout.url, 303)
+```
+
+## Behavior
+
+- `checkout()` writes the `open` row before it calls Stripe, and sends a stable `Idempotency-Key` per order and attempt. A second call for an open order reuses its session. A paid order returns `PAYMENTS_ALREADY_PAID`.
+- Stripe sends events to `POST <base>_vitehub/payments/webhook`. The route checks the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET` and finds the order by its Checkout Session id. An event for an unknown session answers `200`.
+- `checkout.session.completed` and `checkout.session.async_payment_succeeded` mark the order `paid` when the payment status is `paid` or `no_payment_required`. The row keeps the amount that Stripe took, so a discount or a free order completes. An event in another currency answers `400` and changes nothing.
+- Then `onPaid` runs. While it runs, the row is claimed for 5 minutes, and the same event answers `409`, so Stripe sends it again later. When `onPaid` returns, the order is `fulfilled`. When it throws, or the process stops, the next delivery after the claim ends runs it again with a higher `attempt`.
+- `checkout.session.expired` and `checkout.session.async_payment_failed` mark the order `failed` only while it is `open` with that session. A late event does not change a paid order.
+- `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe.
+- Deleting an Auth user clears the email and the user id of its orders. The rows stay for the accounts.
+
+## Local driver
+
+A development server without `STRIPE_SECRET_KEY` serves a local pay page instead of Stripe. It sends the same signed events to the webhook route, so `onPaid` runs as in production. A built app never has the local page: without a key, `checkout()` returns `PAYMENTS_NOT_CONFIGURED`.
