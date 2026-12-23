@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 
 import { zipFiles } from "@vite-hub/ui/playground";
 import { stringify } from "yaml";
-import { initTemplateInfo, templateDeclinedBuilds, templateManifest, templateVersion, type InitTemplate } from "../../../packages/cli/src/setup/init-template.ts";
+import { initTemplateInfo, templateDeclinedBuilds, templateManifest, templateVersion, type BundledTemplate } from "../../../packages/cli/src/setup/init-template.ts";
 
-export async function templateArchive(docsRoot: string, name: InitTemplate) {
+export async function templateArchive(docsRoot: string, name: BundledTemplate) {
   const cwd = resolve(docsRoot, "../templates", initTemplateInfo[name].framework, name);
   const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--", "."], { cwd, encoding: "utf8" }).split("\0").filter(Boolean);
   const files: Record<string, string | Uint8Array> = {};
