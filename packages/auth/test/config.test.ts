@@ -20,24 +20,45 @@ async function createTempProject(): Promise<string> {
   return rootDir
 }
 
-async function writeAuth(rootDir: string, path: string, body: string[]): Promise<string> {
-  const file = join(rootDir, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
-    "import { defineAuth } from '@vite-hub/auth'",
-    "export default defineAuth({",
-    ...body,
-    "})",
-    "",
-  ].join("\n"))
-  return file
-}
-
 async function writeAuthSource(rootDir: string, path: string, source: string[]): Promise<string> {
   const file = join(rootDir, path)
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, [...source, ""].join("\n"))
   return file
+}
+
+const writeAuth = (rootDir: string, path: string, body: string[]) =>
+  writeAuthSource(rootDir, path, ["import { defineAuth } from '@vite-hub/auth'", "export default defineAuth({", ...body, "})"])
+
+const writeAuthExpr = (rootDir: string, expr: string, path = "server/auth.ts") =>
+  writeAuthSource(rootDir, path, ["import { defineAuth } from '@vite-hub/auth'", `export default ${expr}`])
+
+const writeDbAuth = (rootDir: string, source: string[], path = "server/auth.ts") =>
+  writeAuthSource(rootDir, path, ["import { defineAuth } from 'vite-hub/auth'", "import { authDatabase } from 'vite-hub/auth/database'", ...source])
+
+const resolveConfig = (rootDir: string) => resolveAuthViteConfig(undefined, rootDir)
+
+function resolveSpecs(rootDir: string) {
+  const tables = resolveConfig(rootDir)?.tables
+  return resolveAuthTableSpecs(tables ? tables.schema : undefined)
+}
+
+async function createAuthProject(body: string[], path = "server/auth.ts"): Promise<string> {
+  const rootDir = await createTempProject()
+  await writeAuth(rootDir, path, body)
+  return rootDir
+}
+
+async function createAuthExprProject(expr: string): Promise<string> {
+  const rootDir = await createTempProject()
+  await writeAuthExpr(rootDir, expr)
+  return rootDir
+}
+
+async function createDbAuthProject(source: string[], path = "server/auth.ts"): Promise<string> {
+  const rootDir = await createTempProject()
+  await writeDbAuth(rootDir, source, path)
+  return rootDir
 }
 
 afterEach(async () => {
@@ -137,20 +158,12 @@ describe("discoverAuthDefinition", () => {
 describe("resolveAuthViteConfig", () => {
   it("resolves the default route and database placement", async () => {
     const rootDir = await createTempProject()
-    const file = await writeAuth(rootDir, "server/auth.ts", [
-      "  appName: 'ViteHub',",
-    ])
+    const file = await writeAuth(rootDir, "server/auth.ts", ["  appName: 'ViteHub',"])
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
-      access: {
-        routes: [],
-      },
+    expect(resolveConfig(rootDir)).toMatchObject({
+      access: { routes: [] },
       basePath: "/api/auth",
-      definition: {
-        handler: file,
-        name: "default",
-        source: "server-auth",
-      },
+      definition: { handler: file, name: "default", source: "server-auth" },
       rootDir,
       route: "/api/auth",
       tables: false,
@@ -163,18 +176,16 @@ describe("resolveAuthViteConfig", () => {
     "database: { dedicated: true }",
     "database: authDatabase",
   ])("rejects a static database that is not authDatabase(): %s", async (option) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server.auth.ts", [`  ${option},`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({
+    const rootDir = await createAuthProject([`  ${option},`], "server.auth.ts")
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({
       code: "AUTH_C0014",
       fix: expect.stringContaining("authDatabase()"),
     }))
   })
 
   it.each(["secondaryStorage: true", "secondaryStorage: { store: 'auth' }", "secondaryStorage: kvStorage"])("rejects static secondary storage: %s", async (option) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server.auth.ts", [`  ${option},`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0017" }))
+    const rootDir = await createAuthProject([`  ${option},`], "server.auth.ts")
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0017" }))
   })
 
   it.each([
@@ -182,74 +193,49 @@ describe("resolveAuthViteConfig", () => {
     ["{ database: true }", "AUTH_C0014"],
     ["{ secondaryStorage: { store: 'auth' } }", "AUTH_C0017"],
   ])("rejects placement returned from a callback: %s", async (options, code) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from '@vite-hub/auth'",
-      `export default defineAuth(() => (${options}))`,
-    ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code }))
+    const rootDir = await createAuthExprProject(`defineAuth(() => (${options}))`)
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code }))
   })
 
   it("accepts Better Auth adapters returned from a callback", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from '@vite-hub/auth'",
-      "export default defineAuth(({ env }) => ({ database: { dialect: createDialect(env), type: 'sqlite' }, secondaryStorage: createStorage(env) }))",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
+    const rootDir = await createAuthExprProject("defineAuth(({ env }) => ({ database: { dialect: createDialect(env), type: 'sqlite' }, secondaryStorage: createStorage(env) }))")
+    expect(resolveConfig(rootDir)?.tables).toBe(false)
   })
 
   it("resolves static access route middleware config", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  access: {",
-      "    routes: [",
-      "      '/app',",
-      "      '/app/**',",
-      "      { authorize: ({ user }) => user.isAdmin === true, method: 'POST', route: '/api/app' },",
-      "    ],",
-      "  },",
+    const rootDir = await createAuthProject([
+      "  access: { routes: ['/app', '/app/**', { authorize: ({ user }) => user.isAdmin === true, method: 'POST', route: '/api/app' }] },",
     ])
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
-      access: {
-        routes: [
-          { route: "/app" },
-          { route: "/app/**" },
-          { authorize: true, method: "POST", route: "/api/app" },
-        ],
-      },
+    expect(resolveConfig(rootDir)).toMatchObject({
+      access: { routes: [{ route: "/app" }, { route: "/app/**" }, { authorize: true, method: "POST", route: "/api/app" }] },
     })
   })
 
   it("resolves static public routes, and leaves them out when there are none", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  access: { routes: ['/**'], public: ['/', '/login', '/api/auth/**'] },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [{ route: "/**" }], public: ["/", "/login", "/api/auth/**"] })
+    const rootDir = await createAuthProject(["  access: { routes: ['/**'], public: ['/', '/login', '/api/auth/**'] },"])
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [{ route: "/**" }], public: ["/", "/login", "/api/auth/**"] })
 
     await writeAuth(rootDir, "server/auth.ts", ["  access: { routes: ['/**'], public: [] },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [{ route: "/**" }] })
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [{ route: "/**" }] })
   })
 
   it("resolves the sign-in page or provider, and afterSignIn, for the Nuxt page guard", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  access: { signIn: '/sign-in', afterSignIn: '/dashboard' },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [], signIn: { page: "/sign-in" }, afterSignIn: "/dashboard" })
+    const rootDir = await createAuthProject(["  access: { signIn: '/sign-in', afterSignIn: '/dashboard' },"])
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [], signIn: { page: "/sign-in" }, afterSignIn: "/dashboard" })
 
     await writeAuth(rootDir, "server/auth.ts", ["  access: { routes: ['/**'], signIn: { provider: 'github', scopes: ['read:org'] } },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [{ route: "/**" }], signIn: { provider: true } })
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [{ route: "/**" }], signIn: { provider: true } })
   })
 
   it("resolves access.pages for the Nuxt page guard", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  access: { pages: { '/dashboard/**': 'user', \"/dashboard/pricing\": false, '/login': `guest` } },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [], pages: { "/dashboard/**": "user", "/dashboard/pricing": false, "/login": "guest" } })
+    const rootDir = await createAuthProject(["  access: { pages: { '/dashboard/**': 'user', \"/dashboard/pricing\": false, '/login': `guest` } },"])
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [], pages: { "/dashboard/**": "user", "/dashboard/pricing": false, "/login": "guest" } })
   })
 
   it("resolves the roles of access.pages and marks a route with a role for its runtime check", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  access: { pages: { '/dashboard/**': { role: ['team', 'admin'] }, '/login': 'guest' }, routes: [{ route: '/api/**', role: 'team' }] },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({
+    const rootDir = await createAuthProject(["  access: { pages: { '/dashboard/**': { role: ['team', 'admin'] }, '/login': 'guest' }, routes: [{ route: '/api/**', role: 'team' }] },"])
+    expect(resolveConfig(rootDir)?.access).toEqual({
       routes: [{ role: true, route: "/api/**" }],
       pages: { "/dashboard/**": { role: ["team", "admin"] }, "/login": "guest" },
     })
@@ -265,9 +251,8 @@ describe("resolveAuthViteConfig", () => {
     "...pageAccess",
     "['pages']: { '/dashboard/**': 'user' }",
   ])("rejects access.%s", async (value) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [`  access: { ${value} },`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
+    const rootDir = await createAuthProject([`  access: { ${value} },`])
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
   })
 
   it.each([
@@ -276,42 +261,37 @@ describe("resolveAuthViteConfig", () => {
     "defineAuth({ access: makeAccess() })",
     "defineAuth(() => ({ access: sharedAccess }))",
   ])("stops the build when it cannot read access in %s", async (call) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", ["import { defineAuth } from '@vite-hub/auth'", `export default ${call}`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
+    const rootDir = await createAuthExprProject(call)
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
   })
 
   it.each([
     "defineAuth(({ env }) => { if (env.PREVIEW) return { secret: env.AUTH_SECRET }\n  return { secret: env.AUTH_SECRET, access: { pages: { '/dashboard/**': 'user' } } } })",
     "defineAuth(({ env }) => { if (env.PREVIEW) return { access: sharedAccess }\n  return {} })",
   ])("stops the build when a branch of %s can set access.pages", async (call) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", ["import { defineAuth } from '@vite-hub/auth'", `export default ${call}`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
+    const rootDir = await createAuthExprProject(call)
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
   })
 
   it.each([
     "defineAuth({ access: undefined })",
     "defineAuth(({ env }) => { if (env.PREVIEW) return { secret: env.AUTH_SECRET }\n  return { secret: env.AUTH_SECRET, access: { routes: ['/api/**'] } } })",
   ])("builds %s without pages", async (call) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", ["import { defineAuth } from '@vite-hub/auth'", `export default ${call}`])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access.pages).toBeUndefined()
+    const rootDir = await createAuthExprProject(call)
+    expect(resolveConfig(rootDir)?.access.pages).toBeUndefined()
   })
 
   it.each([
     "defineAuth(({ env }) => ({ secret: env.AUTH_SECRET }))",
     "defineAuth(() => ({ access: { signIn: '/login', pages: { '/dashboard/**': 'user' } } as const }))",
   ])("reads the pages of %s", async (call) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", ["import { defineAuth } from '@vite-hub/auth'", `export default ${call}`])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access.pages).toEqual(call.includes("pages") ? { "/dashboard/**": "user" } : undefined)
+    const rootDir = await createAuthExprProject(call)
+    expect(resolveConfig(rootDir)?.access.pages).toEqual(call.includes("pages") ? { "/dashboard/**": "user" } : undefined)
   })
 
   it("stops the server when the Definition has access.pages that the build did not read", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [])
-    expect(await readFile(await writeNuxtAuthDefinition(rootDir, resolveAuthViteConfig(undefined, rootDir)!), "utf8")).toContain("checkBuiltAuthPages(definition, {})")
+    const rootDir = await createAuthProject([])
+    expect(await readFile(await writeNuxtAuthDefinition(rootDir, resolveConfig(rootDir)!), "utf8")).toContain("checkBuiltAuthPages(definition, {})")
 
     const sharedAccess = { pages: { "/dashboard/**": "user" } } as const
     const invalid = expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" })
@@ -327,35 +307,30 @@ describe("resolveAuthViteConfig", () => {
     ["signIn: 'login'", "AUTH_C0028"],
     ["afterSignIn: '//evil.example'", "AUTH_AFTER_SIGN_IN_INVALID"],
   ])("rejects access.%s", async (value, code) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [`  access: { ${value} },`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code }))
+    const rootDir = await createAuthProject([`  access: { ${value} },`])
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code }))
   })
 
   it("resolves components.prefix for the Nuxt component names", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  components: { prefix: 'Custom' },"])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.components).toEqual({ prefix: "Custom" })
+    const rootDir = await createAuthProject(["  components: { prefix: 'Custom' },"])
+    expect(resolveConfig(rootDir)?.components).toEqual({ prefix: "Custom" })
 
     await writeAuth(rootDir, "server/auth.ts", ["  components: {},"])
-    expect(resolveAuthViteConfig(undefined, rootDir)).not.toHaveProperty("components")
+    expect(resolveConfig(rootDir)).not.toHaveProperty("components")
   })
 
   it.each(["prefix", "{ prefix }", "{ prefix: '' }", "{ prefix: ' Custom' }", "{ prefix: 'Custom', global: true }", "{ ...options }"])("rejects components written as %s", async (value) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [`  components: ${value},`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_COMPONENTS_INVALID" }))
+    const rootDir = await createAuthProject([`  components: ${value},`])
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_COMPONENTS_INVALID" }))
   })
 
   it.each(["publicRoutes", "['/', publicRoute]", "['/', ...more]", "['login']", "['/', ,'/x']"])("rejects access.public written as %s", async (value) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [`  access: { routes: ['/**'], public: ${value} },`])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0064" }))
+    const rootDir = await createAuthProject([`  access: { routes: ['/**'], public: ${value} },`])
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0064" }))
   })
 
   it.each(["// Explain the next option", "/* Explain the next option */"])("resolves Auth metadata with %s comments", async (comment) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
+    const rootDir = await createAuthProject([
       `  ${comment}`,
       "  basePath: '/auth',",
       "  access: {",
@@ -373,7 +348,7 @@ describe("resolveAuthViteConfig", () => {
       "  },",
     ])
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
+    expect(resolveConfig(rootDir)).toMatchObject({
       access: { routes: [{ route: "/public" }, { authorize: true, route: "/private" }] },
       basePath: "/auth",
       route: "/auth",
@@ -386,36 +361,25 @@ describe("resolveAuthViteConfig", () => {
       const routes = ["'/first'", "'/second'"]
       routes.splice(index, 0, comment)
       await writeAuth(rootDir, "server/auth.ts", [`  access: { routes: [${routes.join(",")},] },`])
-
-      expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(`access.routes[${index}]`)
+      expect(() => resolveConfig(rootDir)).toThrow(`access.routes[${index}]`)
     }
   })
 
   it.each(["/* trailing comment */", "// trailing comment\n"])("accepts %s after the final route", async (comment) => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [`  access: { routes: ['/first', ${comment}] },`])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [{ route: "/first" }] })
+    const rootDir = await createAuthProject([`  access: { routes: ['/first', ${comment}] },`])
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [{ route: "/first" }] })
 
     await writeAuth(rootDir, "server/auth.ts", [`  access: { routes: [${comment}] },`])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [] })
+    expect(resolveConfig(rootDir)?.access).toEqual({ routes: [] })
   })
 
   it("resolves shorthand authorize callbacks", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  access: { routes: [",
-      "    { authorize, route: '/app/**' },",
-      "  ] },",
-    ])
-
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
-      access: { routes: [{ authorize: true, route: "/app/**" }] },
-    })
+    const rootDir = await createAuthProject(["  access: { routes: [{ authorize, route: '/app/**' }] },"])
+    expect(resolveConfig(rootDir)).toMatchObject({ access: { routes: [{ authorize: true, route: "/app/**" }] } })
   })
 
   it("marks every declared authorize policy for fail-closed runtime enforcement", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
+    const rootDir = await createAuthProject([
       "  access: { routes: [",
       "    { authorize: undefined, route: '/app/**' },",
       "    { authorize: enabled ? authorizeApp : void 0, route: '/admin/**' },",
@@ -424,7 +388,7 @@ describe("resolveAuthViteConfig", () => {
       "  ] },",
     ])
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
+    expect(resolveConfig(rootDir)).toMatchObject({
       access: { routes: [
         { authorize: true, route: "/app/**" },
         { authorize: true, route: "/admin/**" },
@@ -435,131 +399,73 @@ describe("resolveAuthViteConfig", () => {
   })
 
   it("resolves static middleware config from a callback Auth Definition", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from '@vite-hub/auth'",
-      "export default defineAuth(({ env, requestOrigin }) => ({",
-      "  access: {",
-      "    routes: [",
-      "      '/app',",
-      "      { method: 'POST', route: '/api/app' },",
-      "    ],",
-      "  },",
-      "  appName: 'ViteHub',",
-      "  baseURL: requestOrigin,",
-      "  database: createDatabase(env),",
-      "  secret: env.auth.secret.unseal(),",
+    const rootDir = await createAuthExprProject([
+      "defineAuth(({ env, requestOrigin }) => ({",
+      "  access: { routes: ['/app', { method: 'POST', route: '/api/app' }] },",
+      "  appName: 'ViteHub', baseURL: requestOrigin, database: createDatabase(env), secret: env.auth.secret.unseal(),",
       "}))",
-    ])
+    ].join("\n"))
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
-      access: {
-        routes: [
-          { route: "/app" },
-          { method: "POST", route: "/api/app" },
-        ],
-      },
-    })
+    expect(resolveConfig(rootDir)).toMatchObject({ access: { routes: [{ route: "/app" }, { method: "POST", route: "/api/app" }] } })
   })
 
   it("resolves static middleware config from a block callback Auth Definition", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from '@vite-hub/auth'",
-      "export default defineAuth(({ env, requestOrigin }) => {",
+    const rootDir = await createAuthExprProject([
+      "defineAuth(({ env, requestOrigin }) => {",
       "  const secret = env.auth.secret.unseal()",
-      "  return {",
-      "    access: { routes: ['/app'] },",
-      "    appName: 'ViteHub',",
-      "    baseURL: requestOrigin,",
-      "    secret,",
-      "  }",
+      "  return { access: { routes: ['/app'] }, appName: 'ViteHub', baseURL: requestOrigin, secret }",
       "})",
-    ])
+    ].join("\n"))
 
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({
-      access: {
-        routes: [
-          { route: "/app" },
-        ],
-      },
-    })
+    expect(resolveConfig(rootDir)).toMatchObject({ access: { routes: [{ route: "/app" }] } })
   })
 
   it("resolves route opt-out", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  route: false,",
-    ])
-
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({ route: false })
+    const rootDir = await createAuthProject(["  route: false,"])
+    expect(resolveConfig(rootDir)).toMatchObject({ route: false })
   })
 
   it("rejects non-static Auth Definition option keys", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  ...{ basePath: '/auth' },",
-    ])
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/options must use static object keys/)
+    const rootDir = await createAuthProject(["  ...{ basePath: '/auth' },"])
+    expect(() => resolveConfig(rootDir)).toThrow(/options must use static object keys/)
 
     await rm(join(rootDir, "server", "auth.ts"))
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  ['basePath']: '/auth',",
-    ])
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/options must use static object keys/)
+    await writeAuth(rootDir, "server/auth.ts", ["  ['basePath']: '/auth',"])
+    expect(() => resolveConfig(rootDir)).toThrow(/options must use static object keys/)
   })
 
   it("rejects non-inline Auth Definition options", async () => {
     const rootDir = await createTempProject()
-    const file = join(rootDir, "server", "auth.ts")
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, [
+    await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from '@vite-hub/auth'",
       "const options = { basePath: '/auth' }",
       "export default defineAuth(options)",
-      "",
-    ].join("\n"))
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/options must be an inline object literal/)
+    ])
+    expect(() => resolveConfig(rootDir)).toThrow(/options must be an inline object literal/)
   })
 
   it("rejects dynamic access route middleware config", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  access: { routes },",
-    ])
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/access\.routes must be an inline array/)
+    const rootDir = await createAuthProject(["  access: { routes },"])
+    expect(() => resolveConfig(rootDir)).toThrow(/access\.routes must be an inline array/)
 
     await rm(join(rootDir, "server", "auth.ts"))
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  access: { routes: [{ route: routePath }] },",
-    ])
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/access\.routes\[0\]\.route must be an inline string literal/)
+    await writeAuth(rootDir, "server/auth.ts", ["  access: { routes: [{ route: routePath }] },"])
+    expect(() => resolveConfig(rootDir)).toThrow(/access\.routes\[0\]\.route must be an inline string literal/)
   })
 
   it("reads the Definition of an exported const, such as one annotated for a composite TypeScript project", async () => {
     const rootDir = await createTempProject()
-    const file = join(rootDir, "server", "auth.ts")
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, [
+    await writeAuthSource(rootDir, "server/auth.ts", [
       "import { apiKey } from '@better-auth/api-key'",
       "import { defineAuth, type AuthDefinition, type AuthDefinitionResolver } from '@vite-hub/auth'",
       "import { authDatabase } from '@vite-hub/auth/database'",
       "const unused = defineAuth({ appName: 'Unused', basePath: '/unused' })",
       "const auth: AuthDefinition<AuthDefinitionResolver<{ plugins: [ReturnType<typeof apiKey>] }>> = defineAuth(() => ({",
-      "  basePath: '/exported',",
-      "  database: authDatabase(),",
-      "  plugins: [apiKey()],",
+      "  basePath: '/exported', database: authDatabase(), plugins: [apiKey()],",
       "}))",
       "export default auth",
-      "",
-    ].join("\n"))
-
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({ basePath: "/exported", tables: { database: "default", schema: { plugins: ["apiKey"] } } })
+    ])
+    expect(resolveConfig(rootDir)).toMatchObject({ basePath: "/exported", tables: { database: "default", schema: { plugins: ["apiKey"] } } })
   })
 
   it.each([
@@ -567,11 +473,8 @@ describe("resolveAuthViteConfig", () => {
     ["a const that holds no defineAuth call", "const auth = makeAuth({ basePath: '/auth' })\nexport default auth"],
   ])("rejects an exported %s", async (_label, body) => {
     const rootDir = await createTempProject()
-    const file = join(rootDir, "server", "auth.ts")
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, `import { defineAuth } from '@vite-hub/auth'\n${body}\n`)
-
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/options must be an inline object literal/)
+    await writeAuthSource(rootDir, "server/auth.ts", ["import { defineAuth } from '@vite-hub/auth'", body])
+    expect(() => resolveConfig(rootDir)).toThrow(/options must be an inline object literal/)
   })
 
   it.each([
@@ -580,23 +483,13 @@ describe("resolveAuthViteConfig", () => {
     "{ database: authDatabase('schema'), database: otherAdapter }",
     "{ database: authDatabase('schema'), 'database': otherAdapter }",
   ])("rejects ambiguous owned Database placement: %s", async (options) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      `export default defineAuth(${options})`,
-    ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/statically invariant Database/)
+    const rootDir = await createDbAuthProject([`export default defineAuth(${options})`])
+    expect(() => resolveConfig(rootDir)).toThrow(/statically invariant Database/)
   })
 
   it("uses the last duplicate database property when it owns the tables", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.js", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "export default defineAuth({ database: otherAdapter, database: authDatabase('content') })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "content" })
+    const rootDir = await createDbAuthProject(["export default defineAuth({ database: otherAdapter, database: authDatabase('content') })"], "server/auth.js")
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "content" })
   })
 
   it.each([
@@ -614,18 +507,14 @@ describe("resolveAuthViteConfig", () => {
     ["{ ...{ dynamicAccessControl: { enabled: false } }, teams: {} }", false, false],
     ["", false, false],
   ] as const)("adds only the organization schema needed for organization(%s)", async (options, teams, roles) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
+    const rootDir = await createDbAuthProject([
       "import { organization } from 'better-auth/plugins'",
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
       "const runtimeFlags = process.env.TEAMS !== 'off' ? { enabled: true } : {}",
       "const runtimeOptions = process.env.TEAMS !== 'off' ? { teams: runtimeFlags, dynamicAccessControl: runtimeFlags } : {}",
       "const runtimeKey = process.env.OPTION_KEY",
       `export default defineAuth({ database: authDatabase(), plugins: [organization(${options})] })`,
     ])
-    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
-    const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
+    const specs = resolveSpecs(rootDir)
     expect(Object.hasOwn(specs.session!.fields, "activeTeamId")).toBe(teams)
     expect(Object.hasOwn(specs.invitation!.fields, "teamId")).toBe(teams)
     expect(Object.hasOwn(specs, "team")).toBe(teams)
@@ -651,15 +540,11 @@ describe("resolveAuthViteConfig", () => {
       "const runtimeOptions = process.env.STORE ? { storeInDatabase: true } : {}",
       `export const plugins = [lastLoginMethod(${options})] as const`,
     ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
+    await writeDbAuth(rootDir, [
       "import { plugins } from './auth.config'",
       "export default defineAuth(() => ({ database: authDatabase(), plugins: [...plugins] }))",
     ])
-    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
-    const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
-    expect(Object.hasOwn(specs.user!.fields, "lastLoginMethod")).toBe(stored)
+    expect(Object.hasOwn(resolveSpecs(rootDir).user!.fields, "lastLoginMethod")).toBe(stored)
   })
 
   it.each([
@@ -668,34 +553,25 @@ describe("resolveAuthViteConfig", () => {
     ["{ storeInDatabase: false, ...options }", true],
     ["{ ...options, storeInDatabase: false }", false],
   ] as const)("accounts for mutable callback options in lastLoginMethod(%s)", async (options, stored) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
+    const rootDir = await createDbAuthProject([
       "import { lastLoginMethod } from 'better-auth/plugins'",
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
       "export default defineAuth(() => {",
       "  const options = { storeInDatabase: false }",
       "  if (process.env.STORE === 'yes') options.storeInDatabase = true",
       `  return { database: authDatabase(), plugins: [lastLoginMethod(${options})] }`,
       "})",
     ])
-    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
-    const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
-    expect(Object.hasOwn(specs.user!.fields, "lastLoginMethod")).toBe(stored)
+    expect(Object.hasOwn(resolveSpecs(rootDir).user!.fields, "lastLoginMethod")).toBe(stored)
   })
 
   it("reads the additional fields and the plugins that add Auth tables", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
+    const rootDir = await createDbAuthProject([
       "import { apiKey } from '@better-auth/api-key'",
       "import { admin, twoFactor as secondFactor, username } from 'better-auth/plugins'",
       "import type { lastLoginMethod } from 'better-auth/plugins'",
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
       "const plugins = [admin(), apiKey(), secondFactor()]",
       "export default defineAuth(() => ({",
-      "  database: authDatabase(),",
-      "  plugins,",
+      "  database: authDatabase(), plugins,",
       "  user: { additionalFields: {",
       "    login: { type: 'string', required: false },",
       "    language: { type: ['en', 'es'], required: false, defaultValue: 'en' },",
@@ -704,7 +580,7 @@ describe("resolveAuthViteConfig", () => {
       "  session: { additionalFields: { device: { type: 'string', index: true } } },",
       "}))",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({
+    expect(resolveConfig(rootDir)?.tables).toEqual({
       database: "default",
       schema: {
         plugins: ["admin", "apiKey", "twoFactor"],
@@ -717,10 +593,7 @@ describe("resolveAuthViteConfig", () => {
   })
 
   it("keeps literal array defaults in the Database schema and leaves computed defaults to Better Auth", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
+    const rootDir = await createDbAuthProject([
       "export default defineAuth({ database: authDatabase(), user: { additionalFields: {",
       "  tags: { type: 'string[]', required: true, defaultValue: ['reader'] },",
       "  scores: { type: 'number[]', defaultValue: [0, -1] },",
@@ -728,7 +601,7 @@ describe("resolveAuthViteConfig", () => {
       "  groups: { type: 'string[]', defaultValue: () => ['guest'] },",
       "} } })",
     ])
-    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+    const tables = resolveConfig(rootDir)?.tables
     expect(tables && tables.schema?.additionalFields?.user).toEqual({
       tags: { type: "string[]", required: true, defaultValue: ["reader"] },
       scores: { type: "number[]", defaultValue: [0, -1] },
@@ -743,9 +616,7 @@ describe("resolveAuthViteConfig", () => {
       "import { stripe } from '@better-auth/stripe'",
       "import { jwt } from 'better-auth/plugins'",
       "export { twoFactorPlugins } from './two-factor'",
-      "export function authPlugins(stripeClient) {",
-      "  return [jwt(), stripe({ stripeClient, stripeWebhookSecret: '' })]",
-      "}",
+      "export function authPlugins(stripeClient) { return [jwt(), stripe({ stripeClient, stripeWebhookSecret: '' })] }",
     ])
     await writeAuthSource(rootDir, "src/server/two-factor.ts", [
       "import { twoFactor } from 'better-auth/plugins'",
@@ -755,62 +626,38 @@ describe("resolveAuthViteConfig", () => {
       "import { username } from 'better-auth/plugins'",
       "export const unused = () => username()",
     ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
+    await writeDbAuth(rootDir, [
       "import type { Plan } from '../src/server/types.ts'",
       "import { authPlugins, twoFactorPlugins } from '../src/server/auth-plugins.ts'",
-      "export default defineAuth(({ env }) => ({",
-      "  database: authDatabase(),",
-      "  plugins: [...authPlugins(env.stripe), ...twoFactorPlugins()],",
-      "}))",
+      "export default defineAuth(({ env }) => ({ database: authDatabase(), plugins: [...authPlugins(env.stripe), ...twoFactorPlugins()] }))",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["stripe", "twoFactor"] } })
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["stripe", "twoFactor"] } })
   })
 
   it("reads the plugins that the Definition calls through a namespace import or a local module that re-exports them", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
+    const rootDir = await createDbAuthProject([
       "import * as plugins from 'better-auth/plugins'",
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
       "export default defineAuth({ database: authDatabase(), plugins: [plugins.admin(), plugins['twoFactor']()] })",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "twoFactor"] } })
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "twoFactor"] } })
 
-    await writeAuthSource(rootDir, "server/plugins.ts", [
-      "export { admin } from 'better-auth/plugins'",
-      "export * from './more-plugins'",
-    ])
+    await writeAuthSource(rootDir, "server/plugins.ts", ["export { admin } from 'better-auth/plugins'", "export * from './more-plugins'"])
     await writeAuthSource(rootDir, "server/more-plugins.ts", ["export * from 'better-auth/plugins'"])
-    await writeAuthSource(rootDir, "server/keys.ts", [
-      "import { apiKey } from '@better-auth/api-key'",
-      "export { apiKey as keys }",
-    ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
+    await writeAuthSource(rootDir, "server/keys.ts", ["import { apiKey } from '@better-auth/api-key'", "export { apiKey as keys }"])
+    await writeDbAuth(rootDir, [
       "import { admin } from './plugins'",
       "import * as local from './plugins'",
       "import { keys } from './keys'",
       "export default defineAuth({ database: authDatabase(), plugins: [admin(), local.username(), keys()] })",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "apiKey", "username"] } })
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "apiKey", "username"] } })
   })
 
   it("reads a Better Auth factory that a local module imports and exports as default", async () => {
     const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/factor.ts", [
-      "import { twoFactor as factor } from 'better-auth/plugins'",
-      "export default factor",
-    ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "import secondFactor from './factor'",
-      "export default defineAuth({ database: authDatabase(), plugins: [secondFactor()] })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["twoFactor"] } })
+    await writeAuthSource(rootDir, "server/factor.ts", ["import { twoFactor as factor } from 'better-auth/plugins'", "export default factor"])
+    await writeDbAuth(rootDir, ["import secondFactor from './factor'", "export default defineAuth({ database: authDatabase(), plugins: [secondFactor()] })"])
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["twoFactor"] } })
   })
 
   it.each(["local.loginByUsername", "local['loginByUsername']"])("reads only the namespace member %s and its dependencies", async (member) => {
@@ -820,38 +667,22 @@ describe("resolveAuthViteConfig", () => {
       "export const loginByUsername = () => username()",
       "export const createAdmin = () => admin()",
     ])
-    await writeAuthSource(rootDir, "server/helpers.ts", [
-      "import * as local from './plugins'",
-      `export const loginByUsername = () => ${member}()`,
-    ])
+    await writeAuthSource(rootDir, "server/helpers.ts", ["import * as local from './plugins'", `export const loginByUsername = () => ${member}()`])
     for (const [imports, plugins] of [
       ["import * as local from './plugins'", `${member}()`],
       ["import { loginByUsername } from './helpers'", "loginByUsername()"],
     ] as const) {
-      await writeAuthSource(rootDir, "server/auth.ts", [
-        "import { defineAuth } from 'vite-hub/auth'",
-        "import { authDatabase } from 'vite-hub/auth/database'",
-        imports,
-        `export default defineAuth({ database: authDatabase(), plugins: [${plugins}], user: { additionalFields: { role: { type: 'number' } } } })`,
-      ])
-      const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+      await writeDbAuth(rootDir, [imports, `export default defineAuth({ database: authDatabase(), plugins: [${plugins}], user: { additionalFields: { role: { type: 'number' } } } })`])
+      const tables = resolveConfig(rootDir)?.tables
       expect(tables && tables.schema?.plugins).toEqual(["username"])
     }
   })
 
   it("lets an explicit non-schema plugin re-export shadow a schema plugin from a star export", async () => {
     const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/plugins.ts", [
-      "export * from 'better-auth/plugins'",
-      "export { bearer as admin } from 'better-auth/plugins'",
-    ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "import { admin, username } from './plugins'",
-      "export default defineAuth({ database: authDatabase(), plugins: [admin(), username()] })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["username"] } })
+    await writeAuthSource(rootDir, "server/plugins.ts", ["export * from 'better-auth/plugins'", "export { bearer as admin } from 'better-auth/plugins'"])
+    await writeDbAuth(rootDir, ["import { admin, username } from './plugins'", "export default defineAuth({ database: authDatabase(), plugins: [admin(), username()] })"])
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["username"] } })
   })
 
   it("reads only the exports that the Definition uses, from the files that Vite resolves", async () => {
@@ -863,17 +694,9 @@ describe("resolveAuthViteConfig", () => {
       "export const accountProtection = () => [secondFactor(), ...keys()]",
       "export const loginByUsername = () => [username()]",
     ])
-    await writeAuthSource(rootDir, "server/keys.tsx", [
-      "import { apiKey } from '@better-auth/api-key'",
-      "export const keys = () => [apiKey()]",
-    ])
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "import { accountProtection } from './plugins'",
-      "export default defineAuth({ database: authDatabase(), plugins: accountProtection() })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["apiKey", "twoFactor"] } })
+    await writeAuthSource(rootDir, "server/keys.tsx", ["import { apiKey } from '@better-auth/api-key'", "export const keys = () => [apiKey()]"])
+    await writeDbAuth(rootDir, ["import { accountProtection } from './plugins'", "export default defineAuth({ database: authDatabase(), plugins: accountProtection() })"])
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["apiKey", "twoFactor"] } })
   })
 
   it.each([
@@ -883,13 +706,8 @@ describe("resolveAuthViteConfig", () => {
     ["{ database: authDatabase(), user: { additionalFields: { plan: { type: 'string', required: isRequired } } } }", /user.additionalFields.plan.required must be/],
     ["() => ({ database: authDatabase(), session: { additionalFields: extraFields } })", /session.additionalFields must be an inline object literal/],
   ])("asks for additional fields that the Vite plugin can read: %s", async (options, message) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      `export default defineAuth(${options})`,
-    ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0055", message: expect.stringMatching(message) }))
+    const rootDir = await createDbAuthProject([`export default defineAuth(${options})`])
+    expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0055", message: expect.stringMatching(message) }))
   })
 
   it("rejects a field that a table has with another type, and a renamed column", async () => {
@@ -898,66 +716,43 @@ describe("resolveAuthViteConfig", () => {
       ["{ email: { type: 'number' } }", /user.additionalFields declares user.email as number/],
       ["{ login: { type: 'string', fieldName: 'github_login' } }", /fieldName cannot rename the column/],
     ] as const) {
-      await writeAuthSource(rootDir, "server/auth.ts", [
-        "import { defineAuth } from 'vite-hub/auth'",
-        "import { authDatabase } from 'vite-hub/auth/database'",
-        `export default defineAuth({ database: authDatabase(), user: { additionalFields: ${fields} } })`,
-      ])
-      expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0056", message: expect.stringMatching(message) }))
+      await writeDbAuth(rootDir, [`export default defineAuth({ database: authDatabase(), user: { additionalFields: ${fields} } })`])
+      expect(() => resolveConfig(rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0056", message: expect.stringMatching(message) }))
     }
   })
 
   it("keeps additional fields to Better Auth without authDatabase()", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "export default defineAuth(() => ({ database: adapter, user: { additionalFields: profileFields } }))",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
+    const rootDir = await createAuthExprProject("defineAuth(() => ({ database: adapter, user: { additionalFields: profileFields } }))")
+    expect(resolveConfig(rootDir)?.tables).toBe(false)
   })
 
   it("reads `generateId: 'uuid'` so that Postgres gets uuid IDs", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: 'uuid' } } })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { generateId: "uuid" } })
+    const rootDir = await createDbAuthProject(["export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: 'uuid' } } })"])
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default", schema: { generateId: "uuid" } })
   })
 
   it.each(["'serial'", "false"])("rejects ID strategies that the owned tables cannot store: %s", async (strategy) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      `export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: ${strategy} } } })`,
-    ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/text IDs/)
+    const rootDir = await createDbAuthProject([`export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: ${strategy} } } })`])
+    expect(() => resolveConfig(rootDir)).toThrow(/text IDs/)
   })
 
   it("finds authDatabase() and the Database that gets the Auth tables", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "export default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default" })
+    const rootDir = await createDbAuthProject(["export default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })"])
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "default" })
 
     await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from '@vite-hub/auth'",
       "import { authDatabase as appDatabase } from '@vite-hub/auth/database'",
       "export default defineAuth(({ env }) => ({ database: appDatabase('content'), secret: env.secret }))",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "content" })
+    expect(resolveConfig(rootDir)?.tables).toEqual({ database: "content" })
 
     await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from '@vite-hub/auth'",
       "import { authDatabase } from './database'",
       "export default defineAuth(() => ({ database: authDatabase() }))",
     ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
+    expect(resolveConfig(rootDir)?.tables).toBe(false)
 
     await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from '@vite-hub/auth'",
@@ -965,6 +760,6 @@ describe("resolveAuthViteConfig", () => {
       "const name = 'content'",
       "export default defineAuth({ database: authDatabase(name) })",
     ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/one inline string literal/)
+    expect(() => resolveConfig(rootDir)).toThrow(/one inline string literal/)
   })
 })
