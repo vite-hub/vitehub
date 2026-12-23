@@ -857,6 +857,21 @@
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
     },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./search/operations": {
+      "types": "./dist/search/operations.d.ts",
+      "import": "./dist/search/operations.js",
+      "default": "./dist/search/operations.js"
+    },
+    "./search/runtime": {
+      "types": "./dist/search/runtime.d.ts",
+      "import": "./dist/search/runtime.js",
+      "default": "./dist/search/runtime.js"
+    },
     "./shell": {
       "types": "./dist/shell.d.ts",
       "import": "./dist/shell.js",
@@ -1283,6 +1298,7 @@
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1373,6 +1389,7 @@
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1534,6 +1551,9 @@
       "optional": true
     },
     "@vite-hub/schedule": {
+      "optional": true
+    },
+    "@vite-hub/search": {
       "optional": true
     },
     "@vite-hub/shell": {

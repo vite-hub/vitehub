@@ -332,6 +332,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "The MCP route runs in the Nitro output of the selected host.",
       "Nitro route",
     )),
+    featureRow("search", "Full-text search over the app's own rows", cell(
+      "package",
+      "The index lives in the app's Database: SQLite FTS5 on SQLite, libSQL, and D1, and tsvector on Postgres.",
+      "Host database",
+    )),
     featureRow("observability", "Request logs, log sources, and Agent telemetry", cell(
       "package",
       "Evlog runs in the Nitro output of the selected host.",

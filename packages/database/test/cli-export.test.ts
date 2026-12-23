@@ -373,6 +373,43 @@ describe("vitehub database export", () => {
     await expect(readFile(join(project.rootDir, "d1.sql"), "utf8")).resolves.toBe(dump)
   })
 
+  it("dumps D1 with the query API when a migration creates a virtual table, which the export API refuses", async () => {
+    const project = await createProject({ default: { cloudflare: { binding: "DB", databaseId: "db-uuid", migrationsDir: "migrations" } } })
+    const migration = [
+      "CREATE VIRTUAL TABLE `vitehub_search` USING fts5(`idx` UNINDEXED, `f0`, `f1`, tokenize = 'unicode61 remove_diacritics 2');",
+      "CREATE TABLE `vitehub_search_rows` (`row` integer PRIMARY KEY AUTOINCREMENT, `idx` text NOT NULL, `id` text NOT NULL);",
+      "CREATE UNIQUE INDEX `vitehub_search_rows_idx_id` ON `vitehub_search_rows` (`idx`, `id`);",
+    ].join("\n")
+    await mkdir(join(project.rootDir, "migrations/20261223000000_search"), { recursive: true })
+    await writeFile(join(project.rootDir, "migrations/20261223000000_search/migration.sql"), migration)
+    const source = openClient(`file:${join(project.rootDir, "d1.db")}`)
+    await source.executeMultiple(`${migration}
+      INSERT INTO vitehub_search_rows (idx, id) VALUES ('posts', '1'), ('posts', '2'), ('posts', '3');
+      DELETE FROM vitehub_search_rows WHERE id = '2';
+      INSERT INTO vitehub_search (rowid, idx, f0, f1) VALUES (1, 'posts', 'Block editor', 'Write long posts.'), (3, 'posts', 'Café menu', '');`)
+    const urls: string[] = []
+    const request = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      urls.push(String(input))
+      if (!String(input).endsWith("/d1/database/db-uuid/query")) return Response.json({ errors: [{ message: "Currently, export is not supported for virtual tables" }], success: false }, { status: 400 })
+      const result = await source.execute(String((JSON.parse(String(init!.body)) as { sql: string }).sql))
+      const results = result.rows.map(row => Object.fromEntries(result.columns.map((column, index) => [column, row[index]])))
+      return Response.json({ result: [{ results, success: true }], success: true })
+    })
+
+    const result = await project.run(["--remote", "--output", "d1.sql"], { env: { CLOUDFLARE_ACCOUNT_ID: "account-1", CLOUDFLARE_API_TOKEN: "token-1" }, fetch: request as typeof fetch })
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(new Set(urls)).toEqual(new Set(["https://api.cloudflare.com/client/v4/accounts/account-1/d1/database/db-uuid/query"]))
+
+    const restored = openClient(`file:${join(project.rootDir, "restored.db")}`)
+    await restored.executeMultiple(`BEGIN;\n${await readFile(join(project.rootDir, "d1.sql"), "utf8")}COMMIT;`)
+    const read = async (sql: string) => (await restored.execute(sql)).rows.map(row => Array.from(row))
+    expect(await read("SELECT rowid, f0 FROM vitehub_search WHERE vitehub_search MATCH 'cafe*'")).toEqual([[3, "Café menu"]])
+    expect(await read("SELECT rowid FROM vitehub_search WHERE vitehub_search MATCH 'block editor'")).toEqual([[1]])
+    expect(await read("SELECT row, idx, id FROM vitehub_search_rows ORDER BY row")).toEqual([[1, "posts", "1"], [3, "posts", "3"]])
+    await restored.execute("INSERT INTO vitehub_search_rows (idx, id) VALUES ('posts', '4')")
+    expect(await read("SELECT row FROM vitehub_search_rows WHERE id = '4'")).toEqual([[4]])
+  })
+
   it.each(["0", "1.5", "1e6", "2147483648"])("rejects an invalid D1 export timeout (%s)", async (timeout) => {
     const project = await createProject({})
     await expect(project.run(["--remote", "--timeout-ms", timeout])).resolves.toMatchObject({

@@ -520,6 +520,14 @@ export const landingPrimitives = [
     to: "/docs/mcp",
     icon: "i-vitehub-mcp",
   },
+  {
+    id: "search",
+    name: "Search",
+    description: "Full-text search",
+    text: "Find your own rows by their words",
+    to: "/docs/search",
+    icon: "i-vitehub-search",
+  },
 ] as const;
 
 
@@ -532,6 +540,7 @@ export const landingPrimitiveGroups: readonly { label: string; ids: readonly Pri
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },
+  { label: "Find", ids: ["search"] },
 ];
 
 export const landingCode: readonly { path: string; code: string }[] = [...heroJobs, ...agentStory.files].map((file) => ({

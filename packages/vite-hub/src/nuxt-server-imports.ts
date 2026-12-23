@@ -30,6 +30,7 @@ interface ServerImportEntries {
   "vite-hub/realtime/server": typeof import("./realtime/server.ts")
   "vite-hub/sandbox/task": typeof import("./sandbox/task.ts")
   "vite-hub/schedule": typeof import("./schedule.ts")
+  "vite-hub/search": typeof import("./search.ts")
   "vite-hub/seo": typeof import("./seo.ts")
   "vite-hub/source": typeof import("./source.ts")
   "vite-hub/workflow": typeof import("./workflow.ts")

@@ -36,6 +36,7 @@ const landingDemoLoaders = {
   realtime: () => import("./specs/realtime"),
   sandbox: () => import("./specs/sandbox"),
   schedule: () => import("./specs/schedule"),
+  search: () => import("./specs/search"),
   shell: () => import("./specs/shell"),
   source: () => import("./specs/source"),
   sync: () => import("./specs/sync"),

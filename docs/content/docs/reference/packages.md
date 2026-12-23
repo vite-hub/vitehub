@@ -74,6 +74,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `realtime` | `@vite-hub/realtime` |
 | `sandbox` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
+| `server/search/` | `@vite-hub/search @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |

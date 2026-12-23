@@ -39,6 +39,7 @@ const unkeyedFeatures = [
   "forge",
   "forms",
   "gateways",
+  "search",
   "shell",
   "source",
   "sync",
@@ -657,6 +658,24 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  },
+  search: {
+    definition: starter("server/search", () => `import { defineSearch } from "vite-hub/search"
+
+export default defineSearch({
+  fields: ["title", "text"],
+  // Return the rows of your table in id order: the rows after \`after\`, at most \`limit\` of them.
+  rows: async () => [],
+})
+`, { defaultName: "posts" }),
+    docs: "/docs/search",
+    discovery: { entries: ["search"], layout: "flat" },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database: SQLite FTS5 on SQLite, libSQL, and D1, and tsvector on Postgres."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the search tables, then fill the index with `vitehub search-index rebuild posts`."],
+    packages: ["@vite-hub/search"],
+    summary: "Full-text search in `server/search/` that the app joins to its own tables, on SQLite and Postgres.",
+    title: "Search",
   },
   shell: {
     docs: "/docs/shell",

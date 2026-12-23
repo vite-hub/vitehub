@@ -40,6 +40,7 @@ export const VALID_PRIMITIVES = [
   "runtime",
   "sandbox",
   "schedule",
+  "search",
   "shell",
   "source",
   "sync",

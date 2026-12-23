@@ -41,6 +41,7 @@ const [
   sandboxTaskVite,
   sandboxVite,
   scheduleVite,
+  searchVite,
   syncVite,
   webContainerVite,
   webhooksVite,
@@ -74,6 +75,7 @@ const [
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/task/vite")),
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/vite")),
   importOptionalOwner("@vite-hub/schedule", () => import("@vite-hub/schedule/vite")),
+  importOptionalOwner("@vite-hub/search", () => import("@vite-hub/search/vite")),
   importOptionalOwner("@vite-hub/sync", () => import("@vite-hub/sync/vite")),
   importOptionalOwner("@vite-hub/web-container", () => import("@vite-hub/web-container/vite")),
   importOptionalOwner("@vite-hub/webhooks", () => import("@vite-hub/webhooks/vite")),
@@ -109,6 +111,7 @@ export const ownerModules = {
   sandboxTaskVite,
   sandboxVite,
   scheduleVite,
+  searchVite,
   syncVite,
   webContainerVite,
   webhooksVite,
@@ -132,10 +135,11 @@ function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PR
 }
 
 /**
- * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, a Definition file directly
- * in `server/forms/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A
- * `server/content.ts` whose `defineContent()` has `collections` and no `workspace` also needs `@vite-hub/cms`, which
- * adds the default store. This plugin fails the build when such a file exists but its package is not installed.
+ * Comments, Forms, Search, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, a Definition file
+ * directly in `server/forms/`, `server/search/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the
+ * owner packages read them. A `server/content.ts` whose `defineContent()` has `collections` and no `workspace` also
+ * needs `@vite-hub/cms`, which adds the default store. This plugin fails the build when such a file exists but its
+ * package is not installed.
  */
 export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {}): Plugin {
   return {
@@ -146,12 +150,13 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
       const features: OptionalFeature[] = []
-      const has = (id: "comments" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
+      const has = (id: "comments" | "forms" | "search" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
       if (has("comments")) features.push("comments", "database")
       if (has("forms")) {
         features.push("forms")
         if (options.database !== false) features.push("database")
       }
+      if (has("search")) features.push("search", "database")
       if (has("sync")) features.push("sync", "database")
       if (has("webhooks")) features.push("webhooks")
       if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
@@ -203,6 +208,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "queue": "queue",
   "rate-limit": "rateLimit",
   "sandbox": "sandbox",
+  "search": "search",
   "shell": "shell",
   "sync": "sync",
   "ui": "ui",

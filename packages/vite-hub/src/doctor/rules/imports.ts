@@ -48,6 +48,7 @@ const serverOnlyModules = new Set([
   "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
   "schedule", "schedule/os",
+  "search", "search/operations", "search/runtime",
   "sync", "sync/database", "sync/operations", "sync/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",

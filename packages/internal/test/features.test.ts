@@ -134,8 +134,9 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "search", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 12)
+    expect(features.search.enabledByDiscovery).toEqual(["search"])
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -146,6 +147,8 @@ describe("feature catalog", () => {
   it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
     expect(impliedFeatures(["forms"])).toEqual(["database"])
+    expect(impliedFeatures(["search"])).toEqual(["database"])
+    expect(features.search.definition?.file("posts")).toBe("server/search/posts.ts")
     expect(features.forms.definition?.defaultName).toBe("contact")
     expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
 

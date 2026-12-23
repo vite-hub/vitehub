@@ -181,6 +181,9 @@ the same behavior.
 | `vite-hub/sandbox/task` | Sandbox Task Definitions and `useSandboxTask()`. |
 | `vite-hub/schedule` | Schedule Definitions and `useSchedule()`. |
 | `vite-hub/schedule/os` | `installOsSchedule()`, `osScheduleStatus()`, and `uninstallOsSchedule()`: run a Schedule from a systemd, launchd, or Task Scheduler timer. See [OS timers](/docs/schedule/os-timers). |
+| `vite-hub/search` | `defineSearch()` for `server/search/<name>.ts`, `useSearch()` for `put()`, `remove()`, and `match()` in server code, and `snippetParts()`. Re-exports `@vite-hub/search`; `useSearch()` is auto-imported in Nuxt server code. |
+| `vite-hub/search/operations` | The `search-index.list`, `search-index.rebuild`, and `search-index.test` operations of the Console, `vitehub search-index`, and MCP. Re-exports `@vite-hub/search/operations`. |
+| `vite-hub/search/runtime` | `installSearch()`, `rebuildSearch()`, `listSearchIndexes()`, and `testSearch()`: the installed indexes of the running app. Re-exports `@vite-hub/search/runtime`. |
 | `vite-hub/shell` | Shell runtime and command analysis APIs. |
 | `vite-hub/shell/providers/just-bash` | Just Bash Shell driver. |
 | `vite-hub/shell/workspace` | Workspace-backed Shell execution helpers. |
@@ -276,6 +279,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds. |
 | `@vite-hub/daemon/vite` | The plugin that `vitehub()` adds. It finds the files of `server/daemons/` and `*.daemon.ts`, and writes the Nitro plugin that runs the Daemons. |
 | `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
+| `@vite-hub/search/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/search/`, contributes the Search tables to the Database, and writes the index types. |
 | `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
 | `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds. |
 | `@vite-hub/workspace/vite` | The plugin that `vitehub({ workspace })` adds. |

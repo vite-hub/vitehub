@@ -176,6 +176,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     content.connections = await readViteHubConsoleSection(connectionsVite.connectionsConsoleSection, undefined)
     sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite.connectionsConsoleSection)
   }
+  const searchVite = ownerModules.searchVite
+  if (searchVite?.usesSearch({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content["search-index"] = await readViteHubConsoleSection(searchVite.searchConsoleSection, undefined)
+    sectionOverrides["search-index"] = describeViteHubConsoleSection(searchVite.searchConsoleSection)
+    if (!entries.includes("search-index")) entries.push("search-index")
+  }
   const formsVite = ownerModules.formsVite
   if (formsVite?.usesForms({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content.forms = await readViteHubConsoleSection(formsVite.formsConsoleSection, undefined)

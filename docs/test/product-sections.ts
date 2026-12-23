@@ -26,6 +26,7 @@ export const serverPrimitiveSections = [
   "realtime",
   "sandbox",
   "schedule",
+  "search",
   "shell",
   "source",
   "sync",

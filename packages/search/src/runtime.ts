@@ -1,0 +1,217 @@
+/**
+ * The server runtime of Search. The generated Nitro plugin calls `installSearch()` once with the definitions of
+ * `server/search/` and the Database. `useSearch(name)` builds statements and subqueries on that Database and runs
+ * nothing itself: the app runs the writes in its own batch and the subquery in its own query. The install lives in a
+ * process slot, because Nuxt dev loads this package two times.
+ */
+import { isRecord } from "@vite-hub/internal/object"
+
+import { searchStatements } from "./database.ts"
+import { isSearchDefinition } from "./define.ts"
+import { searchErrors } from "./errors.ts"
+import { queryWords, storedText } from "./text.ts"
+
+import type { Result } from "@vite-hub/runtime"
+import type { BatchItem } from "drizzle-orm/batch"
+import type { SearchDatabase, SearchEntry, SearchTestRow } from "./database.ts"
+import type { SearchDefinition, SearchFieldsOf, SearchIndex, SearchIndexName, SearchMatch, SearchRebuildResult, SearchStatement, SearchWriteOptions } from "./types.ts"
+
+/** The app's Database: a Drizzle Database with `batch()`, as `useDatabase().db` returns it. */
+export type SearchBatchDatabase = SearchDatabase & { batch: (statements: readonly BatchItem[]) => Promise<unknown> }
+
+export interface InstallSearchOptions {
+  /** The definitions, by index name. */
+  indexes: Readonly<Record<string, unknown>>
+  useDatabase: () => object
+}
+
+interface InstalledSearch {
+  indexes: ReadonlyMap<string, SearchDefinition>
+  useDatabase: () => SearchBatchDatabase
+}
+
+const installedKey = Symbol.for("vitehub.search.installed")
+const indexNamePattern = /^[a-z0-9][a-z0-9-]*$/
+
+/** Install the indexes of the app. The generated Nitro plugin calls it; a test calls it with a Database. */
+export function installSearch(options: InstallSearchOptions): void {
+  const indexes = new Map<string, SearchDefinition>()
+  for (const [name, definition] of Object.entries(options.indexes)) {
+    if (!indexNamePattern.test(name)) throw searchErrors.SEARCH_DEFINITION_INVALID({ message: `[vitehub] The search index name ${JSON.stringify(name)} must be lowercase letters, digits, and dashes, such as posts.` })
+    if (!isSearchDefinition(definition)) throw searchErrors.SEARCH_DEFINITION_INVALID({ message: `[vitehub] server/search/${name}.ts must default-export defineSearch({ fields, rows }).` })
+    indexes.set(name, definition)
+  }
+  // SAFETY: the app passes the Drizzle Database of `useDatabase()`, which has `batch()` on every ViteHub driver.
+  Reflect.set(globalThis, installedKey, { indexes, useDatabase: options.useDatabase as () => SearchBatchDatabase } satisfies InstalledSearch)
+}
+
+function installed(): InstalledSearch {
+  const value: unknown = Reflect.get(globalThis, installedKey)
+  if (value === undefined) throw searchErrors.SEARCH_NOT_INSTALLED()
+  // SAFETY: only installSearch() writes this process slot.
+  return value as InstalledSearch
+}
+
+function definitionOf(search: InstalledSearch, name: string): SearchDefinition {
+  const definition = search.indexes.get(name)
+  if (!definition) throw searchErrors.SEARCH_INDEX_UNKNOWN({ index: name })
+  return definition
+}
+
+function readEntry(definition: SearchDefinition, row: unknown): SearchEntry | string {
+  if (!isRecord(row)) return `A row must be an object with an \`id\`, not ${JSON.stringify(row)}.`
+  const id = row.id
+  if (typeof id !== "string" || id === "") return `The \`id\` of a row must be a string that is not empty, not ${JSON.stringify(id)}. Use String(id) for a number.`
+  const fields: string[] = []
+  for (const field of definition.fields) {
+    const value = row[field]
+    if (value !== undefined && value !== null && typeof value !== "string") return `The field \`${field}\` of the row ${JSON.stringify(id)} must be a string, null, or undefined.`
+    fields.push(typeof value === "string" ? storedText(value) : "")
+  }
+  return { id, fields }
+}
+
+function idList(ids: string | readonly string[]): string[] {
+  const list = typeof ids === "string" ? [ids] : [...ids]
+  const invalid = list.find(id => typeof id !== "string" || id === "")
+  if (invalid !== undefined) throw searchErrors.SEARCH_ROW_INVALID({ message: `[vitehub] remove() takes ids that are strings and not empty, not ${JSON.stringify(invalid)}.` })
+  return [...new Set(list)]
+}
+
+function databaseOf(search: InstalledSearch, options: SearchWriteOptions | undefined): SearchDatabase {
+  // SAFETY: a transaction of the app's Drizzle Database has the same query builders as the Database.
+  return (options?.transaction as SearchDatabase | undefined) ?? search.useDatabase()
+}
+
+function statementsOf(items: BatchItem[]): SearchStatement[] {
+  // SAFETY: the generated `.vitehub/search.d.ts` sets `SearchDialect` to the dialect of the app's Database, which built them.
+  return items as SearchStatement[]
+}
+
+/** The search index `name`, from `server/search/<name>.ts`. */
+export function useSearch<Name extends SearchIndexName>(name: Name): SearchIndex<SearchFieldsOf<Name>> {
+  const search = installed()
+  const definition = definitionOf(search, name)
+  const alias = `${name.replaceAll("-", "_")}_match`
+  const index: SearchIndex = {
+    name,
+    fields: definition.fields,
+    put(row, options) {
+      const entry = readEntry(definition, row)
+      if (typeof entry === "string") throw searchErrors.SEARCH_ROW_INVALID({ message: `[vitehub] ${entry}` })
+      return statementsOf(searchStatements(databaseOf(search, options)).put(name, entry))
+    },
+    remove: (ids, options) => {
+      const list = idList(ids)
+      return list.length ? statementsOf(searchStatements(databaseOf(search, options)).remove(name, list)) : []
+    },
+    match(query) {
+      if (typeof query !== "string") throw searchErrors.SEARCH_ROW_INVALID({ message: `[vitehub] match() takes the query text as a string, not ${JSON.stringify(query)}.` })
+      // SAFETY: both dialects select `id`, `score`, and `snippet` as aliased columns of one subquery.
+      return searchStatements(search.useDatabase()).match(name, queryWords(query), alias) as SearchMatch
+    },
+  }
+  // SAFETY: `fields` is the field list of the definition that the generated types name for `Name`.
+  return index as unknown as SearchIndex<SearchFieldsOf<Name>>
+}
+
+async function withDatabase<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return [undefined, await run()]
+  }
+  catch (error) {
+    return [searchErrors.is(error) ? error : searchErrors.SEARCH_DATABASE_FAILED({ cause: error }), undefined]
+  }
+}
+
+const pageSize = 200
+
+/**
+ * Add the rows of `rows()` that the index does not have, and remove the entries whose id `rows()` no longer gives.
+ * It never changes the text of an entry, so a write during the rebuild keeps its newer text. Entries that a write
+ * adds during the rebuild stay.
+ */
+export async function rebuildSearch(name: string): Promise<Result<SearchRebuildResult>> {
+  const search = installed()
+  const definition = search.indexes.get(name)
+  if (!definition) return [searchErrors.SEARCH_INDEX_UNKNOWN({ index: name }), undefined]
+  return await withDatabase(async () => {
+    const db = search.useDatabase()
+    const statements = searchStatements(db)
+    const upTo = await statements.lastRow()
+    const seen = new Set<string>()
+    const result: SearchRebuildResult = { index: name, added: 0, removed: 0, rows: 0 }
+    let after: string | undefined
+    for (;;) {
+      let page: unknown
+      try {
+        page = await definition.rows({ after, limit: pageSize })
+      }
+      catch (error) {
+        throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} failed.`, cause: error })
+      }
+      if (!Array.isArray(page) || page.length > pageSize) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} must return a list of at most ${pageSize} rows.` })
+      const entries: SearchEntry[] = []
+      for (const row of page) {
+        const entry = readEntry(definition, row)
+        if (typeof entry === "string") throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name}: ${entry}` })
+        if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
+        seen.add(entry.id)
+        entries.push(entry)
+      }
+      result.rows += entries.length
+      const present = new Set(await statements.existing(name, entries.map(entry => entry.id)))
+      const absent = entries.filter(entry => !present.has(entry.id))
+      if (absent.length) await db.batch(statements.addAbsent(name, absent))
+      result.added += absent.length
+      if (entries.length < pageSize) break
+      after = entries.at(-1)!.id
+    }
+    let cursor = 0
+    for (;;) {
+      const list = await statements.entries(name, cursor, upTo, 500)
+      const stale = list.filter(entry => !seen.has(entry.id)).map(entry => entry.row)
+      if (stale.length) await db.batch(statements.removeRows(stale))
+      result.removed += stale.length
+      if (list.length < 500) break
+      cursor = list.at(-1)!.row
+    }
+    return result
+  })
+}
+
+/** One index of the app, for `search-index.list`. */
+export interface SearchIndexSummary {
+  name: string
+  fields: readonly string[]
+  /** The number of rows in the index. */
+  entries: number
+}
+
+/** The indexes of the app, with the number of rows in each. */
+export async function listSearchIndexes(): Promise<Result<SearchIndexSummary[]>> {
+  const search = installed()
+  return await withDatabase(async () => {
+    const statements = searchStatements(search.useDatabase())
+    const rows: SearchIndexSummary[] = []
+    for (const [name, definition] of [...search.indexes].sort(([left], [right]) => left.localeCompare(right))) {
+      rows.push({ name, fields: definition.fields, entries: await statements.count(name) })
+    }
+    return rows
+  })
+}
+
+/**
+ * The best rows of one index for `query`, without an access rule. It is for the operator: the Console, the CLI, and
+ * MCP, which run without a user. App code joins `match()` to its own table instead.
+ */
+export async function testSearch(name: string, query: string, limit = 10): Promise<Result<SearchTestRow[]>> {
+  const search = installed()
+  if (!search.indexes.has(name)) return [searchErrors.SEARCH_INDEX_UNKNOWN({ index: name }), undefined]
+  return await withDatabase(async () => {
+    return await searchStatements(search.useDatabase()).best(name, queryWords(query), Math.max(1, Math.min(limit, 100)))
+  })
+}
+
+export { searchTableNames } from "./database.ts"
+export type { SearchTestRow }

@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync } from "node:fs"
-import { link, mkdir, mkdtemp, open, rm } from "node:fs/promises"
+import { link, mkdir, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -117,7 +117,7 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
         await writeSqliteDump(createD1Query({ proxy: { token: target.token, url: target.url } }, fail, options.fetch), partial, fail)
         break
       case "d1":
-        await exportD1(target, partial, options, fail)
+        await exportD1(target, partial, options, fail, await createsVirtualTables(database.migrationsDir))
         break
       case "postgres":
         await exportPostgres(target, partial, options, fail)
@@ -325,7 +325,15 @@ export function missingD1Credentials(target: Extract<ExportTarget, { kind: "d1" 
   ].filter(value => typeof value === "string")
 }
 
-async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure) {
+async function createsVirtualTables(migrationsDir: string): Promise<boolean> {
+  if (!existsSync(migrationsDir)) return false
+  for (const file of await readdir(migrationsDir, { recursive: true })) {
+    if (file.endsWith(".sql") && /\bCREATE\s+VIRTUAL\s+TABLE\b/i.test(await readFile(join(migrationsDir, file), "utf8"))) return true
+  }
+  return false
+}
+
+async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure, virtualTables: boolean) {
   const missing = missingD1Credentials(target)
   if (missing.length) throw fail(`ViteHub exports D1 with the Cloudflare API, which needs ${missing.join(" and ")}.`)
   const timeoutMs = options.timeoutMs ?? defaultD1ExportTimeoutMs
@@ -344,11 +352,16 @@ async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: str
   else options.signal?.addEventListener("abort", onCallerAbort, { once: true })
 
   const signal = controller.signal
-  let phase: "database lookup" | "status polling" | "export download" = "database lookup"
+  let phase: "database lookup" | "status polling" | "export download" | "table dump" = "database lookup"
   try {
     const request = options.fetch ?? fetch
     const api = cloudflareApi(target, request, fail, signal)
     const databaseId = await resolveD1DatabaseId(target, api, fail)
+    if (virtualTables) {
+      phase = "table dump"
+      await writeSqliteDump(createD1Query({ accountId: target.accountId, databaseId, token: target.token }, fail, (input, init) => request(input, { ...init, signal })), file, fail)
+      return
+    }
     phase = "status polling"
     let bookmark: string | undefined
     let signedUrl: string | undefined

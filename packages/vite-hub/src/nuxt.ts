@@ -1015,12 +1015,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const effectiveAuth = options.auth
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
-    auth: effectiveAuth,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
     kv: effectiveKV,
     queue: effectiveQueue && plan.services.queue.supported,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
+    search: isPackageInstalled("@vite-hub/search"),
     seo: Boolean(options.seo?.sitemap),
     source: true,
     workflow: Boolean(options.workflow),

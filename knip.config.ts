@@ -70,7 +70,7 @@ const viteHubAppEntries = [
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
   "server/{auth,comments,content}.{ts,mts,js,mjs}",
-  "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
+  "server/{forms,mcp,operations,search,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
   "src/database.ts",
@@ -261,6 +261,7 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "vitest.artifact.config.ts"] },
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
+    "packages/search/examples/nitro": { entry: appEntries("packages/search/examples/nitro") },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),

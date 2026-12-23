@@ -208,6 +208,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/realtime": true,
   "@vite-hub/runtime": true,
   "@vite-hub/schedule": true,
+  "@vite-hub/search": true,
   "@vite-hub/shell": true,
   "@vite-hub/source": true,
   "@vite-hub/sync": true,
@@ -2073,6 +2074,15 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       rateLimit: "vite-hub/rate-limit",
     },
   }))
+  if (ownerModules.searchVite) plugins.push(ownerModules.searchVite.hubSearch({
+    database: Boolean(options.database),
+    imports: {
+      runtime: "vite-hub/search/runtime",
+      operations: "vite-hub/search/operations",
+      databases: "@vite-hub/database/runtime/registry",
+      types: "vite-hub/search",
+    },
+  }))
   if (ownerModules.syncVite) plugins.push(ownerModules.syncVite.hubSync({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
@@ -2110,7 +2120,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

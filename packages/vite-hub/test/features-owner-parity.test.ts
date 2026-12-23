@@ -20,6 +20,7 @@ import { discoverForms } from "../../forms/src/vite.ts"
 import { discoverQueueDefinitions } from "../../queue/src/discovery.ts"
 import { discoverRealtimeDefinitions } from "../../realtime/src/discovery.ts"
 import { discoverScheduleDefinitions } from "../../schedule/src/discovery.ts"
+import { discoverSearchIndexes } from "../../search/src/vite.ts"
 import { discoverSources } from "../../source/src/internal/source-discovery.ts"
 import { findContentEntry } from "../../source/src/vite.ts"
 import { discoverSync } from "../../sync/src/vite.ts"
@@ -140,6 +141,7 @@ const owners: Record<string, (root: string, dir: string) => unknown> = {
   queue: (root, dir) => discoverQueueDefinitions({ mode: "server-queues", scanDirs: [join(root, dir)] }).length,
   realtime: (root, dir) => discoverRealtimeDefinitions(root, [join(root, dir)]).length,
   schedule: (root, dir) => discoverScheduleDefinitions({ mode: "server-schedules", scanDirs: [join(root, dir)] }).length,
+  search: (root, dir) => discoverSearchIndexes(root, [dir]).length,
   source: async (root, dir) => (await discoverSources({ projectRoot: root, serverDirs: [dir] })).length,
   sync: (root, dir) => discoverSync(root, [dir]).length,
   webhooks: (root, dir) => discoverWebhooks(root, [dir]).length,
@@ -191,6 +193,7 @@ describe("feature discovery parity between `vitehub status` and owner readers", 
     ["daemon", "{dir}/daemons/demo"],
     ["comments", "{dir}/comments"],
     ["forms", "{dir}/forms/contact"],
+    ["search", "{dir}/search/posts"],
     ["sync", "{dir}/sync/todos"],
     ["webhooks", "{dir}/webhooks/notify"],
   ] as const
