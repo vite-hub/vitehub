@@ -13,11 +13,14 @@ export type AwsProviderOptions<TApis extends object = object> = FederatedProvide
   binding: string
   region?: never
   roleArn?: never
+  service?: never
 } | {
   /** Vercel: the IAM role that trusts the OIDC issuer of the Vercel team. */
   roleArn: string
   /** The AWS region to sign for. The role is also assumed there. */
   region: string
+  /** The name to sign for when AWS does not use the one in the host, for example `bedrock` for `bedrock-runtime`. */
+  service?: string
   binding?: never
 })
 
@@ -28,8 +31,8 @@ export type AwsProviderOptions<TApis extends object = object> = FederatedProvide
  * for a short session of `roleArn` and signs with Signature Version 4.
  */
 export function aws<const TApis extends object = object>(options: AwsProviderOptions<TApis>): ConnectionFederatedProvider<TApis> {
-  const { binding, region, roleArn } = options
-  if (binding && !region && !roleArn) return federatedProvider("aws", options, workerBinding(binding, "the trust policy of the AWS role"))
+  const { binding, region, roleArn, service } = options
+  if (binding && !region && !roleArn && !service) return federatedProvider("aws", options, workerBinding(binding, "the trust policy of the AWS role"))
   if (binding || !region || !roleArn) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ problem: "aws" })
   let credentials: CredentialSource<AwsCredentials> | undefined
   return federatedProvider("aws", options, {
@@ -38,7 +41,7 @@ export function aws<const TApis extends object = object>(options: AwsProviderOpt
     connect: async (request) => {
       credentials ??= awsWebIdentityCredentials({ ...exchangeOptions(request), region, roleArn })
       const { accessKeyId, secretAccessKey, sessionToken } = await credentials()
-      const client = new AwsClient({ accessKeyId, region, secretAccessKey, sessionToken })
+      const client = new AwsClient({ accessKeyId, region, secretAccessKey, service, sessionToken })
       return async (url, init) => await request(await client.sign(url, init))
     },
   })

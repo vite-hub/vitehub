@@ -211,6 +211,16 @@ describe("aws() on Vercel", () => {
     for (const request of api.requests) await expectSigned(request, "session-1")
   })
 
+  it("signs for `service` when the host has another name", async () => {
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
+    const identity = fakeIdentityProviders()
+    const api = recorder()
+    const host = `bedrock-runtime.${REGION}.amazonaws.com`
+    const runtime = runtimeFor(aws({ origins: [`https://${host}`], region: REGION, roleArn: ROLE, service: "bedrock" }), { fetch: routeFetch({ [host]: api.handle, [STS]: identity.aws }) })
+    await runtime.client("orders", {}).fetch(`https://${host}/foundation-models`)
+    expect(api.requests[0]!.headers.get("authorization")).toContain(`/${REGION}/bedrock/aws4_request`)
+  })
+
   it("signs each hop of a same-origin redirect and no other origin", async () => {
     vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
     const identity = fakeIdentityProviders()

@@ -49,6 +49,10 @@ Access rules deny this actor.
 
 The provider may have done the write. Check before you retry.
 
+### CONNECTIONS_FEDERATED_BINDING_MISSING
+
+The Worker has no `federated_credentials` binding with the name in `binding`.
+
 ### CONNECTIONS_FORBIDDEN
 
 No allowed manager is signed in, or the authorization belongs to another actor. A ChatGPT credential export or import also gets this code over HTTP on a host that is not loopback: use HTTPS.
@@ -114,6 +118,14 @@ The Connection is not connected.
 ### CONNECTIONS_NOT_FOUND
 
 No Connection has this name.
+
+### CONNECTIONS_OIDC_EXCHANGE_FAILED
+
+AWS or Google refused the OIDC token of the Vercel Function. The message names the host and the HTTP status.
+
+### CONNECTIONS_OIDC_TOKEN_MISSING
+
+The request has no Vercel OIDC token to exchange.
 
 ### CONNECTIONS_ORIGIN_NOT_ALLOWED
 

@@ -88,11 +88,14 @@ A server process keeps one credential for each provider, shares it between reque
 | `binding` | Both | Cloudflare. Name of the `federated_credentials` binding. It replaces every option below. |
 | `region` | `aws()` | Vercel. The region to sign for and to assume the role in. |
 | `roleArn` | `aws()` | Vercel. The role to assume. |
+| `service` | `aws()` | Vercel. The name to sign for. Default: the service name in the host. |
 | `workloadIdentityProvider` | `googleCloud()` | Vercel. `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`. |
 | `serviceAccount` | `googleCloud()` | Vercel. The service account to impersonate. Without it, Google sees the federated identity. |
 | `scopes` | `googleCloud()` | Vercel. Default: `['https://www.googleapis.com/auth/cloud-platform']`. |
 
 For `aws()` on Vercel, use the AWS host of the service, such as `https://sqs.eu-west-1.amazonaws.com`. ViteHub reads the name of the service to sign for from it, and a custom domain does not have one. ViteHub signs every request for `region`, so define one Connection for each region.
+
+Some AWS services sign for another name than the one in their host, and answer `403` when it is wrong. Set `service` for them, in a Connection of their own: `service: 'bedrock'` for `bedrock-runtime.eu-west-1.amazonaws.com`, for example.
 
 ## Call the API
 
@@ -123,7 +126,7 @@ Many AWS APIs use `POST` for reads too. ViteHub cannot see the difference, so a 
 
 ViteHub holds no grant that it could delete, so `connect`, `set-key`, and `revoke` fail with `CONNECTIONS_INVALID_REQUEST`. To stop the access, remove the Worker or the Vercel project from the trust policy of the role or from the Workload Identity provider. The error of `revoke` names it.
 
-Calls also run without `VITEHUB_CONNECTIONS_KEY`, but then there is no activity log, and approvals do not work. The `connections` option of `vitehub()` still turns on the [Database](/docs/database), so a host without a default one, such as Vercel, needs its connection.
+Calls also run without a valid `VITEHUB_CONNECTIONS_KEY`, but then there is no activity log, and approvals do not work. The `connections` option of `vitehub()` still turns on the [Database](/docs/database), so a host without a default one, such as Vercel, needs its connection.
 
 An approval belongs to the binding name, the role, or the service account that the Connection had when it was requested, and does not run after you change it in the definition.
 
