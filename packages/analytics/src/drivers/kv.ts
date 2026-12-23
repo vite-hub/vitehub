@@ -12,7 +12,7 @@ export interface KVAnalyticsOptions {
   retention?: Duration
 }
 
-/** The keys that one read may load from days that are not joined yet. Past it, a read fails instead of counting a part of the events. */
+/** The signed-in keys and unsettled anonymous keys that one read may load. Past it, a read fails instead of counting a part of the events. */
 export const maxKeys = 2_000
 
 const prefix = "vitehub:analytics:"
@@ -42,7 +42,7 @@ function daysOf(range: AnalyticsRange): string[] {
 
 /**
  * Each key holds events for one user so simultaneous deletions never rewrite the same batch.
- * Only days without user IDs can be joined. A stale reader must never copy a deleted ID back into KV.
+ * Only anonymous batches can be joined. A stale reader must never copy a deleted ID back into KV.
  * Keep the original keys until expiry so concurrent reads work even when the joined key is too large
  * or is not visible yet.
  */
@@ -52,11 +52,11 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
   const dayKey = (day: string) => `${prefix}day:${day}`
   const readKey = async (key: string) => toEvents(await unwrap(kv.get(key)))
 
-  const listParts = async (day: string, budget: { left: number }) => {
+  const listParts = async (kind: "event" | "user", day: string, budget: { left: number }) => {
     const parts: { key: string, events: AnalyticsEvent[] }[] = []
     let cursor: string | undefined
     do {
-      const page = await unwrap(kv.list({ prefix: `${prefix}event:${day}:`, limit: 1000, values: true, ...cursor ? { cursor } : {} }))
+      const page = await unwrap(kv.list({ prefix: `${prefix}${kind}:${day}:`, limit: 1000, values: true, ...cursor ? { cursor } : {} }))
       budget.left -= page.items.length
       if (budget.left < 0) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ keys: maxKeys })
       parts.push(...page.items.map(item => ({ key: item.key, events: toEvents(item.value) })))
@@ -65,13 +65,19 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
     return parts
   }
 
-  const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
+  const readAnonymous = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
     const settled = Date.now() > Date.parse(day) + dayMs + settledMs
     const joined = settled ? await readKey(dayKey(day)) : []
     if (joined.length) return joined
-    const events = (await listParts(day, settled ? { left: Number.POSITIVE_INFINITY } : budget)).flatMap(part => part.events)
-    if (settled && events.length && events.every(event => event.user === null)) await kv.set(dayKey(day), events, expiry(day))
+    const events = (await listParts("event", day, settled ? { left: Number.POSITIVE_INFINITY } : budget)).flatMap(part => part.events)
+    if (settled && events.length) await kv.set(dayKey(day), events, expiry(day))
     return events
+  }
+
+  const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
+    const users = await listParts("user", day, budget)
+    const anonymous = await readAnonymous(day, budget)
+    return anonymous.concat(users.flatMap(part => part.events))
   }
 
   const load = async (range: AnalyticsRange): Promise<AnalyticsEvent[]> => {
@@ -88,16 +94,16 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
   return {
     name: "kv",
     async write(events) {
-      const batches = new Map<string, AnalyticsEvent[]>()
+      const batches = new Map<string, { day: string, kind: string, events: AnalyticsEvent[] }>()
       for (const event of events) {
-        const key = JSON.stringify([dayOf(event.time), event.user])
+        const day = dayOf(event.time)
+        const key = JSON.stringify([day, event.user])
         const batch = batches.get(key)
-        if (batch) batch.push(event)
-        else batches.set(key, [event])
+        if (batch) batch.events.push(event)
+        else batches.set(key, { day, kind: event.user === null ? "event" : "user", events: [event] })
       }
-      for (const batch of batches.values()) {
-        const day = dayOf(batch[0].time)
-        await unwrap(kv.set(`${prefix}event:${day}:${crypto.randomUUID()}`, batch, expiry(day)))
+      for (const { day, kind, events: batch } of batches.values()) {
+        await unwrap(kv.set(`${prefix}${kind}:${day}:${crypto.randomUUID()}`, batch, expiry(day)))
       }
     },
     async salt(day) {
@@ -118,7 +124,7 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
       const now = Date.now()
       for (const day of daysOf({ since: now - retention, until: now + 1 })) {
         const forget = (events: AnalyticsEvent[]) => events.map(event => event.user === user ? { ...event, user: null } : event)
-        for (const part of await listParts(day, { left: Number.POSITIVE_INFINITY })) {
+        for (const part of await listParts("user", day, { left: Number.POSITIVE_INFINITY })) {
           if (part.events.some(event => event.user === user)) await unwrap(kv.set(part.key, forget(part.events), expiry(day)))
         }
       }

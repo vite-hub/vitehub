@@ -32,7 +32,7 @@ Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to
 
 - Event names allow 1 to 100 characters, with up to 30 flat properties of at most 1,000 characters each.
 - The browser route accepts bodies up to 16 KiB and 120 events per minute per address.
-- Queries return up to 1,000 groups or time steps. KV holds about 2,000 events a day.
+- Queries return up to 1,000 groups or time steps. KV also has [read limits](/docs/analytics/configure#kv).
 
 See [Limits and errors](/docs/analytics/limits-and-errors).
 
