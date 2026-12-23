@@ -49,7 +49,7 @@ export interface AgentStepToolCall {
 
 export interface AgentStepLog {
   /**
-   * Starts the log before the main loop. Returns false when the store refused the first step and the turn runs without a log.
+   * Starts the log before the main loop. Returns false when the store is not open or refused the first step, and the turn runs without a log.
    * Throws `AGENT_INVOCATION_STORE_UNCONFIRMED` when the result of the first write is unknown.
    * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
    */

@@ -2571,7 +2571,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const { getSteps, putStep } = store
       let stepsRecorded = false
       const recordStep = async ({ key, value }: AgentInvocationStep) => {
-        const result = putStep === undefined ? false : await boundedStore(async () => {
+        const result = putStep === undefined || (openStore && !storeReady) ? false : await boundedStore(async () => {
           try {
             return await putStep.call(store, recordId, claimId, { key, value })
           }
