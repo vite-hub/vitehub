@@ -110,10 +110,11 @@ KV_NAMESPACE_ID=<id> VITEHUB_HOST=cloudflare pnpm build
 pnpm wrangler deploy
 ```
 
-The build writes `.output/server/wrangler.json` with the `KV` binding, and `wrangler deploy` follows the redirect in `.wrangler/deploy/config.json`. To try the build in a local Worker first, run `pnpm wrangler dev`.
+The build writes `.output/server/wrangler.json` with the `KV` binding, and `wrangler deploy` follows the redirect in `.wrangler/deploy/config.json`. Without `KV_NAMESPACE_ID`, Wrangler creates a new namespace on deploy, and your count does not land in the one you made. To try the build in a local Worker first, run `pnpm wrangler dev`.
 
 ## Limits
 
+- The first requests to a new Worker can answer `error code: 1042` for a few seconds.
 - Workers KV can show an older value for up to 60 seconds in another location, so the count on the page can trail `/api/visits`.
 - Check who may join a Realtime room in the `identify()` or `authorize` option of its Definition.
 

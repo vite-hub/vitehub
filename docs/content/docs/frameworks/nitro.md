@@ -48,11 +48,11 @@ import { defineEventHandler } from "nitro/h3"
 export default defineEventHandler(() => ({ ok: true }))
 ```
 
-Start the dev server with your `dev` script. Vite prints the URL, `http://localhost:5173` by default. In a second terminal, send a request:
+Start the dev server with your `dev` script. Vite prints the URL, `http://localhost:3000` by default, because Nitro sets that port. In a second terminal, send a request:
 
 ```bash [Terminal]
 pnpm dev
-curl http://localhost:5173/api/health
+curl http://localhost:3000/api/health
 ```
 
 You get `{"ok":true}`. Your existing routes answer as before.
