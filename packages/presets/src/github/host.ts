@@ -70,6 +70,8 @@ export interface GitHubHostAccess {
 export interface GitHubHostPullRequest {
   /** Base branch. With it, `push()` tells `beforePush` whether every new commit outside the base is the host's. */
   baseRef?: string
+  /** Ensure this commit is available for a diff even when reusing the clone. */
+  baseSha?: string
   headRef?: string
   headRepository?: string
   headSha: string
@@ -466,7 +468,8 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
     run: (checkout: GitHubHostCheckout) => Promise<T>,
     options: GitHubHostCheckoutOptions = {},
   ): Promise<T> {
-    if (!/^[a-f0-9]{40}$/i.test(pullRequest.headSha)) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_SHA_INVALID()
+    const commit = /^[a-f0-9]{40}$/i
+    if (!commit.test(pullRequest.headSha) || (pullRequest.baseSha !== undefined && !commit.test(pullRequest.baseSha))) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_SHA_INVALID()
     for (const repository of [pullRequest.repository, pullRequest.headRepository]) {
       if (repository !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
         throw presetsErrorDiagnostics.PRESETS_GITHUB_REPOSITORY_INVALID()
@@ -575,6 +578,11 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       }
       const fetched = (await exec("git", ["-C", checkout, "rev-parse", "HEAD"], commandOptions)).stdout.trim()
       if (fetched !== pullRequest.headSha) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_CHANGED({ expected: pullRequest.headSha, actual: fetched })
+      if (pullRequest.baseSha) {
+        const base = pullRequest.baseSha
+        const present = await exec("git", ["-C", checkout, "cat-file", "-e", base], commandOptions).then(() => true, () => false)
+        if (!present) await exec("git", ["-C", checkout, ...fetchConfig, "fetch", "--no-tags", "--", "origin", base], commandOptions)
+      }
       operation.signal.throwIfAborted()
       const prepareWorkspace = async (target: string, options: { restoreInstructions?: boolean, reuse?: boolean, reason?: string, complete?: boolean } = {}) => options.complete || persistent && resolve(target) === resolve(persistent.work)
         ? await preparePersistentGitHubPullRequestWorkspace(checkout, target, { reuse: options.reuse, reason: options.reason, signal: operation.signal })
