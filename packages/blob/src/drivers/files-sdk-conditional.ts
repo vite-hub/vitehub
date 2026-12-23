@@ -36,7 +36,8 @@ export function withGcsConditions(adapter: GCSAdapter): GCSAdapter {
       return (await bucket.file(key).getMetadata())[0]
     }
     catch (error) {
-      if (isObject(error) && error.code === 404) return undefined
+      // provider-message-match: Cloud Storage answers 404 for a missing object and for a missing bucket. Only the message differs.
+      if (isObject(error) && error.code === 404 && !/bucket does not exist/i.test(String(error.message))) return undefined
       throw error
     }
   }

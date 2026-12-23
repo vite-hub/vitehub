@@ -155,6 +155,7 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     requests.push(request.clone())
     const url = new URL(request.url)
     if (url.host !== "storage.googleapis.com") return error(400)
+    if (!url.pathname.replace(/^\/upload/, "").startsWith(base)) return Response.json({ error: { code: 404, message: "The specified bucket does not exist." } }, { status: 404 })
     const expected = options.accessToken?.()
     if (expected && request.headers.get("authorization") !== `Bearer ${expected}`) return error(401)
     if (request.method === "POST" && url.pathname === `/upload${base}`) {

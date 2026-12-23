@@ -18,6 +18,16 @@ describe("GCS with a service account key", () => {
   let storage: BlobStorage
   let afterRead: (() => void) | undefined
 
+  const openBucket = (bucket: string) => createBlobStorage(createDriver({
+    bucket,
+    credentials: {
+      client_email: "signer@project.iam.gserviceaccount.com",
+      private_key: readFileSync(new URL("../fixtures/gcs-service-account-key.pem", import.meta.url), "utf8"),
+    },
+    driver: "gcs",
+    projectId: "project",
+  }), "default", { images: false })
+
   beforeAll(async () => {
     const server = createServer(async (request, response) => {
       const url = new URL(request.url!.replace(/^\/b\//, "/storage/v1/b/"), "https://storage.googleapis.com")
@@ -30,15 +40,7 @@ describe("GCS with a service account key", () => {
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("The fake server has no port.")
     vi.stubEnv("STORAGE_EMULATOR_HOST", `http://127.0.0.1:${address.port}`)
-    storage = createBlobStorage(createDriver({
-      bucket: "media",
-      credentials: {
-        client_email: "signer@project.iam.gserviceaccount.com",
-        private_key: readFileSync(new URL("../fixtures/gcs-service-account-key.pem", import.meta.url), "utf8"),
-      },
-      driver: "gcs",
-      projectId: "project",
-    }), "default", { images: false })
+    storage = openBucket("media")
     return () => {
       vi.unstubAllEnvs()
       server.closeAllConnections()
@@ -58,5 +60,11 @@ describe("GCS with a service account key", () => {
     expect((await storage.put("race.txt", "stale", { ifMatch: first.etag }))[0]?.code).toBe("BLOB_CONFLICT")
     expect(afterRead).toBeUndefined()
     expect(await ok(await storage.get("race.txt"))?.text()).toBe("other")
+  })
+
+  it("does not report a missing bucket as a conflict", async () => {
+    const [error] = await openBucket("typo").put("a.txt", "body", { ifMatch: "etag-1" })
+    expect(error).toBeTruthy()
+    expect(error?.code).not.toBe("BLOB_CONFLICT")
   })
 })
