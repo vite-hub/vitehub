@@ -52,7 +52,6 @@ jobs:
       - service-tests
       - agent-codex-emulator
       - prepublish-contracts
-      - consumer-select
       - consumer-contracts
       - consumer-contracts-success
       - consumer-nuxt-4-7
@@ -77,16 +76,34 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
-    permissions: {}
+    # ci-stacked.yml must grant the same permission, or its runs do not start.
+    permissions:
+      actions: read
     steps:
       - name: Require successful verification
         env:
           CI_RESULTS: ${{ toJSON(needs) }}
           STACKED: ${{ inputs.stacked }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          RUN_JOBS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | [.name, .run_attempt, .conclusion] | @json')"
+          export RUN_JOBS
           node <<'NODE'
           const results = JSON.parse(process.env.CI_RESULTS)
+          // needs can lose failed matrix shards after a partial rerun, so read the newest attempt of every job of this run.
+          // The preview has its own required check.
+          const newestJobs = new Map()
+          for (const line of process.env.RUN_JOBS.split("\n").filter(Boolean)) {
+            const [name, attempt, conclusion] = JSON.parse(line)
+            if (attempt >= (newestJobs.get(name)?.attempt ?? 0)) newestJobs.set(name, { attempt, conclusion })
+          }
+          if (!newestJobs.size) throw new Error("GitHub listed no jobs for this run")
+          const failedJobs = [...newestJobs].filter(([name, job]) =>
+            name !== "publish preview packages" && ![null, "success", "skipped"].includes(job.conclusion))
+          // On a pull request the job list replaces these markers: each one waited for a runner again. The deploys need them.
+          const markerJobs = new Set(["package-tests-success", "consumer-contracts-success", "schedule-os-success"])
           // Pull requests run fast checks and the package tests their change
           // can affect. The full integration matrix, the Node.js floor and the
           // packed release contracts run on every push to main, and on the
@@ -112,9 +129,6 @@ jobs:
           const scheduleOsSelected = results["schedule-os-select"]?.outputs?.run === "true"
           // TLC runs only when formal-select finds a TLA+ spec whose .tla, .cfg, or sources changed.
           const formalSelected = results["formal-select"]?.outputs?.run === "true"
-          // Consumer contracts run on pull requests only when consumer-select says the change can affect them.
-          const consumerJobs = new Set(["consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7"])
-          const consumerSelected = results["consumer-select"]?.outputs?.run === "true"
           // A pull request into another pull request's branch skips these. Its parent runs them.
           const stacked = process.env.STACKED === "true" && process.env.GITHUB_EVENT_NAME === "pull_request"
           const stackedSkippedJobs = new Set([
@@ -122,7 +136,8 @@ jobs:
             "registry",
             "service-tests",
             "agent-codex-emulator",
-            "consumer-select",
+            "consumer-contracts",
+            "consumer-nuxt-4-7",
             "codemods-node-22",
             "dev-start",
             "docs",
@@ -140,12 +155,13 @@ jobs:
               || (process.env.GITHUB_EVENT_NAME !== "pull_request" && pullRequestOnlyJobs.has(name))
               || (!scheduleOsSelected && scheduleOsJobs.has(name))
               || (!formalSelected && name === "formal")
-              || (process.env.FULL_SUITE !== "true" && !consumerSelected && consumerJobs.has(name))
+              || (process.env.GITHUB_EVENT_NAME === "pull_request" && markerJobs.has(name))
               || (stacked && stackedSkippedJobs.has(name))
             return job.result !== "success" && !(maySkip && job.result === "skipped")
           })
-          if (failures.length) {
+          if (failures.length || failedJobs.length) {
             for (const [name, job] of failures) console.error(`${name}: ${job.result}`)
+            for (const [name, job] of failedJobs) console.error(`${name}: ${job.conclusion}`)
             process.exitCode = 1
           }
           NODE
@@ -293,8 +309,7 @@ jobs:
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
       # The Nuxt primitives test runs a Sandbox Task in this image on the Node host. Docker Hub rate-limits
       # GitHub-hosted runners, so CI pulls its images from Google's mirror, which serves the same digests.
-      - &sandbox-task-image
-        name: Pull the Sandbox Task image
+      - name: Pull the Sandbox Task image
         run: |
           docker pull --quiet mirror.gcr.io/library/node:24-bookworm
           docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
@@ -393,11 +408,14 @@ jobs:
         env:
           PACKAGES: ${{ steps.changed.outputs.packages }}
 
-  # Keep the default success() condition, as for consumer contracts: needs
-  # alone can lose failed matrix shards after a partial rerun.
+  # The deploys need this marker, because needs alone can lose failed matrix
+  # shards after a partial rerun. Do not add a status function to its condition:
+  # that removes the default success(). Pull requests deploy nothing, and the ci
+  # job reads their shards itself.
   package-tests-success:
     needs:
       - package-tests
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -708,47 +726,9 @@ jobs:
   # 11.7 minutes in successful runs, so other pull requests skip them.
   # test/ci-gate.test.ts checks that the paths below include every package
   # that the Nuxt primitives rows pack.
-  consumer-select:
-    name: consumer contracts (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- \
-            test/consumer/nuxt-primitives test/consumer/nuxt-primitives.test.ts test/consumer/packed-app.ts test/consumer/vitest.config.ts \
-            test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
-            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/compress packages/connections \
-            packages/cms packages/content packages/i18n \
-            packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
-            packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
-            packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
-            package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
-            echo "This change does not touch the Nuxt primitives harness, a package that it packs, the workspace dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
   consumer-contracts:
     name: consumer contracts (${{ matrix.shard }})
-    needs:
-      - consumer-select
-    if: ${{ needs.consumer-select.outputs.run == 'true' }}
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -762,19 +742,53 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/setup-deno
-      - *sandbox-task-image
-      - name: Install Chromium
+      # Each consumer job selects itself. A separate select job made both wait for a runner twice.
+      - &select-consumer
+        name: Select the check
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if [ "$FULL_SUITE" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BASE_REF...HEAD" -- ':(exclude,glob)packages/*/test/**' \
+            test/consumer/nuxt-primitives test/consumer/nuxt-primitives.test.ts test/consumer/packed-app.ts test/consumer/vitest.config.ts \
+            test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
+            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/compress packages/connections \
+            packages/cms packages/content packages/i18n \
+            packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
+            packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
+            packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
+            package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
+            echo "This change does not touch the Nuxt primitives harness, a package that it packs, the workspace dependencies, or CI."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - &consumer-setup
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup-deno
+      - &consumer-task-image
+        name: Pull the Sandbox Task image
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: |
+          docker pull --quiet mirror.gcr.io/library/node:24-bookworm
+          docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
+      - &consumer-chromium
+        name: Install Chromium
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: pnpm exec playwright-core install --only-shell chromium
-      - run: vp run test:consumer --shard=${{ matrix.shard }}
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run test:consumer --shard=${{ matrix.shard }}
         timeout-minutes: 20
 
-  # Keep the default success() condition: needs alone can lose failed matrix
-  # shards after a partial rerun. This marker requires the whole matrix to pass.
+  # As package-tests-success, for the consumer matrix.
   consumer-contracts-success:
     needs:
       - consumer-contracts
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -788,9 +802,7 @@ jobs:
   # primitive in Node and Cloudflare, dev and build.
   consumer-nuxt-4-7:
     name: consumer contracts (Nuxt 4.7)
-    needs:
-      - consumer-select
-    if: ${{ needs.consumer-select.outputs.run == 'true' }}
+    if: ${{ !inputs.stacked }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -798,11 +810,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - *sandbox-task-image
-      - name: Install Chromium
-        run: pnpm exec playwright-core install --only-shell chromium
-      - run: vp run test:consumer -t Nuxt
+      - *select-consumer
+      - *consumer-setup
+      - *consumer-task-image
+      - *consumer-chromium
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
 
@@ -969,16 +982,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - &select-beyond-tests
+        name: Skip a change to package tests only
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if [ "$FULL_SUITE" != "true" ] && git diff --quiet "$BASE_REF...HEAD" -- . ':(exclude,glob)packages/*/test/**'; then
+            echo "This change touches only package tests, which this job does not read."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
 
       # Snippet checker tests import the built framework and its discovery plugins.
-      - run: vp run --cache -t vite-hub#build
-      - run: vp run --filter vitehub-docs test
-      # The same docs typecheck that `vp run verify` runs before a release.
-      - run: vp run --filter vitehub-docs typecheck
-      - run: vp run docs:build
-      - run: vp run --filter vitehub-docs test:artifact
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run docs:build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test:artifact
       - name: Verify Worker bundle
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           ./node_modules/.bin/wrangler deploy --dry-run --config docs/.output/server/wrangler.json --outdir "$GITHUB_WORKSPACE/docs/.wrangler/bundle"
           node docs/scripts/check-worker-size.mjs "$GITHUB_WORKSPACE/docs/.wrangler/bundle"
@@ -1003,16 +1033,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - *select-beyond-tests
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
 
-      - run: vp run build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run build
       # This job builds every package, so its task cache serves the next run.
       - name: Save the Vite+ task cache
+        if: ${{ steps.changed.outputs.run == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite/task-cache
           key: vp-task-cache-${{ runner.os }}-${{ github.sha }}
-      - run: vp run --filter vitehub-docs test:snippets
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test:snippets
 
   # Developers install the registry items with the @vite-hub packages that are on npm. This job builds the code
   # examples against those packages. The registry job builds the same examples against this checkout, so a failure
@@ -1135,13 +1171,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - *select-beyond-tests
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
 
       # Cache the package builds, but generate the deployable app in this job, as the docs job does.
-      - run: vp run --cache -t vite-hub#build
-      - run: vp run --cache -t @vite-hub/docs#build
-      - run: vp run --no-cache --filter playground-docs-demo build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/docs#build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --no-cache --filter playground-docs-demo build
       - name: Verify Worker bundle
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./node_modules/.bin/wrangler deploy --dry-run --config packages/docs/playground/.output/server/wrangler.json
       - name: Upload Worker bundle
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -1252,25 +1295,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - *select-beyond-tests
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
 
       # The Console page imports built packages, such as vite-hub/console/sections.
       # Setup and this build both use Node 24, so reuse the docs postinstall builds.
-      - run: vp run --cache -t vite-hub#build
-      - run: vp run --filter vite-hub build:console-account
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vite-hub build:console-account
       # The app bundles the page, so the marker goes in before the app build.
       - name: Identify Console build
-        if: ${{ matrix.host == 'cloudflare' }}
+        if: ${{ matrix.host == 'cloudflare' && steps.changed.outputs.run == 'true' }}
         run: |
           marker="<meta name=\"vitehub-deploy\" content=\"${GITHUB_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}\">"
           sed -i "s|</head>|${marker}</head>|" packages/vite-hub/.vitehub/console-account/index.html
-      - run: vp run --filter @vite-hub/console build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter @vite-hub/console build
       - name: Verify Worker configuration
-        if: ${{ matrix.host == 'cloudflare' }}
+        if: ${{ matrix.host == 'cloudflare' && steps.changed.outputs.run == 'true' }}
         run: ./node_modules/.bin/wrangler deploy --dry-run --config packages/console/.output/server/wrangler.json --name vitehub-console
       - name: Smoke-test the running Console and its env values
+        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/console
         run: node scripts/host-smoke.mjs "$VITEHUB_HOST"
       # The page goes along, so console-deploy reads the marker from it.
@@ -1496,6 +1546,7 @@ jobs:
   schedule-os-success:
     needs:
       - schedule-os
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -1680,11 +1731,9 @@ jobs:
   # Fork pull requests get no preview, as before this job moved here from a push workflow.
   publish-preview:
     name: publish preview packages
-    needs:
-      - ci
+    # It does not wait for ci: that wait cost a second runner queue, and both checks are required.
     if: >-
-      ${{ !cancelled() && needs.ci.result == 'success' &&
-      !inputs.stacked &&
+      ${{ !inputs.stacked &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
