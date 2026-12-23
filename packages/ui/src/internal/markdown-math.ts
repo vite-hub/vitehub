@@ -1,10 +1,8 @@
 import type MarkdownIt from "markdown-it";
-import type { MarkdownProps } from "@comark/vue";
-
-type ComarkPlugin = NonNullable<MarkdownProps["plugins"]>[number];
+import type { MarkdownPlugin } from "./markdown-core.ts";
 
 /** Parse math before Markdown consumes backslash escapes, without changing code spans or fences. */
-export const markdownMath: ComarkPlugin = {
+export const markdownMath: MarkdownPlugin = {
   name: "vitehub-math",
   markdownItPlugins: [(md: MarkdownIt) => {
     md.inline.ruler.before("escape", "vitehub_math_inline", (state, silent) => {
