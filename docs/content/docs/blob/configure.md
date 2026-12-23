@@ -771,6 +771,6 @@ export default defineConfig({
 :::
 ::
 
-Reads, writes, multipart uploads, and `blob.sign()` work as with an account key. A signed URL uses a user delegation SAS, which lasts at most 7 days. If the role covers only the container, also give the identity the **Storage Blob Delegator** role on the storage account, or signing fails.
+Reads, writes, multipart uploads, and `blob.sign()` work as with an account key. A signed URL uses a user delegation SAS. The SDK starts the 7-day delegation key one minute early to allow for clock differences. Set `expiresIn` and `defaultUrlExpiresIn` to at most 604740 seconds. If the role covers only the container, also give the identity the **Storage Blob Delegator** role on the storage account, or signing fails.
 
 A store that mixes an identity with a stored key fails the build with [`BLOB_KEYLESS_OPTIONS_INVALID`](/docs/blob/diagnostics/blob_keyless_options_invalid). On Vercel, a missing or refused token gives the same [`BLOB_OIDC_TOKEN_MISSING`](/docs/blob/diagnostics/blob_oidc_token_missing) and [`BLOB_OIDC_EXCHANGE_FAILED`](/docs/blob/diagnostics/blob_oidc_exchange_failed) causes as S3 and GCS. Cloudflare has no `federated_credentials` provider for Azure, so a Worker still needs a stored key.

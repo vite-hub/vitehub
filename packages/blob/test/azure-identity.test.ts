@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { normalizeBlobOptions } from "../src/config.ts"
 import { azureIdentity } from "../src/drivers/azure-identity.ts"
 import { createDriver } from "../src/drivers/azure.ts"
+import { createBlobStorage } from "../src/storage.ts"
 import { routeFetch } from "./fixtures/keyless-providers.ts"
 
 const store = { accountName: "mystorage", container: "media", driver: "azure" } as const
@@ -61,6 +62,15 @@ describe("azure identity", () => {
     expect(await credential?.getToken(scope)).toEqual({ expiresOnTimestamp: expect.any(Number), token: "entra" })
   })
 
+  it.each([{ managedIdentity: true }, { clientId: "client", tenantId: "tenant" }])("refuses a shortened delegation SAS with %o", async (identity) => {
+    const storage = createBlobStorage(createDriver({ ...store, ...identity }), "default", { images: false })
+    for (const method of ["GET", "PUT"] as const) {
+      const [error] = await storage.sign("a.txt", { expiresIn: 604741, method })
+      expect(error?.code).toBe("BLOB_OPERATION_UNSUPPORTED")
+      expect(error?.message).toContain("at most 604740 seconds")
+    }
+  })
+
   it("never falls back to a stored key when the exchange fails", async () => {
     vi.stubEnv("AZURE_STORAGE_ACCOUNT_NAME", "mystorage")
     vi.stubEnv("AZURE_STORAGE_KEY", "c3RvcmVkLWtleQ==")
@@ -85,6 +95,7 @@ describe("azure identity config", () => {
     [{ ...store, tenantId: "tenant" }, "`tenantId` without `clientId`"],
     [{ ...store, clientId: "client" }, "`clientId` without `managedIdentity` or `tenantId`"],
     [{ ...store, clientId: "client", tenantId: " " }, "non-empty `tenantId`"],
+    [{ ...store, defaultUrlExpiresIn: 604800, managedIdentity: true }, "above 604740"],
     [{ ...store, accountKey: "key", managedIdentity: true }, "sets `accountKey` with `managedIdentity`"],
     [{ ...store, clientId: "client", sasToken: "sas", tenantId: "tenant" }, "sets `sasToken` with `tenantId`"],
   ])("refuses %o", (options, message) => {
