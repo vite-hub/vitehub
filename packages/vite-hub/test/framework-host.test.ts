@@ -72,11 +72,44 @@ describe("the build half of the framework host", () => {
 
     expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
     expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
+    expect(process.env.VITEHUB_PRERENDER_KV).toBeUndefined()
     expect([...environments], "Phase one already ran the app's plugins on the framework's code.").toEqual(["nitro"])
     const server = await outputText(join(root, ".output/server"))
     expect(server).not.toContain("__USER_PLUGIN__")
     expect(server.match(/from-the-user-plugin/g)).toHaveLength(2)
     expect(await readFile(join(root, ".output/public/about/index.html"), "utf8")).toBe("<p>about</p>\n")
+  })
+
+  it("gives the framework's build the discovered Agent names and the KV options of the app", { timeout: 240_000 }, async () => {
+    const root = await app()
+    await mkdir(join(root, "server/agents"))
+    await writeFile(join(root, "server/agents/durable.ts"), `
+      import { defineAgent } from "vite-hub/agent"
+      export default defineAgent({ driver: { model: "test/model", instructions: "Answer." } })
+    `)
+    await writeFile(join(root, "framework/entry.ts"), `
+      import durable from "../server/agents/durable"
+      export default { fetch: async () => Response.json({ agent: typeof durable }) }
+    `)
+    const host = frameworkBuild({ ...options, agent: true, kv: { driver: "fs-lite", base: ".custom-kv" } })
+
+    try {
+      const phaseOne = await createBuilder({
+        configFile: false, logLevel: "silent", root,
+        plugins: [host.plugins()],
+        environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
+      })
+      await phaseOne.build(phaseOne.environments.ssr!)
+
+      const built = await readFile(join(root, "framework-out/entry.js"), "utf8")
+      expect(built, "A route of the framework starts this Agent as a Workflow run, as a route of server/api does.").toMatch(/withDiscoveredAgentName\(\s*defineAgent\([^]*?\),\s*"durable"\s*\)/)
+      expect(built, "Nitro bundles the Agent runtime one time, in phase two.").toMatch(/import \{[^}]*withDiscoveredAgentName[^}]*\} from "[^"]*\/server\/internal\.[jt]s"/)
+      expect(JSON.parse(process.env.VITEHUB_PRERENDER_KV ?? "null")).toMatchObject({ store: { base: ".custom-kv", driver: "fs-lite" } })
+    }
+    finally {
+      delete process.env.VITEHUB_PRERENDER
+      delete process.env.VITEHUB_PRERENDER_KV
+    }
   })
 
   it("stops when the adapter runs before Vite resolved a config", async () => {

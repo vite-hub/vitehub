@@ -12,8 +12,13 @@
  * - Phase two has only the Vite plugins that the caller passes as the app's own. They build `server/` as they do in
  *   dev. They stay out of the `ssr` environment, because phase one already ran them on the framework's code.
  * - The framework prerenders in phase one, in plain Node, where the external ViteHub runtime has no generated config.
- *   Phase one sets `VITEHUB_PRERENDER=1` in the process environment for that time. A runtime that reads it resolves
- *   its store as Nitro's prerender does, so a Cloudflare KV store reads the local folder and not a binding.
+ *   Phase one sets `VITEHUB_PRERENDER=1` in the process environment for that time, and the variables of each plugin's
+ *   `vitehub.frameworkPrerenderEnv()`, which carry the options that the plugin resolved. A runtime that reads them
+ *   resolves its store as Nitro's prerender does, so KV reads the configured store, and the local folder for a
+ *   Cloudflare store. The environment reaches a prerender that runs in a child process.
+ * - Phase one bundles its own copy of the app's `server/` modules that a framework route imports. It runs the Agent
+ *   plugin's transform on them, so an Agent Definition has the same discovered name in both copies, and keeps the
+ *   Agent runtime file of that transform external.
  * - Phase two keeps each prerendered page as `about.html` and as `about/index.html`. Nitro's Node server serves
  *   `/about` only from the second. Cloudflare serves it from the first and redirects to `/about/` without it.
  *
@@ -22,11 +27,19 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
-import { createBuilder, mergeConfig, type ConfigEnv, type Plugin, type PluginOption, type InlineConfig, type ResolvedConfig } from "vite"
+import { createBuilder, mergeConfig, type ConfigEnv, type Environment, type Plugin, type PluginOption, type InlineConfig, type ResolvedConfig } from "vite"
 
 import { vitehub, type ViteHubOptions } from "../index.ts"
+import type { AgentDefinitionTransform } from "./nitro-replay.ts"
 import { isSharedRuntimeImport } from "./shared-runtime.ts"
 import { flattenPlugins } from "./vite-config-file.ts"
+
+type ContributingPlugin = Plugin & {
+  vitehub?: {
+    agent?: { transformAgentDefinition?: AgentDefinitionTransform, workflowModules?: { serverInternal?: string } }
+    frameworkPrerenderEnv?: () => Record<string, string>
+  }
+}
 
 async function gated(option: PluginOption, wanted: (env: ConfigEnv) => boolean): Promise<Plugin[]> {
   const plugins = await flattenPlugins([option])
@@ -72,12 +85,18 @@ export interface FrameworkBuild {
 export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
   let resolved: ResolvedConfig | undefined
   let beside: PluginOption[] = []
+  let hub: Promise<ContributingPlugin[]> = Promise.resolve([])
+  let prerenderEnv: Record<string, string> = {}
+  const builds = (environment: Environment) => environment.mode === "build" && environment.config.consumer === "server"
 
   const phaseOne: Plugin = {
     name: "vite-hub/framework-build",
     enforce: "pre",
     async config(config, env) {
-      if (env.command === "build") process.env.VITEHUB_PRERENDER = "1"
+      if (env.command === "build") {
+        prerenderEnv = Object.assign({ VITEHUB_PRERENDER: "1" }, ...(await hub).map(plugin => plugin.vitehub?.frameworkPrerenderEnv?.()))
+        Object.assign(process.env, prerenderEnv)
+      }
       const entries = config.plugins ?? []
       const groups = await Promise.all(entries.map(entry => flattenPlugins([entry])))
       beside = entries.filter((_, index) => !groups[index]!.includes(phaseOne))
@@ -87,19 +106,32 @@ export function frameworkBuild(options: ViteHubOptions = {}): FrameworkBuild {
     },
     resolveId: {
       order: "pre",
-      handler(id) {
-        if (this.environment.mode === "build" && this.environment.config.consumer === "server" && isSharedRuntimeImport(id)) return { id, external: true }
+      async handler(id) {
+        if (!builds(this.environment)) return
+        if (isSharedRuntimeImport(id)) return { id, external: true }
+        if ((await hub).some(plugin => plugin.vitehub?.agent?.workflowModules?.serverInternal === id)) return { id, external: true }
+      },
+    },
+    transform: {
+      filter: { id: /\.[cm]?[jt]s(?:[?#]|$)/i },
+      async handler(code, id) {
+        if (!builds(this.environment) || !resolved) return
+        const transform = (await hub).find(plugin => plugin.vitehub?.agent?.transformAgentDefinition)?.vitehub?.agent?.transformAgentDefinition
+        return await transform?.(code, id, {
+          root: resolved.root,
+          resolve: async (specifier, importer) => (await this.resolve(specifier, importer, { skipSelf: true }))?.id,
+        })
       },
     },
   }
 
   return {
-    plugins: ({ dev = true } = {}) => [phaseOne, gated(vitehub(options), env => env.command === "serve" && dev)],
+    plugins: ({ dev = true } = {}) => [phaseOne, hub = gated(vitehub(options), env => env.command === "serve" && dev)],
     root: () => resolved?.root ?? process.cwd(),
     pluginsBeside: () => beside,
     async buildServer(input) {
       if (!resolved) throw new Error("[vite-hub] The framework build did not resolve a Vite config before it called the ViteHub adapter.")
-      delete process.env.VITEHUB_PRERENDER
+      for (const name of Object.keys(prerenderEnv)) delete process.env[name]
       writeBothPageFiles(input.publicDir)
       const own = await flattenPlugins(input.plugins ?? [])
       for (const plugin of own) {

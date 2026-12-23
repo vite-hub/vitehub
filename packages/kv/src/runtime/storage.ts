@@ -71,6 +71,9 @@ function hostedConfig(): HostedConfig {
     return { kv: generatedConfig.kv, ...(loadDatabases ? { loadDatabases } : {}) }
   }
   const env = typeof process !== "undefined" ? process.env : {}
+  const prerender = readEnv(env, "VITEHUB_PRERENDER_KV")
+  // SAFETY: the KV Vite plugin wrote this value with JSON.stringify from the stores it resolved for a prerender.
+  if (prerender) return { kv: JSON.parse(prerender) as ResolvedKVModuleOptions | false }
   return { kv: normalizeKVOptions(undefined, { env, hosting: inferHosting(env), prerender: readEnv(env, "VITEHUB_PRERENDER") === "1" }) || false }
 }
 

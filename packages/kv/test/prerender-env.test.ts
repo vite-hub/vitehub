@@ -16,6 +16,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   delete process.env.VITEHUB_HOST
   delete process.env.VITEHUB_PRERENDER
+  delete process.env.VITEHUB_PRERENDER_KV
   await rm(directory, { force: true, recursive: true })
 })
 
@@ -26,6 +27,35 @@ it("reads the local folder of a Cloudflare store while a framework prerenders in
     expect(await kv.set("visits", 3)).toEqual([undefined, undefined])
     expect(await kv.get("visits")).toEqual([undefined, 3])
     expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV"))).toBe(true)
+  }
+  finally {
+    await disposeKVStores()
+  }
+})
+
+it("reads the store of the app's KV options while a framework prerenders in plain Node", async () => {
+  const { hubKV } = await import("../src/vite.ts")
+  Object.assign(process.env, { VITEHUB_PRERENDER: "1" }, hubKV({ driver: "fs-lite", base: ".custom-kv" }, { hosting: "node" }).vitehub.frameworkPrerenderEnv())
+  delete process.env.VITEHUB_HOST
+  const { disposeKVStores, kv } = await import("../src/runtime/storage.ts")
+  try {
+    expect(await kv.set("visits", 3)).toEqual([undefined, undefined])
+    expect(await kv.get("visits")).toEqual([undefined, 3])
+    expect(existsSync(join(directory, ".custom-kv"))).toBe(true)
+    expect(existsSync(join(directory, ".vitehub"))).toBe(false)
+  }
+  finally {
+    await disposeKVStores()
+  }
+})
+
+it("keeps the local folder of a Cloudflare store when the app's KV options reach the prerender", async () => {
+  const { hubKV } = await import("../src/vite.ts")
+  Object.assign(process.env, { VITEHUB_PRERENDER: "1" }, hubKV({ driver: "cloudflare", binding: "CACHE" }, { hosting: "cloudflare" }).vitehub.frameworkPrerenderEnv())
+  const { disposeKVStores, kv } = await import("../src/runtime/storage.ts")
+  try {
+    expect(await kv.set("visits", 3)).toEqual([undefined, undefined])
+    expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/CACHE"))).toBe(true)
   }
   finally {
     await disposeKVStores()

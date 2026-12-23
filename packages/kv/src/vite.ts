@@ -84,7 +84,14 @@ export type KVVitePlugin = Plugin & {
     name: string
     setup: (nitro: KVNitroBuild) => void
   }
-  vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }
+  vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
+    operations: readonly OperationContributionEntry[]
+    /**
+     * The process environment for a framework that prerenders in plain Node, outside Nitro. `VITEHUB_PRERENDER_KV`
+     * holds the stores as Nitro's prerender resolves them, and the KV runtime reads it when it has no generated config.
+     */
+    frameworkPrerenderEnv: () => Record<string, string>
+  }
 }
 
 export function hubKVOptionalPeerResolver(): Plugin {
@@ -459,6 +466,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       },
     },
     vitehub: {
+      frameworkPrerenderEnv: () => ({ VITEHUB_PRERENDER_KV: JSON.stringify(resolveKVViteConfig(options, { hosting: hosting(), prerender: true }).kv) }),
       durability: () => {
         const kv = getConfig().kv
         if (!kv) return []
