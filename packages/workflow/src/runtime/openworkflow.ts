@@ -1,4 +1,4 @@
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { retryDelayMs } from "@vite-hub/runtime/grammar"
 import { readNonRetryableStepResult, runSerializedWorkflowHandler, toNonRetryableStepResult } from "./execute.ts"
@@ -604,7 +604,7 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
   }
 
   // SAFETY: OpenWorkflow returns the result produced by the registered WorkflowDefinition<TResult>.
-  const result = (isSerializedResponse(run.output) ? deserializeResponse(run.output) : run.output) as TResult | undefined
+  const result = (tryDeserializeResponse(run.output) ?? run.output) as TResult | undefined
   const status = normalizeOpenWorkflowRunStatus(run)
   return {
     ...(status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
