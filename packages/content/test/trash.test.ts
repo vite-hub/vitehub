@@ -4,20 +4,17 @@ import { z } from "zod"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { documents, singleton } from "../src/collections.ts"
-import { contentTrashRef, defineContent } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { contentTrashRef } from "../src/index.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
 const fields = { title: z.string() }
 
 async function setup(options: { failDraftCommits?: () => boolean } = {}) {
-  const workspace = await historyWorkspace(cleanup, {
+  const workspace = await createHistoryWorkspace({
     wrap: (store) => {
       const commit = store.history.commit.bind(store.history)
       store.history.commit = async (input) => {
@@ -26,16 +23,14 @@ async function setup(options: { failDraftCommits?: () => boolean } = {}) {
       }
     },
   })
-  const content = defineContent({
+  const content = createContent({
     workspace,
     collections: {
       posts: documents({ path: "posts/*.md", fields }),
       docs: documents({ path: "docs/{locale}/*.md", locales: ["en", "es"], fields }),
       settings: singleton({ path: "settings.json", fields }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   return { content, workspace, posts: content.collection("posts"), docs: content.collection("docs"), settings: content.collection("settings") }
 }
 
