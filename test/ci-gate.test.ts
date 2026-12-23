@@ -379,6 +379,7 @@ exit 7
     "package-tests",
     "typecheck",
     "ui-sdk",
+    "agent-frameworks",
     "registry",
     "dev-start",
     "docs",

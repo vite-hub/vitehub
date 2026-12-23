@@ -23,7 +23,7 @@ const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
 const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
-const optionalPeers = ["@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "vite", "vite-doctor", "vitest", "vue"]
+const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
 const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
 const parallelism = availableParallelism()
 const processSlots = createLimit(parallelism)
@@ -58,6 +58,10 @@ async function settled<T>(tasks: Iterable<Promise<T>>) {
     if (result.status === "rejected") throw result.reason
     return result.value
   })
+}
+
+function isNodeImportable(contract: (typeof publicPackageExportContracts)[number]) {
+  return isJavaScriptModule(contract.target) && contract.kind !== "svelte-source"
 }
 
 function isJavaScriptModule(target: string) {
@@ -158,6 +162,8 @@ async function requiredPeerSpecs() {
     "drizzle-orm": await installedVersion(join(repoRoot, "packages/database/node_modules/drizzle-orm/package.json")),
     nitro: await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/nitro/package.json")),
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
+    react: agentManifest.peerDependencies!.react!,
+    svelte: agentManifest.peerDependencies!.svelte!,
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     vue: await installedVersion(join(repoRoot, "packages/agent/node_modules/vue/package.json")),
     workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
@@ -372,7 +378,7 @@ async function importPackageWithoutRootFallback(
     }
     const importableContracts = publicPackageExportContracts
       .filter(contract => contract.packageName === info.packageName
-        && isJavaScriptModule(contract.target)
+        && isNodeImportable(contract)
         && (includeOptionalPeers || contract.optionalRuntimePeers.length === 0))
     const cloudflareContracts = importableContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
     await settled([
@@ -624,6 +630,8 @@ async function addOptionalPeers(appDir: string) {
   const agentManifest = await readManifest(join(appDir, "node_modules/@vite-hub/agent/package.json"))
   const tiptapVersion = await installedVersion(join(repoRoot, "packages/ui/node_modules/@tiptap/vue-3/package.json"))
   const peers = {
+    "@ai-sdk/react": agentManifest.peerDependencies!["@ai-sdk/react"]!,
+    "@ai-sdk/svelte": agentManifest.peerDependencies!["@ai-sdk/svelte"]!,
     "@emulators/ai": agentManifest.peerDependencies!["@emulators/ai"]!,
     "@emulators/core": agentManifest.peerDependencies!["@emulators/core"]!,
     "@formisch/vue": await installedVersion(join(repoRoot, "packages/forms/node_modules/@formisch/vue/package.json")),
@@ -1122,8 +1130,7 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("public package e
       expect(Object.keys(optionalPeerSpecs)).toEqual(optionalPeers)
       await assertResolution(appDir, optionalPeerProbes, true)
       await settled(optionalPeers.map(optionalPeer => importPackagesWithoutDeclarationPeer(root, specs, packedManifests, optionalPeer, peerSpecs)))
-      const presentPeerContracts = publicPackageExportContracts
-        .filter(contract => isJavaScriptModule(contract.target))
+      const presentPeerContracts = publicPackageExportContracts.filter(isNodeImportable)
       const presentCloudflareContracts = presentPeerContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
       await settled([
         importSpecifiers(appDir, presentPeerContracts

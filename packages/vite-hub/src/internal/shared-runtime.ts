@@ -12,7 +12,7 @@
  * The other plugins resolve the import first and the plugin drops their answer, so a guard that rejects an import of
  * a disabled feature still stops the build or the request.
  *
- * Client subpaths such as `vite-hub/auth/vue` render with the framework and stay in the importing environment.
+ * Client subpaths such as `vite-hub/auth/vue` and `vite-hub/agent/react` render with the framework and stay in the importing environment.
  * A dev environment that runs in the Vite process, such as the one the ViteHub CLI loads project code in, and Vitest
  * have no Nitro dev worker, so their imports stay as they are.
  */
@@ -23,7 +23,7 @@ import { viteHubPackagePath } from "../vitest-inline.ts"
 const proxyPrefix = "\0vite-hub/shared-runtime:"
 const exportsPrefix = "virtual:vite-hub/shared-runtime/"
 const viteHubImport = /^@?vite-hub\/([^?#]+)$/
-const clientSegment = /^(?:vue|client|ui|editor|page|.+\.\w+)$/
+const clientSegment = /^(?:vue|react|svelte|client|ui|editor|page|.+\.\w+)$/
 
 /** Whether `id` is a ViteHub import that server environments share, such as `vite-hub/kv` or `@vite-hub/queue`. */
 export function isSharedRuntimeImport(id: string): boolean {
