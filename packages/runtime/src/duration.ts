@@ -74,6 +74,10 @@ function describe(value: unknown): string {
 }
 
 function toMilliseconds(amount: string, size: number, round?: "ceil"): number {
+  if (/^\d+$/.test(amount)) {
+    const milliseconds = Number(amount) * size
+    if (Number.isSafeInteger(milliseconds)) return milliseconds
+  }
   const [mantissa = "", exponentText = "0"] = amount.toLowerCase().split("e")
   const [whole = "", fraction = ""] = mantissa.split(".")
   const significant = `${whole}${fraction}`.replace(/^0+/, "")
