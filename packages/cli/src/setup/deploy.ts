@@ -13,7 +13,7 @@ import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
-import { build, readBuildOutput } from "./build-output.ts"
+import { build, readBuildOutput, requireBuildScript } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
 import { checkoutPushError, formatDeployCheckouts, prepareDeployCheckouts, pushDeployCheckouts } from "./deploy/checkouts.ts"
@@ -316,6 +316,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     }
   }
 
+  if (args.build) await requireBuildScript(project)
   const provisioned = args.provision && !args.temporary && !args.preview
     ? await provisionForDeploy({ build: args.build, credentials, host, json: args.json, link, rerun: rerunCommand(args, { provision: false }), yes: args.yes }, context)
     : undefined
