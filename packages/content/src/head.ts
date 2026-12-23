@@ -114,7 +114,7 @@ const descriptionFields = ["description", "summary", "excerpt"]
 const titleFields = ["title", "name", "label", "heading"]
 
 function text(value: unknown): string | undefined {
-  return String(value) === value && value.trim() ? value.trim() : undefined
+  return typeof value === "string" ? value.trim() || undefined : undefined
 }
 
 function firstText(data: Record<string, unknown>, fields: readonly string[]): string | undefined {
@@ -170,13 +170,15 @@ export function contentHead(document: ContentHeadDocument | null | undefined, op
   const seo = isRecord(seoValue) ? seoValue : {}
   const site = options.site ?? {}
   const defaults = options.defaults ?? {}
-  const resolveImage = options.resolveImage ?? defaultContentImageUrl
 
   const titleField = text(options.collection?.titleField)
   const pageTitle = text(seo.title) ?? firstText(data, titleField ? [titleField, ...titleFields] : titleFields)
   const description = text(seo.description) ?? firstText(data, descriptionFields) ?? text(defaults.description)
   const imageValue = seo.image ?? defaults.image
-  const image = absolute(imageValue === undefined || imageValue === null ? undefined : resolveImage(imageValue) ?? undefined, site.url)
+  const imageUrl = options.resolveImage
+    ? imageValue === undefined || imageValue === null ? undefined : options.resolveImage(imageValue) ?? undefined
+    : defaultContentImageUrl(seo.image) ?? defaultContentImageUrl(defaults.image)
+  const image = absolute(imageUrl, site.url)
   const path = text(document?.url)
   const locale = text(document?.locale)
   const alternates = Array.isArray(document?.alternates) ? document.alternates.filter(page => text(page?.locale) && text(page?.url)) : []
