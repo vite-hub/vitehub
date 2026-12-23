@@ -82,6 +82,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_C0014: withFix("Set `run` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ async run(event, step) { ... } })`."),
     WORKFLOW_C0015: withFix("Pass one object to `defineWorkflow()` with only `run`, `schema`, and `concurrency`, such as `defineWorkflow({ schema, async run(event, step) { ... } })`. `handler` is now `run(event, step)`: read the payload from `event.payload` and wrap each side effect in `step.do(name, fn)`. The file path is the Workflow name, so do not pass a name."),
     WORKFLOW_C0017: withFix("Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`."),
+    WORKFLOW_LAMBDA_REQUIRES_POSTGRES: {
+      why: "AWS Lambda cannot persist Workflow runs in a local SQLite file.",
+      fix: "Set `workflow.postgres.url` and call `startOpenWorkflowWorker()` in a long-lived process outside Lambda.",
+    },
     WORKFLOW_C0020: withFix("Set `workflow: { driver: \"openworkflow\", sqlite: { path: \".vitehub/data/workflow.sqlite\" } }` or `workflow.postgres.url`, and start the worker with `startOpenWorkflowWorker()`."),
     WORKFLOW_CONCURRENCY_BINDING_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,

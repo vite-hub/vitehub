@@ -1131,6 +1131,16 @@ describe("workflow runtime", () => {
     expect(newStop).toHaveBeenCalledOnce()
   })
 
+  it("rejects the SQLite fallback on AWS Lambda and accepts runtime Postgres", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "workflow")
+    const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
+    await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_LAMBDA_REQUIRES_POSTGRES" })
+    expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
+    vi.stubEnv("OPENWORKFLOW_POSTGRES_URL", "postgres://localhost/shared-workflows")
+    await getOpenWorkflowRuntime(config)
+    expect(openWorkflowMock.connect).toHaveBeenCalledWith("postgres://localhost/shared-workflows", expect.anything())
+  })
+
   it("reads OpenWorkflow Postgres connection options from runtime environment", async () => {
     process.env.OPENWORKFLOW_NAMESPACE_ID = "staging"
     process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/env"
