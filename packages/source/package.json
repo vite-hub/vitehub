@@ -53,6 +53,11 @@
       "import": "./dist/internal/files.js",
       "default": "./dist/internal/files.js"
     },
+    "./internal/ignores": {
+      "types": "./dist/internal/ignores.d.ts",
+      "import": "./dist/internal/ignores.js",
+      "default": "./dist/internal/ignores.js"
+    },
     "./internal/registry": {
       "types": "./dist/internal/registry.d.ts",
       "import": "./dist/internal/registry.js",
