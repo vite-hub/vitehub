@@ -1,4 +1,5 @@
 import "./channel-extensions.ts"
+export { untrackedChannelWebhook } from "./internal/channel-delivery.ts"
 export { messageChannelReplyBody, messageChannelDeliveredReplyBody } from "./internal/message-channel-delivery-body.ts"
 export { matchesGitHubPullRequestFilter } from './internal/github-pull-request-filter.ts'
 export { channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
