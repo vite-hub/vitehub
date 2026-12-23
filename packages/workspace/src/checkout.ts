@@ -200,12 +200,15 @@ export function mergeText(base: string, local: string, remote: string, labels: {
   let conflicts = 0
   const conflict = (localLines: string[], remoteLines: string[]) => {
     conflicts++
-    const close = (part: string[]) => part.length && !part.at(-1)!.endsWith("\n") ? [...part.slice(0, -1), `${part.at(-1)!}\n`] : part
-    out.push(`<<<<<<< ${labels.local}\n`, ...close(localLines), "=======\n", ...close(remoteLines), `>>>>>>> ${labels.remote}\n`)
+    const close = (part: string[]) => {
+      const text = part.join("")
+      return text && !text.endsWith("\n") ? `${text}\n` : text
+    }
+    out.push(`<<<<<<< ${labels.local}\n`, close(localLines), "=======\n", close(remoteLines), `>>>>>>> ${labels.remote}\n`)
   }
   const chunk = (baseLines: string[], localLines: string[], remoteLines: string[]) => {
-    if (same(localLines, baseLines)) out.push(...remoteLines)
-    else if (same(remoteLines, baseLines) || same(localLines, remoteLines)) out.push(...localLines)
+    if (same(localLines, baseLines)) out.push(remoteLines.join(""))
+    else if (same(remoteLines, baseLines) || same(localLines, remoteLines)) out.push(localLines.join(""))
     else if (baseLines.length === localLines.length && baseLines.length === remoteLines.length) {
       let localRun: string[] = []
       let remoteRun: string[] = []
