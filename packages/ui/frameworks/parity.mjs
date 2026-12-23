@@ -265,6 +265,7 @@ for (const example of examples) {
             ...step,
             accessibility: step.accessibility.map((line, row) => moved(step.step, "accessibility", line, expected.steps[index].accessibility[row])),
             focus: moved(step.step, "focus", step.focus, expected.steps[index].focus),
+            resources: step.resources.map((line, row) => line !== expected.steps[index].resources[row] && accepted("resources", step.step, line) ? expected.steps[index].resources[row] : line),
             styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
               const base = expected.steps[index]?.styles[part]
               if (!base) return [part, values]
