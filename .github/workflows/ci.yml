@@ -117,6 +117,13 @@ jobs:
             "node-floor",
             "prepublish-contracts",
             "verify-providers",
+            "service-tests",
+            "agent-codex-emulator",
+            "consumer-contracts",
+            "consumer-nuxt-4-7",
+            "codemods-node-22",
+            "docs-demo",
+            "console",
           ])
           // Deploys and the docs release gate run only on a push to main.
           const deployJobs = new Set(["docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy"])
@@ -134,16 +141,9 @@ jobs:
           const stackedSkippedJobs = new Set([
             "ui-sdk",
             "registry",
-            "service-tests",
-            "agent-codex-emulator",
-            "consumer-contracts",
-            "consumer-nuxt-4-7",
-            "codemods-node-22",
             "dev-start",
             "docs",
             "docs-snippets",
-            "docs-demo",
-            "console",
             "console-pixels",
             "schedule-os-select",
             "formal-select",
@@ -581,7 +581,7 @@ jobs:
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -655,7 +655,7 @@ jobs:
   # the docs pin. Keep CODEX_VERSION equal to the `@openai/codex@<version>` in packages/agent/README.md.
   agent-codex-emulator:
     name: agent codex on the AI emulator
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -666,38 +666,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          # The workspace files pin the T3 provider runtime, the AI emulator, and their dependencies. CODEX_VERSION and
-          # the README pin live in this file and in packages/agent.
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/agent packages/gateways package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch the Agent package, the gateways, the workspace dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       # Outside the workspace, so the lockfile does not change, as Codex is an optional peer of the Agent package. The
       # version is exact. The Agent finds this `codex` on PATH.
       - name: Install Codex
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: | # zizmor: ignore[adhoc-packages]
           npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts --no-audit --no-fund "@openai/codex@$CODEX_VERSION"
           echo "$RUNNER_TEMP/codex/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build the Agent package and its workspace dependencies
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/agent#build
       - name: Run real Codex on the AI emulator
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent
         env:
           VITEHUB_TEST_REAL_CODEX: "1"
@@ -709,14 +689,12 @@ jobs:
           fi
           vp test run test/emulate-codex.test.ts test/native-codex.test.ts --maxWorkers=1
 
-  # Consumer contracts run on push, and on pull requests that change the Nuxt
-  # primitives harness or a package that it packs. Shard 1/3 took a median of
-  # 11.7 minutes in successful runs, so other pull requests skip them.
-  # test/ci-gate.test.ts checks that the paths below include every package
-  # that the Nuxt primitives rows pack.
+  # Consumer contracts run on push. They almost never fail on a pull request and
+  # hold four runners, so a pull request leaves them to main. To run them on a
+  # branch, use `gh workflow run ci.yml --ref <branch>`.
   consumer-contracts:
     name: consumer contracts (${{ matrix.shard }})
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -729,47 +707,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      # Each consumer job selects itself. A separate select job made both wait for a runner twice.
-      - &select-consumer
-        name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- ':(exclude,glob)packages/*/test/**' \
-            test/consumer/nuxt-primitives test/consumer/nuxt-primitives.test.ts test/consumer/packed-app.ts test/consumer/vitest.config.ts \
-            test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
-            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/compress packages/connections \
-            packages/cms packages/content packages/i18n \
-            packages/daemon packages/database packages/device packages/email packages/env packages/flags packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/payments packages/queue \
-            packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
-            packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
-            package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
-            echo "This change does not touch the Nuxt primitives harness, a package that it packs, the workspace dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
       - &consumer-setup
-        if: ${{ steps.changed.outputs.run == 'true' }}
         uses: ./.github/actions/setup
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup-deno
+      - uses: ./.github/actions/setup-deno
       - &consumer-task-image
         name: Pull the Sandbox Task image
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           docker pull --quiet mirror.gcr.io/library/node:24-bookworm
           docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
       - &consumer-chromium
         name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: pnpm exec playwright-core install --only-shell chromium
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run test:consumer --shard=${{ matrix.shard }}
+      - run: vp run test:consumer --shard=${{ matrix.shard }}
         timeout-minutes: 20
 
   # As package-tests-success, for the consumer matrix.
@@ -790,20 +739,17 @@ jobs:
   # primitive in Node and Cloudflare, dev and build.
   consumer-nuxt-4-7:
     name: consumer contracts (Nuxt 4.7)
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - *select-consumer
       - *consumer-setup
       - *consumer-task-image
       - *consumer-chromium
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run test:consumer -t Nuxt
+      - run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
 
@@ -812,7 +758,7 @@ jobs:
   # that floor.
   codemods-node-22:
     name: codemods on node 22.12
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -821,32 +767,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/codemods packages/internal package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch the codemods, their dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t @vite-hub/codemods#build
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - run: vp run --cache -t @vite-hub/codemods#build
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.12.0"
       - name: Run the codemods CLI on Node.js 22.12
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           node -e 'if (process.version !== "v22.12.0") throw new Error("Expected Node.js v22.12.0, got " + process.version)'
           fixture="$RUNNER_TEMP/env-schema"
@@ -1152,27 +1080,20 @@ jobs:
   # The Lumen docs demo in packages/docs/playground: the same build and Worker check as vitehub.dev, on the workspace packages.
   docs-demo:
     name: docs demo
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - *select-beyond-tests
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
 
       # Cache the package builds, but generate the deployable app in this job, as the docs job does.
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t vite-hub#build
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t @vite-hub/docs#build
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --no-cache --filter playground-docs-demo build
+      - run: vp run --cache -t vite-hub#build
+      - run: vp run --cache -t @vite-hub/docs#build
+      - run: vp run --no-cache --filter playground-docs-demo build
       - name: Verify Worker bundle
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./node_modules/.bin/wrangler deploy --dry-run --config packages/docs/playground/.output/server/wrangler.json
       - name: Upload Worker bundle
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -1269,7 +1190,7 @@ jobs:
   # deploy check, and on pushes to main it is the build that console-deploy deploys.
   console:
     name: hosted console (${{ matrix.host }})
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -1283,32 +1204,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - *select-beyond-tests
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
 
       # The Console page imports built packages, such as vite-hub/console/sections.
       # Setup and this build both use Node 24, so reuse the docs postinstall builds.
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t vite-hub#build
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter vite-hub build:console-account
+      - run: vp run --cache -t vite-hub#build
+      - run: vp run --filter vite-hub build:console-account
       # The app bundles the page, so the marker goes in before the app build.
       - name: Identify Console build
-        if: ${{ matrix.host == 'cloudflare' && steps.changed.outputs.run == 'true' }}
+        if: ${{ matrix.host == 'cloudflare' }}
         run: |
           marker="<meta name=\"vitehub-deploy\" content=\"${GITHUB_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}\">"
           sed -i "s|</head>|${marker}</head>|" packages/vite-hub/.vitehub/console-account/index.html
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter @vite-hub/console build
+      - run: vp run --filter @vite-hub/console build
       - name: Verify Worker configuration
-        if: ${{ matrix.host == 'cloudflare' && steps.changed.outputs.run == 'true' }}
+        if: ${{ matrix.host == 'cloudflare' }}
         run: ./node_modules/.bin/wrangler deploy --dry-run --config packages/console/.output/server/wrangler.json --name vitehub-console
       - name: Smoke-test the running Console and its env values
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/console
         run: node scripts/host-smoke.mjs "$VITEHUB_HOST"
       # The page goes along, so console-deploy reads the marker from it.

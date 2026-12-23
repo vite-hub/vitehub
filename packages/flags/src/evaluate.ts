@@ -21,8 +21,12 @@ export function isFlagValue(flag: AnyFlag, value: unknown): value is boolean | s
 }
 
 /** A rule of the flag, or `undefined` when the value has another shape or a value that the flag does not have. */
-export function parseFlagRule(flag: AnyFlag, value: unknown): FlagRule | undefined {
+export function parseFlagRule(flag: AnyFlag, value: unknown, options?: { coerceBoolean: boolean }): FlagRule | undefined {
   const result = v.safeParse(ruleSchema, value)
+  if (result.success && options?.coerceBoolean && !flag.values) {
+    const { value } = result.output
+    if (value === "true" || value === "false") result.output.value = value === "true"
+  }
   if (!result.success || !isFlagValue(flag, result.output.value)) return undefined
   return result.output
 }
@@ -49,7 +53,7 @@ function matchedCondition(name: string, rule: FlagRule, user: FlagUser | null): 
   if (rule.users?.includes(user.id)) return "users"
   const roles = userRoles(user)
   if (rule.roles?.some(role => roles.includes(role))) return "roles"
-  if (rule.percent !== undefined && percentBucket(name, user.id) < rule.percent * 100) return "percent"
+  if (rule.percent !== undefined && percentBucket(name, user.id) / 100 < rule.percent) return "percent"
   return undefined
 }
 

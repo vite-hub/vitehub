@@ -13,6 +13,7 @@ import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
 import { percentBucket } from "../src/evaluate.ts"
 import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
+import { flagsOperations } from "../src/operations.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
 import { createFlagsState } from "../src/vue.ts"
 
@@ -77,6 +78,25 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     installFlags({ definition, store, readUser: async request => users[(request as Request).headers.get("x-user") ?? ""] ?? null })
     return store
   }
+
+  it("converts boolean text only for boolean flags in flags.set", async () => {
+    installFlags({ definition: defineFlags({ mode: { values: ["auto", "true", "false"], default: "auto" }, enabled: { default: false } }), store: await createStore() })
+    const set = flagsOperations.find(operation => operation.name === "flags.set")!
+    for (const value of ["true", "false"]) {
+      await expect(set.run({ flag: "mode", value }, {} as never)).resolves.toMatchObject({ rule: { value } })
+      await expect(set.run({ flag: "enabled", value }, {} as never)).resolves.toMatchObject({ rule: { value: value === "true" } })
+    }
+  })
+
+  it("excludes the bucket at the exact rollout boundary", async () => {
+    await install()
+    const user = { id: "user_6658" }
+    expect(percentBucket("newEditor", user.id)).toBe(7)
+    await setFlagRule("newEditor", { value: true, percent: 0.07 })
+    expect((await useFlags({ user })).newEditor).toBe(false)
+    await setFlagRule("newEditor", { value: true, percent: 0.08 })
+    expect((await useFlags({ user })).newEditor).toBe(true)
+  })
 
   it("lets a rule without conditions win over a user's own choice (a kill switch)", async () => {
     await install()
