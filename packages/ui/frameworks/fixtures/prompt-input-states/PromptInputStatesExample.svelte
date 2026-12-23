@@ -8,6 +8,7 @@
   let log = $state("Nothing yet.");
   let attachClicks = $state(0);
   let sendClicks = $state(0);
+  let sendOff = $state(false);
 
   function sendClick() {
     sendClicks++;
@@ -26,13 +27,14 @@
     <PromptInputTextarea />
     <PromptInputToolbar>
       <PromptInputAttach onclick={() => { attachClicks++; }} />
-      <PromptInputSubmit onclick={sendClick} />
+      <PromptInputSubmit disabled={sendOff} onclick={sendClick} />
     </PromptInputToolbar>
   </PromptInput>
   <div>
     <button type="button" onclick={() => { disabled = !disabled; }}>Toggle disabled</button>
     <button type="button" onclick={() => { readonly = !readonly; }}>Toggle busy</button>
     <button type="button" onclick={() => { status = "streaming"; }}>Stream</button>
+    <button type="button" onclick={() => { sendOff = !sendOff; }}>Toggle send off</button>
   </div>
   <p data-slot="example-prompt-input-states-log" role="status">{log}</p>
   <p data-slot="example-prompt-input-states-clicks">{`attach ${attachClicks}, send ${sendClicks}`}</p>

@@ -3,9 +3,10 @@ import { ArrowUp, LoaderCircle, RefreshCw, Square } from "@lucide/vue";
 import { computed, useAttrs } from "vue";
 import { usePromptInput } from "./context.ts";
 import { submitView } from "./core.ts";
-import type { PromptInputSubmitSlots } from "./types.ts";
+import type { PromptInputSubmitProps, PromptInputSubmitSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
+const { disabled = false } = defineProps<PromptInputSubmitProps>();
 defineSlots<PromptInputSubmitSlots>();
 const attrs = useAttrs();
 const context = usePromptInput();
@@ -33,7 +34,7 @@ const scope = computed(() => ({ canSubmit: context?.canSubmit.value ?? false, pr
       :data-variant="view.variant"
       :data-loading="view.loading ? '' : undefined"
       :aria-label="view.label"
-      :disabled="view.inactive || view.loading"
+      :disabled="disabled || view.inactive || view.loading"
       @click="context.press()"
     >
       <slot v-bind="scope">

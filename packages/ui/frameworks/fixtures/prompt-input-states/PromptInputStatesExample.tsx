@@ -9,6 +9,7 @@ export function PromptInputStatesExample() {
   const [log, setLog] = useState("Nothing yet.");
   const [attachClicks, setAttachClicks] = useState(0);
   const [sendClicks, setSendClicks] = useState(0);
+  const [sendOff, setSendOff] = useState(false);
 
   function sendClick() {
     setSendClicks(count => count + 1);
@@ -27,13 +28,14 @@ export function PromptInputStatesExample() {
         <PromptInputTextarea />
         <PromptInputToolbar>
           <PromptInputAttach onClick={() => setAttachClicks(count => count + 1)} />
-          <PromptInputSubmit onClick={sendClick} />
+          <PromptInputSubmit disabled={sendOff} onClick={sendClick} />
         </PromptInputToolbar>
       </PromptInput>
       <div>
         <button type="button" onClick={() => setDisabled(!disabled)}>Toggle disabled</button>
         <button type="button" onClick={() => setReadonly(!readonly)}>Toggle busy</button>
         <button type="button" onClick={() => setStatus("streaming")}>Stream</button>
+        <button type="button" onClick={() => setSendOff(!sendOff)}>Toggle send off</button>
       </div>
       <p data-slot="example-prompt-input-states-log" role="status">{log}</p>
       <p data-slot="example-prompt-input-states-clicks">{`attach ${attachClicks}, send ${sendClicks}`}</p>

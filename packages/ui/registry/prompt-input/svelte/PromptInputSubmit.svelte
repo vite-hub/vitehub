@@ -7,10 +7,10 @@
   import type { NoEmits } from "../../core/contract.ts";
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import { submitView } from "../core.ts";
-  import type { PromptInputSubmitSlots } from "../types.ts";
+  import type { PromptInputSubmitProps, PromptInputSubmitSlots } from "../types.ts";
   import { getPromptInput } from "./prompt.ts";
 
-  let { disabled = false, onclick, children, ...rest }: SvelteProps<NoEmits, NoEmits, PromptInputSubmitSlots> & Omit<HTMLButtonAttributes, "children"> = $props();
+  let { disabled = false, onclick, children, ...rest }: SvelteProps<PromptInputSubmitProps, NoEmits, PromptInputSubmitSlots> & Omit<HTMLButtonAttributes, "children" | "disabled"> = $props();
 
   const context = getPromptInput();
   const view = $derived(context && submitView(context));

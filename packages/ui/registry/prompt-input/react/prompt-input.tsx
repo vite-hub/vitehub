@@ -13,12 +13,12 @@ import type { ReactProps } from "../../core/react/props.ts";
 import { canSubmitPrompt, createPromptFiles, openFilePicker, pastedFiles, pressAction, promptLabel, sendsOnEnter, submitView } from "../core.ts";
 import type { PromptFiles } from "../core.ts";
 import { touchOnly } from "../files.ts";
-import type { PromptInputAttachmentsProps as PromptInputAttachmentsContract, PromptInputAttachProps as PromptInputAttachContract, PromptInputAttachSlots, PromptInputEmits, PromptInputProps as PromptInputContract, PromptInputSlots, PromptInputSubmitSlots, PromptInputToolbarSlots } from "../types.ts";
+import type { PromptInputAttachmentsProps as PromptInputAttachmentsContract, PromptInputAttachProps as PromptInputAttachContract, PromptInputAttachSlots, PromptInputEmits, PromptInputProps as PromptInputContract, PromptInputSlots, PromptInputSubmitProps as PromptInputSubmitContract, PromptInputSubmitSlots, PromptInputToolbarSlots } from "../types.ts";
 
 export type PromptInputProps = ReactProps<PromptInputContract, PromptInputEmits, PromptInputSlots> & Omit<FormHTMLAttributes<HTMLFormElement>, "children" | "defaultValue" | "onError" | "onSubmit">;
 export type PromptInputAttachProps = ReactProps<PromptInputAttachContract, NoEmits, PromptInputAttachSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
 export type PromptInputAttachmentsProps = ReactProps<PromptInputAttachmentsContract>;
-export type PromptInputSubmitProps = ReactProps<NoEmits, NoEmits, PromptInputSubmitSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">;
+export type PromptInputSubmitProps = ReactProps<PromptInputSubmitContract, NoEmits, PromptInputSubmitSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
 export type PromptInputTextareaProps = ReactProps<NoEmits>;
 export type PromptInputToolbarProps = ReactProps<NoEmits, NoEmits, PromptInputToolbarSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 

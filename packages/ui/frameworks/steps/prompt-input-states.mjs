@@ -18,6 +18,15 @@ export default [
     },
   },
   {
+    name: "a disabled send stays off with text to send",
+    run: async (page) => {
+      assert.equal(await page.locator(submit).isDisabled(), false)
+      await toggle(page, "Toggle send off")
+      assert.equal(await page.locator(submit).isDisabled(), true)
+    },
+  },
+  { name: "send back on", run: page => toggle(page, "Toggle send off") },
+  {
     name: "disabled: the field and send are off, a submit sends nothing",
     run: async (page) => {
       await toggle(page, "Toggle disabled")

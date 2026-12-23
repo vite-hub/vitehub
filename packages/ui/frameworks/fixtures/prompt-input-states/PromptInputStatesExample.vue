@@ -9,6 +9,7 @@ const readonly = ref(false);
 const log = ref("Nothing yet.");
 const attachClicks = ref(0);
 const sendClicks = ref(0);
+const sendOff = ref(false);
 
 function sendClick() {
   sendClicks.value++;
@@ -28,13 +29,14 @@ function stop() {
       <PromptInputTextarea />
       <PromptInputToolbar>
         <PromptInputAttach @click="attachClicks++" />
-        <PromptInputSubmit @click="sendClick" />
+        <PromptInputSubmit :disabled="sendOff" @click="sendClick" />
       </PromptInputToolbar>
     </PromptInput>
     <div>
       <button type="button" @click="disabled = !disabled">Toggle disabled</button>
       <button type="button" @click="readonly = !readonly">Toggle busy</button>
       <button type="button" @click="status = 'streaming'">Stream</button>
+      <button type="button" @click="sendOff = !sendOff">Toggle send off</button>
     </div>
     <p data-slot="example-prompt-input-states-log" role="status">{{ log }}</p>
     <p data-slot="example-prompt-input-states-clicks">{{ `attach ${attachClicks}, send ${sendClicks}` }}</p>
