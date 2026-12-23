@@ -59,6 +59,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
+| `server/payments.ts` | `@vite-hub/payments @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
