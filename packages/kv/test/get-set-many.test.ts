@@ -37,6 +37,7 @@ vi.mock("ioredis", () => ({
       }
       return pipeline
     }
+    on() {}
     disconnect() {}
   },
 }))
