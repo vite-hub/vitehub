@@ -146,8 +146,9 @@ it("reads a finished day of any size from KV, and refuses a running day of more 
   await expect(driver.query!(query({ until: now + 1 }))).rejects.toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
   vi.setSystemTime(now + day)
   expect(await driver.query!(query({ until: now + 1 }))).toEqual([{ value: 2001 }])
-  const list = vi.spyOn(kv, "list").mockRejectedValue(new Error("a finished day is read from its joined key"))
+  const list = vi.spyOn(kv, "list")
   expect(await driver.query!(query({ since: now, until: now + 1 }))).toEqual([{ value: 2001 }])
+  expect(list.mock.calls.map(([options]) => options?.prefix)).toEqual(["vitehub:analytics:user:2026-12-22:"])
   list.mockRestore()
   await kv.delete("vitehub:analytics:day:2026-12-22")
   const errors = defineErrors({
@@ -183,11 +184,32 @@ describe("KV user deletion", () => {
     expect(await writer.query!(query())).toEqual([{ value: 2 }])
   })
 
+  it("caches anonymous events on a mixed day and scans only signed-in keys for deletion", async () => {
+    const kv = memoryKV()
+    const driver = createKVAnalyticsDriver(kv)
+    await driver.write([event({ time: now - day }), event({ time: now - day, user: "alice" })])
+    expect(await driver.query!(query())).toEqual([{ value: 2 }])
+    const list = vi.spyOn(kv, "list")
+    await driver.deleteUser!("alice")
+    expect(list.mock.calls.every(([options]) => options?.prefix?.startsWith("vitehub:analytics:user:"))).toBe(true)
+    expect(await driver.query!(query({ since: now - day, until: now - day + 1 }))).toEqual([{ value: 2 }])
+    expect(JSON.stringify([...kv.values])).not.toContain("alice")
+    expect(kv.values.get("vitehub:analytics:day:2026-12-21")).toHaveLength(1)
+  })
+
+  it("limits signed-in keys across finished days", async () => {
+    const kv = memoryKV()
+    const driver = createKVAnalyticsDriver(kv)
+    await Promise.all(Array.from({ length: 2001 }, (_, index) => driver.write([event({ time: now - (index % 2 + 1) * day, user: "alice" })])))
+    await expect(driver.query!(query())).rejects.toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
+  })
+
   it("keeps both deletions when two servers forget users from the same batch", async () => {
     const kv = memoryKV()
     const first = createKVAnalyticsDriver(kv)
     const second = createKVAnalyticsDriver(kv)
     await first.write([event({ time: now - day, user: "alice" }), event({ time: now - day, user: "bob" })])
+    expect(kv.values.size).toBe(2)
     await first.query!(query())
     await Promise.all([first.deleteUser!("alice"), second.deleteUser!("bob")])
     expect(JSON.stringify([...kv.values])).not.toMatch(/alice|bob/)

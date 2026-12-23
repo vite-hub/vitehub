@@ -74,10 +74,11 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 
 - Setting `driver: 'kv'` turns on `kv` automatically when `kv` is unset.
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
-- Each write groups events by UTC day and user. Each group gets its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
-- If no event has a user ID, the first read more than 1 hour after a UTC day ends joins the keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. Days with user IDs always read the individual keys so a concurrent read cannot restore a deleted ID. The individual keys stay until they expire. When the store refuses the joined key, reads keep using the event keys. Deno KV does this for a day over 64 KiB, which is a few hundred events.
-- Best suited for low-traffic sites: every query loads the events in its time range. For the current UTC day and the first hour after midnight, a read of more than 2,000 uncached keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). On Cloudflare, long queries over days with signed-in users can exceed the limit of 1,000 KV operations per request even below 2,000 events a day. Use `database` for these queries.
-- Deleting a user reads every kept event key and clears the ID on that user's events. On eventually consistent stores, deletion can miss recent writes that are still invisible. Use Database if you need immediate deletion. Cloudflare allows 1,000 KV operations per request, so use `database` there when signed-in visitors send many events.
+- Each write groups events by UTC day and user. Anonymous batches use `vitehub:analytics:event:<day>:<uuid>`. Signed-in batches use `vitehub:analytics:user:<day>:<uuid>`. No key contains the user ID.
+- More than one hour after a UTC day ends, the first read combines its anonymous batches into `vitehub:analytics:day:<day>`. The original keys stay until expiry. If the combined value is too large (over 64 KiB on Deno KV), reads keep using the originals.
+- A query or funnel can read up to 2,000 keys across its whole range. This counts all signed-in batches, including those whose IDs were cleared, plus anonymous batches from the current UTC day and, during the first hour after midnight, the previous day. Above this limit the read returns [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large).
+- Deleting a user scans only signed-in batches and clears the ID on matching events. On eventually consistent stores, deletion can miss recent writes that are not visible yet. Use Database if you need immediate deletion.
+- Every query loads the events in its range into memory. Cloudflare allows 1,000 KV operations per request. Long queries or deletions can exceed that limit. Use `database` for busy sites or long reporting periods.
 
 ### Cloudflare
 

@@ -38,8 +38,8 @@ The browser route limits each client address to 120 events per minute in memory 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Hosts | All | All | Cloudflare only | All | All | All | Local dev and tests |
 | `write` | Yes | Yes | Yes (`ANALYTICS` binding) | Yes (`/api/event`) | Yes (`/batch/`) | Yes (`/api/send`) | Yes (last 10,000 events) |
-| `query` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (SQL API; `sessions` caps at 50,000 events) | Yes (Stats API, with key; no `users`) | Yes (HogQL, with personal key + project ID) | Partial (with key; no `users`, limits below) | Yes |
-| `funnel` | Yes (SQL) | Yes (in memory, about 2,000 events a day) | Yes (up to 50,000 events) | No | Yes (HogQL, with personal key + project ID) | No | Yes |
+| `query` | Yes (SQL) | Yes (in memory, [KV read limits](/docs/analytics/configure#kv)) | Yes (SQL API; `sessions` caps at 50,000 events) | Yes (Stats API, with key; no `users`) | Yes (HogQL, with personal key + project ID) | Partial (with key; no `users`, limits below) | Yes |
+| `funnel` | Yes (SQL) | Yes (in memory, [KV read limits](/docs/analytics/configure#kv)) | Yes (up to 50,000 events) | No | Yes (HogQL, with personal key + project ID) | No | Yes |
 | `deleteUser` | Yes (sets `user = null`) | Yes (clears IDs on visible keys, may miss recent writes on eventually consistent stores) | No | No (user ID not sent) | No | No (user ID not sent) | Yes |
 | `retention` | `365d` default, cleaned daily | `90d` default, key `expiresAt` | 3 months | Managed in Plausible | Managed in PostHog | Managed in Umami | Fixed 10,000-event cap |
 | Visitor data sent | Daily hash only | Daily hash only | Daily hash only | Visitor IP address and `User-Agent` | Daily hash only | Visitor IP address and `User-Agent` | Daily hash only |
