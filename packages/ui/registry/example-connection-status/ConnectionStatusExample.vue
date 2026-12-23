@@ -18,6 +18,6 @@ const online = ref(true);
       </template>
     </ConnectionStatus>
     <ConnectionStatus :status="online ? 'connected' : 'disconnected'" />
-    <div><Button size="sm" :label="online ? 'Disconnect' : 'Connect'" @click="online = !online" /></div>
+    <div data-slot="example-connection-status-actions"><Button size="sm" :label="online ? 'Disconnect' : 'Connect'" @click="online = !online" /></div>
   </div>
 </template>

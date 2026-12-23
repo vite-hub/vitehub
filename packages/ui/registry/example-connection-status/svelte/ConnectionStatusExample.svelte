@@ -16,5 +16,5 @@
     {/snippet}
   </ConnectionStatus>
   <ConnectionStatus status={online ? "connected" : "disconnected"} />
-  <div><Button size="sm" label={online ? "Disconnect" : "Connect"} onclick={() => (online = !online)} /></div>
+  <div data-slot="example-connection-status-actions"><Button size="sm" label={online ? "Disconnect" : "Connect"} onclick={() => (online = !online)} /></div>
 </div>
