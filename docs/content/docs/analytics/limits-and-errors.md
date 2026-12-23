@@ -23,7 +23,7 @@ icon: i-lucide-circle-alert
 | `funnel()` steps | 2 to 10 distinct event names | Duplicate or fewer than 2 steps return `ANALYTICS_QUERY_INVALID`. |
 | Session gap | 30 minutes | Two events from the same visitor 30 minutes or more apart start a new session. |
 | `database` retention | `365d` default | Configurable with `analytics.retention`. Cleaned on the first event of each UTC day. |
-| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. Each event of the current UTC day is one key, and a finished day is one key, so a read fails with `ANALYTICS_RANGE_TOO_LARGE` once the day passes about 2,000 events. |
+| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. The cap applies to days that ended less than an hour ago or are still open. Older days with user IDs still load all event keys on every query. A long range can exceed Cloudflare’s 1,000 KV operations per request. |
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
 | `cloudflare` properties | 12,000 bytes per event | All properties of one event together may have at most 12,000 bytes, else `ANALYTICS_EVENT_INVALID`. |
 | `cloudflare` retention and reads | 3 months; 50,000 events for `sessions` and `funnel` | Exceeding 50,000 raw events returns `ANALYTICS_RANGE_TOO_LARGE`. New events take up to about 1 minute to appear in reads, and counts are sampled at high traffic. Free plan: 100,000 events a day. |
@@ -73,6 +73,8 @@ What each hosted or custom driver receives:
 - A custom driver receives `{ address, userAgent, host }` as the optional second argument `client` of `write(events, client)` when a request caused the events.
 
 When Auth deletes a user account, ViteHub calls `deleteUser()` on the driver to set `user` to `null` on that user's events while keeping event counts unchanged. This runs on `database`, `kv`, and `memory`. `cloudflare`, `plausible`, `posthog`, and `umami` do not implement `deleteUser` (`plausible` and `umami` do not receive the user ID).
+
+On eventually consistent KV stores, deletion can miss recent writes that are not visible yet. Use Database if you need immediate deletion.
 
 ## Errors
 

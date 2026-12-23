@@ -5,6 +5,8 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import * as fc from "fast-check"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { defineErrors } from "@vite-hub/runtime"
+
 import { analyticsPostgresTables, analyticsTables } from "../src/database.ts"
 import { createDatabaseAnalyticsDriver } from "../src/drivers/database.ts"
 import { createKVAnalyticsDriver } from "../src/drivers/kv.ts"
@@ -148,7 +150,48 @@ it("reads a finished day of any size from KV, and refuses a running day of more 
   expect(await driver.query!(query({ since: now, until: now + 1 }))).toEqual([{ value: 2001 }])
   list.mockRestore()
   await kv.delete("vitehub:analytics:day:2026-12-22")
-  vi.spyOn(kv, "set").mockResolvedValue([new Error("the store refuses the joined key"), undefined])
+  const errors = defineErrors({
+    docs: "https://vitehub.dev/docs/kv/diagnostics",
+    codes: { KV_VALUE_TOO_LARGE: { why: "The joined key exceeds the store limit.", fix: "Read the event keys." } },
+  })
+  vi.spyOn(kv, "set").mockResolvedValue([errors.KV_VALUE_TOO_LARGE(), undefined])
   expect(await driver.query!(query({ until: now + 1 }))).toEqual([{ value: 2001 }])
   vi.useRealTimers()
+})
+
+describe("KV user deletion", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now, toFake: ["Date"] })
+    return () => { vi.useRealTimers() }
+  })
+
+  it("cannot put a deleted user back when a reader finishes joining yesterday", async () => {
+    const kv = memoryKV()
+    const writer = createKVAnalyticsDriver(kv)
+    await writer.write([event({ time: now - day, user: "forgotten" }), event({ time: now - day, user: "kept" })])
+    const reader = createKVAnalyticsDriver({
+      ...kv,
+      async list(options) {
+        const page = await kv.list(options)
+        if (page[1]?.items.length) await writer.deleteUser!("forgotten")
+        return page
+      },
+    })
+    await reader.query!(query({ since: now - day }))
+    expect(JSON.stringify([...kv.values])).not.toContain("forgotten")
+    expect(await writer.query!(query({ metric: "users" }))).toEqual([{ value: 1 }])
+    expect(await writer.query!(query())).toEqual([{ value: 2 }])
+  })
+
+  it("keeps both deletions when two servers forget users from the same batch", async () => {
+    const kv = memoryKV()
+    const first = createKVAnalyticsDriver(kv)
+    const second = createKVAnalyticsDriver(kv)
+    await first.write([event({ time: now - day, user: "alice" }), event({ time: now - day, user: "bob" })])
+    await first.query!(query())
+    await Promise.all([first.deleteUser!("alice"), second.deleteUser!("bob")])
+    expect(JSON.stringify([...kv.values])).not.toMatch(/alice|bob/)
+    expect(await first.query!(query({ metric: "users" }))).toEqual([{ value: 0 }])
+    expect(await first.query!(query())).toEqual([{ value: 2 }])
+  })
 })
