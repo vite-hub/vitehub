@@ -23,13 +23,7 @@ A Sandbox gives model-backed Drivers no Workspace tools; [Workspace context](/do
 
 ## Start on a trusted host
 
-Install the Agent and Sandbox packages:
-
-```bash [Terminal]
-pnpm add @vite-hub/agent @vite-hub/sandbox
-```
-
-This Agent gives Codex a private Home and checks the required CLIs before each Invocation (one run of the Agent):
+Install `@vite-hub/agent` and `@vite-hub/sandbox`. This Agent gives Codex a private Home and checks the required CLIs before each Invocation (one run of the Agent):
 
 ```ts [server/agents/review/agent.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -52,29 +46,7 @@ Each Invocation opens a new Sandbox session. It creates a private Home, installs
 
 ## Cage the provider in a container
 
-A `container` Sandbox runs the provider in a Docker container on an internal network. The provider has no network access, except to the hosts in `networkPolicy` and the hosts of each credential, through a broker. Real credential values stay in the broker. The provider sees only placeholders in its environment, and the broker swaps each one in only for the hosts of that credential.
-
-```ts [server/agents/review/agent.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  sandbox: {
-    runtime: {
-      kind: 'container',
-      image: 'node:24-bookworm',
-      networkPolicy: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
-      credentials: {
-        GH_TOKEN: {
-          hosts: ['api.github.com', 'github.com', 'codeload.github.com'],
-          value: () => process.env.GITHUB_BOT_TOKEN!,
-        },
-      },
-    },
-    toolchain: 'project',
-  },
-  driver: codexDriver(),
-})
-```
+Set `runtime.kind` to `'container'` to run the provider in an isolated Docker container with `networkPolicy` and brokered `credentials`. See [Caged containers](/docs/sandbox/providers#caged-containers-with-the-container-runtime) for the container runtime configuration, Docker Engine 28+ requirements on native Linux, and limits (including no Capability tools).
 
 Git sends a token with Basic authentication, and the broker swaps placeholders there too. Give Git the placeholder through a credential helper in a Home file:
 
@@ -82,8 +54,6 @@ Git sends a token with Basic authentication, and the broker swaps placeholders t
 [credential "https://github.com"]
   helper = "!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f"
 ```
-
-The ViteHub process needs rootful Docker Engine 28 or newer on native Linux, through a local or remote Docker context. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported. The Sandbox cannot reach the ViteHub process, so the Agent cannot use Capability tools. Read [Caged containers](/docs/sandbox/providers#caged-containers-with-the-container-runtime) for the full list of limits.
 
 ## Pin an exact checkout
 
@@ -118,7 +88,7 @@ export default defineAgent({
     },
     requires: [
       'git',
-      { name: 'GitHub CLI', command: 'gh', args: ['auth', 'status'] },
+      { name: 'GitHub CLI', command: 'gh', args: ['auth', 'status'], timeout: 10_000 },
     ],
   },
   driver: codexDriver(),
@@ -129,17 +99,7 @@ The Sandbox fetches `ref`, compares the commit with the full `sha`, and starts i
 
 ## Provision Node.js and the package manager
 
-A Sandbox does not need Node.js, a package manager, or Corepack on the host or image. With `toolchain: 'project'`, it reads pinned versions from the checkout or `cwd`:
-
-```ts fragment
-sandbox: {
-  runtime: { kind: 'crabbox', profile: 'review' },
-  checkout: { ref, remote, sha },
-  toolchain: 'project',
-}
-```
-
-The Node.js version comes from the first match:
+A Sandbox does not need Node.js, a package manager, or Corepack on the host or image. With `toolchain: 'project'`, it reads pinned versions from the checkout or `cwd`. The Node.js version comes from the first match:
 
 1. `package.json` `devEngines.runtime`
 2. `.node-version`
@@ -156,48 +116,9 @@ Boot fails when the project pins no Node.js version and no `fallbackNode` is set
 
 ## Add credentials and CLI state
 
-Keep secret values outside the repository. Resolve them into Sandbox `env`, Home files, or a first-use seed for writable state. The provider reads its credentials from the Sandbox Home, for example `.codex/auth.json`. Declare the secrets in Server Env:
+Keep secret values outside the repository. Resolve them into Sandbox `env`, Home files, or a first-use seed for writable state. The provider reads its credentials from the Sandbox Home, for example `.codex/auth.json`. Declare `githubToken` and `codexAuthJson` as secret [Server Env](/docs/env/configure) entries, then read them in the Agent:
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        githubToken: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
-        codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        githubToken: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
-        codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') }),
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/agents/review/agent.ts]
+```ts [server/agents/review/agent.ts] fragment
 import { codexDriver, defineAgent } from 'vite-hub/agent'
 import { useServerEnv } from 'vite-hub/env'
 
@@ -242,17 +163,7 @@ export default defineAgent({
 
 Targets are relative POSIX paths below the Sandbox Home. State keys must be stable and include the project name. Existing state wins over its seed, so a failed authentication check does not restore older credentials.
 
-Requirement objects use a fixed command and an argument array, not shell strings:
-
-```ts
-requires: [
-  'git',
-  'kubectl',
-  { name: 'GitHub CLI', command: 'gh', args: ['auth', 'status'], timeout: 10_000 },
-]
-```
-
-Do not put credentials in arguments, because anyone who can inspect requirement metadata can read them.
+Requirement objects use a fixed `command`, an `args` array, and an optional `timeout`, not shell strings. Do not put credentials in arguments, because anyone who can inspect requirement metadata can read them.
 
 ## Understand what the Driver adds
 

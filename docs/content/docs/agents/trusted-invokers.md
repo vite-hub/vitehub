@@ -20,44 +20,28 @@ Configure Invokers with `defineAgent({ invoker })`, pass one through
 
 ## Pass a trusted Invoker
 
-Authenticate first. Then pass only checked identity facts:
+Authenticate first (see
+[Pass the host Runtime Context](/docs/agents/invocations#pass-the-host-runtime-context)
+for the full route handler), then pass only checked identity facts in
+`context.invoker`:
 
-```ts [server/api/support.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { runAgent } from 'vite-hub/agent'
-import { getRuntimeContext } from 'vite-hub/runtime'
-import support from '../agents/support'
-
-export default defineEventHandler(async (event) => {
-  const user = await requireAuthenticatedUser(event)
-  const body = await readBody<{ prompt?: string }>(event)
-  if (typeof body?.prompt !== 'string' || !body.prompt) throw new HTTPError({ status: 400, message: 'Prompt is required.' })
-
-  const runtime = getRuntimeContext(event)
-  try {
-    const [error, result] = await runAgent(support, {
-      prompt: body.prompt,
-      context: {
-        invoker: {
-          id: user.id,
-          kind: 'customer',
-          label: user.email,
-          meta: { customer: user.customerId },
-        },
-      },
-    }, { runtimeContext: runtime })
-    if (error) throw error
-    return { text: result.text }
-  }
-  finally {
-    await runtime.flushWaitUntil().catch(console.error)
-  }
-})
+```ts fragment
+const [error, result] = await runAgent(support, {
+  prompt: body.prompt,
+  context: {
+    invoker: {
+      id: user.id,
+      kind: 'customer',
+      label: user.email,
+      meta: { customer: user.customerId },
+    },
+  },
+}, { runtimeContext: getRuntimeContext(event) })
 ```
 
 ViteHub trusts this server value. Never copy unchecked request fields into
-`context.invoker`. The `finally` block finishes tracked background work when
-the host has no lifetime API. See
+`context.invoker`. Without a host lifetime API, finish tracked background work in
+`finally` with `runtime.flushWaitUntil()`. See
 [Runtime Context](/docs/reference/context#background-work-and-cleanup).
 
 Without an Invoker, ViteHub uses an anonymous Invoker with the id
@@ -133,35 +117,13 @@ keep the default selection.
 
 ## Use Invokers for access
 
-Invoker metadata can select a Workspace scope. Keep the authorization rule in
-code, not in the model:
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { access } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  capabilities: [
-    access({
-      workspace: {
-        resolve({ invoker }) {
-          return invoker.meta?.customer === 'acme' ? 'acme' : 'public'
-        },
-        scopes: {
-          public: { paths: ['public'] },
-          acme: { paths: ['customers/acme'] },
-        },
-      },
-    }),
-  ],
-  driver: { model: 'openai/gpt-5.1-mini' },
-  workspace: 'product-docs',
-})
-```
-
-Do not let the model choose its own Invoker or access scope. Authenticate first,
-normalize once, and let Capabilities use the trusted result. Read
-[Access](/docs/agents/capabilities/access) for the scope options.
+Invoker metadata can select a Workspace scope through
+`access({ workspace: { resolve, scopes } })`. Keep the authorization rule in
+code, not in the model. Do not let the model choose its own Invoker or access
+scope. Authenticate first, normalize once, and let Capabilities use the trusted
+result. See [Access](/docs/agents/capabilities/access#configure-access) and
+[Scope access by Invoker](/docs/agents/workspace-context#scope-access-by-invoker)
+for examples and scope options.
 
 ## API names
 

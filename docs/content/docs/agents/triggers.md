@@ -11,30 +11,7 @@ A Trigger turns a product event, such as a new chat message or an opened ticket,
 
 ## Call an Agent directly
 
-When no Capability prepares the event, call `runAgent()` from a route.
-
-```ts [server/api/support.post.ts]
-import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
-import * as v from 'valibot'
-import { runAgent } from 'vite-hub/agent'
-import support from '../agents/support'
-import { getRuntimeContext } from 'vite-hub/runtime'
-
-export default defineEventHandler(async (event) => {
-  const { prompt } = await readValidatedBody(event, v.parser(v.object({ prompt: v.pipe(v.string(), v.nonEmpty()) })))
-  const runtime = getRuntimeContext(event)
-  try {
-    const [error, result] = await runAgent(support, { prompt }, { runtimeContext: runtime })
-    if (error) throw error
-    return { text: result.text }
-  }
-  finally {
-    await runtime.flushWaitUntil().catch(console.error)
-  }
-})
-```
-
-Use this in authenticated routes and scheduled code. Without a host lifetime API, finish tracked background work before you return, as the example does while it logs background failures.
+When no Capability prepares the event, call [`runAgent()`](/docs/agents/invocations#run-an-agent) from an authenticated route or scheduled code with `runtimeContext: getRuntimeContext(event)`. Without a host lifetime API, finish tracked background work in `finally` with `await runtime.flushWaitUntil().catch(console.error)`. See [Runtime Context](/docs/reference/context#background-work-and-cleanup).
 
 ## Use a Capability Trigger
 
@@ -105,7 +82,7 @@ export default defineEventHandler(async (event) => {
 
 This streaming route needs a host lifetime API that stays active until the stream is read or cancelled. `flushWaitUntil()` before you return the stream does not cover later work. See [Runtime Context](/docs/reference/context#background-work-and-cleanup) for who owns the lifetime.
 
-`run` contains origin and trace metadata; it is not chat context. Authenticate before passing Invoker identity, session selection, or trusted metadata into the Trigger input.
+`run` contains origin and trace metadata; it is not chat context.
 
 > [!WARNING]
 > Authenticate the caller before you put Invoker identity, session selection, or trusted metadata into the Trigger input.
@@ -168,23 +145,9 @@ When the Channel declares message methods, also return `message`: JSON that iden
 
 ### Ignore a webhook
 
-Return `ignored(reason)` for an event that the Channel does not handle. It answers HTTP 200 with `{ accepted: false, ok: true, reason }`, so the provider does not retry and no Invocation starts. The `completed` or `rejected` event of the Channel delivery record keeps the `reason`.
+Return `ignored(reason)` for an event that the Channel does not handle. It answers HTTP 200 with `{ accepted: false, ok: true, reason }`, so the provider does not retry and no Invocation starts. The `completed` or `rejected` event of the Channel delivery record keeps the `reason`. The GitHub Channel uses the same answer for pull request comments and reviews (see [Pull request triggers](/docs/agents/pull-request-triggers#run-code-on-pull-request-comments-and-reviews)).
 
-```ts fragment
-import { defineChannelTrigger, ignored } from 'vite-hub/channels'
-
-defineChannelTrigger({
-  input: ticketOpened,
-  invoke(context, { payload: event }) {
-    if (event.summary.startsWith('[bot]')) return ignored('bot_ticket')
-    return { input: { prompt: `Triage ticket ${event.ticketId}: ${event.summary}` } }
-  },
-})
-```
-
-The GitHub Channel uses the same answer for code that runs on pull request comments and reviews. See [Run code on pull request comments and reviews](/docs/agents/pull-request-triggers#run-code-on-pull-request-comments-and-reviews).
-
-Two other helpers answer `{ accepted: false, ok: false, reason }` and start no Invocation.
+Two other helpers answer `{ accepted: false, ok: false, reason }` and start no Invocation:
 
 | Helper | Status | Use it when | Retry |
 | --- | --- | --- | --- |
@@ -193,11 +156,12 @@ Two other helpers answer `{ accepted: false, ok: false, reason }` and start no I
 | `rejected(reason)` | 400 | The Channel will never handle the event, such as a malformed payload. | No. A queued delivery settles as rejected. |
 
 ```ts fragment
-import { defineChannelTrigger, rejected, retryLater } from 'vite-hub/channels'
+import { defineChannelTrigger, ignored, rejected, retryLater } from 'vite-hub/channels'
 
 defineChannelTrigger({
   input: ticketOpened,
   async invoke(context, { payload: event }) {
+    if (event.summary.startsWith('[bot]')) return ignored('bot_ticket')
     if (!event.ticketId) return rejected('missing_ticket')
     if (!await ticketing.isReady()) return retryLater('ticketing_unavailable')
     return { input: { prompt: `Triage ticket ${event.ticketId}: ${event.summary}` } }
@@ -232,17 +196,7 @@ defineChannelTrigger({
 
 ### Identify a webhook delivery
 
-`webhook.deliveryId` identifies the delivery, so ViteHub drops a retry it already accepted. A dropped retry changes nothing, also with `debounce`: it does not replace a queued delivery that has the same `key`. A delivery that failed after its last attempt is the exception: when the provider sends it again, it runs again. On a Channel Trigger, the Invocation runs under this ID. The default is the SHA-256 (hex) of the raw request body, so a retry with the same body is the same delivery.
-
-```ts fragment
-defineChannelTrigger({
-  input: ticketOpened,
-  invoke: (context, { payload: event }) => ({
-    input: { prompt: `Triage ticket ${event.ticketId}: ${event.summary}` },
-    webhook: { serialize: event.ticketId },
-  }),
-})
-```
+`webhook.deliveryId` identifies the delivery, so ViteHub drops a retry it already accepted. A dropped retry changes nothing, also with `debounce`: it does not replace a queued delivery that has the same `key`. A delivery that failed after its last attempt is the exception: when the provider sends it again, it runs again. On a Channel Trigger, the Invocation runs under this ID. The default (when you omit `deliveryId`) is the SHA-256 (hex) of the raw request body, so a retry with the same body is the same delivery.
 
 Set `deliveryId` when the provider sends an event ID, when two events can share a body, or when a timestamp or nonce changes on each retry. The default applies only when a webhook route runs the Trigger, not to calls from code without a request.
 
@@ -268,17 +222,7 @@ Debounce needs a state provider and `concurrencyLimit`. A running delivery does 
 
 ### Answer the provider
 
-An accepted delivery gets a JSON receipt such as `{ "accepted": true, "ok": true, "queued": true }`. For providers that expect a specific answer, set `webhook.response`:
-
-```ts fragment
-defineChannelTrigger({
-  input: recordChanged,
-  invoke: (context, { payload: event }) => ({
-    input: { prompt: `Check record ${event.recordId} for duplicates.` },
-    webhook: { concurrencyLimit: 1, deliveryId: event.changeId, response: new Response(null, { status: 200 }) },
-  }),
-})
-```
+An accepted delivery gets a JSON receipt such as `{ "accepted": true, "ok": true, "queued": true }`. For providers that expect a specific answer, set `webhook.response` (for example, `response: new Response(null, { status: 200 })`) in the returned `webhook` object.
 
 It is sent after admission for an accepted, queued, steered, or duplicate delivery. Busy and error answers keep their own status and body. The queue does not store it, so a restart or retry never resends it.
 
@@ -385,24 +329,7 @@ defineChannelTrigger({
 
 ViteHub calls `failed` at most once per delivery: after the last failed attempt, after an execution timeout, or when the process stopped during each attempt and used all execution leases. Not for retried attempts or cancelled Invocations. The event has `attempts`, `deliveryId`, `error`, and `publicError`, plus `input`, `run`, and `invocation: { id, consoleUrl? }` when known. `consoleUrl` needs a [public URL](/docs/development/integrations-and-output#public-url).
 
-A task's own `failed` replaces the Trigger's for that task and gets the same event. A row stored without a task key finds its task through `run.origin` when the origin names a declared task.
-
-```ts fragment
-defineChannelTrigger({
-  input: ticketChanged,
-  tasks: {
-    triage: {
-      agent: triage,
-      failed: event => commentOnTicket(event.run?.runId, 'Triage failed. Edit the ticket to retry.'),
-    },
-  },
-  invoke: (context, { payload: event }) => ({
-    task: 'triage',
-    input: { prompt: `Triage ticket ${event.ticketId}.` },
-    webhook: { deliveryId: event.changeId, serialize: event.ticketId },
-  }),
-})
-```
+A task's own `failed` callback inside `tasks.<name>` replaces the Trigger's for that task and gets the same event. A row stored without a task key finds its task through `run.origin` when the origin names a declared task.
 
 The delivery is already failed when `failed` runs. If it throws, ViteHub logs the error without retrying or changing the outcome. Keep it short, because the queue worker waits for it.
 

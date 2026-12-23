@@ -11,16 +11,6 @@ An Agent Invocation is one request to an Agent. ViteHub validates input, resolve
 
 Start with [Agent Definitions](/docs/agents/agent-definitions) to write an Agent file, or follow [Build a chat app](/docs/agents/build-a-chat-app) for a complete browser-to-model example.
 
-| Task | Section |
-| --- | --- |
-| Call an Agent and wait for the reply | [Run an Agent](#run-an-agent) |
-| Stream text or UI messages to a client | [Stream an Agent](#stream-an-agent) |
-| Stop a running or pending Invocation | [Cancel an invocation](#cancel-an-invocation) |
-| Validate caller input before the Driver runs | [Validate input](#validate-input) |
-| Fire a Capability event such as `chat.message` | [Invoke a Trigger](#invoke-a-trigger) |
-| Inspect outcomes, traces, OTLP, and storage | [Observe the outcome](#observe-the-outcome) |
-| Debug error codes and failed runs | [Errors](#errors) |
-
 ## What happens during an Invocation
 
 Every Invocation moves through six stages.
@@ -294,31 +284,7 @@ Capability lifecycle callbacks (`configure`, `prepare`, `bind`, `input`, `resolv
 
 ### Export traces with OTLP
 
-Add the `otlp()` Capability to export completed Invocation traces to any OTLP/HTTP JSON receiver.
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { otlp } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  name: 'support',
-  capabilities: [
-    otlp({
-      endpoint: 'https://telemetry.example/otlp',
-      headers: { authorization: `Bearer ${process.env.OTLP_TOKEN!}` },
-      live: true,
-      resource: { 'service.namespace': 'quiver' },
-    }),
-  ],
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-- Pass the base endpoint URL. ViteHub appends `/v1/logs` and `/v1/traces`.
-- Set `live: true` to batch Trace Events as correlated OTLP LogRecords during the run before sending the final trace. Without `live`, only the completed trace is exported with Trace Events as span events.
-- Only metadata is exported by default. Turn on `content.inputs`, `content.outputs`, or `content.instructions` individually for trusted receivers.
-
-Exports run through `runtime.waitUntil()`, so a failed delivery never replaces the Agent result. See [`otlp()`](/docs/agents/capabilities/otlp) for batching, deduplication, and privacy.
+Add the [`otlp()`](/docs/agents/capabilities/otlp) Capability to export completed Invocation traces (and optional `live: true` Trace Event logs) to any OTLP/HTTP JSON receiver. Exports send metadata only by default and run through `runtime.waitUntil()`, so a failed delivery never replaces the Agent result.
 
 ### Store invocation history
 
@@ -395,14 +361,7 @@ const { id } = await importAgentSession(store, session, { agentName: 'coder', ru
 
 For any harness, read the NDJSON event log saved by [`driver.sessionLog`](/docs/agents/agent-drivers#keep-the-session-log). Use a fresh file per Invocation because ViteHub appends events and the reader rejects multi-session files. Read the file after the Invocation ends. Interrupted turns import as failed with streamed text shown as commentary.
 
-`readProviderRuntimeSession(text)` detects the harness ID from the log. When the log identifies the harness only as `acp`, pass the real ID to `readProviderRuntimeSession(text, provider)` or `readAgentSession(provider, text)`. Because the log omits the original prompt, imported runs have no prompt, and commands without an exit code keep it unknown.
-
-```ts
-import { readFile } from 'node:fs/promises'
-import { readAgentSession } from '@vite-hub/agent/sessions'
-
-const session = readAgentSession('gemini', await readFile('./events.jsonl', 'utf8'))
-```
+`readProviderRuntimeSession(text)` detects the harness ID from the log. When the log identifies the harness only as `acp`, pass the real ID to `readProviderRuntimeSession(text, provider)` or `readAgentSession(provider, text)` from `@vite-hub/agent/sessions`. Because the log omits the original prompt, imported runs have no prompt, and commands without an exit code keep it unknown.
 
 ## Control child work
 
@@ -456,8 +415,6 @@ Call `agentInvocationId(runId, agentName)` from `vite-hub/agent/server` to compu
 
 ## Errors
 
-Start troubleshooting with two checks. Run `vitehub agent get` to inspect the resolved Driver, tools, and Workspace without calling a model, and test a live call with `vitehub agent dev`.
-
 `runAgent()` returns failures as `[error, undefined]`. For `streamAgent()`, this tuple covers startup only. Handle [later failures while reading the stream](#stream-an-agent). `JSON.stringify(error)` outputs only `name`, `code`, `why`, `fix`, and `docs` because `cause` can hold private details. Log `error.cause` only on the server.
 
 ### AGENT_RUN_FAILED
@@ -471,7 +428,3 @@ A model Driver called Vercel AI Gateway with a missing or invalid key. Set `AI_G
 ### AGENT_RUN_CANCELLED
 
 For a [cancelled run](#cancel-an-invocation), `error.cause` holds the abort reason from `input.abortSignal`. Start a new Invocation if the work is still required.
-
-## Next steps
-
-Add [Instructions](/docs/agents/instructions) and [Capabilities](/docs/agents/capabilities) to shape what the Driver can do, then [test the Agent](/docs/agents/testing) before connecting more callers.

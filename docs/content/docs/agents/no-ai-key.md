@@ -29,10 +29,7 @@ When your prompt names a tool of the Agent, the emulator calls that tool. It bui
 
 ```bash [Terminal]
 pnpm vitehub agent dev --agent assistant --prompt 'How many reports are open? Use feedback_stats.'
-```
-
-```txt [Output]
-Received the result of feedback_stats.
+# Output: Received the result of feedback_stats.
 ```
 
 - The name must stand as a whole word: `feedback_stats` matches, `feedback_statistics` does not. When the prompt names two tools, the first one wins.
@@ -98,28 +95,18 @@ export default defineConfig({
 :::
 ::
 
-Start the dev server and send a prompt:
+Start the dev server and send a prompt; the `greet` rule answers `Hello from the seeded rule.` without calling OpenAI:
 
 ```bash [Terminal]
 pnpm vitehub agent dev --agent greeter --prompt 'hello there'
 ```
-
-```txt [Output]
-Hello from the seeded rule.
-```
-
-The `greet` rule answered, and no request went to OpenAI.
 
 - `vite dev` starts the emulator on a free loopback port and sets `VITEHUB_MODELS=emulate`. `vite build` does not start it. See [Run on the AI emulator](/docs/agents/agent-drivers#run-on-the-ai-emulator) for the seed options, restarts, and Cloudflare dev.
 - The [rule reference](https://emulate.dev/docs/ai) shows how to match a prompt, call a tool, and answer after a tool result.
 
 ## See which rule answered
 
-```bash [Terminal]
-pnpm vitehub agent emulator
-```
-
-The command prints the rules and the recent calls, with the rule that answered each call. `--json` prints the same data for a script. See [Inspect the AI emulator](/docs/cli/agents#inspect-the-ai-emulator).
+Run `pnpm vitehub agent emulator` (`--json` for scripts) to print active rules and recent calls with the rule that answered each one. See [Inspect the AI emulator](/docs/cli/agents#inspect-the-ai-emulator).
 
 ## Use it in tests and CI
 
