@@ -1,8 +1,19 @@
+import { execFile } from "node:child_process"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
+import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
+import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
+import { Miniflare } from "miniflare"
+import { afterAll } from "vitest"
 
+import { paymentsPostgresSchema } from "../src/database.ts"
 import { createPaymentsRuntime } from "../src/runtime.ts"
 import { definePayments, stripe } from "../src/index.ts"
 
@@ -10,35 +21,52 @@ import type { PaymentsDatabase } from "../src/database.ts"
 import type { PaidOrder } from "../src/index.ts"
 import type { PaymentsRuntimeOptions } from "../src/runtime.ts"
 
-const columns = (big: string) => [
-  "order_id text PRIMARY KEY NOT NULL", "status text NOT NULL", `amount ${big} NOT NULL`, "currency text NOT NULL", "name text NOT NULL",
-  "email text", "user_id text", `checkout_attempt ${big} NOT NULL`, "session_id text", "session_url text", `session_expires_at ${big}`,
-  "payment_intent text", `paid_amount ${big}`, `refunded_amount ${big} NOT NULL`, "claim_token text", `claimed_until ${big}`,
-  `attempts ${big} NOT NULL`, "last_error text", `created_at ${big} NOT NULL`, `updated_at ${big} NOT NULL`, `paid_at ${big}`, `fulfilled_at ${big}`,
-].join(", ")
+async function generateSqliteMigration(): Promise<string[]> {
+  const dir = await mkdtemp(join(tmpdir(), "vitehub-payments-"))
+  try {
+    const config = join(dir, "drizzle.config.mjs")
+    await writeFile(config, `export default ${JSON.stringify({ dialect: "sqlite", schema: join(import.meta.dirname, "../src/database.ts"), out: join(dir, "out") })}`)
+    await promisify(execFile)(process.execPath, [join(import.meta.dirname, "../node_modules/drizzle-kit/bin.js"), "generate", "--config", config], { cwd: join(import.meta.dirname, "..") })
+    const [folder] = await readdir(join(dir, "out"))
+    const migration = await readFile(join(dir, "out", folder!, "migration.sql"), "utf8")
+    return migration.split("--> statement-breakpoint").map(statement => statement.trim()).filter(Boolean)
+  }
+  finally {
+    await rm(dir, { force: true, recursive: true })
+  }
+}
 
-const ddl = (big: string) => [
-  `CREATE TABLE vitehub_payments (${columns(big)})`,
-  "CREATE UNIQUE INDEX vitehub_payments_session ON vitehub_payments (session_id)",
-  "CREATE INDEX vitehub_payments_intent ON vitehub_payments (payment_intent)",
-].join(";\n")
+async function generatePostgresMigration(): Promise<string[]> {
+  return await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson(paymentsPostgresSchema))
+}
 
+let sqliteMigration: Promise<string[]> | undefined
+let postgresMigration: Promise<string[]> | undefined
 let sharedPglite: Promise<PGlite> | undefined
+let sharedWorker: Miniflare | undefined
+
+afterAll(async () => {
+  await sharedWorker?.dispose()
+  await (await sharedPglite)?.close()
+})
 
 export const dialects = {
-  sqlite: async (): Promise<PaymentsDatabase> => {
+  sqlite: async (migrate = true): Promise<PaymentsDatabase> => {
     const client = createClient({ url: ":memory:" })
-    await client.executeMultiple(`${ddl("integer")};`)
+    if (migrate) for (const statement of await (sqliteMigration ??= generateSqliteMigration())) await client.execute(statement)
     return drizzle({ client })
   },
-  postgres: async (): Promise<PaymentsDatabase> => {
-    sharedPglite ??= (async () => {
-      const client = new PGlite()
-      await client.exec(`${ddl("bigint")};`)
-      return client
-    })()
-    const client = await sharedPglite
-    await client.exec("DELETE FROM vitehub_payments;")
+  d1: async (migrate = true): Promise<PaymentsDatabase> => {
+    sharedWorker ??= new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('payments d1 test') } }" })
+    const database = await sharedWorker.getD1Database("DB")
+    const statements = ["DROP TABLE IF EXISTS vitehub_payments", ...migrate ? await (sqliteMigration ??= generateSqliteMigration()) : []]
+    await database.batch(statements.map(statement => database.prepare(statement)))
+    return drizzleD1(database)
+  },
+  postgres: async (migrate = true): Promise<PaymentsDatabase> => {
+    const client = await (sharedPglite ??= PGlite.create())
+    await client.exec("DROP TABLE IF EXISTS vitehub_payments")
+    if (migrate) for (const statement of await (postgresMigration ??= generatePostgresMigration())) await client.exec(statement)
     return drizzlePostgres({ client })
   },
 }

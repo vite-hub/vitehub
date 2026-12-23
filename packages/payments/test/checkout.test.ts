@@ -185,6 +185,13 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const [, dinar] = await runtime.checkout({ ...order("order-kwd"), currency: "KWD", amount: 1990 })
     expect(await (await runtime.fetch(new Request(`https://shop.test${dinar!.url}`))).text()).toContain("KWD\u00A01.990")
   })
+
+  it("names the missing table when the migration did not run", async () => {
+    vi.stubEnv("STRIPE_SECRET_KEY", "")
+    const { runtime } = makeRuntime(await open(false), () => {})
+    const [error] = await runtime.checkout(order())
+    expect(error?.message).toContain("the table vitehub_payments is missing")
+  })
 })
 
 it("passes Stripe options through and keeps the order fields", () => {

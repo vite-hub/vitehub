@@ -40,7 +40,7 @@ export interface PaidOrder {
 export interface CheckoutInput {
   /** The id of the app's order. One order gets one payment. */
   order: string
-  /** Whole number in the smallest unit of the currency as Stripe counts it, such as 1990 for 19.90 EUR, 1990 JPY, or 19.90 ISK. See https://docs.stripe.com/currencies#minor-units. */
+  /** Whole number in the smallest unit of the currency as Stripe counts it, such as 1990 for 19.90 EUR or 1990 JPY, and 500 for 5 ISK. See https://docs.stripe.com/currencies#minor-units. */
   amount: number
   /** ISO 4217 code, such as `eur`. */
   currency: string
