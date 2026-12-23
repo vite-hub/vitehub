@@ -169,19 +169,21 @@ describe("KV user deletion", () => {
   it("cannot put a deleted user back when a reader finishes joining yesterday", async () => {
     const kv = memoryKV()
     const writer = createKVAnalyticsDriver(kv)
-    await writer.write([event({ time: now - day, user: "forgotten" }), event({ time: now - day, user: "kept" })])
+    const anonymous = event({ time: now - day })
+    await writer.write([anonymous, event({ time: now - day, user: "forgotten" }), event({ time: now - day, user: "kept" })])
     const reader = createKVAnalyticsDriver({
       ...kv,
       async list(options) {
         const page = await kv.list(options)
-        if (page[1]?.items.length) await writer.deleteUser!("forgotten")
+        if (options?.prefix === "vitehub:analytics:user:2026-12-21:") await writer.deleteUser!("forgotten")
         return page
       },
     })
     await reader.query!(query({ since: now - day }))
+    expect(kv.values.get("vitehub:analytics:day:2026-12-21")).toEqual([anonymous])
     expect(JSON.stringify([...kv.values])).not.toContain("forgotten")
     expect(await writer.query!(query({ metric: "users" }))).toEqual([{ value: 1 }])
-    expect(await writer.query!(query())).toEqual([{ value: 2 }])
+    expect(await writer.query!(query())).toEqual([{ value: 3 }])
   })
 
   it("caches anonymous events on a mixed day and scans only signed-in keys for deletion", async () => {
