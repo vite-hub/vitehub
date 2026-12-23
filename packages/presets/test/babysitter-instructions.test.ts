@@ -6,13 +6,15 @@ import { babysitterInstructions as buildInstructions } from "../src/babysitter/i
 describe("Babysitter instructions", () => {
   const babysitterInstructions = buildInstructions(false)
 
-  it("allows reviewer rounds and follow-up commits only with code review enabled", () => {
+  it("allows a reviewer and follow-up commits only when the pass requests review", () => {
     const enabled = buildInstructions(true)
-    for (const rule of ["Do not start another model", "Make at most one repair commit", "then call pushRepair."]) {
+    for (const rule of ["Do not start another model", "Make at most one repair commit per pass.", "then call pushRepair."]) {
       expect(babysitterInstructions).toContain(rule)
       expect(enabled).not.toContain(rule)
     }
-    expect(enabled).toContain("read-only reviewer subagents")
+    expect(enabled).toContain("Use only the review method in the code-review block. Without that block, do not start a reviewer.")
+    expect(enabled).toContain("Make at most one repair commit unless the code-review block requests review.")
+    expect(enabled).toContain("follow the code-review block if present before pushRepair.")
     expect(enabled).toContain("Use commitRepair for each round")
     expect(enabled).toContain("Push once after review and validation")
   })
