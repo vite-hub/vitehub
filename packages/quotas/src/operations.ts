@@ -25,10 +25,14 @@ function defineQuotasOperation<Input, Output>(definition: Omit<OperationInit<Inp
 
 const subject = v.pipe(v.string(), v.minLength(1), v.description("The subject, such as a user id."))
 
+function formatReset(value: Date | string | null): string {
+  return typeof value === "string" ? value : value?.toISOString() ?? "-"
+}
+
 function formatState(state: QuotaState): string {
   return `Plan: ${state.plan}\n${table([
     ["METER", "USED", "LIMIT", "REMAINING", "RESETS AT"],
-    ...Object.entries(state.meters).map(([name, meter]) => [name, String(meter.used), meter.limit === null ? "-" : String(meter.limit), meter.remaining === null ? "-" : String(meter.remaining), meter.resetAt?.toISOString() ?? "-"]),
+    ...Object.entries(state.meters).map(([name, meter]) => [name, String(meter.used), meter.limit === null ? "-" : String(meter.limit), meter.remaining === null ? "-" : String(meter.remaining), formatReset(meter.resetAt)]),
   ])}\n`
 }
 

@@ -240,6 +240,10 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
             sql`DELETE FROM vitehub_quota_holds WHERE subject = ${subject} AND expires_at <= ${now}`,
             sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) SELECT ${id}, ${subject}, ${key ?? null}, ${JSON.stringify(amounts)}, ${now}, ${now + quotaHoldTtlMs} WHERE ${condition} RETURNING id`,
           ])
+          if (!rows.length && key !== undefined) {
+            const [existing] = await db.rows(sql`SELECT id FROM vitehub_quota_holds WHERE subject = ${subject} AND key = ${key} AND expires_at > ${now}`)
+            if (existing) return [quotasBusy(key), undefined]
+          }
         }
         catch (error) {
           if (key !== undefined && /vitehub_quota_holds_key|vitehub_quota_holds\.key/.test(errorText(error))) return [quotasBusy(key), undefined]
