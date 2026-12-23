@@ -611,8 +611,11 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     if (this.partitions) {
       for (const partition of await this.#storedPartitions(index)) await this.partitions.open(partition).delete()
     }
-    for (const key of await index.objects(workspace)) {
-      await this.#removeObject(`${workspace}/sha256/${key}`)
+    const batchSize = 100
+    const objects = await index.objects(workspace)
+    for (let offset = 0; offset < objects.length; offset += batchSize) {
+      const [error] = await blob.delete(objects.slice(offset, offset + batchSize).map(key => `${workspace}/sha256/${key}`))
+      if (error && error.code !== "BLOB_NOT_FOUND") throw error
     }
     let cursor: string | undefined
     const cursors = new Set<string>()
@@ -625,8 +628,8 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       if (cursor && cursors.has(cursor)) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
       if (cursor) cursors.add(cursor)
     } while (cursor)
-    for (let offset = 0; offset < remaining.length; offset += 1000) {
-      const [error] = await blob.delete(remaining.slice(offset, offset + 1000))
+    for (let offset = 0; offset < remaining.length; offset += batchSize) {
+      const [error] = await blob.delete(remaining.slice(offset, offset + batchSize))
       if (error) throw error
     }
     await index.purge(workspace)
