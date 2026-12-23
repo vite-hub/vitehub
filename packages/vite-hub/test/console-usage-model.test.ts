@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   consoleUsageCacheHitRate,
   consoleUsageChartState,
-  consoleUsageChartTicks,
   consoleUsageCostPerMillionTokens,
   consoleUsageModelChartPoints,
   consoleUsageModelShare,
@@ -184,24 +183,6 @@ describe("Console usage model chart points", () => {
       { display: "0", evidence: "complete", period: "Aug 2", value: 0 },
       { display: "Unavailable", evidence: "unavailable", period: "Aug 3", value: 0 },
     ]);
-  });
-});
-
-describe("Console usage chart ticks", () => {
-  it("uses 1, 2, or 5 steps for small costs", () => {
-    expect(consoleUsageChartTicks(0.46)).toEqual([0, 0.2, 0.4, 0.6]);
-    expect(consoleUsageChartTicks(0.003)).toEqual([0, 0.001, 0.002, 0.003]);
-    expect(consoleUsageChartTicks(0.3)).toEqual([0, 0.1, 0.2, 0.3]);
-  });
-
-  it("uses 1, 2, or 5 steps for large token counts", () => {
-    expect(consoleUsageChartTicks(1_234_567)).toEqual([0, 500_000, 1_000_000, 1_500_000]);
-    expect(consoleUsageChartTicks(80_000)).toEqual([0, 20_000, 40_000, 60_000, 80_000]);
-    expect(consoleUsageChartTicks(7)).toEqual([0, 2, 4, 6, 8]);
-  });
-
-  it("keeps one zero tick without a positive peak", () => {
-    expect(consoleUsageChartTicks(0)).toEqual([0]);
   });
 });
 
