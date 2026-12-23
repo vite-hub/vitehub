@@ -100,6 +100,12 @@ describe("Babysitter base freshness", () => {
     expect(await staleBaseOverlap(reader({ files: [["src/a.ts"]], compare: { ahead: 1, files: truncated } }), snapshot(), live, signal)).toEqual(["src/a.ts"]);
   });
 
+  it.each([100, 299])("compares every file of a base that changed %i files", async (count) => {
+    const files = Array.from({ length: count }, (_, index) => `file-${index}`);
+    expect(await staleBaseOverlap(reader({ files: [["src/a.ts"]], compare: { ahead: 1, files } }), snapshot(), live, signal)).toEqual([]);
+    expect(await staleBaseOverlap(reader({ files: [["src/a.ts"], [files.at(-1)!]], compare: { ahead: 1, files } }), snapshot(), live, signal)).toEqual([files.at(-1)]);
+  });
+
   it("treats an empty pull-request metadata array as ambiguous", async () => {
     const read = reader({ files: [["src/a.ts"]] });
     const originalPage = read.page;
