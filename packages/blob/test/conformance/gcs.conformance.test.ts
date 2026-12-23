@@ -62,6 +62,20 @@ describe("GCS with a service account key", () => {
     expect(await ok(await storage.get("race.txt"))?.text()).toBe("other")
   })
 
+  it("keeps a metadata change that lands between the ETag check and the replacement", async () => {
+    const first = ok(await storage.put("race-metadata.txt", "first"))
+    afterRead = () => {
+      afterRead = undefined
+      gcs.table.objects.get("race-metadata.txt")!.metageneration++
+    }
+    expect((await storage.put("race-metadata.txt", "stale", { ifMatch: first.etag }))[0]?.code).toBe("BLOB_CONFLICT")
+    expect(afterRead).toBeUndefined()
+  })
+
+  it("reports a conflict for a missing object whose path mentions a missing bucket", async () => {
+    expect((await storage.put("bucket does not exist.txt", "body", { ifMatch: "etag-1" }))[0]?.code).toBe("BLOB_CONFLICT")
+  })
+
   it("does not report a missing bucket as a conflict", async () => {
     const [error] = await openBucket("typo").put("a.txt", "body", { ifMatch: "etag-1" })
     expect(error).toBeTruthy()

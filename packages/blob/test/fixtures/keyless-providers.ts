@@ -10,6 +10,7 @@ interface StoredObject {
   contentType: string
   generation: number
   metadata: Record<string, string>
+  metageneration: number
   updated: Date
 }
 
@@ -19,8 +20,8 @@ class ObjectTable {
   objects = new Map<string, StoredObject>()
   generation = 0
 
-  put(key: string, body: Uint8Array, fields: Omit<StoredObject, "body" | "generation" | "updated">): StoredObject {
-    const object = { ...fields, body, generation: ++this.generation, updated: new Date() }
+  put(key: string, body: Uint8Array, fields: Omit<StoredObject, "body" | "generation" | "metageneration" | "updated">): StoredObject {
+    const object = { ...fields, body, generation: ++this.generation, metageneration: 1, updated: new Date() }
     this.objects.set(key, object)
     return object
   }
@@ -144,6 +145,7 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     crc32c: checksum(object.body),
     etag: `etag-${object.generation}`,
     generation: String(object.generation),
+    metageneration: String(object.metageneration),
     name,
     size: String(object.body.byteLength),
     updated: object.updated.toISOString(),
@@ -167,6 +169,8 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
       const match = url.searchParams.get("ifGenerationMatch")
       const current = table.objects.get(name)
       if (match !== null && String(current?.generation ?? 0) !== match) return error(412)
+      const metaMatch = url.searchParams.get("ifMetagenerationMatch")
+      if (metaMatch !== null && String(current?.metageneration) !== metaMatch) return error(412)
       const object = table.put(name, media!, { cacheControl: fields.cacheControl, contentType: fields.contentType, metadata: fields.metadata ?? {} })
       return Response.json(resource(name, object))
     }
@@ -181,7 +185,8 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     const [name, rewrite] = url.pathname.slice(base.length + 1).split("/rewriteTo/b/")
     const key = decodeURIComponent(name!)
     const current = table.objects.get(key)
-    if (!url.pathname.startsWith(`${base}/`) || !current) return error(404)
+    if (!url.pathname.startsWith(`${base}/`)) return error(404)
+    if (!current) return Response.json({ error: { code: 404, message: `No such object: ${bucket}/${key}` } }, { status: 404 })
     if (request.method === "POST" && rewrite) {
       if (!url.searchParams.get("rewriteToken")) return Response.json({ done: false, rewriteToken: "second-step" })
       const to = decodeURIComponent(rewrite.slice(bucket.length + 3))
