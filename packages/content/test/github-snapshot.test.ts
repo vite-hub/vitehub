@@ -1,67 +1,28 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { gzipSync } from "node:zlib"
 import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { buildContentSnapshots, contentSource, defineContent, registerContentKV, registerContentSnapshots } from "../src/index.ts"
+import { buildContentSnapshots, contentSource, registerContentKV, registerContentSnapshots } from "../src/index.ts"
 import { hubContent } from "../src/vite.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { createTempDir, markdownPage as page, servedSnapshot as served } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
-import type { BuiltContentSnapshot, ContentSnapshot } from "../src/index.ts"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
-
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-github-snapshot-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-})
-
-afterEach(async () => {
-  registerContentSnapshots({})
-  registerContentKV(undefined)
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+const { downloads, fake } = useGitHubSourceTest({
+  prefix: "vitehub-content-github-snapshot-",
+  registerKV: false,
+  resetSnapshots: true,
 })
 
 function server() {
-  const content = defineContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) }, logger: false })
-  cleanup.push(() => content.dispose())
-  return content
-}
-
-function downloads() {
-  return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
+  return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) } })
 }
 
 async function build() {
   return await buildContentSnapshots(server())
-}
-
-const gzip = (text: string) => gzipSync(text).toString("base64")
-
-function served(built: BuiltContentSnapshot, loaded: number[] = []): () => Promise<ContentSnapshot> {
-  return async () => ({ index: gzip(built.index), shards: built.shards.map((shard, number) => async () => (loaded.push(number), gzip(shard))) })
 }
 
 describe("build snapshots of github() Sources", () => {
@@ -150,30 +111,22 @@ describe("build snapshots of github() Sources", () => {
 })
 
 describe("github() snapshot in a server build", () => {
-  let root: string | undefined
-
-  afterEach(async () => {
-    if (root) await rm(root, { recursive: true, force: true })
-    root = undefined
-  })
-
   it("ships the build commit as a lazy module and serves it with no download", async () => {
     const sha = fake.commit("main", { "guide.md": page("Guide") })
-    await mkdir(join(import.meta.dirname, ".vitest-tmp"), { recursive: true })
-    root = await mkdtemp(join(import.meta.dirname, ".vitest-tmp/github-snapshot-app-"))
-    await mkdir(join(root, "server"), { recursive: true })
     const importBase = join(import.meta.dirname, "../src/index.ts")
-    await writeFile(join(root, "package.json"), "{ \"type\": \"module\" }\n")
-    await writeFile(join(root, "server/entry.ts"), "export { default } from \"./content.ts\"\n")
-    await writeFile(join(root, "server/content.ts"), [
-      `import { contentSource, defineContent, registerContentKV } from ${JSON.stringify(importBase)}`,
-      "import { github } from \"@vite-hub/source\"",
-      "import { kv } from \"@vite-hub/kv\"",
-      "",
-      "registerContentKV(kv)",
-      "export default defineContent({ access: 'public', sources: { docs: contentSource(github({ repo: \"acme/docs\", ref: \"main\" }), { url: \"/:id\" }) }, logger: false })",
-      "",
-    ].join("\n"))
+    const root = await createTempDir("github-snapshot-app-", {
+      "package.json": "{ \"type\": \"module\" }\n",
+      "server/entry.ts": "export { default } from \"./content.ts\"\n",
+      "server/content.ts": [
+        `import { contentSource, defineContent, registerContentKV } from ${JSON.stringify(importBase)}`,
+        "import { github } from \"@vite-hub/source\"",
+        "import { kv } from \"@vite-hub/kv\"",
+        "",
+        "registerContentKV(kv)",
+        "export default defineContent({ access: 'public', sources: { docs: contentSource(github({ repo: \"acme/docs\", ref: \"main\" }), { url: \"/:id\" }) }, logger: false })",
+        "",
+      ].join("\n"),
+    }, join(import.meta.dirname, ".vitest-tmp"))
     const { build: viteBuild } = await import("vite")
     await viteBuild({
       configFile: false,
@@ -188,7 +141,7 @@ describe("github() snapshot in a server build", () => {
     expect(atBuild).toBe(1)
 
     const { default: content } = await import(pathToFileURL(join(root, "dist/entry.mjs")).href)
-    cleanup.push(() => content.dispose())
+    onTestFinished(() => content.dispose())
     expect((await content.get("/guide"))?.data.title).toBe("Guide")
     expect(downloads()).toBe(atBuild)
     expect(await content.sources.head("docs")).toMatchObject({ sha, cache: { hits: { build: 1 }, misses: 0 } })
