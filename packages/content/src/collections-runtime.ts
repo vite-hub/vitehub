@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
@@ -25,7 +26,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, mapLimit, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dropTags, publishedTags } from "./tags.ts"
@@ -1173,7 +1174,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     if (!published) return
     const view = await retained.open(published.id)
     const paths = (await view.list("", { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path)
-    const files = Object.fromEntries(await mapLimit(paths, 8, async path => [path, await view.readFile(path, { encoding: "binary" })] as const))
+    const files = Object.fromEntries(await mapWithLimit(paths, 8, async path => [path, await view.readFile(path, { encoding: "binary" })] as const))
     try {
       await contentWrites.run("write", () => retained.commit({ ref: "draft", ifHead: null, files, message: "Start the draft from published content", metadata: { content: { action: "seed", from: published.id } } }))
     }
@@ -1217,7 +1218,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const collection = [...collections.values()].find(candidate => candidate.sessionCollection.lease && candidate.compiled.match(path))
       return collection ? [{ collection, id: collection.idFor(path) }] : []
     })
-    const holders = await mapLimit(documents, 8, async ({ collection, id }) => {
+    const holders = await mapWithLimit(documents, 8, async ({ collection, id }) => {
       const holder = await sessionsOf(partition).holder(collection.sessionCollection, id, undefined)
       return holder ? [{ collection: collection.name, id, holder }] : []
     })
@@ -1409,7 +1410,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return await memoize(indexes, `${opened.key}\0${locale ?? ""}`, async () => {
         const listed = [...entries(opened.files, locale)]
         await parseEntries(opened, listed.map(([, entry]) => entry))
-        const documents = await mapLimit(listed, 8, async ([id, entry]) => {
+        const documents = await mapWithLimit(listed, 8, async ([id, entry]) => {
           const parsed = await parseEntry(opened, entry)
           if (listable(opened, parsed)) return documentOf(id, entry, parsed, opened.revision, null, locale)
           console.warn(contentInvalid(name, id, entry.path, parsed.issues).message)
@@ -1959,14 +1960,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
       if (draft.opened) await parseEntries(draft.opened, counted.map(([, entry]) => entry))
-      await mapLimit(counted, 8, async ([documentId, entry]) => {
+      await mapWithLimit(counted, 8, async ([documentId, entry]) => {
         const parsed = await parseEntry(draft.opened!, entry)
         if (parsed.issues?.length) issueCounts.set(documentId, parsed.issues.length)
       })
       const conflicts = new Map<string, string | null>()
       if (bases && draft.revision) {
         const ids = id === undefined ? new Set([...draftEntries.keys(), ...publishedEntries.keys()]) : new Set([id])
-        await mapLimit([...ids], 8, async (documentId) => {
+        await mapWithLimit([...ids], 8, async (documentId) => {
           const path = pathFor(documentId, locale)
           const publishedDigest = publishedEntries.get(documentId)?.digest
           if (!Object.hasOwn(bases, path) || (draftEntries.get(documentId)?.digest ?? null) === (publishedDigest ?? null)) return
@@ -1979,7 +1980,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (locales && locale === sourceLocale && draft.opened) {
         const opened = draft.opened
         const ids = id === undefined ? [...draftEntries.keys()] : draftEntries.has(id) ? [id] : []
-        await mapLimit(ids, 8, async (documentId) => {
+        await mapWithLimit(ids, 8, async (documentId) => {
           const states: Record<string, ContentTranslationState> = {}
           for (const other of locales.slice(1)) states[other] = await translationState(opened, documentId, other)
           translations.set(documentId, states)
@@ -2116,7 +2117,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       })
       const documents = url === undefined || contentUrlNeedsOnlyId(url, locales !== undefined)
         ? found.map(({ id, locale }) => ({ id, data: {}, ...localeKey(locale) }))
-        : (await mapLimit(found, 8, async ({ id, entry, locale }) => {
+        : (await mapWithLimit(found, 8, async ({ id, entry, locale }) => {
             const parsed = await parseEntry(opened, entry)
             return listable(opened, parsed) ? { id, data: parsed.data, ...localeKey(locale) } : undefined
           })).filter(document => document !== undefined)
@@ -2646,10 +2647,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const collection = requireCollection(name)
       const opened = await openRevision(revision)
       const found = (collection.locales ?? [undefined]).flatMap(locale => [...collection.entries(opened.files, locale)].map(([id, entry]) => ({ id, entry, locale })))
-      const allowed = canRead ? await mapLimit(found, 8, ({ id }) => canRead(id)) : undefined
+      const allowed = canRead ? await mapWithLimit(found, 8, ({ id }) => canRead(id)) : undefined
       const readable = allowed ? found.filter((_document, index) => allowed[index]) : found
       await preload(opened, readable.map(({ entry }) => entry.path))
-      return await mapLimit(readable, 8, async ({ id, entry, locale }) => {
+      return await mapWithLimit(readable, 8, async ({ id, entry, locale }) => {
         const { issues } = await collection.parseEntry(opened, entry)
         return { id, path: entry.path, ...(locale === undefined ? {} : { locale }), text: await readText(opened, entry.path), ...(issues ? { issues } : {}) }
       })
