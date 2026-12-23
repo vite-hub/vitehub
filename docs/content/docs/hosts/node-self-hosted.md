@@ -396,6 +396,9 @@ gcloud run deploy my-app --image $IMAGE --region $REGION --project $PROJECT \
 - `--min-instances 1 --no-cpu-throttling` keeps one server running between
   requests. Queue workers, Schedules, and Daemons need it. An app that only
   answers requests can leave both out.
+- Cloud Run starts more instances under load. Add `--max-instances 1`, or use
+  shared stores and set `VITEHUB_INSTANCES` to the highest count. Above 1, the
+  server stops at boot when a primitive still keeps its data on one instance.
 
 [Blob](/docs/blob/configure) with `driver: 'gcs'` uses the service account, so the app needs no
 key file. Give the account access to the bucket:
