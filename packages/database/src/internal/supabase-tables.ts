@@ -3,7 +3,8 @@
  * level security. This installs an event trigger that turns it on for the tables that ViteHub's features create, and
  * for the tables that a migration creates while `vitehub.protect` is on. The `postgres` role skips row level security,
  * so the app reads and writes as before. It does nothing on a server without Supabase's roles, or with another role,
- * whose tables the Data API does not serve.
+ * whose tables the Data API does not serve. A project that has the trigger keeps its installed function, so a change to
+ * the function must also replace it there.
  */
 export const protectSupabaseTables = `
 do $protect$

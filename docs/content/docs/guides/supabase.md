@@ -97,6 +97,8 @@ With `driver: 'supabase'`, ViteHub turns on row level security for the tables th
 
 `supabase-js` sees no rows in these tables until you add a [policy](https://supabase.com/docs/guides/database/postgres/row-level-security) for the ones you want to share. ViteHub does not change tables that existed before, such as tables from another driver or from the Supabase dashboard. Check those in **Advisors** in Supabase.
 
+A migration stops if ViteHub cannot install the trigger. A running server logs `Could not turn on row level security`, keeps serving, and tries again on its next connection. Until that works, a new `vitehub_*` table can be readable with the publishable key, so treat that log line as an error.
+
 Row level security does not protect your own server handlers. Check access there.
 
 ## Use the other primitives

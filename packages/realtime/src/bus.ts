@@ -355,6 +355,11 @@ function toRecord(row: Record<string, unknown> | undefined): RealtimeRoomRecord 
   return { epoch: row.epoch, digest: typeof row.digest === "string" ? row.digest : null, state, pending: row.pending === true }
 }
 
+/** The options of a bus that opens its own client. A Supabase transaction pooler cannot keep prepared statements. */
+export function postgresBusOptions(url: string) {
+  return { max: postgresConnections, onnotice: () => {}, ...isSupabaseTransactionPooler(url) && { prepare: false } }
+}
+
 /**
  * Shares rooms through Postgres: `LISTEN`/`NOTIFY` carries room traffic, `vitehub_realtime_rooms` holds the shared
  * room records, and a transaction-scoped advisory lock orders saves. Creates its two tables when it connects. With
@@ -369,7 +374,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   if ("url" in connection) {
     const { default: postgres } = await import("postgres")
     // SAFETY: postgres.js returns a tagged-template client with these methods; the interface names the part used here.
-    sql = postgres(connection.url, { max: postgresConnections, onnotice: () => {} }) as unknown as PostgresClient
+    sql = postgres(connection.url, postgresBusOptions(connection.url)) as unknown as PostgresClient
   }
   else if (isPostgresClient(connection.client)) sql = connection.client
   else throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })

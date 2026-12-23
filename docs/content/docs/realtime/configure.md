@@ -98,6 +98,9 @@ delivery at startup. Use `REALTIME_POSTGRES_URL` with a direct or session-mode
 URL when the Default Database uses a transaction pooler. The Default Database
 can keep its pooled URL.
 
+Supabase needs no second URL. On its transaction pooler (port 6543), Realtime
+opens the listener on the session port of the same host.
+
 Room locks use a separate pool with the same resolved connection settings.
 A borrowed Database with `max=1` can still serve adapter queries while a save
 holds a lock.
