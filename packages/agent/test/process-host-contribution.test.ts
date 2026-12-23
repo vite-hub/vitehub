@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { env } from "@vite-hub/env"
@@ -13,8 +12,7 @@ import { createMemoryLeaseStore, createSqlLeaseStore, type Lease, type LeaseStor
 import { DatabaseSync } from "node:sqlite"
 import { resolveConfig } from "vite"
 import { installStubPackages } from "./support/stub-packages.ts"
-
-const roots: string[] = []
+import { tempDir } from "./support/temp-dir-g.ts"
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -23,14 +21,12 @@ function deferred<T>() {
 }
 afterEach(async () => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 const workerSource = `import { defineAgent } from "vite-hub/agent"\nimport { worker } from "@acme/host/worker"\nexport default defineAgent({ extends: worker })\n`
 
 async function hostPackageRoot(prefix: string) {
-  const root = await mkdtemp(join(tmpdir(), prefix))
-  roots.push(root)
+  const root = await tempDir(prefix)
   await mkdir(join(root, "node_modules", "@acme", "host"), { recursive: true })
   await writeFile(join(root, "node_modules", "@acme", "host", "package.json"), JSON.stringify({ name: "@acme/host", vitehub: { agent: { processHost: ["./worker"] } } }))
   return root
@@ -291,8 +287,7 @@ describe("createAgentProcessHosts with a Lease", () => {
   })
 
   it("keeps webhook deliveries on a standby server and hands them to the holder", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-process-host-forward-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-process-host-forward-")
     const state = createLibsqlAgentState({ url: `file:${join(root, "state.db")}` })
     const leases = createMemoryLeaseStore()
     const [, other] = await leases.acquire(agentProcessHostLeaseKey("worker"), { owner: "other-server", ttl: "60s" })

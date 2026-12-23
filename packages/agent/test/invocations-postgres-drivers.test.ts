@@ -1,6 +1,4 @@
 import { EventEmitter } from "node:events"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
@@ -15,6 +13,7 @@ import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
+import { tempDirSync } from "./support/temp-dir-g.ts"
 
 const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const useDatabase = vi.fn()
@@ -63,21 +62,16 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
   })
 
   it("stores Invocations on a PGlite Database", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-pglite-"))
+    const dataDir = tempDirSync("vitehub-agent-pglite-")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
+    for (const statement of await journalMigration(prefix)) await client.exec(statement)
     try {
-      const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
-      for (const statement of await journalMigration(prefix)) await client.exec(statement)
-      try {
-        await shareInvocationBetweenTwoProcesses({ a: db, b: db }, prefix)
-      }
-      finally {
-        await client.close()
-      }
+      await shareInvocationBetweenTwoProcesses({ a: db, b: db }, prefix)
     }
     finally {
-      rmSync(dataDir, { force: true, recursive: true })
+      await client.close()
     }
   })
 
