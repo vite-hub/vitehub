@@ -24,6 +24,11 @@ const MAX_APPROVAL_COUNT_PAGES = 10_000;
 
 const name = connectionNameSchema;
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(256));
+const approvalFilterFields = {
+  before: v.optional(id),
+  name: v.optional(name),
+  status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
+};
 const actionSchema = v.variant("action", [
   v.object({ action: v.literal("list") }),
   v.object({ action: v.literal("inspect"), name }),
@@ -46,18 +51,8 @@ const actionSchema = v.variant("action", [
     name,
   }),
   v.object({ action: v.literal("activity"), before: v.optional(id), name }),
-  v.object({
-    action: v.literal("approvals"),
-    before: v.optional(id),
-    name: v.optional(name),
-    status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
-  }),
-  v.object({
-    action: v.literal("approval-summaries"),
-    before: v.optional(id),
-    name: v.optional(name),
-    status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
-  }),
+  v.object({ action: v.literal("approvals"), ...approvalFilterFields }),
+  v.object({ action: v.literal("approval-summaries"), ...approvalFilterFields }),
   v.object({ action: v.literal("approval-counts") }),
   v.object({ action: v.literal("approve"), id }),
   v.object({ action: v.literal("deny"), id }),
@@ -138,6 +133,39 @@ export interface ConnectionsRoute {
   readonly handle: (access: ConnectionsAccess, base: string, onAction: (action: v.InferOutput<typeof actionSchema>["action"]) => void) => Promise<Response>;
 }
 
+function cookieHeader(name: string, value: string, base: string, maxAge: number, secure = ""): string {
+  return `${name}=${value}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+async function completeCallbackPage(
+  runtime: () => ConnectionsRuntime,
+  input: Parameters<ConnectionsRuntime["complete"]>[0],
+  options: { includeFix?: boolean; returnTo?: string },
+): Promise<Response> {
+  let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
+  try {
+    result = await runtime().complete(input);
+  } catch (error) {
+    if (!isConnectionError(error)) throw error;
+    return page({
+      code: error.code,
+      ...(options.includeFix ? { fix: error.fix } : {}),
+      message: error.message,
+      outcome: "error",
+      returnTo: options.returnTo,
+      status: errorStatus(error),
+      title: error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed",
+    });
+  }
+  return page({
+    message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
+    outcome: "success",
+    returnTo: options.returnTo,
+    status: 200,
+    title: "Connected",
+  });
+}
+
 const connect: ConnectionsRoute = {
   id: "connect",
   method: "GET",
@@ -168,13 +196,8 @@ const connect: ConnectionsRoute = {
     });
     const secure = publicOrigin.startsWith("https:") ? "; Secure" : "";
     const headers = new Headers({ "cache-control": "no-store", location: authorization.url });
-    headers.append("set-cookie", `${STATE_COOKIE}=${authorization.state}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
-    headers.append(
-      "set-cookie",
-      returnTo
-        ? `${RETURN_COOKIE}=${encodeURIComponent(returnTo)}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
-        : `${RETURN_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`,
-    );
+    headers.append("set-cookie", cookieHeader(STATE_COOKIE, authorization.state, base, 600, secure));
+    headers.append("set-cookie", returnTo ? cookieHeader(RETURN_COOKIE, encodeURIComponent(returnTo), base, 600, secure) : cookieHeader(RETURN_COOKIE, "", base, 0));
     return new Response(null, { headers, status: 302 });
   },
 };
@@ -187,34 +210,23 @@ const callback: ConnectionsRoute = {
     const runtime = connectionsRuntimeFor(access);
     const url = new URL(access.request.url);
     const returnTo = requestReturnPath(access.request);
-    const failure = (title: string, message: string, status: number, code: string) =>
-      page({ code, message, outcome: "error", returnTo, status, title });
     const state = url.searchParams.get("state");
     const code = url.searchParams.get("code");
     const providerError = url.searchParams.get("error");
     if (!state || (!code && !providerError) || !isViteHubSecretEqual(state, readCookie(access.request, STATE_COOKIE)))
-      return failure(
-        "Connection failed",
-        "The authorization response does not match this browser.",
-        400,
-        "CONNECTIONS_STATE_MISMATCH",
-      );
-    let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
-    try {
-      result = await runtime().complete({ actor: access.actor, code: code ?? undefined, error: providerError ?? undefined, clientId: url.searchParams.get("client_id") ?? undefined, state });
-    } catch (error) {
-      if (!isConnectionError(error)) throw error;
-      return failure(error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed", error.message, errorStatus(error), error.code);
+      return page({
+        code: "CONNECTIONS_STATE_MISMATCH",
+        message: "The authorization response does not match this browser.",
+        outcome: "error",
+        returnTo,
+        status: 400,
+        title: "Connection failed",
+      });
+    const response = await completeCallbackPage(runtime, { actor: access.actor, code: code ?? undefined, error: providerError ?? undefined, clientId: url.searchParams.get("client_id") ?? undefined, state }, { returnTo });
+    if (response.status === 200) {
+      response.headers.append("set-cookie", cookieHeader(STATE_COOKIE, "", base, 0));
+      response.headers.append("set-cookie", cookieHeader(RETURN_COOKIE, "", base, 0));
     }
-    const response = page({
-      message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
-      outcome: "success",
-      returnTo,
-      status: 200,
-      title: "Connected",
-    });
-    response.headers.append("set-cookie", `${STATE_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`);
-    response.headers.append("set-cookie", `${RETURN_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`);
     return response;
   },
 };
@@ -233,19 +245,7 @@ export async function completeConsoleCallback(request: Request, runtime: () => C
   const providerError = url.searchParams.get("error");
   if (!code && !providerError)
     return page({ code: "CONNECTIONS_STATE_MISMATCH", message: "The authorization response has no code.", outcome: "error", status: 400, title: "Connection failed" });
-  let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
-  try {
-    result = await runtime().complete({ code: code ?? undefined, error: providerError ?? undefined, state });
-  } catch (error) {
-    if (!isConnectionError(error)) throw error;
-    return page({ code: error.code, fix: error.fix, message: error.message, outcome: "error", status: errorStatus(error), title: error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed" });
-  }
-  return page({
-    message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
-    outcome: "success",
-    status: 200,
-    title: "Connected",
-  });
+  return await completeCallbackPage(runtime, { code: code ?? undefined, error: providerError ?? undefined, state }, { includeFix: true });
 }
 
 type ApprovalPage = Awaited<ReturnType<ConnectionsRuntime["approvals"]>>;
