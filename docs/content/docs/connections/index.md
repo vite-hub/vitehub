@@ -54,7 +54,7 @@ See [Limits and errors](/docs/connections/limits-and-errors).
 ::agent-only
 Use Connections when a person or application must connect a provider account with OAuth 2 or an API key, then call that provider through an explicit access policy.
 
-Turn Connections on with `vitehub add connections`, or add a file in `server/connections/` using `defineConnection()` from `vite-hub/connections`. Federated AWS and Google Cloud calls can run without `VITEHUB_CONNECTIONS_KEY` or a Database. Approvals and activity logs require both. Keep provider scopes and operation allowlists visible. A connected account is not automatically available to an Agent or route.
+Turn Connections on with `vitehub add connections`, or add a file in `server/connections/` using `defineConnection()` from `vite-hub/connections`. Federated AWS and Google Cloud calls can run without `VITEHUB_CONNECTIONS_KEY`, but approvals and activity logs need it. Keep provider scopes and operation allowlists visible. A connected account is not automatically available to an Agent or route.
 
 Keep the connected account, actor, and operation scope in the request policy. Never expose provider tokens to application responses or Agent prompts.
 

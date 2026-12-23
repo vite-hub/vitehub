@@ -1,13 +1,13 @@
 ---
 title: Call providers without stored keys
-description: Reach AWS, Google Cloud, Anthropic, and OpenAI from Cloudflare Workers and Vercel with the identity of the app, and set up previews.
+description: Reach AWS and Google Cloud from Cloudflare Workers and Vercel with the identity of the app, and set up previews.
 navigation.title: Keyless provider access
 navigation.order: 13
 navigation.group: Architecture
 icon: i-lucide-key-round
 ---
 
-Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC token. AWS, Google Cloud, Anthropic, and OpenAI can trust that identity, so the app needs no access key that can leak or that you must rotate. You set up the trust once at the provider. Then you name the identity in ViteHub.
+Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC token. AWS and Google Cloud can trust that identity, so the app needs no access key that can leak or that you must rotate. You set up the trust once at the provider. Then you name the identity in ViteHub.
 
 ## Choose the option
 
@@ -17,9 +17,7 @@ Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC tok
 | Files in Google Cloud Storage | Blob store with `driver: 'gcs'` and `binding` | Blob store with `driver: 'gcs'` and `workloadIdentityProvider` | [Blob](/docs/blob/configure#s3-and-gcs-without-a-stored-key) |
 | Another AWS API | `aws({ origins, binding })` | `aws({ origins, region, roleArn })` | [Connections](/docs/connections/aws-google-cloud) |
 | Another Google Cloud API | `googleCloud({ origins, binding })` | `googleCloud({ origins, workloadIdentityProvider })` | [Connections](/docs/connections/aws-google-cloud) |
-| Anthropic or OpenAI models with the AI SDK | `anthropic({ binding })`, `openai({ binding })` | `anthropic({ federation })`, `openai({ federation })` | [Gateways](/docs/gateways/configure) |
 | Models through Vercel AI Gateway | Not available: the gateway trusts only Vercel's own token | `vercel()` without `AI_GATEWAY_API_KEY` | [Gateways](/docs/gateways/configure) |
-| Claude Code or Codex Drivers | `federation` with `identityToken` | `federation` | [Gateways](/docs/gateways/configure) |
 
 None of these options falls back to a stored key. When the identity is missing or the provider refuses it, the call fails.
 
@@ -30,8 +28,6 @@ None of these options falls back to a stored key. When the identity is missing o
 3. Add a `federated_credentials` entry for each identity to your Wrangler config. ViteHub does not write it.
 4. Pass its `binding` name to the option in the table, and deploy.
 
-The `identityToken` of a Driver comes from an `oidc_tokens` binding instead, and its issuer has no `/federated` suffix.
-
 ## Set up Vercel
 
 1. Turn on [OIDC Federation](https://vercel.com/docs/oidc) for the project.
@@ -40,7 +36,7 @@ The `identityToken` of a Driver comes from an `oidc_tokens` binding instead, and
 
 ## Give previews their own identity
 
-A trust rule for production refuses a preview, because the subject is different. Use a separate role, service account, or federation rule with access to test data only.
+A trust rule for production refuses a preview, because the subject is different. Use a separate role or service account with access to test data only.
 
 **Cloudflare.** The subject of a Preview is `worker:<WORKER_ID>:preview:<PREVIEW_ID>`. A Preview does not inherit the production bindings, so declare each one again under `previews`, with the same name:
 
@@ -67,5 +63,5 @@ Deploy passes `--ignore-base-config` to `wrangler preview`, so secrets and bindi
 
 | Host | What fails | What to do |
 | --- | --- | --- |
-| Cloudflare | The bindings have no local version, and `wrangler dev --remote` rejects them. Calls fail with `BLOB_FEDERATED_BINDING_MISSING`, `CONNECTIONS_FEDERATED_BINDING_MISSING`, or `GATEWAYS_BINDING_MISSING`. | Test in a Preview. In local development, use a local Blob store, an `apiKey()` Connection, or a gateway with an API key. |
-| Vercel | A local process has no OIDC token. Calls fail with `BLOB_OIDC_TOKEN_MISSING`, `CONNECTIONS_OIDC_TOKEN_MISSING`, or `GATEWAYS_FEDERATION_TOKEN_MISSING`. | Run `vercel env pull` to get `VERCEL_OIDC_TOKEN`, and pull again when it expires. Its subject ends in `environment:development`, so the provider must trust that too. |
+| Cloudflare | The bindings have no local version, and `wrangler dev --remote` rejects them. Calls fail with `BLOB_FEDERATED_BINDING_MISSING` or `CONNECTIONS_FEDERATED_BINDING_MISSING`. | Test in a Preview. In local development, use a local Blob store or an `apiKey()` Connection. |
+| Vercel | A local process has no OIDC token. Calls fail with `BLOB_OIDC_TOKEN_MISSING` or `CONNECTIONS_OIDC_TOKEN_MISSING`. | Run `vercel env pull` to get `VERCEL_OIDC_TOKEN`, and pull again when it expires. Its subject ends in `environment:development`, so the provider must trust that too. |

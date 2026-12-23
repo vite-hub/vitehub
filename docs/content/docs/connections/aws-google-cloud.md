@@ -92,7 +92,7 @@ A server process keeps one credential for each provider, shares it between reque
 | `serviceAccount` | `googleCloud()` | Vercel. The service account to impersonate. Without it, Google sees the federated identity. |
 | `scopes` | `googleCloud()` | Vercel. Default: `['https://www.googleapis.com/auth/cloud-platform']`. |
 
-For `aws()` on Vercel, use the AWS host of the service, such as `https://sqs.eu-west-1.amazonaws.com`. ViteHub reads the name of the service to sign for from it, and a custom domain does not have one.
+For `aws()` on Vercel, use the AWS host of the service, such as `https://sqs.eu-west-1.amazonaws.com`. ViteHub reads the name of the service to sign for from it, and a custom domain does not have one. ViteHub signs every request for `region`, so define one Connection for each region.
 
 ## Call the API
 
@@ -123,7 +123,9 @@ Many AWS APIs use `POST` for reads too. ViteHub cannot see the difference, so a 
 
 ViteHub holds no grant that it could delete, so `connect`, `set-key`, and `revoke` fail with `CONNECTIONS_INVALID_REQUEST`. To stop the access, remove the Worker or the Vercel project from the trust policy of the role or from the Workload Identity provider. The error of `revoke` names it.
 
-Calls also run without `VITEHUB_CONNECTIONS_KEY` or a Database, but then there is no activity log. An approval needs both. It belongs to the binding name, the role, or the service account that the Connection had when it was requested, and does not run after you change it in the definition.
+Calls also run without `VITEHUB_CONNECTIONS_KEY`, but then there is no activity log, and approvals do not work. The `connections` option of `vitehub()` still turns on the [Database](/docs/database), so a host without a default one, such as Vercel, needs its connection.
+
+An approval belongs to the binding name, the role, or the service account that the Connection had when it was requested, and does not run after you change it in the definition.
 
 When you move an `apiKey()` Connection to `aws()` or `googleCloud()`, run `vitehub connections revoke <name>` first. Afterwards ViteHub refuses the command, and the old key stays sealed in the Database.
 

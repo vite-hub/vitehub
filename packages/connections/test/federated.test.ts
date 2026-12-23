@@ -310,6 +310,24 @@ describe("googleCloud()", () => {
     expect(await runtime.inspect("orders")).toMatchObject({ account: { id: POOL } })
   })
 
+  it("limits the service account token to the declared scopes, not the token that impersonates it", async () => {
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
+    const scopes = new Map<string, unknown>()
+    const runtime = runtimeFor(googleCloud({ origins: [BIGQUERY], scopes: ["https://www.googleapis.com/auth/bigquery.readonly"], serviceAccount: ACCOUNT, workloadIdentityProvider: POOL }), {
+      fetch: async (input, init) => {
+        const request = new Request(input, init)
+        if (request.url.startsWith(BIGQUERY)) return Response.json({ ok: true })
+        scopes.set(new URL(request.url).host, Reflect.get(Object(await request.json()), "scope"))
+        return Response.json({ access_token: "token", expires_in: 3600 })
+      },
+    })
+    await runtime.client("orders", {}).fetch(`${BIGQUERY}/v2`)
+    expect(Object.fromEntries(scopes)).toEqual({
+      "iamcredentials.googleapis.com": ["https://www.googleapis.com/auth/bigquery.readonly"],
+      "sts.googleapis.com": "https://www.googleapis.com/auth/cloud-platform",
+    })
+  })
+
   it.each([
     { binding: "ANALYTICS_GCP", origins: [BIGQUERY], serviceAccount: ACCOUNT },
     { binding: "ANALYTICS_GCP", origins: ["https://*.googleapis.com"] },

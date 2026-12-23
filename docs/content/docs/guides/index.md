@@ -48,7 +48,7 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 
 ## Connect to cloud providers
 
-- [Call AWS, Google Cloud, Anthropic, and OpenAI without stored keys](/docs/guides/keyless-provider-access).
+- [Call AWS and Google Cloud without stored keys](/docs/guides/keyless-provider-access).
 
 ## Call GitHub, GitLab, or Forgejo
 
