@@ -55,7 +55,7 @@ const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
-  chat: ["src/headless/message-scroller.ts", "src/error-diagnostics.ts"],
+  chat: ["src/headless/message-scroller.ts", "src/internal/message-scroller-core.ts", "src/error-diagnostics.ts"],
   "tool-list": ["../internal/src/payload-text.ts"],
   "trace-run": ["../internal/src/payload-text.ts"],
   "tags-input": ["../kit/src/primitives/tags-input.ts"],
