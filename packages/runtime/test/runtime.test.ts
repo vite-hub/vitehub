@@ -867,17 +867,25 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
-  it("falls back to private when structured cloning erases a Buffer identity", async () => {
-    expect(await recordPublic(Buffer.from([1, 2]))).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private for CryptoKey payloads unsupported by telemetry", async () => {
-    const key = await crypto.subtle.generateKey({ length: 128, name: "AES-GCM" }, true, ["encrypt"])
-    expect(await recordPublic({ key })).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private for WebAssembly.Module payloads unsupported by telemetry", async () => {
-    expect(await recordPublic({ module: createWasmModule() })).toMatchObject(privatePayload)
+  it.each<[string, () => Promise<unknown> | unknown]>([
+    ["structured cloning erases a Buffer identity", () => Buffer.from([1, 2])],
+    ["CryptoKey payloads unsupported by telemetry", async () => ({ key: await crypto.subtle.generateKey({ length: 128, name: "AES-GCM" }, true, ["encrypt"]) })],
+    ["WebAssembly.Module payloads unsupported by telemetry", () => ({ module: createWasmModule() })],
+    ["a public payload value cannot be snapshotted", () => () => "must not leak"],
+    ["a public payload has symbol-keyed fields", () => ({ nested: { [Symbol("hidden")]: "must not disappear", visible: "kept" } })],
+    ["cloning drops enumerable built-in fields", () => ({ error: Object.assign(new Error("failed"), { code: "must-not-disappear" }) })],
+    ["cloning resets RegExp state", () => {
+      const pattern = /trace/gu
+      pattern.lastIndex = 3
+      return pattern
+    }],
+    ["cloning drops AggregateError children", () => new AggregateError([new Error("nested")], "failed")],
+    ["cloning loses cross-realm RegExp state", () => runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
+    ["cloning loses cross-realm AggregateError children", () => runInNewContext('new AggregateError([new Error("nested")], "failed")')],
+  ])("falls back to private when %s", async (_label, makeValue) => {
+    const entry = await recordPublic(await makeValue())
+    expect(entry).toMatchObject(privatePayload)
+    expect(entry?.attributes).not.toHaveProperty("vitehub.payload.value")
   })
 
   it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
@@ -930,46 +938,6 @@ describe("@vite-hub/runtime", () => {
     })
   })
 
-  it("falls back to private when a public payload value cannot be snapshotted", async () => {
-    const entry = await recordPublic(() => "must not leak")
-
-    expect(entry).toMatchObject(privatePayload)
-    expect(entry?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when a public payload has symbol-keyed fields", async () => {
-    const hidden = Symbol("hidden")
-    const entry = await recordPublic({ nested: { [hidden]: "must not disappear", visible: "kept" } })
-
-    expect(entry).toMatchObject(privatePayload)
-    expect(entry?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when cloning drops enumerable built-in fields", async () => {
-    const error = Object.assign(new Error("failed"), { code: "must-not-disappear" })
-    const entry = await recordPublic({ error })
-
-    expect(entry).toMatchObject(privatePayload)
-    expect(entry?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when cloning resets RegExp state", async () => {
-    const pattern = /trace/gu
-    pattern.lastIndex = 3
-    expect(await recordPublic(pattern)).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private when cloning drops AggregateError children", async () => {
-    expect(await recordPublic(new AggregateError([new Error("nested")], "failed"))).toMatchObject(privatePayload)
-  })
-
-  it.each([
-    ["RegExp state", runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
-    ["AggregateError children", runInNewContext('new AggregateError([new Error("nested")], "failed")')],
-  ])("falls back to private when cloning loses cross-realm %s", async (_label, value) => {
-    expect(await recordPublic(value)).toMatchObject(privatePayload)
-  })
-
   it("accepts unsupported values in ordinary trace attributes", async () => {
     const callback = () => "ok"
     const log = createTraceEventLog()
@@ -1016,14 +984,22 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
-  it("falls back to private when a public payload contains shared memory", async () => {
+  it.each([
+    ["shared memory", "bytes", () => {
+      const bytes = new Uint8Array(new SharedArrayBuffer(1))
+      return { bytes, value: { bytes } }
+    }],
+    ["shared WebAssembly memory", "memory", () => {
+      const memory = createSharedWasmMemory()
+      return { bytes: new Uint8Array(memory.buffer), value: memory }
+    }],
+  ])("falls back to private when a public payload contains %s", async (_label, forbidden, create) => {
     const log = createTraceEventLog()
-    const buffer = new SharedArrayBuffer(1)
-    const bytes = new Uint8Array(buffer)
+    const { bytes, value } = create()
     bytes[0] = 1
     await log.append({
       name: "custom.event",
-      payload: { value: { bytes }, visibility: "public" },
+      payload: { value, visibility: "public" },
       timestamp: "2026-01-01T00:00:00.000Z",
       trace: { id: "run-1" },
       type: "lifecycle",
@@ -1032,38 +1008,9 @@ describe("@vite-hub/runtime", () => {
     bytes[0] = 2
 
     expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(JSON.stringify(log.entries())).not.toContain("bytes")
-  })
-
-  it("falls back to private when a public payload contains shared WebAssembly memory", async () => {
-    const log = createTraceEventLog()
-    const memory = createSharedWasmMemory()
-    const bytes = new Uint8Array(memory.buffer)
-    bytes[0] = 1
-    await log.append({
-      name: "custom.event",
-      payload: { value: memory, visibility: "public" },
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "run-1" },
-      type: "lifecycle",
-    })
-
-    bytes[0] = 2
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(JSON.stringify(log.entries())).not.toContain("memory")
+    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({ "vitehub.payload.visibility": "private" })
+    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({ "vitehub.payload.visibility": "private" })
+    expect(JSON.stringify(log.entries())).not.toContain(forbidden)
   })
 
   it("preserves public payloads while rejecting shared memory when the constructor is hidden", async () => {
@@ -1806,24 +1753,14 @@ describe("@vite-hub/runtime", () => {
     expect(span?.endTime).toBe(new Date(1_000).toISOString())
   })
 
-  it("preserves fatal stream evidence before a later finish under truncation", () => {
+  it.each([
+    ["a later finish", "agent.invocation.finish", "run" as const],
+    ["a contained lifecycle error", "agent.invocation.error", "error" as const],
+  ])("preserves fatal stream evidence before %s under truncation", (_label, terminalName, terminalType) => {
     const events = bulkRunEvents(2_000, index => ({
       attributes: index === 1_000 ? { "error.message": "provider failed" } : undefined,
-      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? "agent.invocation.finish" : "agent.message",
-      type: index === 1_000 ? "error" : "run",
-    }))
-
-    expect(traceEventsToOpenTelemetrySpans(events)[0]).toMatchObject({
-      endTime: new Date(1_500).toISOString(),
-      status: { code: "ERROR", message: "provider failed" },
-    })
-  })
-
-  it("preserves fatal stream evidence before a contained lifecycle error under truncation", () => {
-    const events = bulkRunEvents(2_000, index => ({
-      attributes: index === 1_000 ? { "error.message": "provider failed" } : undefined,
-      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? "agent.invocation.error" : "agent.message",
-      type: index === 1_000 || index === 1_500 ? "error" : "run",
+      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? terminalName : "agent.message",
+      type: index === 1_000 ? "error" as const : index === 1_500 ? terminalType : "run" as const,
     }))
 
     expect(traceEventsToOpenTelemetrySpans(events)[0]).toMatchObject({
