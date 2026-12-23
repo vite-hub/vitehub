@@ -65,10 +65,11 @@ export default defineConfig({
 | `node` | [Node and self-hosted](/docs/hosts/node-self-hosted) | `.output/server/index.mjs` | Blob `fs`, KV `database` with Postgres or `fs-lite`, Queue `postgres` with Postgres or `local`, Rate Limit `kv` with shared KV or `memory`, Schedule `process` | Sandbox |
 | `cloudflare` | [Cloudflare](/docs/hosts/cloudflare) | `.output/server/wrangler.json` | Blob R2, KV Workers KV, Queue, Rate Limit, and Sandbox on Cloudflare | None |
 | `vercel` | [Vercel](/docs/hosts/vercel) | `.vercel/output/**` | Blob Vercel Blob, KV Upstash Redis, Realtime on Redis or Postgres, Vercel Queues, Rate Limit `kv` on Upstash Redis, Vercel Sandbox | None |
-| `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs | Agent, Queue, Rate Limit, Realtime, Sandbox |
+| `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs, Queue Async Workloads | Agent, Rate Limit, Realtime, Sandbox |
 | `deno` | [Deno](/docs/hosts/deno) | `.output/main.ts` with static Schedules, otherwise `.output/server/index.mjs` | KV Deno KV, Schedule `Deno.cron` | Blob, Queue, Rate Limit, Realtime, Sandbox |
 | `aws-lambda` | [AWS Lambda](#aws-lambda) | `.output/server/index.mjs` | None | Blob, Queue, Rate Limit, Realtime, Sandbox, Schedule |
 
+- ViteHub supports `node`, `cloudflare`, and `vercel` for production. `netlify` and `deno` are experimental: CI tests little on them, so check the [test status](/docs/hosts/support-matrix#test-status) and try your app there first.
 - A rejected feature fails the build instead of falling back to another provider.
 - On `node`, `schedule: true` runs Schedules in the server process. Set
   `schedule: { providerOutput: false }` to wake them yourself.

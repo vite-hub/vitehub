@@ -2469,8 +2469,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `webhooks: []` on the trigger that the message names, or make it an `on` handler.",
     },
     AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED: {
-      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite or libSQL Agent State.`,
-      fix: "Give the Agent durable SQLite or libSQL Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL.",
+      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite, libSQL, or Postgres Agent State.`,
+      fix: "Give the Agent durable SQLite, libSQL, or Postgres Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL. On Cloudflare, set the State `url` to a remote libSQL database.",
     },
     AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS: {
       why: ({ channel, agents }: { channel: string, agents: string }) => `[vitehub] Channel "${channel}" is served by more than one Agent (${agents}). Give the Channel one Agent.`,

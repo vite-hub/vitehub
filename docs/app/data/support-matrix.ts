@@ -399,7 +399,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
           "aws-lambda": cell(
             "package",
-            "Builds a Nitro aws-lambda bundle for Node 24. Blob uses S3 with the Lambda execution role, and remote Database, KV, Email, Workflow, and Workspace drivers stay explicit.",
+            "Builds a Nitro aws-lambda bundle for Node 24. Blob uses S3 with the Lambda execution role, and KV needs shared storage. Set `workflow.postgres.url` to select OpenWorkflow.",
           ),
           nitro: cell(
             "package",

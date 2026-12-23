@@ -20,7 +20,7 @@ import {
 import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, findDatabasePlugin, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { isPlainObject } from "@vite-hub/internal/object"
-import { resolveHostPreset } from "@vite-hub/internal/hosting"
+import { resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
@@ -420,6 +420,9 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
     await databasePlugin?.api?.whenConfigResolved?.()
     providerOutput = useProviderOutputCatalog(config)
     runtimeConfig = resolveKVViteConfig(options, resolutionInput())
+    if (command === "build" && resolveHost({ hosting: runtimeConfig.hosting }) === "aws-lambda" && kvStores(runtimeConfig.kv).some(store => store.driver === "fs-lite")) {
+      throw kvErrorDiagnostics.KV_FS_LITE_UNSUPPORTED()
+    }
     const provisionState = readProvisionStateSync(projectRoot)
     if (nitroOptions) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, provisionState)
     if (hasNitroConfigContext(config) || isPlainObject(getResolvedNitroConfig(config))) {

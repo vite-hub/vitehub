@@ -93,6 +93,16 @@ describe("built-in host integration", () => {
     expect((config as typeof config & { nitro?: { preset?: string } }).nitro?.preset).toBeTruthy()
   })
 
+  it.each([
+    { kv: true },
+    { kv: true, cache: { driver: "kv" } },
+    { kv: { stores: { default: { driver: "redis" }, local: { driver: "fs-lite" } } } },
+  ] as const)("rejects filesystem KV in an AWS Lambda build with %j", async (options) => {
+    stubEnvs({ KV_REST_API_URL: "", KV_REST_API_TOKEN: "", UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: "" })
+    const root = await tempRoot("vitehub-lambda-kv-")
+    await expect(resolveConfig({ root, plugins: [bareHub("aws-lambda", options)] }, "build")).rejects.toMatchObject({ code: "KV_FS_LITE_UNSUPPORTED" })
+  })
+
   it("builds an AWS Lambda handler for HTTP API events with an explicit S3 store", async () => {
     const root = await tempRoot("vitehub-aws-lambda-")
     await writeIndexApp(root)
