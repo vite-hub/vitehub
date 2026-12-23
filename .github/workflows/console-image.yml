@@ -1,7 +1,7 @@
 name: console image
 
 # Publishes ghcr.io/vite-hub/console, the image that self-hosted Consoles run (packages/console/README.md), through
-# app-image.yml, which lists the tags. Pull requests that touch the image or the Console build it and run the smoke
+# app-image.yml, which lists the tags. Pull requests that touch packages/console build it and run the smoke
 # test, without publishing. Forks skip it. release.yml calls this workflow on a release tag.
 
 on:
@@ -12,12 +12,7 @@ on:
     branches: [main]
     paths:
       - .dockerignore
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - patches/**
       - packages/console/**
-      - packages/vite-hub/**
       - .github/workflows/console-image.yml
       - .github/workflows/app-image.yml
 
