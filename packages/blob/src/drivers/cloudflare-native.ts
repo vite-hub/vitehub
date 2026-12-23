@@ -1,14 +1,11 @@
-import { downloadDisposition } from "../internal/active-content.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { readBlobBytes } from "../internal/bounded-read.ts"
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
-import { cloudflareBindingCapabilities, r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
+import { cloudflareBindingCapabilities, r2SignContext } from "./cloudflare-runtime.ts"
 
 import { AwsClient } from "aws4fetch"
-import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverByteRange, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartPart, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig, ResolvedFsBlobStoreConfig } from "../types.ts"
-import { cloudflareCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -126,22 +123,9 @@ function encodePathname(pathname: string): string {
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
-  const accessKeyId = r2Credential(options, "accessKeyId")
-  const secretAccessKey = r2Credential(options, "secretAccessKey")
-  const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
-  }
-
-  const headers: Record<string, string> = {}
-  if (signOptions.method === "PUT") {
-    if (signOptions.contentType) headers["Content-Type"] = signOptions.contentType
-    if (signOptions.createOnly) headers["If-None-Match"] = "*"
-  }
-  const url = new URL(`${r2S3Endpoint(accountId, options.jurisdiction)}/${encodeURIComponent(bucket)}/${encodePathname(pathname)}`)
+  const { accessKeyId, bucket, disposition, endpoint, headers, secretAccessKey } = r2SignContext(options, pathname, signOptions)
+  const url = new URL(`${endpoint}/${encodeURIComponent(bucket)}/${encodePathname(pathname)}`)
   url.searchParams.set("X-Amz-Expires", String(signOptions.expiresIn))
-  const disposition = signOptions.method === "GET" ? downloadDisposition(pathname, signOptions.download) : undefined
   if (disposition) url.searchParams.set("response-content-disposition", disposition)
   const client = new AwsClient({ accessKeyId, region: "auto", secretAccessKey, service: "s3" })
   const signed = await client.sign(url, {
