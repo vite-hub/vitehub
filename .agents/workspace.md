@@ -31,8 +31,8 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 ## Easy to break
 
 - **Materialization after a merge.** A merge of main once dropped seven fixes from `src/sources/materialization.ts` and `src/sources/view.ts` without a conflict (#5510). After a merge that touches these files, run `test/lazy-sources.test.ts`.
-- **The generated Nitro plugin path.** Register it by absolute path. Nitro resolves a relative plugin from its own `rootDir`, which is not the project root when `projectRoot` is set (`src/hosts/vite/plugin.ts:675-677`, #4950).
-- **`root: ""` on the GitHub Store.** An empty `root` is the repository root, not a missing option. The runtime config for Cloudflare removed it once (`src/hosts/vite/plugin.ts:767-768`, #5006).
+- **The generated Nitro plugin path.** Register it by absolute path. Nitro resolves a relative plugin from its own `rootDir`, which is not the project root when `projectRoot` is set (`src/hosts/vite/plugin.ts:632-633`, #4950).
+- **`root: ""` on the GitHub Store.** An empty `root` is the repository root, not a missing option. The runtime config for Cloudflare removed it once (`src/hosts/vite/plugin.ts:717-718`, #5006).
 - **Replacing a local file.** The Local Store keeps the mode and the group of the file that it replaces, for example an executable script (`src/storage/local.ts:1180-1185`, #5983). A checkout keeps the mode (`src/checkout.ts:288-289`).
 - **Git hooks.** `vitehub hooks install` writes a hook only when the file is missing or is the exact script it wrote. It leaves other hooks, and with a hook manager such as Husky it only prints the commands (`src/hooks-cli.ts:91-120`). The pre-push hook pushes the checkout folders only when Git pushes the default branch. It fails the Git push when the Workspace push changed `vitehub.lock` or pulled files, because the Git push cannot contain them (`src/hooks-cli.ts:259-278`).
 - **Hooks and committed locks.** A committed `vitehub.lock` can name a folder outside the project, or a link can point there. The hooks read nothing outside the project (`src/hooks-cli.ts:190-201`, `test/hooks.test.ts:313-357`).

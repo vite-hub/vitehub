@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from "node:path"
 import { updateRuntimePackageDirectory } from "./runtime-package-directory.ts"
 import { copyRuntimePackageFiles, hasNodeModulesSegment } from "./runtime-package-files.ts"
 import { createDefaultVercelOutputRoot } from "./vercel-config.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { isPathInside } from "../paths.ts"
 
 const runtimeExportConditions = new Set(["default", "import", "module", "node", "node-addons", "require"])
@@ -137,7 +137,7 @@ async function copyNodeRuntimePackageGroups(outputNodeModules: string, rootDir: 
       if (!packageJsonPath) continue
       const previous = requested.get(runtimePackage.name)
       if (previous && previous !== packageJsonPath) {
-        throw internalErrorDiagnostics.INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT({ first: dirname(previous), name: runtimePackage.name, second: dirname(packageJsonPath) })
+        throw buildDiagnostics.INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT({ first: dirname(previous), name: runtimePackage.name, second: dirname(packageJsonPath) })
       }
       requested.set(runtimePackage.name, packageJsonPath)
     }
@@ -163,7 +163,7 @@ async function selectRuntimePackage(
   const packageJsonPath = await resolvePackageJson(name, resolver, fromDir)
   if (!packageJsonPath) {
     if (options.optional) return undefined
-    throw internalErrorDiagnostics.INTERNAL_B0046({ message: `Could not resolve package.json for ${name}.` })
+    throw buildDiagnostics.INTERNAL_B0046({ message: `Could not resolve package.json for ${name}.` })
   }
 
   const resolvedPackageJsonPath = await realpath(packageJsonPath)
@@ -314,7 +314,7 @@ function collectRuntimeExportTargets(exportsValue: unknown, condition?: string):
 
 function parsePackageJson(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw internalErrorDiagnostics.INTERNAL_B0047({ message: `Expected ${path} to contain a JSON object.` })
+    throw buildDiagnostics.INTERNAL_B0047({ message: `Expected ${path} to contain a JSON object.` })
   }
   // SAFETY: The checks above establish a non-null, non-array object with string keys.
   return value as Record<string, unknown>

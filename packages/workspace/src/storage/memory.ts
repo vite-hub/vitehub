@@ -49,9 +49,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   fork(): MemoryWorkspaceStore {
     const fork = new MemoryWorkspaceStore()
-    fork.#nodes = structuredClone(this.#nodes)
-    fork.#meta = structuredClone(this.#meta)
-    fork.#baseline = structuredClone(this.#baseline)
+    fork.#nodes = new Map(this.#nodes)
+    fork.#meta = new Map(this.#meta)
+    fork.#baseline = this.#baseline
     return fork
   }
 
@@ -294,7 +294,10 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
   return new MemoryWorkspaceStore()
 }
 
-/** Internal copy for Store adapters that publish draft mutations only after validation. */
+/**
+ * Internal copy for Store adapters that publish draft mutations only after validation. Both Stores share file contents
+ * and metadata: a write replaces a node, and never changes one in place.
+ */
 export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
   if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
   return store.fork()
