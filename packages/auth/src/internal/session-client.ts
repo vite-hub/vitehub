@@ -39,7 +39,9 @@ function createSessionStore(client: StoreClient): SessionStore {
   const settled = (data: unknown): SessionState => ({ data, error: null, isPending: false, isRefetching: false, refetch })
   let state: SessionState = pendingState(refetch)
   let seeded = false
-  let started = false
+  let connected: StoreClient | undefined
+  let stopAtom: (() => void) | undefined
+  let reads = 0
   let reading: Promise<unknown> | undefined
   let generation = 0
   let atomGeneration = 0
@@ -60,7 +62,7 @@ function createSessionStore(client: StoreClient): SessionStore {
     if (seeded || session === undefined) return
     seeded = true
     if (state.isPending) set(settled(session))
-    if (browser && !atom && !Reflect.get(client, ON_LOAD)) followSignal(client)
+    if (browser && listeners.size && !atom && !Reflect.get(client, ON_LOAD)) followSignal(client)
     wait()
   }
 
@@ -71,11 +73,13 @@ function createSessionStore(client: StoreClient): SessionStore {
     stopSignal?.()
     stopSignal = undefined
     const hydrateSession: unknown = Reflect.get(loaded, "hydrateSession")
-    if (seeded && state.data && typeof hydrateSession === "function") hydrateSession.call(loaded, state.data)
+    if (!connected && seeded && state.data && typeof hydrateSession === "function") hydrateSession.call(loaded, state.data)
     const source = sessionAtomOf(loaded)
     if (!source) throw new TypeError("[vitehub] The Auth client has no session store. Pass a client of `createAuthClient()`.")
+    connected = loaded
+    if (!listeners.size && !reads) return source
     atom = source
-    source.subscribe((value, old) => {
+    stopAtom = source.subscribe((value, old) => {
       if (value.isRefetching && !old?.isRefetching) atomGeneration = generation
       if (atomGeneration !== generation) {
         if (!value.isRefetching && value.data) clearAtom(loaded)
@@ -112,20 +116,41 @@ function createSessionStore(client: StoreClient): SessionStore {
   function listen(listener: () => void): () => void {
     const own = () => listener()
     listeners.add(own)
-    if (browser && !started) {
-      started = true
-      if (!seeded || state.isPending) void follow().catch(() => undefined)
+    if (browser && listeners.size === 1 && !atom) {
+      if (connected) connect(connected)
+      else if (!seeded || state.isPending) void follow().catch(() => undefined)
+      else if (!Reflect.get(client, ON_LOAD)) followSignal(client)
     }
     wait()
     return () => {
       listeners.delete(own)
-      if (listeners.size || !stopWaking) return
-      stopWaking()
-      stopWaking = undefined
+      disconnect()
     }
   }
 
+  function disconnect(): void {
+    if (listeners.size || reads) return
+    stopWaking?.()
+    stopWaking = undefined
+    stopSignal?.()
+    stopSignal = undefined
+    stopAtom?.()
+    stopAtom = undefined
+    atom = undefined
+  }
+
   async function fetchSession(query?: SessionQuery): Promise<unknown> {
+    reads++
+    try {
+      return await readSession(query)
+    }
+    finally {
+      reads--
+      disconnect()
+    }
+  }
+
+  async function readSession(query?: SessionQuery): Promise<unknown> {
     if (!browser) return state.data
     const followed = await follow()
     await followed.get().refetch(query)
@@ -294,6 +319,7 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
   const listeners = new Set<() => void>()
   let source: StoreAtom<unknown> | undefined
   let started = false
+  let stop: (() => void) | undefined
   const refetch = async (...query: unknown[]) => {
     await load()
     const refetchSource: unknown = Reflect.get(Object(source?.get()), "refetch")
@@ -307,7 +333,11 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
       started = true
       void load().then((loaded) => {
         source = pluginAtomOf(loaded, name[3]!.toLowerCase() + name.slice(4))
-        source?.subscribe((value) => {
+        if (!listeners.size) {
+          started = false
+          return
+        }
+        stop = source?.subscribe((value) => {
           state = value
           for (const each of [...listeners]) each()
         })
@@ -315,7 +345,13 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
         started = false
       })
     }
-    return () => void listeners.delete(own)
+    return () => {
+      listeners.delete(own)
+      if (listeners.size || !stop) return
+      stop()
+      stop = undefined
+      started = false
+    }
   }
   atom = {
     get: () => state,

@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { createContext, createElement, useContext, useMemo, useSyncExternalStore } from "react"
 
 import { abilityChecks, abilityRefusal } from "./internal/ability-client.ts"
 import { registeredClientOptions, withDefaultBasePath } from "./internal/default-client.ts"
@@ -79,7 +79,7 @@ export interface AuthProviderProps {
 
 /** Gives the Auth client, and the session that the server read, to the hooks and `<AuthPermission>` below it. */
 export function AuthProvider({ client = authClient, session, children }: AuthProviderProps): ReactNode {
-  const [provided] = useState(() => provideAuth(client, session))
+  const provided = useMemo(() => provideAuth(client, session), [client, session])
   return createElement(AuthContext.Provider, { value: provided }, children)
 }
 
@@ -97,8 +97,9 @@ export type UserSession<Client extends AuthClientLike = typeof authClient> = Use
  * between renders.
  */
 export function useUserSession<Client extends AuthClientLike = typeof authClient>(client?: Client): UserSession<Client> {
+  const fallback = useAuthClient()
   // SAFETY: without an argument, `Client` is the type of the default client, which `useAuthClient()` returns.
-  const used = (client ?? useAuthClient()) as Client
+  const used = (client ?? fallback) as Client
   const store = useSessionStore(used)
   useStoreState(store)
   return userSessionSnapshot(used, store)
@@ -120,7 +121,8 @@ export interface Ability extends AbilityChecks {
  * return can("posts.edit", post) ? <EditButton post={post} /> : null
  */
 export function useAbility(client?: AuthClientLike): Ability {
-  const used = client ?? useAuthClient()
+  const fallback = useAuthClient()
+  const used = client ?? fallback
   const store = useSessionStore(used)
   const state = useStoreState(store)
   const checks = useMemo(() => abilityChecks(used, store.get), [used, store])
