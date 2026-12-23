@@ -2,14 +2,13 @@ import { randomBytes } from "node:crypto"
 import { constants, existsSync, lstatSync, statSync } from "node:fs"
 import { mkdir, open, readFile, realpath, stat } from "node:fs/promises"
 import process from "node:process"
-import { createInterface } from "node:readline/promises"
 import { parseArgs, parseEnv } from "node:util"
 
 import { loadAllEnv, withViteStageEnvironment } from "@vite-hub/internal/vite-stage"
 import { basename, dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { dotenvLine } from "./console-env.ts"
 import { decryptEnvValues, envKeysFile, isEncryptedEnvValue } from "./env-encrypted.ts"
@@ -498,16 +497,6 @@ async function decryptPlanned(planned: readonly PlannedValue[], root: string, en
   })
 }
 
-async function confirmPush(planned: readonly PlannedValue[], label: string): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`Push ${planned.map(item => item.name).join(", ")} to ${label}? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
-}
-
 function pushRerun(args: EnvArgs): string {
   const github = args.github ? ["--to github", ...(args.github.repo ? [`--repo ${args.github.repo}`] : []), ...(args.github.environment ? [`--environment ${args.github.environment}`] : [])] : []
   return ["vitehub env push", ...(args.host ? [`--host ${args.host}`] : []), ...github, ...(args.stage === defaultStage ? [] : [`--stage ${args.stage}`]), ...args.only.map(name => `--only ${name}`), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
@@ -548,7 +537,7 @@ async function runPush(args: EnvArgs, context: ViteHubCliContext): Promise<numbe
   if (!args.yes) {
     const interactive = !args.json && interactiveTerminal(context.env)
     if (!interactive) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: `[vitehub] \`vitehub env push\` changes ${target.github ? "GitHub Actions secrets" : "host variables"} and was not confirmed. Without a terminal, pass --yes.` }), setupExitCodes.inputNeeded, { rerun: pushRerun(args) })
-    if (!await confirmPush(planned, targetLabel(output))) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The push was not confirmed. Nothing was pushed." }), setupExitCodes.error)
+    if (!await confirmOnTerminal(`Push ${planned.map(item => item.name).join(", ")} to ${targetLabel(output)}? [y/N] `)) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The push was not confirmed. Nothing was pushed." }), setupExitCodes.error)
   }
   const remoteName = (name: string) => target.github ? name.toUpperCase() : name
   const onHost = new Set((await target.hostEnv.listSecretNames()).map(remoteName))
@@ -613,16 +602,6 @@ export interface DeployEnvPlan {
   apply: () => Promise<void>
   /** The names that the host has after the deploy. */
   onHost: ReadonlySet<string>
-}
-
-async function confirmGenerate(label: string): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`${appSecretName} is not set on ${label} and has no local value. Generate one and set it? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
 }
 
 function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
@@ -703,7 +682,7 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
 
   const unset = () => entries.filter(entry => !isSet(entry, new Set([...onHost, ...configVars, ...stored.map(item => item.name)])))
   const appSecret = unset().find(entry => isRequired(entry) && entry.names.includes(appSecretName))
-  if (appSecret && options.envDir !== false && (options.yes || (options.interactive && await confirmGenerate(label)))) {
+  if (appSecret && options.envDir !== false && (options.yes || (options.interactive && await confirmOnTerminal(`${appSecretName} is not set on ${label} and has no local value. Generate one and set it? [y/N] `)))) {
     stored.push({ encrypted: false, files: [], name: appSecretName, secret: true, source: "generated", value: randomBytes(32).toString("base64") })
     output.generated = [appSecretName]
   }
