@@ -16,6 +16,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
+const engines = { "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const ported = generate()
@@ -52,7 +53,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` }, dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -68,7 +69,7 @@ const base = server.resolvedUrls.local[0]
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
   const steps = existsSync(file) ? await import(file) : { default: tabs }
-  return [{ steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
+  return [{ ready: steps.ready, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
 }
 
 function trackResources() {
@@ -143,6 +144,10 @@ function readPage() {
         if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
       } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
         lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
+        if (child.shadowRoot) {
+          lines.push(`${"  ".repeat(depth + 1)}#shadow-root`)
+          walk(child.shadowRoot, depth + 2)
+        }
         if (child.localName !== "svg" && child.localName !== "textarea") walk(child, depth + 1)
       }
     }
@@ -162,7 +167,7 @@ function readPage() {
   return { focus, forms, resources: window.frameworkResources(), styles, tree: lines }
 }
 
-async function run(framework, example, mode, { steps: script, viewport } = { steps: [], viewport: desktop }) {
+async function run(framework, example, mode, { ready, steps: script, viewport } = { steps: [], viewport: desktop }) {
   const context = await browser.newContext({ reducedMotion: "reduce", viewport })
   const page = await context.newPage()
   await page.addInitScript(trackResources)
@@ -186,6 +191,7 @@ async function run(framework, example, mode, { steps: script, viewport } = { ste
     }
     return { step, ...reading }
   }
+  await ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const steps = [await record("load")]
   const hydration = [...logs]
   for (const { name, run: act } of script) {

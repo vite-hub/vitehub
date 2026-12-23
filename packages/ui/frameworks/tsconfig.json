@@ -7,7 +7,14 @@
     "moduleResolution": "bundler",
     "noEmit": true,
     "noUncheckedIndexedAccess": true,
-    "paths": { "@vite-hub/ui/motion": ["../src/motion.ts"] },
+    "paths": {
+      "@vite-hub/ui/diffs": ["../src/diffs.ts"],
+      "@vite-hub/ui/diffs/core": ["../src/diffs-core.ts"],
+      "@vite-hub/ui/file-tree": ["../src/file-tree.ts"],
+      "@vite-hub/ui/file-tree/core": ["../src/file-tree-core.ts"],
+      "@vite-hub/ui/highlight/core": ["../src/highlight-core.ts"],
+      "@vite-hub/ui/motion": ["../src/motion.ts"]
+    },
     "skipLibCheck": true,
     "strict": true,
     "target": "ESNext",

@@ -161,6 +161,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",

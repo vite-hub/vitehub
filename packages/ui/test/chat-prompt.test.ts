@@ -98,6 +98,16 @@ describe("PromptInput", () => {
     ]);
   });
 
+  it.each([[true, true], ["", true], [false, false], [undefined, false]])("turns the send button off for a caller's disabled %j", (disabled, off) => {
+    const wrapper = mount(PromptInput, {
+      global,
+      props: { defaultValue: "Hello" },
+      slots: { default: () => [h(PromptInputTextarea), h(PromptInputToolbar, () => h(PromptInputSubmit, { disabled }))] },
+    });
+
+    expect(wrapper.get('[data-slot="prompt-input-submit"]').element.hasAttribute("disabled")).toBe(off);
+  });
+
   it("renders a text-only prompt without the attach part", async () => {
     const wrapper = mount(PromptInput, {
       global,

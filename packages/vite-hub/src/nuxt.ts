@@ -832,7 +832,6 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
       options: {
         build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
         plugins: (nuxt.options.plugins ??= []),
-        vite: (nuxt.options.vite ??= {}),
       },
     })
     ui.addViteHubUIComponents(nuxt)
