@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import { isPlainObject } from "../object.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 
 /** One named-entry array in Wrangler config, such as `kv_namespaces`, and how two entries of one name merge. */
 export interface WranglerEntrySpec {
@@ -73,7 +73,7 @@ export function isPlaceholderCloudflareId(value: unknown): boolean {
 }
 
 function defaultConflict({ field, generated, name, path, project, scope }: WranglerEntryConflict): Error {
-  return internalErrorDiagnostics.INTERNAL_B0051({ field, generated: JSON.stringify(generated), name, path, project: JSON.stringify(project), scope })
+  return buildDiagnostics.INTERNAL_B0051({ field, generated: JSON.stringify(generated), name, path, project: JSON.stringify(project), scope })
 }
 
 function collapseEntries(entries: readonly unknown[], spec: WranglerEntrySpec, scope: string, conflict: (details: WranglerEntryConflict) => Error): unknown[] {
