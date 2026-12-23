@@ -39,8 +39,8 @@ export function TableRow(props: TableRowProps) {
   return <tr {...props} data-slot="table-row" />;
 }
 
-export function TableHead(props: TableHeadProps) {
-  return <th {...props} data-slot="table-head" scope="col" />;
+export function TableHead({ scope = "col", ...props }: TableHeadProps) {
+  return <th {...props} data-slot="table-head" scope={scope} />;
 }
 
 export function TableCell(props: TableCellProps) {

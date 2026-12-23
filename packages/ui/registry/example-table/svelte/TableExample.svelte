@@ -20,7 +20,7 @@
     <TableBody>
       {#each rows as row (row.branch)}
         <TableRow>
-          <TableCell>{row.branch}</TableCell>
+          <TableHead scope="row">{row.branch}</TableHead>
           <TableCell>{row.status}</TableCell>
           <TableCell>{row.age}</TableCell>
         </TableRow>
