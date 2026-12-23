@@ -22,7 +22,10 @@ const leavingAttribute = "data-motion-leaving";
 export type HoldToDeleteState = "idle" | "holding" | "leaving" | "undo" | "committing";
 
 export interface HoldToDeleteOptions {
-  /** The real delete. It runs once, when the Undo window has passed. A rejection brings the item back. */
+  /**
+   * The real delete. It runs once, when the Undo window has passed. A rejection brings the item back. It is read when a
+   * hold or a click starts, so a getter can return the delete of the record on screen at that moment.
+   */
   commit: () => void | Promise<void>;
   /** The hold is complete: hide the item now. The delete is not done yet. */
   onDelete?: () => void;
@@ -44,7 +47,7 @@ export interface HoldToDeleteOptions {
   undoFor?: number;
   /**
    * The plain path for assistive technology: a click that is not a hold, such as from a screen reader, asks this first.
-   * Defaults to `window.confirm()`.
+   * Defaults to `window.confirm()`. It is read when the click happens, together with `commit`.
    */
   confirm?: () => boolean | Promise<boolean>;
 }
@@ -131,6 +134,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   let holdKey: string | undefined;
   let destroyed = false;
   let exit = 0;
+  let pending = options.commit;
   const still = () => prefersReducedMotion() || isMotionOff(button);
   const width = createSpring(0, (value) => {
     button.style.width = width.active ? `${value.toFixed(2)}px` : "";
@@ -346,7 +350,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     clearTimeout(undoTimer);
     setState("committing");
     try {
-      await options.commit();
+      await pending();
       if (!destroyed) toIdle(false);
     }
     catch (error) {
@@ -366,10 +370,14 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "holding") run(-1);
     setTimeout(() => (pressStart = undefined));
   };
+  const press = () => {
+    pending = options.commit;
+    run(1);
+  };
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
     pressStart = state;
-    if (state === "idle" || state === "holding") run(1);
+    if (state === "idle" || state === "holding") press();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== " " && event.key !== "Enter") return;
@@ -379,7 +387,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "undo" || state === "leaving") return undo();
     if (state === "idle" || state === "holding") {
       holdKey = event.key;
-      run(1);
+      press();
     }
   };
   const releaseKey = () => {
@@ -397,8 +405,10 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       return;
     }
     if (started !== undefined || state !== "idle") return;
-    const ok = await (options.confirm ?? (() => window.confirm(`${label || "Delete"}?`)))();
+    const { commit: asked, confirm = () => window.confirm(`${label || "Delete"}?`) } = options;
+    const ok = await confirm();
     if (ok && !destroyed && state === "idle") {
+      pending = asked;
       clear();
       complete();
     }
