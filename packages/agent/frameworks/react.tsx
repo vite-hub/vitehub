@@ -42,4 +42,4 @@ export const reactServer: ServerFramework = {
   render: async page => renderToString(<Page page={page} />).replaceAll("<!-- -->", ""),
 }
 
-export { Page }
+export { mount, Page }

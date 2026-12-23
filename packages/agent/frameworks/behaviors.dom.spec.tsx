@@ -4,7 +4,8 @@ import { hydrateRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { Page, react } from "./react.tsx"
+import { useAgent, useChat } from "../src/react.ts"
+import { mount, Page, react } from "./react.tsx"
 import { svelte } from "./svelte.svelte.ts"
 import { vue } from "./vue.ts"
 
@@ -136,6 +137,48 @@ describe.each<Framework>([vue, react, svelte])("Agent hooks in $name", (framewor
     expect(chat.view.messages).toEqual(restored())
     expect(chat.view.invocationId).toBeUndefined()
     expect(chat.view.status).toBe("ready")
+  })
+
+  it("reconnects a resumable chat when the id changes after a stop", async () => {
+    const fetch = stubFetch(async () => new Response(null, { status: 204 }))
+    const chat = mounted(framework.chat("support", { api: "/chat/support", id: "chat-1", resume: true }))
+    await chat.view.stop()
+    await settle()
+    expect(fetch).not.toHaveBeenCalled()
+
+    chat.update({ api: "/chat/support", id: "chat-2", messages: restored(), resume: true })
+    await settle()
+
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith("/chat/support?id=chat-2", expect.objectContaining({ method: "GET" }))
+  })
+
+  it("leaves the stream of the previous chat when the id changes", async () => {
+    let signal: AbortSignal | undefined
+    let write!: () => void
+    stubFetch(async (_input, request) => {
+      signal = request?.signal ?? undefined
+      return createUIMessageStreamResponse({
+        stream: createUIMessageStream({
+          async execute({ writer }) {
+            await new Promise<void>((resolve) => { write = resolve })
+            writer.write({ data: { step: 2 }, transient: true, type: "data-progress" })
+          },
+        }),
+      })
+    })
+    const chat = mounted(framework.chat("support", { id: "chat-1" }))
+    void chat.view.sendMessage({ text: "Hello" })
+    await vi.waitFor(() => expect(write).toBeDefined())
+
+    chat.update({ id: "chat-2", messages: restored() })
+    await settle()
+    write()
+    await settle()
+
+    expect(signal?.aborted).toBe(true)
+    expect(chat.view.data.toJSON()).toEqual({})
+    expect(chat.view.messages).toEqual(restored())
   })
 
   it("reads Agent data from stored and streamed data parts", async () => {
@@ -331,6 +374,25 @@ describe.each<Framework>([vue, react, svelte])("Agent hooks in $name", (framewor
     await settle()
     expect(paths).toEqual(["/api/invocations/inv%201", "/api/invocations/inv-2"])
     expect(detail.view.invocation?.id).toBe("inv-2")
+  })
+})
+
+describe("React Agent", () => {
+  it("starts a new chat with the new Agent when the name changes", async () => {
+    const fetch = stubFetch(async input => answer(String(input)))
+    const chat = mounted(mount({ agent: "support" }, ({ agent }) => useChat(useAgent(agent))))
+    await chat.view.sendMessage({ text: "One" })
+    await settle()
+    expect(chat.view.messages).toHaveLength(2)
+
+    chat.update({ agent: "billing" })
+    await settle()
+    expect(chat.view.messages).toEqual([])
+    await chat.view.sendMessage({ text: "Two" })
+    await settle()
+
+    expect(fetch.mock.calls.map(([api]) => api)).toEqual(["/_vitehub/agents/support/chat", "/_vitehub/agents/billing/chat"])
+    expect(chat.view.messages).toHaveLength(2)
   })
 })
 

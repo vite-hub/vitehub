@@ -59,6 +59,7 @@ interface AgentChatSession<UI_MESSAGE extends UIMessage> {
   chat: Chat<UI_MESSAGE>
   client: AgentChatClientInstance<UI_MESSAGE>
   id: string | undefined
+  name: string
 }
 
 function createAgentChatSession<UI_MESSAGE extends UIMessage>(
@@ -68,12 +69,12 @@ function createAgentChatSession<UI_MESSAGE extends UIMessage>(
   let chat!: Chat<UI_MESSAGE>
   const client = createAgentChatClient(agent, options, () => chat)
   chat = new Chat(client.init(options))
-  return { chat, client, id: options.id }
+  return { chat, client, id: options.id, name: agent.name }
 }
 
 /**
- * The chat of an Agent. A new `id` starts a new chat with the `messages` of that render. `api`, `transport` and the
- * callbacks are read when they are used, so a new function on each render does not start a new chat.
+ * The chat of an Agent. A new `id` or another Agent starts a new chat with the `messages` of that render. `api`,
+ * `transport` and the callbacks are read when they are used, so a new function on each render does not start a new chat.
  */
 export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   agent: AgentClient,
@@ -81,7 +82,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
 ): AgentChatHelpers<UI_MESSAGE> {
   const [mounted, setSession] = useState(() => createAgentChatSession(agent, options))
   let session = mounted
-  if (session.id !== options.id) {
+  if (session.id !== options.id || session.name !== agent.name) {
     session = createAgentChatSession(agent, options)
     setSession(session)
   }

@@ -73,8 +73,9 @@ export interface AgentChatClientInstance<UI_MESSAGE extends UIMessage> {
   stop: () => Promise<void>
   subscribe: (listener: () => void) => () => void
   /**
-   * `setOptions()` for an entry with reactive options. It also puts new `messages` into the chat, and returns `true`
-   * when the id changed and the entry must build a new chat from `init()`.
+   * `setOptions()` for an entry with reactive options. It also puts new `messages` into the chat. When the id changed,
+   * it stops the stream of the chat, clears the state of that chat, and returns `true`: the entry must then build a new
+   * chat from `init()`.
    */
   update: (next: AgentChatInit<UI_MESSAGE>) => boolean
 }
@@ -268,8 +269,9 @@ export function createAgentChatClient<UI_MESSAGE extends UIMessage>(
         reconnectStatusGeneration++
         resumableSubmissionId = undefined
         pendingReplay = undefined
+        void chat().stop()
         const shouldReconnect = Boolean(next.resume && isBrowserRuntime() && next.messages?.length)
-        set({ streamedParts: [], invocationId: undefined, reconnecting: shouldReconnect })
+        set({ streamedParts: [], invocationId: undefined, reconnecting: shouldReconnect, stopped: false })
         if (shouldReconnect) queueMicrotask(reconnect)
         return true
       }
