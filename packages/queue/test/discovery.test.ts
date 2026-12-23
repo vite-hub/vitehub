@@ -1,27 +1,15 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
 import { discoverQueueDefinitions } from "../src/discovery.ts"
-
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function createTempDir(prefix: string) {
-  const rootDir = await mkdtemp(join(tmpdir(), prefix))
-  directories.push(rootDir)
-  return rootDir
-}
+import { tempDir } from "./support/temp.ts"
 
 describe("discoverQueueDefinitions", () => {
   it("sorts mixed sources and preserves their handlers in the runtime registry", async () => {
-    const rootDir = await createTempDir("vitehub-queue-registry-")
+    const rootDir = await tempDir("vitehub-queue-registry-")
     const registryFile = join(rootDir, ".vitehub", "queue", "registry.mjs")
     const suffixFile = join(rootDir, "welcome.queue.ts")
     const directoryFile = join(rootDir, "server", "queues", "billing.ts")
@@ -47,7 +35,7 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("keeps each source's name when both discover the same handler", async () => {
-    const rootDir = await createTempDir("vitehub-queue-shared-handler-")
+    const rootDir = await tempDir("vitehub-queue-shared-handler-")
     const handler = join(rootDir, "server", "queues", "welcome.queue.ts")
     await mkdir(join(rootDir, "server", "queues"), { recursive: true })
     await writeFile(handler, "export default null\n", "utf8")
@@ -59,7 +47,7 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("reports suffix collisions before directory collisions, then cross-source collisions", async () => {
-    const rootDir = await createTempDir("vitehub-queue-collision-order-")
+    const rootDir = await tempDir("vitehub-queue-collision-order-")
     const suffixFile = join(rootDir, "welcome.queue.ts")
     const suffixDuplicate = join(rootDir, "src", "welcome.queue.ts")
     const directoryFile = join(rootDir, "server", "queues", "welcome.ts")
@@ -88,12 +76,12 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("discovers queue names for vite suffix and server entrypoints", async () => {
-    const viteRootDir = await createTempDir("vitehub-queue-vite-discovery-")
+    const viteRootDir = await tempDir("vitehub-queue-vite-discovery-")
     await mkdir(join(viteRootDir, "src", "emails"), { recursive: true })
     await writeFile(join(viteRootDir, "src", "emails", "welcome.queue.ts"), "export default null\n", "utf8")
     await writeFile(join(viteRootDir, "src", "billing.queue.ts"), "export default null\n", "utf8")
 
-    const serverScanDir = await createTempDir("vitehub-queue-server-discovery-")
+    const serverScanDir = await tempDir("vitehub-queue-server-discovery-")
     await mkdir(join(serverScanDir, "queues", "emails"), { recursive: true })
     await mkdir(join(serverScanDir, "queues", "billing"), { recursive: true })
     await writeFile(join(serverScanDir, "queues", "emails", "welcome.ts"), "export default null\n", "utf8")
@@ -118,7 +106,7 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("scans equivalent server roots only once", async () => {
-    const rootDir = await createTempDir("vitehub-queue-equivalent-roots-")
+    const rootDir = await tempDir("vitehub-queue-equivalent-roots-")
     await mkdir(join(rootDir, "server", "queues"), { recursive: true })
     await writeFile(join(rootDir, "server", "queues", "sync.ts"), "export default null\n")
 
@@ -126,7 +114,7 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("discovers server queue directories through Vite discovery", async () => {
-    const rootDir = await createTempDir("vitehub-queue-vite-server-discovery-")
+    const rootDir = await tempDir("vitehub-queue-vite-server-discovery-")
     await mkdir(join(rootDir, "server", "queues", "emails"), { recursive: true })
     await mkdir(join(rootDir, "server", "queues", "billing"), { recursive: true })
     await writeFile(join(rootDir, "server", "queues", "emails", "welcome.ts"), "export default null\n", "utf8")
@@ -139,8 +127,8 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("rejects duplicate queue names across discovery roots", async () => {
-    const viteRootDir = await createTempDir("vitehub-queue-vite-duplicate-")
-    const viteScanDir = await createTempDir("vitehub-queue-vite-duplicate-scan-")
+    const viteRootDir = await tempDir("vitehub-queue-vite-duplicate-")
+    const viteScanDir = await tempDir("vitehub-queue-vite-duplicate-scan-")
     await writeFile(join(viteRootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     await writeFile(join(viteScanDir, "welcome.queue.ts"), "export default null\n", "utf8")
 
@@ -150,8 +138,8 @@ describe("discoverQueueDefinitions", () => {
       scanDirs: [viteScanDir],
     })).toThrow(/Duplicate queue name/)
 
-    const firstServerScanDir = await createTempDir("vitehub-queue-server-first-")
-    const secondServerScanDir = await createTempDir("vitehub-queue-server-second-")
+    const firstServerScanDir = await tempDir("vitehub-queue-server-first-")
+    const secondServerScanDir = await tempDir("vitehub-queue-server-second-")
     await mkdir(join(firstServerScanDir, "queues"), { recursive: true })
     await mkdir(join(secondServerScanDir, "queues"), { recursive: true })
     await writeFile(join(firstServerScanDir, "queues", "welcome.ts"), "export default null\n", "utf8")
@@ -164,7 +152,7 @@ describe("discoverQueueDefinitions", () => {
   })
 
   it("deduplicates repeated scan roots without suppressing real duplicate names", async () => {
-    const viteRootDir = await createTempDir("vitehub-queue-vite-root-dedupe-")
+    const viteRootDir = await tempDir("vitehub-queue-vite-root-dedupe-")
     await writeFile(join(viteRootDir, "welcome.queue.ts"), "export default null\n", "utf8")
 
     expect(discoverQueueDefinitions({
