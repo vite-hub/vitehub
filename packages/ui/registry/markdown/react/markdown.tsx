@@ -37,12 +37,13 @@ const base = { ...lazyComponents, "typeset-styles": DocumentStyles } as Record<s
 
 export function Markdown({ value = "", components, plugins, options, streaming = false, className, ...rest }: MarkdownProps) {
   const classes = className ? `${className} vh-typeset vh-typeset-chat` : "vh-typeset vh-typeset-chat";
+  const live = streaming ? `${classes} comark-stream` : classes;
   const resolved = resolveMarkdownComponents(base, { ...parts, ...components });
-  if (typeof value !== "string") return <MarkdownDocument {...rest} data-slot="markdown" className={classes} value={value} components={resolved} streaming={streaming} />;
+  if (typeof value !== "string") return <MarkdownDocument {...rest} data-slot="markdown" className={live} value={value} components={resolved} streaming={streaming} />;
   rejectHtmlPlugin(plugins);
   return (
     <Suspense fallback={<div {...rest} data-slot="markdown" className={classes}>{value}</div>}>
-      <StringRenderer {...rest} data-slot="markdown" className={classes} value={value} components={resolved} plugins={plugins} options={options} streaming={streaming} />
+      <StringRenderer {...rest} data-slot="markdown" className={live} value={value} components={resolved} plugins={plugins} options={options} streaming={streaming} />
     </Suspense>
   );
 }
