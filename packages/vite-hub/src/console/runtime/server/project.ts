@@ -62,7 +62,8 @@ export interface ConsoleProject {
   operations: string[]
   /**
    * Each operation of `operations` with its kind, description, and input, for the ViteHub MCP, so an Agent sends the
-   * right fields on the first call. The Console page and the CLI do not get it.
+   * right fields on the first call. Other callers get it with the input `reference: true`, as the Console page does for
+   * the tools of a browser Agent.
    */
   reference?: ConsoleOperationReference[]
   /**
@@ -74,9 +75,10 @@ export interface ConsoleProject {
 
 /**
  * Describe the project for one Console access. `console.authorize` limits the sections and the operations. With
- * `navigation`, the answer also has the sections that the Console page shows.
+ * `navigation`, the answer also has the sections that the Console page shows. With `reference`, it describes the
+ * operations that an Agent may call, which the ViteHub MCP always gets.
  */
-export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app" | "caller">, options: { navigation?: boolean } = {}): Promise<ConsoleProject> {
+export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app" | "caller">, options: { navigation?: boolean, reference?: boolean } = {}): Promise<ConsoleProject> {
   const { access } = ctx.app
   const installed = getConsoleSections()
   const sections = allowedConsoleSections(access, installed)
@@ -86,7 +88,9 @@ export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app
     .filter(operation => consoleOperationGranted(access, operation))
     .filter(operation => access.surface !== "mcp" || operation.exclude?.mcp === undefined)
   const operations = callable.map(operation => operation.name)
-  const reference = access.surface === "mcp" ? callable.map(operationReference) : undefined
+  const reference = access.surface === "mcp" || options.reference
+    ? callable.filter(operation => operation.exclude?.mcp === undefined).map(operationReference)
+    : undefined
   const name = getConsoleProjectName()
   const build = getConsoleBuild()
   const navigation = options.navigation ? await (await import("./sections.get.ts")).listConsoleSections(access) : undefined
