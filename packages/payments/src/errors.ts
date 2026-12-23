@@ -38,7 +38,7 @@ export const paymentsErrors = /*#__PURE__*/ defineErrors({
     },
     PAYMENTS_NOT_INSTALLED: {
       why: "[vitehub] The app has no payments. Add server/payments.ts with definePayments().",
-      fix: "Add `server/payments.ts` that default-exports `definePayments({ onPaid })`, then start or build the app again.",
+      fix: "Add `server/payments.ts` that default-exports `definePayments({ provider: stripe(), onPaid })`, then start or build the app again.",
     },
     PAYMENTS_ON_PAID_FAILED: {
       why: ({ order }: { order: string }) => `[vitehub] onPaid threw for the order ${JSON.stringify(order)}. The order stays paid.`,
