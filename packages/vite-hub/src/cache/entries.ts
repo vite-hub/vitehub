@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -7,6 +8,7 @@ export const cacheDefaultListLimit = 50
 export const cacheMaximumListLimit = 100
 /** Largest number of entries that one `cache.delete` with a prefix removes. Run it again to remove more. */
 export const cacheMaximumDeleteCount = 1_000
+const deleteConcurrency = 16
 const maximumValueBytes = 256 * 1_024
 const maximumKeyLength = 2_048
 
@@ -190,6 +192,6 @@ export async function deleteCacheEntries(storage: CacheStorage, input: { key?: s
   if (!prefix) throw invalidInput("Name a prefix. There is no operation that clears the whole cache.")
   const keys = await matchingKeys(storage, prefix)
   const removed = keys.slice(0, cacheMaximumDeleteCount)
-  for (const key of removed) await readCache("remove an entry", () => storage.removeItem(key))
+  await mapWithLimit(removed, deleteConcurrency, key => readCache("remove an entry", () => storage.removeItem(key)))
   return { deleted: removed.length, ...(keys.length > removed.length ? { more: true as const } : {}), prefix }
 }
