@@ -1,10 +1,8 @@
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
-
 import { planProvisionSteps } from "@vite-hub/internal/provision"
 import { mergeProvisionState, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
+import { confirmOnTerminal } from "../../interactive.ts"
 import { isProvisionHost, provisionActionStatus, provisionHostEnv, provisionStateFile, writeProvisionActions } from "../../provision.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
 
@@ -54,16 +52,6 @@ function missingCredential(host: ProvisionProvider, env: NodeJS.ProcessEnv, link
   return "Fix the cause of the warnings."
 }
 
-async function confirmProvision(count: number, host: DeployHost): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`Create or change ${count} ${count === 1 ? "resource" : "resources"} on ${host}? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
-}
-
 /**
  * Runs the Provision Steps of `host` before the build, with the credentials that deploy resolved, such as a
  * `wrangler login`. It creates missing resources and records their ids in `.vitehub/provision.json`, so the build
@@ -104,7 +92,7 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
       context.stdout.write(`Provision on ${host}:\n`)
       writeProvisionActions(changes.map(change => change.planned), context.stdout)
     }
-    if (!input.yes && !await confirmProvision(changes.length, host)) {
+    if (!input.yes && !await confirmOnTerminal(`Create or change ${changes.length} ${changes.length === 1 ? "resource" : "resources"} on ${host}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The resources were not confirmed. Nothing was created or deployed." }), setupExitCodes.error)
     }
   }
