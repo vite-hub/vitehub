@@ -308,8 +308,8 @@ catalogs:
       specifier: 4.1.4
       version: 4.1.4
     ai-harnesses:
-      specifier: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
-      version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
+      specifier: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac
+      version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac
     forges:
       specifier: 0.4.1
       version: 0.4.1
@@ -1321,7 +1321,7 @@ importers:
         version: 0.0.6
       ai-harnesses:
         specifier: 'catalog:'
-        version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f(zod@4.6.7)
+        version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac(zod@4.6.7)
       drizzle-kit:
         specifier: catalog:database
         version: 1.0.0-rc.6(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(oxc-parser@0.160.0)
@@ -13301,8 +13301,8 @@ packages:
       vite:
         optional: true
 
-  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f:
-    resolution: {integrity: sha512-2Uj5YhvDjWTr8Vx9rs4qQE5Dw6xpzT1/VEC30XgNYPoqO2njyWcB0dmWL6ZVyCPHZqI+PrqO2vpz01ehxSjLfg==, tarball: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f}
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac:
+    resolution: {integrity: sha512-QTUa6YMqPn+SMq7hhVcpiePiLKGNeMLCE8qgAodofsaeni+bd7GNN/s7ARgsdihSOsXcXGD2vmp69C8nK7EMhg==, tarball: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac}
     version: 0.0.0
     engines: {node: '>=24.15.0'}
     peerDependencies:
@@ -35505,7 +35505,7 @@ snapshots:
       - '@babel/runtime'
       - rolldown
 
-  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f(zod@4.6.7):
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac(zod@4.6.7):
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(zod@4.6.7)
     transitivePeerDependencies:
