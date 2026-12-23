@@ -107,18 +107,6 @@ export function defaultTitleField(schema: Record<string, unknown>): string | und
   return titleFieldNames.find(isString) ?? required.find(isString)
 }
 
-export async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
-  const results: TResult[] = Array.from({ length: items.length })
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await run(items[index]!)
-    }
-  }))
-  return results
-}
-
 export function derivedFromOf(fields: Record<string, unknown>): ContentDerivedFrom | undefined {
   const value: unknown = fields.derivedFrom
   if (value === null || Object(value) !== value) return
