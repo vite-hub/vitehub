@@ -52,7 +52,9 @@ function responseError(
           ? "RATE_LIMIT"
           : response.status >= 500
             ? "NETWORK"
-            : "PROVIDER";
+            : response.status === 400 || response.status === 422
+              ? "INVALID_OPTIONS"
+              : "PROVIDER";
   return emailProviderError(
     "resend",
     code,
