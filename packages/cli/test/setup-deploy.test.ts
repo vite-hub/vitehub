@@ -470,7 +470,7 @@ describe("vitehub deploy on Netlify", () => {
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
-      ["deploy", "--no-build", "--dir", "dist", "--json", "--context", "deploy-preview", "--site-name", "my-app"],
+      ["deploy", "--no-build", "--dir", join(root, "dist"), "--functions", join(root, ".netlify/v1/functions"), "--json", "--context", "deploy-preview", "--site-name", "my-app"],
     ])
     expect(result.json).toMatchObject({ url: "https://deploy--my-app.netlify.app" })
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
@@ -483,7 +483,7 @@ describe("vitehub deploy on Netlify", () => {
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
-      ["deploy", "--no-build", "--dir", "dist", "--json", "--prod", "--site-name", "my-app"],
+      ["deploy", "--no-build", "--dir", join(root, "dist"), "--functions", join(root, ".netlify/v1/functions"), "--json", "--prod", "--site-name", "my-app"],
     ])
     expect(result.json).toEqual({ deploymentId: "deploy-1", env: noEnv, host: "netlify", schemaVersion: 1, url: "https://my-app.netlify.app" })
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
