@@ -5,6 +5,8 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import * as fc from "fast-check"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { defineErrors } from "@vite-hub/runtime"
+
 import { analyticsPostgresTables, analyticsTables } from "../src/database.ts"
 import { createDatabaseAnalyticsDriver } from "../src/drivers/database.ts"
 import { createKVAnalyticsDriver } from "../src/drivers/kv.ts"
@@ -148,7 +150,11 @@ it("reads a finished day of any size from KV, and refuses a running day of more 
   expect(await driver.query!(query({ since: now, until: now + 1 }))).toEqual([{ value: 2001 }])
   list.mockRestore()
   await kv.delete("vitehub:analytics:day:2026-12-22")
-  vi.spyOn(kv, "set").mockResolvedValue([new Error("the store refuses the joined key"), undefined])
+  const errors = defineErrors({
+    docs: "https://vitehub.dev/docs/kv/diagnostics",
+    codes: { KV_VALUE_TOO_LARGE: { why: "The joined key exceeds the store limit.", fix: "Read the event keys." } },
+  })
+  vi.spyOn(kv, "set").mockResolvedValue([errors.KV_VALUE_TOO_LARGE(), undefined])
   expect(await driver.query!(query({ until: now + 1 }))).toEqual([{ value: 2001 }])
   vi.useRealTimers()
 })

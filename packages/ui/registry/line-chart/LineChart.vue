@@ -56,12 +56,13 @@ function splitWhereDashedStarts({ points, dashedFrom = Infinity }: LineChartSeri
 const lines = computed(() => props.series.map((series) => {
   const [before, after] = splitWhereDashedStarts(series);
   const solid = runs(before);
+  const dashed = runs(after);
   return {
     series,
     solid: solid.map(path).join(""),
-    dashed: runs(after).map(path).join(""),
+    dashed: dashed.map(path).join(""),
     area: series.area ? solid.map(run => `${path(run)}L${run.at(-1)!.x},100L${run[0]!.x},100Z`).join("") : "",
-    dots: solid.flatMap(run => run.length === 1 ? run : []),
+    dots: [...solid, ...dashed].flatMap(run => run.length === 1 ? run : []),
   };
 }));
 
