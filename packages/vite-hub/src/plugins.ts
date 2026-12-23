@@ -2071,6 +2071,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     },
   }))
   if (ownerModules.paymentsVite) plugins.push(ownerModules.paymentsVite.hubPayments({
+    database: Boolean(options.database),
     imports: {
       runtime: "vite-hub/payments/runtime",
       operations: "vite-hub/payments/operations",
