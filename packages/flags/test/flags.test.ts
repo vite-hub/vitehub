@@ -1,10 +1,16 @@
+import { readdirSync, readFileSync } from "node:fs"
+
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
+import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
-import { describe, expect, it, vi } from "vitest"
+import { Miniflare } from "miniflare"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { createDrizzleFlagsStore, flagsPostgresTables, flagsTables } from "../src/database.ts"
+import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts"
+
+import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
 import { defineFlags, percentBucket, setFlagChoice, useFlags } from "../src/index.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, setFlagRule } from "../src/runtime.ts"
 import { createFlagsState } from "../src/vue.ts"
@@ -27,10 +33,32 @@ async function sqliteStore(): Promise<FlagsStore> {
   return createDrizzleFlagsStore(drizzle({ client }))
 }
 
+const migrations = new URL("../examples/nuxt/server/databases/default/migrations/", import.meta.url)
+let worker: Miniflare
+let pglite: PGlite
+
+beforeAll(async () => {
+  worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('flags d1 test') } }" })
+  const database = await worker.getD1Database("DB")
+  const migration = readdirSync(migrations).flatMap(folder => splitSqlStatements(readFileSync(new URL(`${folder}/migration.sql`, migrations), "utf8")))
+  await database.batch(migration.map(statement => database.prepare(statement)))
+  pglite = new PGlite()
+  await pglite.exec(`${flagsPostgresTables.join(";\n")};`)
+}, 120_000)
+
+afterAll(async () => {
+  await Promise.all([worker?.dispose(), pglite?.close()])
+})
+
+async function d1Store(): Promise<FlagsStore> {
+  const database = await worker.getD1Database("DB")
+  await database.batch(Object.values(flagsTableNames).map(name => database.prepare(`DELETE FROM \`${name}\``)))
+  return createDrizzleFlagsStore(drizzleD1(database))
+}
+
 async function postgresStore(): Promise<FlagsStore> {
-  const client = new PGlite()
-  await client.exec(`${flagsPostgresTables.join(";\n")};`)
-  return createDrizzleFlagsStore(drizzlePostgres({ client }))
+  await pglite.exec(`TRUNCATE ${Object.values(flagsTableNames).map(name => `"${name}"`).join(", ")};`)
+  return createDrizzleFlagsStore(drizzlePostgres({ client: pglite }))
 }
 
 function counted(store: FlagsStore): FlagsStore & { reads: number } {
@@ -41,7 +69,7 @@ function counted(store: FlagsStore): FlagsStore & { reads: number } {
   return wrapped
 }
 
-describe.each([["SQLite", sqliteStore], ["Postgres", postgresStore]])("flags on %s", (_, createStore) => {
+describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresStore]])("flags on %s", (_, createStore) => {
   async function install(users: Record<string, typeof ada> = {}) {
     const store = counted(await createStore())
     installFlags({ definition, store, readUser: async request => users[(request as Request).headers.get("x-user") ?? ""] ?? null })
@@ -106,6 +134,19 @@ describe.each([["SQLite", sqliteStore], ["Postgres", postgresStore]])("flags on 
     await useFlags(request)
     await useFlags(request)
     expect(store.reads).toBe(1)
+  })
+
+  it("keeps one stored rule and one choice when writes to the same flag overlap", async () => {
+    const store = await install()
+    const layouts = ["list", "grid", "list", "grid", "grid", "list"] as const
+    await Promise.all(layouts.map(value => setFlagRule("listLayout", { value })))
+    await Promise.all([true, false, true, false].map(value => setFlagChoice({ user: ada }, "newEditor", value)))
+    const rules = await store.listRules()
+    expect(rules).toHaveLength(1)
+    expect(layouts).toContain(Reflect.get(Object(rules[0]?.rule), "value"))
+    const snapshot = await store.read("ada")
+    expect(snapshot.choices.size).toBe(1)
+    expect(typeof snapshot.choices.get("newEditor")).toBe("boolean")
   })
 
   it("lists stale stored rules and removes a user's choices on deletion", async () => {
