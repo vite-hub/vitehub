@@ -1,10 +1,9 @@
 import { MarkdownDocument as ComarkDocument, type MarkdownProps, type MarkdownDocumentProps } from "@comark/vue";
 import { criticCss, typesetCss } from "comark-ui";
 import { components as lazyComarkComponents } from "comark-ui/vue/lazy";
-import { pascalCase } from "comark/utils";
 import { defineAsyncComponent, defineComponent, h, type PropType } from "vue";
-import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useViteHubUIMotionEnabled } from "../config.ts";
+import { rejectHtmlPlugin, resolveMarkdownComponents } from "./markdown-core.ts";
 
 export type MarkdownValue = string | NonNullable<MarkdownDocumentProps["value"]>;
 export type MarkdownComponents = NonNullable<MarkdownProps["components"]>;
@@ -34,23 +33,8 @@ export const MarkdownRenderer = defineComponent({
   setup(props, { attrs }) {
     const motionEnabled = useViteHubUIMotionEnabled();
     return () => {
-      if (typeof props.value === "string") {
-        for (const plugin of props.plugins ?? []) {
-          if (plugin.name === "html") {
-            throw uiErrorDiagnostics.UI_R0002({ message: "Markdown does not render raw HTML, so it does not take a plugin named `html`. Remove it from `plugins`." });
-          }
-        }
-      }
-      const resolvedComponents: NonNullable<MarkdownProps["components"]> = {
-        ...lazyComarkComponents,
-        "typeset-styles": DocumentStyles,
-        ...props.components,
-      };
-      for (const [name, component] of Object.entries(props.components ?? {})) {
-        const tag = pascalCase(name);
-        delete resolvedComponents[`Prose${tag}`];
-        resolvedComponents[tag] = component;
-      }
+      if (typeof props.value === "string") rejectHtmlPlugin(props.plugins);
+      const resolvedComponents: NonNullable<MarkdownProps["components"]> = resolveMarkdownComponents({ ...lazyComarkComponents, "typeset-styles": DocumentStyles }, props.components);
       if (!motionEnabled) resolvedComponents.ProseMotionRuntime = () => null;
       const shared = { ...attrs, components: resolvedComponents, streaming: props.streaming };
       return typeof props.value === "string"
