@@ -4056,7 +4056,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             adapterName!,
             adapter,
             chatOptions,
-            handlerOptions,
+            pending ? { ...handlerOptions, waitUntil } : handlerOptions,
             maximumInvocationDeadline,
             chatDeliveryState,
             resolveChannelDelivery,
@@ -4116,7 +4116,11 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         maximumInvocationDeadline === undefined ? undefined : Math.max(0, maximumInvocationDeadline - Date.now()),
         webhookDeadlineAbort,
       )
-    }).finally(pending?.flushWaitUntil)
+    }).finally(async () => {
+      if (!pending) return
+      await pending.flushWaitUntil().catch(error => reportAgentRecoveryFailure("[vitehub] Background webhook work failed.", error))
+      await webhookQueue.idle()
+    })
   }
   handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)
   handler.channelIds = async (request, handlerOptions = {}) => {

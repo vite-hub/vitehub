@@ -7828,6 +7828,35 @@ describe("server helpers", () => {
     expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
   })
 
+  it("finishes a queued GitHub delivery before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "review")
+    const state = await createChannelState()
+    let completed = 0
+    const agent = githubWebhookAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed++
+      return "accepted"
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    for (const id of [1, 2]) {
+      const response = await handler(pullRequestWebhook(`lambda-queue-${id}`), "github", { agentName: "review", webhookState: state })
+      await expect(response.json()).resolves.toMatchObject({ accepted: true })
+      expect(completed).toBe(id)
+    }
+  })
+
+  it("keeps the accepted GitHub response when a background run fails on AWS Lambda", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    const agent = githubDeliveryAgent(async () => { throw new Error("delivery failed") }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(pullRequestWebhook("lambda-failure"), "github")
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ accepted: true, ok: true })
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("webhook"), expect.any(Error))
+  })
+
   it("finishes a slow GitHub delivery before AWS Lambda returns without waitUntil", async () => {
     vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
     let completed = false
