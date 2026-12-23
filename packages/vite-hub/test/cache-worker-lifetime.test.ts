@@ -59,3 +59,11 @@ it("stores the new value of a stale entry after the Worker sends the response", 
   expect(await storedAfterTheWrite("stale")).toBe(1)
   expect(await call("stale")).toBe("run 2")
 }, 30_000)
+
+it("fails a call made while the Worker module loads with the error of workerd", async () => {
+  expect(await call("early")).toContain("Disallowed operation called within global scope")
+}, 30_000)
+
+it("rejects options that ocache cannot hash when the function is defined", async () => {
+  expect(await call("deep")).toContain("Cannot hash a value nested deeper than 128 levels")
+}, 30_000)

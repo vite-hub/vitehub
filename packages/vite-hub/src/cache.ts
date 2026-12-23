@@ -128,11 +128,12 @@ function defineTaggedFunction<T, ArgsT extends unknown[]>(
   fn: (...args: ArgsT) => T | Promise<T>,
   opts: Omit<CachedFunctionOptions<T, ArgsT>, "staleIfError">,
 ): CachedFunction<T, ArgsT> {
-  if (opts.waitUntil) return defineHeldFunction(fn, opts)
+  const defined = defineHeldFunction(fn, opts)
+  if (opts.waitUntil) return defined
   let held: Promise<CachedFunction<T, ArgsT>> | undefined
-  const cached = () => held ??= hostLifetime().then(lifetime => defineHeldFunction(fn, { ...opts, ...lifetime }))
+  const cached = () => held ??= hostLifetime().then(lifetime => lifetime.waitUntil ? defineHeldFunction(fn, { ...opts, ...lifetime }) : defined)
   return Object.assign(async (...args: ArgsT) => (await cached())(...args), {
-    resolveKeys: async (...args: ArgsT) => (await cached()).resolveKeys(...args),
+    resolveKeys: defined.resolveKeys,
     invalidate: async (...args: ArgsT) => (await cached()).invalidate(...args),
     expire: async (...args: ArgsT) => (await cached()).expire(...args),
   })
