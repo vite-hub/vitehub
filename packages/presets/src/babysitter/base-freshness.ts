@@ -16,6 +16,8 @@ export interface BaseFreshnessReader {
 
 const pushMarginMs = 2 * 60_000;
 
+const githubCompareFileLimit = 300;
+
 /**
  * The base tip that the earliest Actions run behind the selected current-head checks tested: the last
  * push to the base before that run started. Commit dates cannot tell, because a pushed branch keeps
@@ -95,7 +97,7 @@ export async function staleBaseOverlap(reader: BaseFreshnessReader, snapshot: Sn
   const compare = await reader.page(`repos/${repository}/compare/${testedBase}...${encodeURIComponent(live.base.ref)}?per_page=1`, signal);
   if (!isRuntimeRecord(compare) || typeof compare.ahead_by !== "number" || Number(compare.behind_by) > 0) return [...changed];
   if (compare.ahead_by === 0) return [];
-  if (!Array.isArray(compare.files) || compare.files.length >= 100) return [...changed];
+  if (!Array.isArray(compare.files) || compare.files.length >= githubCompareFileLimit) return [...changed];
   const baseFiles = compare.files.flatMap(file => isRuntimeRecord(file) ? [file.filename, file.previous_filename] : []);
   return [...new Set(baseFiles.filter((file): file is string => hasRuntimeType(file, "string") && changed.has(file)))];
 }
