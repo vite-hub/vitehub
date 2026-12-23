@@ -78,7 +78,9 @@ const viewports = [
     </div>
     <DeviceFrame :breakpoints="breakpoints" :default-value="{ on: true }" :disabled="viewport !== 'mobile'" :rulers="rulers">
       <template #toolbar />
-      <slot />
+      <template #default="page">
+        <slot v-bind="page" :viewport="viewport" />
+      </template>
     </DeviceFrame>
   </div>
 </template>
