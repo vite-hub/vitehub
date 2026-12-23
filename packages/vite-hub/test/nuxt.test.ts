@@ -4875,20 +4875,32 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
-  it("auto-imports payments only when the app has server/payments.ts", async () => {
+  it("auto-imports payments only when the app has server/payments.ts, and restarts the dev server when the file comes or goes", async () => {
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-payments-"))
     await mkdir(resolve(root, "server"))
-    const paymentsImports = async () => {
-      const { nuxt, runNitroConfigHook } = serverAutoImports(createNuxt())
-      Object.assign(nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
-      await viteHubNuxtModule({ env: false, host: "node" }, nuxt)
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
       const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
-      await runNitroConfigHook(config)
-      return config.imports.imports.filter(entry => entry.name === "payments")
+      await app.runNitroConfigHook(config)
+      return { app, payments: config.imports.imports.filter(entry => entry.name === "payments") }
     }
-    expect(await paymentsImports()).toEqual([])
-    await writeFile(resolve(root, "server/payments.ts"), "export default definePayments({ provider: stripe(), onPaid() {} })\n")
-    expect(await paymentsImports()).toEqual([expect.objectContaining({ from: "vite-hub/payments", name: "payments" })])
+    const entry = resolve(root, "server/payments.ts")
+
+    const withoutEntry = await setup(true)
+    expect(withoutEntry.payments).toEqual([])
+    await withoutEntry.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutEntry.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(entry, "export default definePayments({ provider: stripe(), onPaid() {} })\n")
+    await withoutEntry.app.runBuilderWatchHook(entry, "add")
+    expect(withoutEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withEntry = await setup(true)
+    expect(withEntry.payments).toEqual([expect.objectContaining({ from: "vite-hub/payments", name: "payments" })])
+    await rm(entry)
+    await withEntry.app.runBuilderWatchHook(entry, "unlink")
+    expect(withEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
   it.each([
