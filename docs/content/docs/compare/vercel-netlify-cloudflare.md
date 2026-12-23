@@ -27,7 +27,7 @@ no ViteHub feature; see the tables below and the
 | Host | Host service | From the host docs | ViteHub on this host |
 | --- | --- | --- | --- |
 | Vercel | [Vercel Queues](https://vercel.com/docs/queues) | Beta on all plans. At-least-once delivery with automatic retries. | Vercel Queues is the default Queue provider. |
-| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | No Netlify Queue provider. `queue` fails the build, also with `queue.driver`, because Cloudflare and Vercel Queues deliver jobs only to their own platform. |
+| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | `queue: true` sends jobs through Async Workloads, with one function per Queue Definition. A person turns on the extension. See [Run on Netlify](/docs/queue/hosts#run-on-netlify). |
 | Cloudflare | [Cloudflare Queues](https://developers.cloudflare.com/queues/platform/pricing/) | Workers Free and Paid plans. Cloudflare bills each 64 KB that a queue writes, reads, or deletes. | Cloudflare Queues is the default Queue provider. |
 
 Read [Queue hosts](/docs/queue/hosts) for the generated consumer output, and
@@ -156,7 +156,7 @@ before you serve traffic.
 ::agent-only
 Use this page when a user asks which host to choose for a ViteHub app, or compares Vercel, Netlify, and Cloudflare for Vite apps or Agents.
 
-Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `queue: true`, `rateLimit: true`, and `sandbox: { tasks: true }` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
+Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `rateLimit: true` and `sandbox: { tasks: true }` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
 
 Vendor limits and prices change. Link the vendor source and give the date that you checked it.
 ::
