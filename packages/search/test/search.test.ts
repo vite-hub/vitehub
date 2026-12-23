@@ -266,6 +266,13 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect(await harness.find("lodz", "cy")).toEqual([])
   })
 
+  it("uses each provider's documented boundaries for emoji and long words", async () => {
+    const drop = { id: "boundaries", owner: "cy", title: "hello🧑world", body: "a".repeat(501) }
+    await harness.batch([harness.insert(drop), ...useSearch("drops").put(entry(drop))])
+    expect((await harness.find("world", "cy")).map(row => row.id)).toEqual(name === "Postgres" ? [drop.id] : [])
+    expect((await harness.find("aaa", "cy")).map(row => row.id)).toEqual(name === "Postgres" ? [] : [drop.id])
+  })
+
   it("saves a row with a long text, and indexes its first words", async () => {
     const text = Array.from({ length: 150_000 }, (_, position) => `word${position.toString(36)}`).join(" ")
     await harness.batch([harness.insert({ id: "long", owner: "ana", title: "Long", body: text }), ...useSearch("drops").put({ id: "long", title: "Long", text })])
