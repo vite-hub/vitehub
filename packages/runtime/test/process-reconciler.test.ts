@@ -1,30 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createProcessReconciler } from "../src/internal/node.ts"
-import type { ProcessReconciler } from "../src/internal/node.ts"
+import type { ProcessReconciler, ProcessReconcilerOptions } from "../src/internal/node.ts"
+import { deferred, useFakeTimers } from "./support/lifecycle.ts"
 
-afterEach(() => {
-  vi.useRealTimers()
-})
-
-function deferred(): {
-  promise: Promise<void>
-  reject: (error: unknown) => void
-  resolve: () => void
-} {
-  let reject!: (error: unknown) => void
-  let resolve!: () => void
-  const promise = new Promise<void>((resolvePromise, rejectPromise) => {
-    reject = rejectPromise
-    resolve = resolvePromise
-  })
-  return { promise, reject, resolve }
+function reconcilerFor(options: Partial<ProcessReconcilerOptions> = {}): ProcessReconciler {
+  return createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false, ...options })
 }
 
 describe("createProcessReconciler", () => {
   it("coalesces synchronous wakes and keeps the latest reason", async () => {
     const run = vi.fn()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run, signal: false })
+    const reconciler = reconcilerFor({ run })
 
     reconciler.wake("webhook")
     reconciler.wake("queue")
@@ -37,13 +24,11 @@ describe("createProcessReconciler", () => {
   it("runs once more when work arrives during reconciliation", async () => {
     const first = deferred()
     const reasons: string[] = []
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       run: async (reason) => {
         reasons.push(reason)
         if (reasons.length === 1) await first.promise
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -58,7 +43,7 @@ describe("createProcessReconciler", () => {
 
   it("drains a wake admitted before its queued execution", async () => {
     const run = vi.fn()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run, signal: false })
+    const reconciler = reconcilerFor({ run })
 
     reconciler.wake("webhook")
     await reconciler.drain()
@@ -71,13 +56,11 @@ describe("createProcessReconciler", () => {
   it("drains a rerun admitted during reconciliation", async () => {
     const first = deferred()
     const reasons: string[] = []
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       run: async (reason) => {
         reasons.push(reason)
         if (reasons.length === 1) await first.promise
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -93,15 +76,13 @@ describe("createProcessReconciler", () => {
 
   it("rejects a drain awaited by the active run", async () => {
     const finished = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       async run() {
         await expect(reconciler.drain()).rejects.toThrow(
           "Process reconciler callbacks cannot call drain() while active.",
         )
         finished.resolve()
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -113,8 +94,7 @@ describe("createProcessReconciler", () => {
 
   it("rejects a drain awaited by active error reporting", async () => {
     const finished = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       async onError() {
         await expect(reconciler.drain()).rejects.toThrow(
           "Process reconciler callbacks cannot call drain() while active.",
@@ -122,7 +102,6 @@ describe("createProcessReconciler", () => {
         finished.resolve()
       },
       run() { throw new Error("reconciliation failed") },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -135,15 +114,13 @@ describe("createProcessReconciler", () => {
   it("quiesces and waits for tracked work before reporting drained", async () => {
     const work = deferred()
     const lifecycle: string[] = []
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       onDrained: () => { lifecycle.push("drained") },
       onQuiesce: () => { lifecycle.push("quiesced") },
       run(_reason, context) {
         lifecycle.push("running")
         context.track(work.promise)
       },
-      signal: false,
     })
     reconciler.wake("startup")
     await vi.waitFor(() => expect(lifecycle).toEqual(["running"]))
@@ -159,12 +136,12 @@ describe("createProcessReconciler", () => {
   })
 
   it("reports run failures and continues periodic repair", async () => {
-    vi.useFakeTimers()
+    useFakeTimers()
     const onError = vi.fn()
     const run = vi.fn(async (reason: string) => {
       if (reason === "startup") throw new Error("transient")
     })
-    const reconciler = createProcessReconciler({ intervalMs: 1_000, onError, run, signal: false })
+    const reconciler = reconcilerFor({ intervalMs: 1_000, onError, run })
 
     reconciler.wake("startup")
     await vi.runAllTicks()
@@ -179,8 +156,7 @@ describe("createProcessReconciler", () => {
     const reasons: string[] = []
     let reconciler!: ProcessReconciler
     const retry = deferred()
-    reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    reconciler = reconcilerFor({
       onError() {
         reconciler.wake("retry")
         throw new Error("error reporting failed")
@@ -190,7 +166,6 @@ describe("createProcessReconciler", () => {
         if (reason === "startup") throw new Error("reconciliation failed")
         return retry.promise
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -206,8 +181,7 @@ describe("createProcessReconciler", () => {
     const reasons: string[] = []
     let reconciler!: ProcessReconciler
     const retry = deferred()
-    reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    reconciler = reconcilerFor({
       onError() {
         queueMicrotask(() => queueMicrotask(() => reconciler.wake("retry")))
         throw new Error("error reporting failed")
@@ -217,7 +191,6 @@ describe("createProcessReconciler", () => {
         if (reason === "startup") throw new Error("reconciliation failed")
         return retry.promise
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -232,15 +205,13 @@ describe("createProcessReconciler", () => {
   it("queues a wake that arrives after active-run settlement", async () => {
     const reasons: string[] = []
     let reconciler!: ProcessReconciler
-    reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    reconciler = reconcilerFor({
       run(reason) {
         reasons.push(reason)
         if (reason === "startup") {
           queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => reconciler.wake("retry"))))
         }
       },
-      signal: false,
     })
 
     reconciler.wake("startup")
@@ -249,9 +220,9 @@ describe("createProcessReconciler", () => {
   })
 
   it("starts periodic repair without an event-driven wake", async () => {
-    vi.useFakeTimers()
+    useFakeTimers()
     const run = vi.fn()
-    const reconciler = createProcessReconciler({ intervalMs: 1_000, run, signal: false })
+    const reconciler = reconcilerFor({ intervalMs: 1_000, run })
 
     await vi.advanceTimersByTimeAsync(1_000)
 
@@ -261,7 +232,7 @@ describe("createProcessReconciler", () => {
 
   it("fails the drain when tracked work fails", async () => {
     const work = deferred()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false })
+    const reconciler = reconcilerFor()
     reconciler.track(work.promise)
     const draining = reconciler.drain()
     work.reject(new Error("unfinished work failed"))
@@ -273,7 +244,7 @@ describe("createProcessReconciler", () => {
   it("waits for all tracked work before failing the drain", async () => {
     const failed = deferred()
     const unfinished = deferred()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false })
+    const reconciler = reconcilerFor()
     reconciler.track(failed.promise)
     reconciler.track(unfinished.promise)
     const draining = reconciler.drain()
@@ -290,7 +261,7 @@ describe("createProcessReconciler", () => {
   it("retains failures from work tracked during an active drain", async () => {
     const initial = deferred()
     const late = deferred()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false })
+    const reconciler = reconcilerFor()
     reconciler.track(initial.promise)
     const draining = reconciler.drain()
     reconciler.track(late.promise)
@@ -304,12 +275,7 @@ describe("createProcessReconciler", () => {
 
   it("settles admitted work after quiescing fails", async () => {
     const work = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
-      onQuiesce: () => { throw new Error("quiescing failed") },
-      run() {},
-      signal: false,
-    })
+    const reconciler = reconcilerFor({ onQuiesce: () => { throw new Error("quiescing failed") } })
     reconciler.track(work.promise)
 
     const draining = reconciler.drain()
@@ -324,15 +290,13 @@ describe("createProcessReconciler", () => {
   it("settles admitted work after reconciliation error reporting fails", async () => {
     const runStarted = deferred()
     const work = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       onError: () => { throw new Error("error reporting failed") },
       run(_reason, context) {
         context.track(work.promise)
         runStarted.resolve()
         throw new Error("reconciliation failed")
       },
-      signal: false,
     })
     reconciler.wake("startup")
     await runStarted.promise
@@ -348,16 +312,13 @@ describe("createProcessReconciler", () => {
 
   it("retains nested microtask work at the final drain boundary", async () => {
     const late = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    const reconciler = reconcilerFor({
       onDrained() {
         queueMicrotask(() => queueMicrotask(() => {
           reconciler.track(late.promise)
           late.reject(new Error("final tracked work failed"))
         }))
       },
-      run() {},
-      signal: false,
     })
 
     await expect(reconciler.drain()).rejects.toThrow("final tracked work failed")
@@ -366,7 +327,7 @@ describe("createProcessReconciler", () => {
   })
 
   it("does not retain work tracked after a successful drain", async () => {
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false })
+    const reconciler = reconcilerFor()
     await reconciler.drain()
 
     await expect(reconciler.track(Promise.resolve("terminal"))).resolves.toBe("terminal")
@@ -375,12 +336,7 @@ describe("createProcessReconciler", () => {
 
   it("reports drained only after asynchronous cleanup completes", async () => {
     const cleanup = deferred()
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
-      onDrained: () => cleanup.promise,
-      run() {},
-      signal: false,
-    })
+    const reconciler = reconcilerFor({ onDrained: () => cleanup.promise })
 
     const draining = reconciler.drain()
     await Promise.resolve()
@@ -393,7 +349,7 @@ describe("createProcessReconciler", () => {
 
   it("removes its signal listener when closed", async () => {
     const listeners = process.listenerCount("SIGUSR2")
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: "SIGUSR2" })
+    const reconciler = reconcilerFor({ signal: "SIGUSR2" })
 
     expect(process.listenerCount("SIGUSR2")).toBe(listeners + 1)
     await reconciler.close()
@@ -402,33 +358,25 @@ describe("createProcessReconciler", () => {
 
   it("removes its signal listener after a terminal drain failure", async () => {
     const listeners = process.listeners("SIGUSR2")
-    const failure = new Error("cleanup failed")
-    const reconciler = createProcessReconciler({
-      intervalMs: 60_000,
-      onDrained() { throw failure },
-      run() {},
-      signal: "SIGUSR2",
-    })
-
-    try {
-      await expect(reconciler.close()).rejects.toBe(failure)
-      expect(reconciler.status()).toBe("failed")
-      expect(process.listeners("SIGUSR2")).toEqual(listeners)
-      await expect(reconciler.close()).rejects.toBe(failure)
-      expect(process.listeners("SIGUSR2")).toEqual(listeners)
-    }
-    finally {
+    onTestFinished(() => {
       for (const listener of process.listeners("SIGUSR2")) {
         if (!listeners.includes(listener)) process.off("SIGUSR2", listener)
       }
-    }
+    })
+    const failure = new Error("cleanup failed")
+    const reconciler = reconcilerFor({ onDrained() { throw failure }, signal: "SIGUSR2" })
+
+    await expect(reconciler.close()).rejects.toBe(failure)
+    expect(reconciler.status()).toBe("failed")
+    expect(process.listeners("SIGUSR2")).toEqual(listeners)
+    await expect(reconciler.close()).rejects.toBe(failure)
+    expect(process.listeners("SIGUSR2")).toEqual(listeners)
   })
 
   it("retains its signal listener when close rejects", async () => {
     const listeners = process.listenerCount("SIGUSR2")
     let reconciler!: ProcessReconciler
-    reconciler = createProcessReconciler({
-      intervalMs: 60_000,
+    reconciler = reconcilerFor({
       async run() {
         await expect(reconciler.close()).rejects.toThrow("cannot call drain() while active")
       },
@@ -457,7 +405,7 @@ describe("createProcessReconciler", () => {
   })
 
   it.each(["SIGKILL", "SIGSTOP"] as const)("rejects the uncatchable %s signal", (signal) => {
-    expect(() => createProcessReconciler({ intervalMs: 60_000, run() {}, signal: signal as never }))
+    expect(() => reconcilerFor({ signal: signal as never }))
       .toThrow(`Process reconciler signal ${signal} cannot be handled.`)
   })
 })
