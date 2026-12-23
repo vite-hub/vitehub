@@ -1,4 +1,5 @@
 import { awsWebIdentityCredentials } from "@vite-hub/internal/runtime/oidc-exchange"
+import { isRuntimeBlob } from "@vite-hub/runtime/internal/runtime-type"
 import { AwsClient } from "aws4fetch"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -42,7 +43,10 @@ export function aws<const TApis extends object = object>(options: AwsProviderOpt
       credentials ??= awsWebIdentityCredentials({ ...exchangeOptions(request), region, roleArn })
       const { accessKeyId, secretAccessKey, sessionToken } = await credentials()
       const client = new AwsClient({ accessKeyId, region, secretAccessKey, service, sessionToken })
-      return async (url, init) => await request(await client.sign(url, init))
+      return async (url, init) => {
+        const body = isRuntimeBlob(init.body) ? await init.body.arrayBuffer() : init.body
+        return await request(await client.sign(url, { ...init, body }))
+      }
     },
   })
 }

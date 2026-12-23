@@ -24,7 +24,7 @@ type Reply = (request: Request, call: number) => Response | Promise<Response>
 const apis = {
   items: {
     rootUrl: "https://items.execute-api.eu-west-1.amazonaws.com/v1/",
-    methods: { "items.get": ["GET", "items/{id}", false], "items.put": ["POST", "items", true] },
+    methods: { "items.upload": ["POST", "items/file", "binary"], "items.get": ["GET", "items/{id}", false], "items.put": ["POST", "items", true] },
   },
 } as const
 
@@ -219,6 +219,16 @@ describe("aws() on Vercel", () => {
     const runtime = runtimeFor(aws({ origins: [`https://${host}`], region: REGION, roleArn: ROLE, service: "bedrock" }), { fetch: routeFetch({ [host]: api.handle, [STS]: identity.aws }) })
     await runtime.client("orders", {}).fetch(`https://${host}/foundation-models`)
     expect(api.requests[0]!.headers.get("authorization")).toContain(`/${REGION}/bedrock/aws4_request`)
+  })
+
+  it("signs the bytes of a Blob", async () => {
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
+    const identity = fakeIdentityProviders()
+    const api = recorder()
+    const runtime = runtimeFor(aws({ apis, origins: [ORIGIN], region: REGION, roleArn: ROLE }), { access: { server: { write: true } }, fetch: routeFetch({ [new URL(apis.items.rootUrl).host]: api.handle, [STS]: identity.aws }) })
+    await runtime.client("orders", {}).call("items.items.upload", { requestBody: new Blob(["file"], { type: "text/plain" }) })
+    expect(await api.requests[0]!.clone().text()).toBe("file")
+    await expectSigned(api.requests[0]!, "session-1")
   })
 
   it("signs each hop of a same-origin redirect and no other origin", async () => {

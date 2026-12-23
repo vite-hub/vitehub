@@ -18,6 +18,6 @@ Set \<instancesEnvName\> or `node.instances` to the number of server instances t
 
 ## Source
 
-`RUNTIME_R0018` belongs to the `runtime` package. Its catalog entry is in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L171). It is raised in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L187), [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L193).
+`RUNTIME_R0018` belongs to the `runtime` package. Its catalog entry is in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L158). It is raised in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L174), [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L180).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

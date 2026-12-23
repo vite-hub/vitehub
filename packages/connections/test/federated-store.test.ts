@@ -18,7 +18,8 @@ it("calls a federated provider without a Connections key when the Database canno
     database: () => Promise.reject(new Error("no database connection")),
     docs: undefined,
   })
-  const [error, response] = await runWithActiveCloudflareEnv({ ORDERS_AWS: { fetch: async () => new Response("ok") } }, () => useConnection("orders").fetch("https://sqs.eu-west-1.amazonaws.com/"))
+  const name: string = "orders"
+  const [error, response] = await runWithActiveCloudflareEnv({ ORDERS_AWS: { fetch: async () => new Response("ok") } }, () => useConnection(name).fetch("https://sqs.eu-west-1.amazonaws.com/"))
   expect(error).toBeUndefined()
   expect(await response?.text()).toBe("ok")
 })
