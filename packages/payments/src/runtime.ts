@@ -213,7 +213,7 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       return json(200, { received: true })
     }
     if (event.kind === "refunded") {
-      await store.refund(event.paymentIntent, event.refundedAmount, now())
+      await store.refund(event, now())
       return json(200, { received: true })
     }
     return json(200, { received: true, ignored: event.type })

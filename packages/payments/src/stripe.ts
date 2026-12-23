@@ -3,7 +3,9 @@
  * session, and the parse of a signed webhook body. The Idempotency-Key has a digest of the order, the attempt, and a
  * digest of the body, so two concurrent calls with one body get the same session from Stripe, and a call with another
  * body never gets the 400 that Stripe answers for a reused key. The order id is a digest because a header holds only
- * Latin-1. This module stores nothing.
+ * Latin-1. The order id and the creation time of its row go into the metadata of the session and of its PaymentIntent.
+ * Stripe copies PaymentIntent metadata to the charge, so a `charge.refunded` event that comes before the paid event
+ * still names its row. This module stores nothing.
  */
 import * as v from "valibot"
 
@@ -33,29 +35,37 @@ export interface StripeSessionRequest {
   currency: string
   name: string
   email: string | null
+  createdAt: number
   successUrl: string
   cancelUrl: string
   params?: StripeCheckoutParams
 }
 
 const orderParams = new Set(["cancel_url", "client_reference_id", "customer_email", "line_items", "mode", "success_url"])
+const metadataParams = ["metadata", "payment_intent_data[metadata]"]
+
+function reserved(key: string): boolean {
+  return orderParams.has(key.split("[", 1)[0]!) || metadataParams.some(prefix => key === prefix || key.startsWith(`${prefix}[vitehub_`))
+}
 
 /**
  * The form body of `POST /v1/checkout/sessions`. The app parameters cannot set the fields of the order, in any form, so
- * Stripe charges `amount` once. The order id in `metadata` also stays.
+ * Stripe charges `amount` once. They also cannot change or clear the `vitehub_` metadata keys.
  */
 export function checkoutSessionForm(input: StripeSessionRequest): URLSearchParams {
-  const form = new URLSearchParams()
-  for (const [key, value] of Object.entries(input.params ?? {})) {
-    if (!orderParams.has(key.split("[", 1)[0]!)) appendParam(form, key, value)
-  }
+  const app = new URLSearchParams()
+  for (const [key, value] of Object.entries(input.params ?? {})) appendParam(app, key, value)
+  const form = new URLSearchParams(Array.from(app).filter(([key]) => !reserved(key)))
   form.set("mode", "payment")
   form.set("line_items[0][quantity]", "1")
   form.set("line_items[0][price_data][currency]", input.currency)
   form.set("line_items[0][price_data][unit_amount]", String(input.amount))
   form.set("line_items[0][price_data][product_data][name]", input.name)
   form.set("client_reference_id", input.order)
-  form.set("metadata[vitehub_order]", input.order)
+  for (const prefix of metadataParams) {
+    form.set(`${prefix}[vitehub_order]`, input.order)
+    form.set(`${prefix}[vitehub_created_at]`, String(input.createdAt))
+  }
   form.set("success_url", input.successUrl)
   form.set("cancel_url", input.cancelUrl)
   if (input.email) form.set("customer_email", input.email)
@@ -123,6 +133,8 @@ const checkoutSession = v.object({
 const charge = v.object({
   payment_intent: v.optional(v.nullable(v.union([v.string(), v.object({ id: v.string() })]))),
   amount_refunded: v.number(),
+  refunded: v.optional(v.boolean()),
+  metadata: v.optional(v.nullable(v.record(v.string(), v.string()))),
 })
 
 const event = v.object({ type: v.string(), data: v.object({ object: v.unknown() }) })
@@ -134,7 +146,7 @@ export type StripeEvent =
   | { kind: "completed", session: StripeCheckoutSession }
   | { kind: "succeeded", session: StripeCheckoutSession }
   | { kind: "failed", session: StripeCheckoutSession }
-  | { kind: "refunded", paymentIntent: string, refundedAmount: number }
+  | { kind: "refunded", paymentIntent: string, order: { id: string, createdAt: number } | null, refundedAmount: number, full: boolean }
   | { kind: "ignored", type: string }
 
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id ?? null
@@ -165,7 +177,11 @@ export function parseStripeEvent(body: string): StripeEvent | undefined {
   if (type === "charge.refunded") {
     const refunded = v.safeParse(charge, data.object)
     const paymentIntent = refunded.success ? idOf(refunded.output.payment_intent) : null
-    return refunded.success && paymentIntent ? { kind: "refunded", paymentIntent, refundedAmount: refunded.output.amount_refunded } : { kind: "ignored", type }
+    if (!refunded.success || !paymentIntent) return { kind: "ignored", type }
+    const { amount_refunded, metadata, refunded: full } = refunded.output
+    const createdAt = Number(metadata?.vitehub_created_at)
+    const order = metadata?.vitehub_order && Number.isSafeInteger(createdAt) ? { id: metadata.vitehub_order, createdAt } : null
+    return { kind: "refunded", paymentIntent, order, refundedAmount: amount_refunded, full: full === true }
   }
   return { kind: "ignored", type }
 }

@@ -4,7 +4,8 @@
  * id, because one Stripe account can serve several apps. `claim()` marks the row paid and takes it for `onPaid` in the
  * same statement, with a new token and a lease. Only the holder of the token can finish or release the claim, so a
  * process that lost its lease cannot overwrite the work of the next one. The lease ends by time: a process that stops
- * inside `onPaid` leaves the row claimed until then.
+ * inside `onPaid` leaves the row claimed until then. `forgotten_at` marks a row whose user was deleted: no later event
+ * stores an email on it again.
  */
 import { and, desc, eq, inArray, is, isNull, lte, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
@@ -43,6 +44,7 @@ export const payments = sqliteTable("vitehub_payments", {
   updatedAt: integer("updated_at").notNull(),
   paidAt: integer("paid_at"),
   fulfilledAt: integer("fulfilled_at"),
+  forgottenAt: integer("forgotten_at"),
 }, table => [
   uniqueIndex("vitehub_payments_session").on(table.session),
   index("vitehub_payments_intent").on(table.paymentIntent),
@@ -74,6 +76,7 @@ export const paymentsPostgres = pgTable("vitehub_payments", {
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   paidAt: bigint("paid_at", { mode: "number" }),
   fulfilledAt: bigint("fulfilled_at", { mode: "number" }),
+  forgottenAt: bigint("forgotten_at", { mode: "number" }),
 }, table => [
   pgUniqueIndex("vitehub_payments_session").on(table.session),
   pgIndex("vitehub_payments_intent").on(table.paymentIntent),
@@ -137,6 +140,14 @@ export interface PaidFields {
   paymentIntent?: string | null
 }
 
+/** A `charge.refunded` event. `order` is the row that the charge names in its metadata, when it names one. */
+export interface RefundFields {
+  paymentIntent: string
+  order: { id: string, createdAt: number } | null
+  refundedAmount: number
+  full: boolean
+}
+
 export interface ListPaymentsOptions {
   status?: PaymentStatus
   limit?: number
@@ -162,8 +173,9 @@ export interface PaymentsStore {
   release: (order: string, token: string, error: string, now: number) => Promise<boolean>
   /** `expired` and `async_payment_failed`: only an open row with this session fails. */
   fail: (session: string, now: number) => Promise<boolean>
-  refund: (paymentIntent: string, refundedAmount: number, now: number) => Promise<boolean>
-  /** Clears the user and the email of the orders of one user. The rows stay for the accounts. */
+  /** Finds the row by payment intent, or by the order and creation time in the charge metadata when the refund comes before the paid event. */
+  refund: (refund: RefundFields, now: number) => Promise<boolean>
+  /** Clears the user and the email of the orders of one user, and marks the rows so that no event stores an email again. The rows stay for the accounts. */
   forgetUser: (user: string, now: number) => Promise<void>
 }
 
@@ -202,7 +214,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       status: "paid",
       ...paid ? {
         paidAmount: sql`coalesce(${t.paidAmount}, ${paid.paidAmount})`,
-        ...paid.email ? { email: sql`coalesce(${t.email}, ${paid.email})` } : {},
+        ...paid.email ? { email: sql`case when ${t.forgottenAt} is null then coalesce(${t.email}, ${paid.email}) end` } : {},
         ...paid.paymentIntent ? { paymentIntent: sql`coalesce(${t.paymentIntent}, ${paid.paymentIntent})` } : {},
         paidAt: sql`coalesce(${t.paidAt}, ${now})`,
         sessionUrl: null,
@@ -268,17 +280,19 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       const t = table()
       return changed(await db().update(t).set({ status: "failed", sessionUrl: null, updatedAt: now }).where(and(eq(t.session, session), eq(t.status, "open"))).returning({ order: t.order }))
     }),
-    refund: (paymentIntent, refundedAmount, now) => guarded("record a refund", async () => {
+    refund: ({ paymentIntent, order, refundedAmount, full }, now) => guarded("record a refund", async () => {
       const t = table()
+      const byIntent = eq(t.paymentIntent, paymentIntent)
       return changed(await db().update(t).set({
+        paymentIntent: sql`coalesce(${t.paymentIntent}, ${paymentIntent})`,
         refundedAmount: sql`case when ${t.refundedAmount} > ${refundedAmount} then ${t.refundedAmount} else ${refundedAmount} end`,
-        status: sql`case when ${refundedAmount} >= coalesce(${t.paidAmount}, ${t.amount}) then 'refunded' else ${t.status} end`,
+        status: full ? "refunded" : sql`case when ${refundedAmount} >= coalesce(${t.paidAmount}, ${t.amount}) then 'refunded' else ${t.status} end`,
         updatedAt: now,
-      }).where(and(eq(t.paymentIntent, paymentIntent), inArray(t.status, ["paid", "fulfilled", "refunded"]))).returning({ order: t.order }))
+      }).where(order ? or(byIntent, and(eq(t.order, order.id), eq(t.createdAt, order.createdAt), isNull(t.paymentIntent))) : byIntent).returning({ order: t.order }))
     }),
     forgetUser: (user, now) => guarded("forget a user", async () => {
       const t = table()
-      await db().update(t).set({ email: null, user: null, updatedAt: now }).where(eq(t.user, user))
+      await db().update(t).set({ email: null, user: null, forgottenAt: now, updatedAt: now }).where(eq(t.user, user))
     }),
   }
 }
