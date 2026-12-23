@@ -74,10 +74,10 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 
 - Setting `driver: 'kv'` turns on `kv` automatically when `kv` is unset.
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
-- Each write groups events by UTC day and user. Anonymous batches use `vitehub:analytics:event:<day>:<uuid>`. Signed-in batches use `vitehub:analytics:user:<day>:<uuid>`. No key contains the user ID.
+- Each call to `analytics.track()` writes one event in its own batch. The driver groups bulk writes by UTC day and user. Anonymous batches use `vitehub:analytics:event:<day>:<uuid>`. Signed-in batches use `vitehub:analytics:user:<day>:<uuid>`. No key contains the user ID.
 - More than one hour after a UTC day ends, the first read combines its anonymous batches into `vitehub:analytics:day:<day>`. The original keys stay until expiry. If the combined value is too large (over 64 KiB on Deno KV), reads keep using the originals.
-- A query or funnel can read up to 2,000 keys across its whole range. This counts all signed-in batches, including those whose IDs were cleared, plus anonymous batches from the current UTC day and, during the first hour after midnight, the previous day. Above this limit the read returns [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large).
-- Deleting a user scans only signed-in batches and clears the ID on matching events. On eventually consistent stores, deletion can miss recent writes that are not visible yet. Use Database if you need immediate deletion.
+- Queries and funnels share a limit of 2,000 keys per read across the whole range. This counts all signed-in batches, including those whose IDs were cleared, plus anonymous batches until one hour after their UTC day ends. For example, 75 signed-in `track()` calls a day for 30 days need 2,250 keys. Above this limit the read returns [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large).
+- Deleting a user scans only signed-in batches and clears the ID on matching events. Stop tracking the user and await pending writes before deleting the account. On eventually consistent stores, deletion can still miss writes that are not visible yet. Use Database if you need immediate deletion.
 - Every query loads the events in its range into memory. Cloudflare allows 1,000 KV operations per request. Long queries or deletions can exceed that limit. Use `database` for busy sites or long reporting periods.
 
 ### Cloudflare
