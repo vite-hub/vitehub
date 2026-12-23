@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { writeProviderEntries } from "../src/internal/vite-build.ts"
 import { checkWorkflowSource } from "../src/internal/workflow-rules.ts"
 
@@ -50,15 +51,8 @@ ${body}
 
 const file = "/app/server/workflows/billing.ts"
 
-const roots: string[] = []
-
-afterAll(async () => {
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function createProject(source: string) {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-rules-"))
-  roots.push(rootDir)
+  const rootDir = await tempRoot("vitehub-workflow-rules-", tmpdir())
   await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
   await writeFile(join(rootDir, "server", "workflows", "billing.ts"), source)
   return rootDir
