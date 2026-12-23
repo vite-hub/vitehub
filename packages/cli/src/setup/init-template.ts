@@ -11,21 +11,37 @@ import starter from "../../../../templates/vite/starter/template.json" with { ty
 
 import type { SetupPackageManager } from "./project.ts"
 
-/** The templates in `templates/vite/` and `templates/nuxt/` that `vitehub init --template` starts from. */
-export const initTemplates = ["starter", "cms", "dashboard", "agent", "jobs"] as const
+/** The templates in `templates/vite/` and `templates/nuxt/` of this repository. `init` downloads them from the release tag of this CLI. */
+export const bundledTemplates = ["starter", "cms", "dashboard", "agent", "jobs"] as const
+export type BundledTemplate = typeof bundledTemplates[number]
+
+/** The templates that have their own repository, `vite-hub/<name>`. `init` downloads the default branch and keeps the ViteHub versions that the repository pins. */
+export const repositoryTemplates = ["calories", "email-labeller", "my-pull-requests"] as const
+export type RepositoryTemplate = typeof repositoryTemplates[number]
+
+/** Every template that `vitehub init --template` starts from. The templates page of the docs lists the same set. */
+export const initTemplates = [...bundledTemplates, ...repositoryTemplates] as const
 export type InitTemplate = typeof initTemplates[number]
 export type InitTemplateFramework = "vite" | "nuxt"
 
-/** The title, description, and framework of each template, as its `template.json` gives them. A test keeps both in sync. */
+export function isRepositoryTemplate(template: InitTemplate): template is RepositoryTemplate {
+  return repositoryTemplates.some(name => name === template)
+}
+
+/** The title, description, and framework of each template. A bundled template gives them in its `template.json`, and a test keeps both in sync. */
 export const initTemplateInfo: Readonly<Record<InitTemplate, { adminPath?: string, description: string, framework: InitTemplateFramework, title: string }>> = {
   agent: { description: agent.description, framework: "nuxt", title: agent.title },
+  calories: { description: "A meal journal that logs meals from Telegram messages, photos, or voice notes.", framework: "nuxt", title: "Calories" },
   cms: { adminPath: cms.adminPath, description: cms.description, framework: "nuxt", title: cms.title },
   dashboard: { description: dashboard.description, framework: "nuxt", title: dashboard.title },
+  "email-labeller": { description: "A Gmail labeller that applies your rules first and asks an Agent for the rest.", framework: "vite", title: "Email labeller" },
   jobs: { description: jobs.description, framework: "nuxt", title: jobs.title },
+  "my-pull-requests": { description: "A page of your public GitHub pull requests and issues, with a monthly recap by email.", framework: "nuxt", title: "My Pull Requests" },
   starter: { description: starter.description, framework: "vite", title: starter.title },
 }
 
-export const templatePnpmWorkspace: Readonly<Record<InitTemplate, string>> = {
+/** The pnpm build approvals of a bundled template. A repository template has its own `pnpm-workspace.yaml`. */
+export const templatePnpmWorkspace: Readonly<Record<BundledTemplate, string>> = {
   agent: 'allowBuilds:\n  esbuild: false\n  "@mongodb-js/zstd": false\n  node-liblzma: false\n',
   cms: "allowBuilds:\n  esbuild: false\n",
   dashboard: "allowBuilds:\n  esbuild: false\n",
@@ -47,8 +63,9 @@ export function templateVersion(): string {
   return version
 }
 
-/** The giget source of a template at a release tag. */
+/** The giget source of a template: its folder at the release tag of this CLI, or the default branch of its own repository. */
 export function templateSource(template: InitTemplate, version: string): string {
+  if (isRepositoryTemplate(template)) return `gh:vite-hub/${template}`
   return `gh:vite-hub/vitehub/templates/${initTemplateInfo[template].framework}/${template}#v${version}`
 }
 
@@ -57,10 +74,12 @@ export function isCompleteTemplate(dir: string): boolean {
   return templateRequiredFiles.every(file => existsSync(`${dir}/${file}`))
 }
 
-export function templateManifest(source: string, name: string, version: string): string {
+/** The `package.json` of the new app: named after the folder, and with the ViteHub packages at `version` when one is given. */
+export function templateManifest(source: string, name: string, version?: string): string {
   const manifest: unknown = JSON.parse(source)
   if (!isRecord(manifest)) return source
   manifest.name = name
+  if (version === undefined) return `${JSON.stringify(manifest, null, 2)}\n`
   for (const field of ["dependencies", "devDependencies", "optionalDependencies"]) {
     const dependencies = manifest[field]
     if (!isRecord(dependencies)) continue
@@ -78,7 +97,7 @@ export interface SetupInitTemplatePlan {
   mode: "create"
   framework: InitTemplateFramework
   template: InitTemplate
-  /** The giget source, pinned to the release tag of this CLI. */
+  /** The giget source: a folder at the release tag of this CLI, or the repository of the template. */
   source: string
   packageManager: SetupPackageManager
   /** The command that downloads the template by hand. */
