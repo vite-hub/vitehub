@@ -59,6 +59,7 @@ export const componentParts = {
   "message-parts": ["MessageParts"],
   motion: ["MorphText", "RollNumber", "SwapIcon"],
   "motion-list": ["MotionList"],
+  "page-pill": ["PagePill"],
   progress: ["Progress"],
   "prompt-input": [
     "PromptInput",
