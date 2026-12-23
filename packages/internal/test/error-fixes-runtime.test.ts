@@ -1,9 +1,11 @@
 import { expect, it } from "vitest"
 
+import { buildDiagnostics } from "../src/build-diagnostics.ts"
 import { internalErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { normalizeHttpRequest, parseStandardSchema } from "../src/http-request.ts"
 import { resolveAppFetch } from "../src/runtime/app.ts"
 
+const diagnostics = { ...buildDiagnostics, ...internalErrorDiagnostics }
 const fixedCodes = [
   "INTERNAL_B0001",
   "INTERNAL_B0016",
@@ -35,7 +37,7 @@ const fixedCodes = [
 
 it("gives each Internal build and runtime code a fix and its own docs page", () => {
   for (const code of fixedCodes) {
-    const error = internalErrorDiagnostics[code]({ message: "m" })
+    const error = diagnostics[code]({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
   }
