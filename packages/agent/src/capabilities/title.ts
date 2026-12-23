@@ -3,7 +3,7 @@ import { withProviderCallbackMetadata } from "../internal/provider-callback-meta
 import { createTraceEventLog } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { safeAgentTelemetryMetadata } from "../internal/agent-telemetry.ts"
-import { codexLaunchArgsEnv } from "../internal/provider-profiles.ts"
+import { codexLaunchArgsEnv, providerHarnessProfile } from "../internal/provider-profiles.ts"
 import { codexLaunchArgs } from "../internal/codex-launch-args.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
 import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
@@ -139,7 +139,7 @@ export interface TitleOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentR
   instructions?: string
   maxLength?: number
   model?: AgentModelResolver<TRuntimeConfig>
-  /** Reasoning effort override for an inherited Codex provider. */
+  /** Reasoning effort override for an inherited Codex or Claude Code provider. */
   reasoningEffort?: string
   template?: TitleTemplate
   timeoutMs?: number
@@ -1066,8 +1066,12 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     output(context) {
       const driver = (context.definitionDriver ?? context.agentDriver) as NormalizedAgentDriver | undefined
       if (!options.execute && !options.driver && (options.model === undefined || typeof options.model === "string")
-        && driver?.kind === "provider" && driver.provider !== "codex" && options.reasoningEffort !== undefined) {
-        throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] title({ reasoningEffort }) requires an inherited Codex provider." })
+        && driver?.kind === "provider" && options.reasoningEffort !== undefined) {
+        const efforts = providerHarnessProfile(driver.provider).reasoningEfforts
+        if (!efforts) throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] title({ reasoningEffort }) requires an inherited Codex or Claude Code provider." })
+        if (efforts !== "model" && !efforts.includes(options.reasoningEffort)) {
+          throw agentDiagnostics.AGENT_R0927({ message: `[vitehub] title({ reasoningEffort }) for ${providerHarnessProfile(driver.provider).displayName} must be one of: ${efforts.join(", ")}.` })
+        }
       }
       let channelDeliveryAttempt: MessageChannelTitleDeliveryAttempt | Promise<MessageChannelTitleDeliveryAttempt> | undefined
       const getChannelDeliveryAttempt = () => {
