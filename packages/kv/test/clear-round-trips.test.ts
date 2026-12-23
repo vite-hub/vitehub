@@ -34,6 +34,7 @@ vi.mock("ioredis", () => ({
       const next = Number(cursor) + count
       return [next < keys.length ? String(next) : "0", keys.slice(Number(cursor), next)]
     }
+    on() {}
     disconnect() {}
   },
 }))
