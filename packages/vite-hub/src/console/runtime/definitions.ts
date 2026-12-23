@@ -1,3 +1,4 @@
+import type { ViteHubConsoleDocumentComponent } from "@vite-hub/internal/console"
 import { isConsoleComponentEntry, parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
 export interface ConsoleViewerBundle {
@@ -154,15 +155,8 @@ export interface ConsoleDocumentCollection {
   locales?: readonly string[]
 }
 
-/** A Comark component that document bodies may use. It mirrors `ViteHubConsoleDocumentComponent`. */
-export interface ConsoleDocumentComponent {
-  description?: string
-  kind: "block" | "inline"
-  label: string
-  name: string
-  template?: string
-  props: Record<string, { default?: unknown, description?: string, options?: readonly string[], store?: string, type: "boolean" | "file" | "image" | "json" | "number" | "string" }>
-}
+/** A Comark component that document bodies may use, as the project's Console connection describes it. */
+export type ConsoleDocumentComponent = ViteHubConsoleDocumentComponent
 
 const componentPropTypes = ["boolean", "file", "image", "json", "number", "string"] as const
 
