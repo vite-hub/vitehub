@@ -73,6 +73,7 @@ describe("the build half of the framework host", () => {
     expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
     expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
     expect(process.env.VITEHUB_PRERENDER_KV).toBeUndefined()
+    expect(process.env.VITEHUB_PRERENDER_BLOB).toBeUndefined()
     expect([...environments], "Phase one already ran the app's plugins on the framework's code.").toEqual(["nitro"])
     const server = await outputText(join(root, ".output/server"))
     expect(server).not.toContain("__USER_PLUGIN__")
@@ -109,6 +110,7 @@ describe("the build half of the framework host", () => {
     finally {
       delete process.env.VITEHUB_PRERENDER
       delete process.env.VITEHUB_PRERENDER_KV
+      delete process.env.VITEHUB_PRERENDER_BLOB
     }
   })
 
@@ -151,6 +153,7 @@ describe("the build half of the framework host", () => {
     finally {
       delete process.env.VITEHUB_PRERENDER
       delete process.env.VITEHUB_PRERENDER_KV
+      delete process.env.VITEHUB_PRERENDER_BLOB
     }
   })
 

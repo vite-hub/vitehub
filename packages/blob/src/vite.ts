@@ -18,6 +18,7 @@ import { relative, resolve } from "pathe"
 
 import { vercelFunctionRequestBodyBytes } from "./internal/host-limits.ts"
 import { blobPackageName, cloudflareImagesBinding, createCloudflareR2Bindings, getBlobVercelRuntimePackages, renderBlobRuntimeModule } from "./internal/nitro-runtime.ts"
+import { prerenderBlobOptions } from "./config.ts"
 import { blobSignedRoute } from "./internal/signed-route.ts"
 import { blobDeploymentEnv, blobDeploymentWriteTargets } from "./deployment-env.ts"
 import { blobServerEnv } from "./server-env.ts"
@@ -81,7 +82,13 @@ interface BlobProvisionContributingPlugin {
   }
 }
 
-export type BlobVitePlugin = Plugin & BlobProvisionContributingPlugin & { api: BlobVitePluginAPI, vitehub: DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] } }
+export type BlobVitePlugin = Plugin & BlobProvisionContributingPlugin & { api: BlobVitePluginAPI, vitehub: DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[]
+  /**
+   * The process environment for a framework that prerenders in plain Node, outside Nitro. `VITEHUB_PRERENDER_BLOB`
+   * holds the stores of `prerenderBlobOptions()`, and the Blob runtime reads it when it has no generated config.
+   */
+  frameworkPrerenderEnv: () => Record<string, string>
+} }
 
 interface InternalBlobModuleOptions {
   importBase?: string
@@ -521,6 +528,10 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
           seeds: createBlobCliSeeds({ projectRoot: () => rootDir }),
           provision: [createBlobCloudflareProvisionStep(() => blob), createBlobVercelProvisionStep(() => blob)],
         }
+      },
+      frameworkPrerenderEnv: () => {
+        const config = resolveBlobViteConfig(options, { presetDriver: presetDriver() }).blob
+        return { VITEHUB_PRERENDER_BLOB: JSON.stringify(config && prerenderBlobOptions(config)) }
       },
       inspect: () => ({
         definitions: [{

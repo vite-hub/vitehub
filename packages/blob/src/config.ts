@@ -664,6 +664,19 @@ export function normalizeBlobOptions(
   return inferred("fs", () => resolveFsStore({}, env))
 }
 
+/**
+ * The stores that a build reads while a framework prerenders in plain Node: a filesystem store as the app set it, and
+ * the local folder in place of a hosted store. A build never calls a hosted store.
+ */
+export function prerenderBlobOptions(config: ResolvedBlobModuleOptions, env: Record<string, string | undefined> = process.env): ResolvedBlobModuleOptions {
+  const local = (store: ResolvedBlobStoreConfig, name?: string) => store.driver === "fs" ? store : resolveFsStore({}, env, name)
+  return {
+    ...config,
+    store: local(config.store),
+    ...(config.stores ? { stores: Object.fromEntries(Object.entries(config.stores).map(([name, store]) => [name, local(store, name)])) } : {}),
+  }
+}
+
 export function warnVercelBlobFallback(
   target: { logger?: { error?: (message: string) => void } },
   config: ResolvedBlobModuleOptions | undefined,
