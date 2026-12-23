@@ -43,6 +43,8 @@ export default defineConfig({
 
 Server files live in `server/` at the project root, next to `src/`. The file path sets the route: `GET /api/visits`. An Angular app has no auto-imports, so import each helper from `vite-hub/*`.
 
+Routes you already have in `src/server/routes`, such as the template's `/api/v1/hello`, keep answering next to `server/`, in `pnpm dev` and in the Cloudflare build under `pnpm wrangler dev`.
+
 ```ts [server/api/visits.get.ts]
 import { defineEventHandler } from "vite-hub/server"
 import { number } from "valibot"
