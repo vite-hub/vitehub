@@ -80,10 +80,12 @@ describe("the server entry of a framework that exports no fetch handler", () => 
 
   it("stays out of the second Vite server in which React Router reads route modules", async () => {
     const root = await frameworkApp()
-    const copies = (await flattenPluginOptions(vitehub(options))).map(plugin => ({ ...plugin }) as Plugin)
+    const originals = await flattenPluginOptions(vitehub(options)) as Plugin[]
+    const copies = originals.map(plugin => ({ ...plugin }))
     const names = async (plugins: Plugin[]) => (await resolveConfig({ configFile: false, logLevel: "silent", plugins, root }, "serve")).plugins
       .map(plugin => plugin.name).filter(name => /^@?vite-hub\/|^nitro:/.test(name))
 
+    expect(await names([{ name: "react-router:virtual-modules" }, ...originals])).toEqual([])
     expect(await names([{ name: "react-router:virtual-modules" }, ...copies])).toEqual([])
     expect(await names([reactRouterStandIn(root), { name: "react-router:virtual-modules" }, ...copies])).toContain("vite-hub/framework-entry")
   })
