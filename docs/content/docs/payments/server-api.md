@@ -19,7 +19,7 @@ icon: i-lucide-code-2
 | Field | Value |
 | --- | --- |
 | `order` | Your order id, 1 to 200 characters. |
-| `amount` | A whole number of 0 or more, in the smallest currency unit, such as cents. |
+| `amount` | A whole number of 0 or more, in the smallest currency unit, such as cents. Stripe sets the decimals per currency: `500` is 500 JPY, 5.00 EUR, 5.00 HUF, 5 ISK, 5 UGX or 0.500 KWD. See [Stripe currencies](https://docs.stripe.com/currencies#minor-units). |
 | `currency` | A three-letter ISO 4217 code, such as `eur`. |
 | `name` | The line that the payer sees. |
 | `email` | Optional. Stripe fills it in for the payer. |
