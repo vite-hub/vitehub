@@ -6,7 +6,7 @@ import {
   objectProperties, objectProperty, objectValue, parentOf, propertyName, resolver, semanticParent, stringValue, unwrap, walkScript,
 } from "../ast.ts"
 import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 
 const serverEnvModules = ["env", "#vitehub/env/server"]
@@ -104,13 +104,7 @@ function inLogCall(node: unknown): boolean {
 }
 
 export const unsealSecretEnv: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/unseal-secret-env",
-    title: "Call `.unseal()` before using a secret Server Env value",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/unseal-secret-env", "Call `.unseal()` before using a secret Server Env value", "error"),
   create(ctx) {
     const secrets = new Set(viteHubInventory(ctx).env?.secret ?? [])
     if (!secrets.size) return
@@ -182,13 +176,7 @@ function literalSecret(node: unknown): boolean {
 const gatewayPresets = ["alibaba", "anthropic", "cliproxy", "cloudflare", "deepseek", "defineAiGateway", "google", "litellm", "minimax", "moonshot", "ollama", "openai", "openrouter", "typesafe", "vercel", "zai"]
 
 export const noLiteralCredentials: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-literal-credentials",
-    title: "Keep credentials out of source and build output",
-    category: "security",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-literal-credentials", "Keep credentials out of source and build output", "error", "security"),
   create(ctx) {
     const r = resolver(ctx)
     const isConfig = configFile.test(ctx.file.relativePath)
@@ -314,13 +302,7 @@ function misusedLater(r: Resolver, target: { type: "Identifier", name: string })
 }
 
 export const awaitAsyncHelpers: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/await-async-helpers",
-    title: "Await ViteHub guards and async Server Env helpers",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/await-async-helpers", "Await ViteHub guards and async Server Env helpers", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -357,13 +339,7 @@ export const awaitAsyncHelpers: DoctorRule = createRule({
 })
 
 export const loadProviderEnv: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/load-provider-env",
-    title: "Read provider-backed Server Env with `loadServerEnv()`",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/load-provider-env", "Read provider-backed Server Env with `loadServerEnv()`", "error"),
   create(ctx) {
     const providers = new Set(viteHubInventory(ctx).env?.provider ?? [])
     if (!providers.size) return
@@ -405,13 +381,7 @@ function isRateLimiter(r: Resolver, node: unknown, seen = new Set<unknown>()): b
 }
 
 export const checkRateLimitDecision: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/check-rate-limit-decision",
-    title: "Check the error of a Rate Limit result",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/check-rate-limit-decision", "Check the error of a Rate Limit result", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -456,13 +426,7 @@ function isAssignedOutside(r: Resolver, call: unknown, handler: AstNode): boolea
 }
 
 export const rateLimiterAtModuleScope: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/rate-limiter-at-module-scope",
-    title: "Create memory Rate Limiters once per module",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/rate-limiter-at-module-scope", "Create memory Rate Limiters once per module", "error"),
   create(ctx) {
     if (isTestFile(ctx.file.relativePath)) return
     const r = resolver(ctx)
@@ -484,13 +448,7 @@ export const rateLimiterAtModuleScope: DoctorRule = createRule({
 const authRuntimeOptions = new Set(["baseURL", "secret", "secrets"])
 
 export const authRuntimeOptionsRule: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/auth-runtime-options",
-    title: "Resolve Auth runtime options in the `defineAuth()` callback",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/auth-runtime-options", "Resolve Auth runtime options in the `defineAuth()` callback", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -511,13 +469,7 @@ export const authRuntimeOptionsRule: DoctorRule = createRule({
 })
 
 export const noAgentConnectionActor: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-agent-connection-actor",
-    title: "Do not claim an Agent actor in `useConnection()`",
-    category: "security",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-agent-connection-actor", "Do not claim an Agent actor in `useConnection()`", "error", "security"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -548,13 +500,7 @@ function isValibotObject(r: Resolver, call: { callee: unknown }): boolean {
 }
 
 export const noNestedBlobReferenceSchema: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-nested-blob-reference-schema",
-    title: "Do not nest Blob reference schemas in Valibot objects",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-nested-blob-reference-schema", "Do not nest Blob reference schemas in Valibot objects", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
