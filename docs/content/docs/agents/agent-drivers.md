@@ -740,7 +740,7 @@ ViteHub translates provider output into normalized Invocation events covering te
 | `workspaceWrite` | Codex only. `{ network?, packageCaches? }`, both `false` by default, active under `"allow-edits"` or `"allow-edits-unattended"`. `network: true` enables network access in Codex's `workspace-write` sandbox. `packageCaches: true` allows writes to package manager stores and caches (`npm_config_store_dir`, `npm_config_cache_dir`, `~/.local/share/pnpm`, `~/.cache/pnpm`, `~/.cache/node/corepack`, `~/.npm`). |
 | `model` | Optional provider model ID. |
 | `env` | Static values or a per-Invocation resolver called once. Without it, the provider receives only host paths, locale, and user-directory variables, not app secrets. `TMPDIR`, `TMP`, and `TEMP` point to the [Invocation temporary directory](#temporary-files) unless overridden. |
-| `execution.attachments.maxBytes` | Positive image attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images. |
+| `execution.attachments.maxBytes` | Positive attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images and PDF files. |
 | `instructions` | Appended to colocated instructions. |
 | `launch` | Provider command wrapper or per-Invocation resolver receiving executable, working directory, environment, and abort signal. |
 | `cwd` | Existing directory or per-Invocation resolver with no Workspace session, write-back, or cleanup. See [Run in an existing directory](#run-in-an-existing-directory). |
@@ -801,7 +801,7 @@ export default defineAgent({
 
 ### Claude Code
 
-`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`.
+`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`. A user message can have a PDF attachment, which Claude reads as a document. The other provider Drivers accept images only.
 
 ```ts [server/agents/review/agent.ts]
 import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'
