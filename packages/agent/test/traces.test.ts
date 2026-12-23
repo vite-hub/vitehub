@@ -6,6 +6,18 @@ const record = { agentName: "support", completedAt: "2026-12-19T10:02:05.000Z", 
 const entry = (name: string, sequence: number, timestamp: string, attributes: Record<string, unknown>) => ({ attributes, name, sequence, timestamp, type: "run" as const })
 
 describe("agent trace spans", () => {
+  it("pairs each native approval decision with its own request", () => {
+    const spans = agentTraceSpans([
+      entry("agent.approval.request", 1, "2026-12-19T10:00:00.000Z", { "approval.id": "a" }),
+      entry("agent.approval.request", 2, "2026-12-19T10:00:01.000Z", { "approval.id": "b" }),
+      entry("agent.approval.decision", 3, "2026-12-19T10:00:02.000Z", { "approval.id": "a" }),
+    ])
+    expect(spans).toMatchObject([
+      { id: "a", durationMs: 2_000, status: "ok" },
+      { id: "b", status: "running" },
+    ])
+  })
+
   it("ends a cancelled Invocation without counting an error", () => {
     const observations = [
       entry("agent.invocation.start", 1, "2026-12-19T10:00:00.000Z", {}),
