@@ -164,7 +164,13 @@ if (!yjsOnly) {
 console.table(sizes)
 
 const warmupTrace = makeTrace(8_000, 0, 800, false, 999)
-const traces = [["scale-1k", makeTrace(1_000, 60, 400, false, 101)], ["scale-10k", makeTrace(10_000, 60, 400, false, 202)], ["scale-100k", makeTrace(100_000, 60, 400, false, 303)], ["typing-2k", makeTrace(2_000, 100, 2_000, true, 404)]]
+const traces = [
+  ["scale-1k", makeTrace(1_000, 60, 400, false, 101)],
+  ["scale-10k", makeTrace(10_000, 60, 400, false, 202)],
+  ["scale-100k", makeTrace(100_000, 60, 400, false, 303)],
+  ["typing-2k", makeTrace(2_000, 100, 2_000, true, 404)],
+  ["history-20k", makeTrace(10_000, 20_000, 1_000, false, 808)],
+]
 const coldTrace = makeTrace(100_000, 0, 500, false, 505), incTrace = makeTrace(10_000, 0, 200, false, 606)
 const rows = [], texts = {}
 for (const [engine, create] of engines) {

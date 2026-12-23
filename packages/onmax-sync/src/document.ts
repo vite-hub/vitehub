@@ -5,7 +5,8 @@
  * Deletes count independent covers of the original units. Undo removes only
  * the issuing actor's last edit. Only contiguous, resolved edits advance a vector.
  * Each run links to its successor. Blocks count visible units so a lookup
- * skips whole groups of runs. Each insert also indexes its runs by start.
+ * skips entire blocks. Groups count visible units across blocks.
+ * Each insert also indexes its runs by start.
  * Only mutate the runs after validating the whole batch. Until then, depth
  * tracks the undo stack size implied by the accepted edits.
  */
@@ -19,10 +20,12 @@ export type SyncDocument = ReturnType<typeof createDocument>
 type UpdateListener = (update: Uint8Array, source?: unknown) => void
 type Vector = Record<string, number>
 type History = { edits: Edit[], runs: Run[][], pending: Map<number, Edit>, undo: Edit[], depth: number }
-type Block = { first?: Run, count: number, size: number, text?: string, next?: Block }
+type Group = { first?: Block, count: number, size: number, text?: string, next?: Group }
+type Block = { first?: Run, count: number, size: number, text?: string, group: Group, next?: Block }
 type Run = { edit: Edit, start: number, end: number, hidden: number, block: Block, next?: Run }
 
 const BLOCK_RUNS = 64
+const GROUP_BLOCKS = 64
 
 function natural(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -65,10 +68,49 @@ function validEdit(edit: Edit) {
   return value.length > 0
 }
 
+function resize(block: Block, change: number) {
+  block.group.text = undefined
+  block.text = undefined
+  block.size += change
+  block.group.size += change
+}
+
+function blockText(block: Block) {
+  let text = ""
+  for (let run = block.first; run && run.block === block; run = run.next) {
+    const value = run.edit[3]
+    if (!run.hidden && typeof value === "string") text += value.slice(run.start, run.end)
+  }
+  return text
+}
+
+function groupText(group: Group) {
+  let text = ""
+  for (let block = group.first; block && block.group === group; block = block.next) {
+    text += block.text ??= blockText(block)
+  }
+  return text
+}
+
+function splitGroup(group: Group) {
+  let first = group.first!
+  for (let i = 0; i < GROUP_BLOCKS / 2; i++) first = first.next!
+  const next: Group = { first, count: group.count - GROUP_BLOCKS / 2, size: 0, text: undefined, next: group.next }
+  for (let moved: Block | undefined = first; moved && moved.group === group; moved = moved.next) {
+    moved.group = next
+    next.size += moved.size
+  }
+  group.count = GROUP_BLOCKS / 2
+  group.size -= next.size
+  group.next = next
+}
+
 export function createDocument(actor: string = crypto.randomUUID()) {
   if (!writer(actor)) raise("DOCUMENT_ACTOR_INVALID")
   const histories = new Map<string, History>()
-  const head: Block = { first: undefined, count: 0, size: 0, text: undefined, next: undefined }
+  const top: Group = { first: undefined, count: 1, size: 0, text: undefined, next: undefined }
+  const head: Block = { first: undefined, count: 0, size: 0, text: undefined, group: top, next: undefined }
+  top.first = head
   let tail = head
   const listeners = new Set<UpdateListener>()
   let clock = 0
@@ -84,16 +126,15 @@ export function createDocument(actor: string = crypto.randomUUID()) {
   }
   const local = history(actor)
 
-  function place(run: Run, left?: Run) {
+  function place(run: Run, left: Run | undefined, added: number) {
     const block = run.block
-    block.text = undefined
     if (left) left.next = run
     else block.first = run
-    if (!run.hidden) block.size += run.end - run.start
+    resize(block, added)
     if (++block.count <= BLOCK_RUNS) return
     let first = block.first!
     for (let i = 0; i < BLOCK_RUNS / 2; i++) first = first.next!
-    const next: Block = { first, count: block.count - BLOCK_RUNS / 2, size: 0, text: undefined, next: block.next }
+    const next: Block = { first, count: block.count - BLOCK_RUNS / 2, size: 0, text: undefined, group: block.group, next: block.next }
     for (let moved: Run | undefined = first; moved && moved.block === block; moved = moved.next) {
       moved.block = next
       if (!moved.hidden) next.size += moved.end - moved.start
@@ -102,6 +143,7 @@ export function createDocument(actor: string = crypto.randomUUID()) {
     block.size -= next.size
     block.next = next
     if (tail === block) tail = next
+    if (++block.group.count > GROUP_BLOCKS) splitGroup(block.group)
   }
 
   function find(parts: Run[], end: number) {
@@ -119,12 +161,11 @@ export function createDocument(actor: string = crypto.randomUUID()) {
     const run = parts[i]
     if (at === run.end) return
     const { edit, end, hidden, block } = run
-    if (!hidden) block.size -= end - at
     run.end = at
     const right: Run = { edit, start: at, end, hidden, block, next: run.next }
     if (i + 1 === parts.length) parts.push(right)
     else parts.splice(i + 1, 0, right)
-    place(right, run)
+    place(right, run, 0)
   }
 
   function runsOf(ref: Point | Span) {
@@ -146,8 +187,7 @@ export function createDocument(actor: string = crypto.randomUUID()) {
         if (visible === (run.hidden === 0)) continue
         const change = delta * (run.end - run.start)
         size -= change
-        run.block.text = undefined
-        run.block.size -= change
+        resize(run.block, -change)
       }
     }
   }
@@ -190,7 +230,7 @@ export function createDocument(actor: string = crypto.randomUUID()) {
     }
     const run: Run = { edit, start: 0, end: value.length, hidden: 0, block: left ? left.block : head, next: right }
     log.runs.push([run])
-    place(run, left)
+    place(run, left, value.length)
     size += value.length
   }
 
@@ -309,64 +349,57 @@ export function createDocument(actor: string = crypto.randomUUID()) {
     return true
   }
 
+  function locate(offset: number): [Run, number] {
+    let block = tail
+    if (offset === size - 1 && tail.size) offset = tail.size - 1
+    else {
+      let group = top
+      while (offset >= group.size) {
+        offset -= group.size
+        group = group.next!
+      }
+      block = group.first!
+    }
+    while (offset >= block.size) {
+      offset -= block.size
+      block = block.next!
+    }
+    let run = block.first!
+    while (run.hidden || offset >= run.end - run.start) {
+      if (!run.hidden) offset -= run.end - run.start
+      run = run.next!
+    }
+    return [run, run.start + offset]
+  }
+
   return {
     insert(offset: number, text: string) {
       if (!natural(offset) || offset > size) raise("DOCUMENT_INSERT_OFFSET")
       if (typeof text !== "string") raise("DOCUMENT_TEXT_INVALID")
       if (!text) return
       if (!offset) return publish(text)
-      let block = head
-      if (offset === size && tail.size) {
-        block = tail
-        offset = tail.size
-      }
-      while (offset > block.size) {
-        offset -= block.size
-        block = block.next!
-      }
-      for (let run = block.first; run; run = run.next) {
-        if (run.hidden) continue
-        if (offset <= run.end - run.start) return publish(text, [run.edit[0], run.edit[1], run.start + offset])
-        offset -= run.end - run.start
-      }
+      const [run, at] = locate(offset - 1)
+      publish(text, [run.edit[0], run.edit[1], at + 1])
     },
     delete(offset: number, length: number) {
       if (!natural(offset) || !natural(length) || offset + length > size) raise("DOCUMENT_DELETE_RANGE")
       if (!length) return
       const spans: Span[] = []
-      let block = head
-      while (offset >= block.size) {
-        offset -= block.size
-        block = block.next!
-      }
-      for (let run = block.first; run; run = run.next) {
+      const [first, at] = locate(offset)
+      for (let run: Run | undefined = first; run; run = run.next) {
         if (run.hidden) continue
-        const width = run.end - run.start
-        if (offset >= width) {
-          offset -= width
-          continue
-        }
-        const start = run.start + offset
+        const start = run === first ? at : run.start
         const end = Math.min(start + length, run.end)
         spans.push([run.edit[0], run.edit[1], start, end])
         length -= end - start
         if (!length) break
-        offset = 0
       }
       publish(spans)
     },
     text() {
       let text = ""
-      for (let block: Block | undefined = head; block; block = block.next) {
-        if (block.text === undefined) {
-          let part = ""
-          for (let run: Run | undefined = block.first; run && run.block === block; run = run.next) {
-            const value = run.edit[3]
-            if (!run.hidden && typeof value === "string") part += value.slice(run.start, run.end)
-          }
-          block.text = part
-        }
-        text += block.text
+      for (let group: Group | undefined = top; group; group = group.next) {
+        text += group.text ??= groupText(group)
       }
       return text
     },
