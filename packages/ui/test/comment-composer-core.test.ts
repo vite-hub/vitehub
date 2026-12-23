@@ -243,6 +243,14 @@ describe("composer core: files", () => {
     expect(core.files()).toBe(state.files);
   });
 
+  it("removes one occurrence of a repeated controlled file", () => {
+    const { core, state } = setup({ controlled: true });
+    const file = shot();
+    core.addFiles([file, file]);
+    core.keepParts([core.partOf(file)]);
+    expect(state.files).toEqual([file]);
+  });
+
   it("gives each file one preview, and revokes it a second after the file leaves", () => {
     vi.useFakeTimers();
     const { core, view } = setup();
@@ -298,6 +306,24 @@ describe("composer core: Escape and the shake", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(state.value).toBe("");
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("requires a fresh discard confirmation after reconnecting", async () => {
+    vi.useFakeTimers();
+    const { core, key, state, view } = setup({ text: "Draft" });
+    const stop = core.connect();
+    key("Escape");
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(2500);
+    const disconnect = core.connect();
+    key("Escape");
+    expect(state.value).toBe("Draft");
+    expect(view.escaped).toBe(true);
+    expect(view.shaking).toBeNull();
+    disconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.shaking).toBeNull();
   });
 
   it("cancels an empty box at once, and leaves Escape to the parent when asked", async () => {

@@ -119,6 +119,7 @@ const revokeDelay = 1000;
 export function createCommentComposerCore(host: CommentComposerHost) {
   const { view, picked, nameOf } = host;
   let connected = false;
+  let shakeId = 0;
   let shakeTimer: ReturnType<typeof setTimeout> | undefined;
   let escapeTimer: ReturnType<typeof setTimeout> | undefined;
   let lookup = 0;
@@ -181,7 +182,10 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     if (accepted.length > 0) setFiles([...files(), ...accepted]);
     return accepted;
   }
-  const keepParts = (kept: readonly FileUIPart[]) => setFiles(files().filter((file) => kept.includes(partOf(file))));
+  function keepParts(kept: readonly FileUIPart[]) {
+    const byPart = new Map(files().map((file) => [partOf(file), file] as const));
+    setFiles(kept.flatMap((part) => byPart.get(part) ?? []));
+  }
 
   async function setMultiline(next: boolean) {
     if (view.multiline === next) return;
@@ -213,9 +217,11 @@ export function createCommentComposerCore(host: CommentComposerHost) {
   }
 
   async function shake() {
+    const id = ++shakeId;
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     view.shaking = null;
     await host.settled();
+    if (id !== shakeId) return;
     const box = host.root();
     void box?.offsetWidth;
     view.shaking = reduced ? "flash" : "shake";
@@ -425,8 +431,10 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       lines?.disconnect();
       box?.removeEventListener(shakeEventName, onShake);
       document.removeEventListener("pointerdown", pointerDown, true);
+      shakeId++;
       clearTimeout(shakeTimer);
-      clearTimeout(escapeTimer);
+      view.shaking = null;
+      setEscaped(false);
       for (const revoker of revokers) clearTimeout(revoker);
       revokers.clear();
       for (const url of urls) URL.revokeObjectURL(url);
