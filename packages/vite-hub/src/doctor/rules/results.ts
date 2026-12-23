@@ -3,7 +3,7 @@ import type { DoctorRule } from "vite-doctor/extension"
 
 import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, parentOf, readsAsTuple, resolver, semanticParent, unwrap } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 
 type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
 
@@ -129,13 +129,7 @@ function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
 }
 
 export const destructureResultTuples: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/destructure-result-tuples",
-    title: "Destructure `[error, value]` results",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/destructure-result-tuples", "Destructure `[error, value]` results", "warn"),
   create(ctx) {
     const r = resolver(ctx)
     return {
