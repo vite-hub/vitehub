@@ -244,7 +244,7 @@ export async function listFlags(): Promise<Result<FlagSummary[]>> {
 export async function setFlagRule(name: string, rule: unknown): Promise<Result<{ flag: string, rule: FlagRule }>> {
   const flag = knownFlag(installedFlags(), name)
   if (!flag) return [flagsErrors.FLAGS_UNKNOWN({ flag: name }), undefined]
-  const parsed = parseFlagRule(flag, rule)
+  const parsed = parseFlagRule(flag, rule, { coerceBoolean: true })
   if (!parsed) return [flagsErrors.FLAGS_RULE_INVALID({ message: `The rule ${JSON.stringify(rule)} is not a rule of the flag ${name}, which takes ${flag.values ? flag.values.join(", ") : "true or false"}.` }), undefined]
   return await withStore(async (store) => {
     await store.setRule(name, parsed)

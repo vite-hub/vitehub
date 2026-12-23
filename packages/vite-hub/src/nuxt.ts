@@ -961,13 +961,22 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let consoleWorkflowConfigResolved = false
   let refreshResolvedConsoleApp: (() => Promise<void>) | undefined
   const effectiveAuth = options.auth
+  const flagsFiles = { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
+  const readDefinitionFiles = () => ({
+    flags: ownerModules.flagsVite?.usesFlags(flagsFiles) ?? false,
+    payments: ownerModules.paymentsVite?.usesPayments(discoveryProject) ?? false,
+  })
+  const definitionFiles = readDefinitionFiles()
+  if (nuxt.options.dev) onNuxtBuilderWatch(nuxt, async (event) => {
+    if ((event === "add" || event === "unlink") && JSON.stringify(readDefinitionFiles()) !== JSON.stringify(definitionFiles)) await nuxt.callHook?.("restart")
+  })
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
-    flags: isPackageInstalled("@vite-hub/flags"),
+    flags: definitionFiles.flags,
     kv: effectiveKV,
-    payments: isPackageInstalled("@vite-hub/payments"),
+    payments: definitionFiles.payments,
     queue: effectiveQueue && plan.services.queue.supported,
     quotas: Boolean(options.database) && isPackageInstalled("@vite-hub/quotas"),
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
@@ -1521,7 +1530,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
   if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
-  if (ownerModules.flagsVite?.usesFlags({ projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })) {
+  if (definitionFiles.flags) {
     addNuxtVueImports(nuxt, "vite-hub/flags/vue", ["refreshFlags", "useFlags"])
     await addFlagsPlugins(nuxt, projectRoot, { auth: Boolean(effectiveAuth) })
   }

@@ -58,7 +58,7 @@ const set = defineFlagsOperation<{ flag: string, value: boolean | string, users?
   kind: "write",
   mcp: { catalog: true },
   name: "flags.set",
-  run: async ({ flag, value, ...conditions }) => await unwrap((await runtime()).setFlagRule(flag, { value: value === "true" ? true : value === "false" ? false : value, ...conditions })),
+  run: async ({ flag, value, ...conditions }) => await unwrap((await runtime()).setFlagRule(flag, { value, ...conditions })),
   report: row => `Set ${row.flag} to ${JSON.stringify(row.rule)}.`,
 })
 
