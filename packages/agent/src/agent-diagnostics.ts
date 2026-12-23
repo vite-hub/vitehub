@@ -1088,7 +1088,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0705: attachmentTooLarge,
     AGENT_R0706: attachmentTooLarge,
     AGENT_R0707: attachmentTooLarge,
-    AGENT_R0708: withFix("Send only image attachments to a Provider Driver, or use a model-backed Driver for other files."),
+    AGENT_R0708: withFix("Send only images to a Provider Driver, or PDF files to Claude Code, or use a model-backed Driver for other files."),
     AGENT_R0709: withFix("Run a Provider Driver, such as codexDriver(), on a Node.js host, or use a model-backed Driver on Cloudflare Workers and Deno."),
     AGENT_R0710: withFix("Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver()."),
     AGENT_R0711: withFix("Set the Invocation timeout to 2147483647 milliseconds or less."),
@@ -2467,8 +2467,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `webhooks: []` on the trigger that the message names, or make it an `on` handler.",
     },
     AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED: {
-      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite or libSQL Agent State.`,
-      fix: "Give the Agent durable SQLite or libSQL Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL.",
+      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite, libSQL, or Postgres Agent State.`,
+      fix: "Give the Agent durable SQLite, libSQL, or Postgres Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL. On Cloudflare, set the State `url` to a remote libSQL database.",
     },
     AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS: {
       why: ({ channel, agents }: { channel: string, agents: string }) => `[vitehub] Channel "${channel}" is served by more than one Agent (${agents}). Give the Channel one Agent.`,
