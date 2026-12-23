@@ -75,9 +75,9 @@ function parse(args: string[], context: CliContext): ParsedArgs {
     if (inline === undefined) index += 1
     flags.set(flag, value)
   }
-  const url = stringFlag(flags.get("--url")) ?? (env.VITEHUB_CONNECTIONS_URL || undefined)
+  const url = stringFlag(flags, "--url") ?? (env.VITEHUB_CONNECTIONS_URL || undefined)
   const credentials = new Headers()
-  const cookie = stringFlag(flags.get("--cookie")) ?? env.VITEHUB_CONNECTIONS_COOKIE
+  const cookie = stringFlag(flags, "--cookie") ?? env.VITEHUB_CONNECTIONS_COOKIE
   if (cookie) credentials.set("cookie", cookie)
   return {
     credentials,
@@ -96,13 +96,13 @@ function devServerUrl(context: CliContext): string {
   return requireViteHubDevServerUrl(roots, context.env, "connections")
 }
 
-function stringFlag(value: string | true | undefined): string | undefined {
+function stringFlag(flags: Map<string, string | true>, name: string): string | undefined {
+  const value = flags.get(name)
   return value === true ? undefined : value
 }
 
 function flag(parsed: ParsedArgs, name: string): string | undefined {
-  const value = parsed.flags.get(name)
-  return stringFlag(value)
+  return stringFlag(parsed.flags, name)
 }
 
 function appUrl(parsed: ParsedArgs): URL {
@@ -250,7 +250,7 @@ async function readKey(options: ConnectionsCliOptions): Promise<string> {
   if (stdin.isTTY) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "Pipe the key on stdin, for example: printf %s \"$KEY\" | vitehub connections set-key <name>" })
   const decoder = new TextDecoder()
   let text = ""
-  for await (const chunk of stdin) text += v.is(v.string(), chunk) ? chunk : decoder.decode(chunk, { stream: true })
+  for await (const chunk of stdin) text += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true })
   text += decoder.decode()
   const key = text.trim()
   if (!key) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "The key on stdin is empty." })
@@ -314,7 +314,7 @@ async function connectLoopback(name: string, parsed: ParsedArgs, context: CliCon
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     const address = server.address()
-    if (!address || v.is(v.string(), address)) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CALLBACK_FAILED({ problem: "Could not start the loopback callback server." })
+    if (!address || typeof address === "string") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CALLBACK_FAILED({ problem: "Could not start the loopback callback server." })
     const redirectUri = `http://127.0.0.1:${address.port}/callback`
     const authorization = await request(parsed, options, { action: "authorize", name, redirectUri }, authorizationResponse)
     expectedState = authorization.state
@@ -474,14 +474,9 @@ const commands: Record<string, { description: string, run: Command, usage: strin
       const [subcommand, id] = parsed.positionals
       if (subcommand === "approve" || subcommand === "deny") {
         if (!id) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `approvals ${subcommand} requires an approval id.` })
-        if (subcommand === "approve") {
-          const result = await request(parsed, options, { action: "approve", id }, approvalResponse)
-          write(context, parsed, result, () => describeApproval(result.approval))
-          return result.approval.status === "failed" ? 1 : undefined
-        }
-        const result = await request(parsed, options, { action: "deny", id }, approvalResponse)
+        const result = await request(parsed, options, { action: subcommand, id }, approvalResponse)
         write(context, parsed, result, () => describeApproval(result.approval))
-        return
+        return subcommand === "approve" && result.approval.status === "failed" ? 1 : undefined
       }
       if (subcommand) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `Unknown approvals command: ${subcommand}.` })
       const name = flag(parsed, "--name")
