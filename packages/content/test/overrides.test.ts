@@ -1,10 +1,12 @@
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { createContentCollections } from "../src/collections-runtime.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentHandler } from "../src/index.ts"
+import { contentOperations } from "../src/operations.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -184,6 +186,31 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect(await a.status("about")).toMatchObject({ origin: "base" })
   })
 
+  it("reviews and publishes a revert when the base matches the published override", async () => {
+    const { content } = await setup()
+    const tenant = content.tenant("a")
+    const pages = tenant.collection("pages")
+    const base = content.base.collection("pages")
+    const input = { data: { title: "Same" } }
+    await pages.save("about", input)
+    await tenant.publish()
+    await base.save("about", input)
+    await content.base.publish()
+
+    const { digest } = await pages.revert("about")
+    expect(await pages.status("about")).toMatchObject({ state: "changed", draft: digest, published: digest })
+    vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: { ...tenant, sitemap: content.sitemap } }))
+    cleanup.push(() => { vi.unstubAllGlobals() })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    const preview = () => registry.call("content.publish", { dryRun: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+    expect(await preview()).toMatchObject({ ok: true, output: { documents: [{ id: "about", change: "update", digest }] } })
+    await tenant.publish({ expect: [{ collection: "pages", id: "about", digest }] })
+    expect(await preview()).toMatchObject({ ok: true, output: { documents: [] } })
+    await base.save("about", { data: { title: "Next" } })
+    await content.base.publish()
+    expect((await pages.get("about"))?.data.title).toBe("Next")
+  })
+
   it("rebases an override on a changed base, field by field", async () => {
     const { content } = await setup()
     const a = content.tenant("a").collection("pages")
@@ -223,6 +250,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     const base = content.base.collection("pages")
     const input = { data: { title: "About a" }, body: "From the base." }
     await a.save("about", input)
+    await content.tenant("a").publish()
     await base.save("about", { data: { title: "Base about, new" }, body: "From the base." })
     await content.base.publish()
     const reviewed = await a.rebase("about")
@@ -235,7 +263,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     const next = await a.rebase("about")
     if (!("conflicts" in next)) throw new Error("expected a conflict")
     await a.save("about", input, { ifBaseDigest: next.base })
-    expect((await a.status("about"))?.base).toEqual({ digest: next.base, changed: false })
+    expect(await a.status("about")).toMatchObject({ state: "changed", base: { digest: next.base, changed: false } })
 
     await base.save("about", { data: { title: "Base about, newer", summary: "New summary" }, body: "From the base." })
     await content.base.publish()

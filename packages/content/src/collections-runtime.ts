@@ -35,7 +35,7 @@ import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
-import { hideFile, overlayRevision, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
+import { hideFile, overlayRevision, storedDocumentChanged, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
@@ -2007,12 +2007,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const draftDigest = draftEntries.get(documentId)?.digest ?? null
         const publishedDigest = publishedEntries.get(documentId)?.digest ?? null
         if (draftDigest === null && publishedDigest === null && !hiddenEntries.has(documentId)) return null
-        const publishedOnly = bases !== undefined && draftDigest !== publishedDigest && !Object.hasOwn(bases, pathFor(documentId, locale))
+        const path = pathFor(documentId, locale)
+        const changed = draftDigest !== publishedDigest || (overridable && storedDocumentChanged(ownDraft, published.opened?.overlay?.own, path))
+        const publishedOnly = bases !== undefined && changed && !Object.hasOwn(bases, path)
         const state: ContentDocumentState = publishedOnly
           ? publishedDigest === null ? "deleted" : "published"
           : draftDigest === null
             ? publishedDigest === null ? "published" : "deleted"
-            : publishedDigest === null ? "draft" : draftDigest === publishedDigest ? "published" : "changed"
+            : publishedDigest === null ? "draft" : changed ? "changed" : "published"
         const status: ContentDocumentStatus = { collection: name, id: documentId, ...localeKey(locale), state, draft: draftDigest, published: publishedDigest }
         const issues = issueCounts.get(documentId)
         if (issues) status.issues = issues
@@ -2029,7 +2031,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (to !== undefined) status.renamedTo = to
         const overlay = overridable ? draft.opened?.overlay : undefined
         if (overlay) {
-          const path = pathFor(documentId, locale)
           const overridden = overlay.own?.files.has(path) || published.opened?.overlay?.own?.files.has(path)
           status.origin = !overlay.base.files.has(path) ? "own" : overridden ? "override" : "base"
           status.hidden = hiddenEntries.has(documentId)
@@ -2316,7 +2317,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const localized = locale === undefined ? {} : { locale }
         const draftDigest = draftFiles.get(path)
         const publishedDigest = publishedFiles.get(path)
-        if (draftDigest === publishedDigest && draft.metadata?.get(path)?.base === published?.metadata?.get(path)?.base && Boolean(draft.hidden?.has(path)) === Boolean(published?.hidden?.has(path))) continue
+        if (!storedDocumentChanged(draft, published, path)) continue
         if (bases) {
           if (!Object.hasOwn(bases, path)) continue
           if ((publishedDigest ?? null) !== bases[path] && !await draftHeld(path, publishedDigest, draftHead)) {

@@ -48,6 +48,12 @@ export function storedFiles(opened: OpenedRevision): ReadonlyMap<string, string>
   return opened.hidden ? new Map([...opened.files, ...opened.hidden]) : opened.files
 }
 
+export function storedDocumentChanged(draft: OpenedRevision | undefined, published: OpenedRevision | undefined, path: string): boolean {
+  return draft?.files.get(path) !== published?.files.get(path)
+    || draft?.hidden?.get(path) !== published?.hidden?.get(path)
+    || draft?.metadata?.get(path)?.base !== published?.metadata?.get(path)?.base
+}
+
 /** The file that hides the base document at its path for one tenant. */
 export function hideFile(base: string): { content: string, metadata: { hidden: true, base: string } } {
   return { content: "", metadata: { hidden: true, base } }
