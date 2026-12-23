@@ -887,6 +887,12 @@
       "description": "Events from several sources in one list, merged by time and grouped by day."
     },
     {
+      "name": "line-chart",
+      "type": "registry:component",
+      "title": "Line chart",
+      "description": "Lines over time with a tooltip, projections, shaded ranges and markers."
+    },
+    {
       "name": "workbench",
       "type": "registry:component",
       "title": "Workbench",
