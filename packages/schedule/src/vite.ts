@@ -1317,7 +1317,8 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       const preset = nitro.options.preset
       if (preset !== "nitro-prerender") nitroPreset = preset
       providerOutputEnvironment.nitro.setup(nitro)
-      if (preset?.startsWith("cloudflare") && !preset.includes("pages")) {
+      const nitroOwnsCrons = options.providerOutput === undefined || options.providerOutput === "auto" || options.providerOutput === "nitro"
+      if (nitroOwnsCrons && preset?.startsWith("cloudflare") && !preset.includes("pages")) {
         const wrangler = (nitro.options.cloudflare ??= {}).wrangler ??= {}
         ;(wrangler.triggers ??= {}).crons ??= []
       }

@@ -573,9 +573,23 @@ describe("Vite schedule integration", () => {
 
   it("keeps the crons of the app in a Cloudflare build with no Schedule cron", () => {
     const nitro = { options: { preset: "cloudflare-module", ...cloudflareTriggers(["0 5 * * *"]) } }
-    nitroSetup(hubSchedule({ providerOutput: false }))(nitro)
+    nitroSetup(hubSchedule())(nitro)
 
     expect(nitro.options).toMatchObject(cloudflareTriggers(["0 5 * * *"]))
+  })
+
+  it.each([false, "standalone"] as const)("writes no cron list when providerOutput is %s, so a deploy keeps the crons set outside the build", (providerOutput) => {
+    const nitro = { options: { preset: "cloudflare-module" } }
+    nitroSetup(hubSchedule({ providerOutput }))(nitro)
+
+    expect(nitro.options).toEqual({ preset: "cloudflare-module" })
+  })
+
+  it("writes an empty cron list when providerOutput is nitro", () => {
+    const nitro = { options: { preset: "cloudflare-module" } }
+    nitroSetup(hubSchedule({ providerOutput: "nitro" }))(nitro)
+
+    expect(nitro.options).toMatchObject(cloudflareTriggers([]))
   })
 
   it.each(["cloudflare-pages", "node-server", "nitro-prerender"])("writes no Cloudflare cron list for a %s build", (preset) => {
