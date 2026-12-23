@@ -67,21 +67,24 @@ Use each primitive alone, or use them together in one app.
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/forms"><img src=".github/assets/primitives/forms.svg" alt="" height="24"><br><b>Forms</b></a><br>Visitor messages</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/flags"><img src=".github/assets/primitives/flags.svg" alt="" height="24"><br><b>Flags</b></a><br>Feature flags</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/payments"><img src=".github/assets/primitives/payments.svg" alt="" height="24"><br><b>Payments</b></a><br>One-time checkout</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/rate-limit"><img src=".github/assets/primitives/rate-limit.svg" alt="" height="24"><br><b>Rate Limit</b></a><br>Request budgets</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/compress"><img src=".github/assets/primitives/compress.svg" alt="" height="24"><br><b>Compress</b></a><br>Smaller responses</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/cms"><img src=".github/assets/primitives/cms.svg" alt="" height="24"><br><b>CMS</b></a><br>Editable documents</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/cms"><img src=".github/assets/primitives/cms.svg" alt="" height="24"><br><b>CMS</b></a><br>Editable documents</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/i18n"><img src=".github/assets/primitives/i18n.svg" alt="" height="24"><br><b>i18n</b></a><br>App translation</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/comments"><img src=".github/assets/primitives/comments.svg" alt="" height="24"><br><b>Comments</b></a><br>Live page feedback</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/ui"><img src=".github/assets/primitives/ui.svg" alt="" height="24"><br><b>UI</b></a><br>Agent interfaces</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/sync"><img src=".github/assets/primitives/sync.svg" alt="" height="24"><br><b>Sync</b></a><br>Local table sync</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/sync"><img src=".github/assets/primitives/sync.svg" alt="" height="24"><br><b>Sync</b></a><br>Local table sync</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/device"><img src=".github/assets/primitives/device.svg" alt="" height="24"><br><b>Device</b></a><br>Stored browser reads</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/forge"><img src=".github/assets/primitives/forge.svg" alt="" height="24"><br><b>Forge</b></a><br>Git forge identity</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/webhooks"><img src=".github/assets/primitives/webhooks.svg" alt="" height="24"><br><b>Webhooks</b></a><br>Signed event delivery</td>
+  </tr>
+  <tr>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/mcp"><img src=".github/assets/primitives/mcp.svg" alt="" height="24"><br><b>MCP server</b></a><br>App MCP server</td>
   </tr>
 </table>

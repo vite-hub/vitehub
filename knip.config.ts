@@ -69,7 +69,7 @@ const viteHubAppEntries = [
   "server/databases/*.{ts,mts,js,mjs}",
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
-  "server/{auth,comments,content,payments}.{ts,mts,js,mjs}",
+  "server/{auth,comments,content,flags,payments}.{ts,mts,js,mjs}",
   "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
@@ -262,6 +262,7 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "vitest.artifact.config.ts"] },
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
+    "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),

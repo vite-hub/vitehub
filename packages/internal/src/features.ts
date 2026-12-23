@@ -36,6 +36,7 @@ const unkeyedFeatures = [
   "cms",
   "content",
   "device",
+  "flags",
   "forge",
   "forms",
   "gateways",
@@ -490,6 +491,33 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     hosts: everywhere("nitro", "Nitro"),
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
+  },
+  flags: {
+    definition: {
+      conflicts: () => sourceFiles("server/flags"),
+      dir: "server",
+      file: () => "server/flags.ts",
+      named: false,
+      template: () => `import { defineFlags } from "vite-hub/flags"
+
+export default defineFlags({
+  newEditor: {
+    description: "The new editor.",
+    default: false,
+    public: true,
+    userChoice: true,
+  },
+})
+`,
+    },
+    docs: "/docs/flags",
+    discovery: { entries: ["flags.ts", "flags.mts", "flags.js", "flags.mjs"] },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Flags tables, then change a flag with `vitehub flags set newEditor true`."],
+    packages: ["@vite-hub/flags"],
+    summary: "Feature flags in `server/flags.ts` with rules and user choices that change with no deploy.",
+    title: "Flags",
   },
   forge: {
     docs: "/docs/forge",
