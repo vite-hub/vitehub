@@ -71,9 +71,9 @@ it("serializes read-modify-write across eight independent processes", async () =
   expect((await readFile(file)).readUInt32LE()).toBe(400)
 }, 60_000)
 
-it("keeps a paused owner exclusive and recovers after a crash", async () => {
+it("keeps the lock through garbage collection and process suspension until the owner dies", async () => {
   const file = await fixture()
-  const child = fork(worker, [file], { execArgv: [] })
+  const child = fork(worker, [file], { execArgv: ["--expose-gc"] })
   const exited = once(child, "exit")
   try {
     expect(await Promise.race([once(child, "message"), exited])).toEqual(["locked", undefined])

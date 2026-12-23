@@ -1,14 +1,14 @@
 import { open } from "node:fs/promises"
+import { setImmediate } from "node:timers/promises"
 import { lock } from "../src/index.ts"
 
 const [target, count] = process.argv.slice(2)
 if (!count) {
-  const release = await lock(target)
+  await lock(target)
+  await setImmediate()
+  global.gc()
   process.send("locked")
-  process.once("message", () => {
-    release()
-    process.disconnect()
-  })
+  process.once("message", () => process.disconnect())
 }
 else {
   const counter = await open(target, "r+")

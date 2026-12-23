@@ -2,6 +2,8 @@ import { resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 
+const held = new Set<DatabaseSync>()
+
 export interface LockOptions {
   signal?: AbortSignal
   timeout?: number
@@ -17,9 +19,10 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
     signal?.throwIfAborted()
     const db = new DatabaseSync(file, { timeout: 0 })
     try {
-      db.exec("BEGIN IMMEDIATE")
+      db.exec("PRAGMA journal_mode=MEMORY; BEGIN IMMEDIATE")
+      held.add(db)
       return () => {
-        if (db.isOpen) db.close()
+        if (held.delete(db)) db.close()
       }
     }
     catch (error) {
@@ -29,7 +32,7 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
     const remaining = deadline - performance.now()
     if (remaining <= 0) break
     try {
-      await delay(Math.min(pause, remaining), undefined, { signal })
+      await delay(Math.min(pause, remaining / 2), undefined, { signal })
     }
     catch (error) {
       signal?.throwIfAborted()
