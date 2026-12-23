@@ -767,7 +767,7 @@ export function defineContent<
       }
     },
   }
-  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() && !tenantRequests.current() ? "draft" : "published", previewFrame: () => preview.frame() })
+  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() && !tenantRequests.current() ? "draft" : "published", previewFrame: () => tenantRequests.current() ? undefined : preview.frame() })
   function openCollection(name: string, historySource: ContentHistorySource, tenant: string | null = null) {
     const definition = collectionsOptions.collections[name]!
     const format = definition.format === "json" ? json() : definition.format === "yaml" ? yaml() : undefined
@@ -958,7 +958,7 @@ export function defineContent<
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
+    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => tenantRequests.current() === tenant ? preview.frame() : undefined })
     let tenantHubs: CollectionHubs | undefined
     return {
       documents: runtime,
