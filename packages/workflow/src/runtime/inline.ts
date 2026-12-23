@@ -1,6 +1,6 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { inlineWorkflowCapabilities } from "../capabilities.ts"
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -100,7 +100,7 @@ function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status 
 }
 
 function toResult(value: unknown): unknown {
-  return isSerializedResponse(value) ? deserializeResponse(value) : value
+  return tryDeserializeResponse(value) ?? value
 }
 
 function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
