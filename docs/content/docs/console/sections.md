@@ -97,3 +97,5 @@ pnpm vitehub project get [--url https://app.example.com]
 `comments` is `{ open }`, the number of open threads among the 500 latest threads that `comments.list` lets the caller read. The count is omitted if the caller cannot open the Comments section or the app cannot list its threads. The Console shows the count on the **Comment** button on Home and on the **Comments** card in the app Overview.
 
 The Console page also gets `navigation`, the answer of `sections.list`, so it opens a project with one call. `vitehub project get` and MCP clients do not get it.
+
+With the input `{ "reference": true }`, the answer has `reference`: the kind, description, and input JSON Schema of each operation that an Agent may call. MCP clients always get it.
