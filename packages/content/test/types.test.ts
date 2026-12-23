@@ -1,15 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { contentSource, defineContent, defineContentTypesPlugin, generateContentTypes } from "../src/index.ts"
-
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
+import { tempDir } from "./support/temp.ts"
 
 function writeTypes(file: string) {
   return async (declarations: string) => {
@@ -66,8 +61,7 @@ it("writes JSON Schema integers as numbers", async () => {
 })
 
 it("writes the types in the background and again after Content changes", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-content-types-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-content-types-")
   const file = join(directory, "types/content.d.ts")
   const items = [{ key: "about.md", content: "---\ntitle: About\n---\n# About\n" }]
   const content = defineContent({ access: "public", sources: { docs: docs(items) } })
@@ -81,8 +75,7 @@ it("writes the types in the background and again after Content changes", async (
 })
 
 it("reports a Source that fails to load once and keeps the server running", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-content-types-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-content-types-")
   const warnings: unknown[] = []
   const warn = console.warn
   console.warn = (...args: unknown[]) => void warnings.push(args.join(" "))
@@ -98,8 +91,7 @@ it("reports a Source that fails to load once and keeps the server running", asyn
 })
 
 it("keeps changes received after a generation has read the Source", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-content-types-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-content-types-")
   const file = join(directory, "content.d.ts")
   const items = [{ key: "about.md", content: "---\ntitle: About\n---\n" }]
   const started = deferred()
