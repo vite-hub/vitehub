@@ -1983,6 +1983,10 @@ function imageMediaTypeFromBytes(declared: string, bytes: Uint8Array): string {
   return declared.toLowerCase()
 }
 
+function isPdf(part: AttachmentPart): boolean {
+  return part.type === "file" && part.mediaType.toLowerCase() === "application/pdf"
+}
+
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
 async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<Uint8Array> {
@@ -2024,7 +2028,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   let remaining = maxBytes
   const resolved = new Map<AttachmentPart, Uint8Array>()
   for (const part of current) {
-    if (part.type !== "image") throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers currently support image attachments only." })
+    if (part.type !== "image" && !(provider === "claude-code" && isPdf(part))) throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers support image attachments only. Claude Code also supports PDF files." })
     const bytes = await attachmentBytes(part, remaining)
     remaining -= bytes.byteLength
     resolved.set(part, bytes)
@@ -2049,15 +2053,16 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   for (const part of [...history, ...current]) {
     const bytes = resolved.get(part)
     if (!bytes) continue
-    const mediaType = imageMediaTypeFromBytes(part.mediaType, bytes)
-    const inline = providerInlineImageMediaTypes.has(mediaType)
+    const pdf = isPdf(part)
+    const mediaType = pdf ? "application/pdf" : imageMediaTypeFromBytes(part.mediaType, bytes)
+    const inline = pdf || providerInlineImageMediaTypes.has(mediaType)
     const staged = { ...entry(part, currentParts.has(part) ? "current" : "history"), bytes: bytes.byteLength, mediaType }
     if (!inline && provider === "claude-code") {
       report.skipped.push({ ...staged, reason: "not-inline" })
       continue
     }
     const id = attachmentId(threadId)
-    const extension = imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
+    const extension = pdf ? ".pdf" : imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
     await writeFile(join(runtime.attachmentsDirectory, `${id}${extension}`), bytes)
     if (inline) report.sent.push(staged)
     else report.skipped.push({ ...staged, reason: "not-inline" })
@@ -2066,7 +2071,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       mimeType: mediaType,
       name: part.name || basename(`${id}${extension}`),
       sizeBytes: bytes.byteLength,
-      type: "image" as const,
+      type: pdf ? "file" as const : "image" as const,
     })
   }
   return attachments.length ? { attachments, report } : { report }
@@ -3379,8 +3384,8 @@ async function startProviderDriver<
     () => finalizeDeferredRuntime(state),
   )
   const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
-  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
-  if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
+  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
+  if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
