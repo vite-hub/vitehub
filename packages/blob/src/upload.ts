@@ -81,11 +81,11 @@ function rejectDeclaredLength(request: Request, limit: number | undefined): void
   })
 }
 
-async function readBody(request: Request): Promise<Request> {
+async function readBoundedRequest(request: Request, onChunk?: (chunk: Uint8Array) => void): Promise<Request> {
   const limit = getBlobRequestBodyLimit()
-  if (limit === undefined) return request
+  if (limit === undefined && !onChunk) return request
   const declared = declaredLength(request)
-  if (declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
+  if (limit !== undefined && declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
   if (!request.body) return request
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -95,8 +95,9 @@ async function readBody(request: Request): Promise<Request> {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > limit) throw payloadTooLarge(size, limit)
+      if (limit !== undefined && size > limit) throw payloadTooLarge(size, limit)
       chunks.push(value)
+      onChunk?.(value)
     }
   }
   finally {
@@ -117,58 +118,41 @@ function isFilePart(headers: string, formKey: string): boolean {
 
 async function readFilesUpTo(request: Request, formKey: string, maxFiles: number): Promise<Request> {
   const match = multipartBoundary.exec(request.headers.get("content-type") ?? "")
-  if (!match || !request.body) return await readBody(request)
-  const limit = getBlobRequestBodyLimit()
-  const declared = declaredLength(request)
-  if (limit !== undefined && declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
+  if (!match || !request.body) return await readBoundedRequest(request)
   const delimiter = `\r\n--${match[1] ?? match[2]}`
   const fieldName = String.fromCharCode(...new TextEncoder().encode(formKey))
   const decoder = new TextDecoder("latin1")
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
   let files = 0
   let state: "body" | "done" | "headers" = "body"
   let pending = "\r\n"
-  try {
+  return await readBoundedRequest(request, (value) => {
+    if (state === "done") return
+    pending += decoder.decode(value, { stream: true })
     for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      size += value.byteLength
-      if (limit !== undefined && size > limit) throw payloadTooLarge(size, limit)
-      if (state === "done") continue
-      pending += decoder.decode(value, { stream: true })
-      for (;;) {
-        if (state === "body") {
-          const at = pending.indexOf(delimiter)
-          if (at === -1) {
-            pending = pending.slice(Math.max(0, pending.length - delimiter.length + 1))
-            break
-          }
-          pending = pending.slice(at + delimiter.length)
-          state = "headers"
-        }
-        if (pending.length < 2) break
-        if (pending.startsWith("--")) {
-          state = "done"
+      if (state === "body") {
+        const at = pending.indexOf(delimiter)
+        if (at === -1) {
+          pending = pending.slice(Math.max(0, pending.length - delimiter.length + 1))
           break
         }
-        const end = pending.indexOf("\r\n\r\n")
-        if (end === -1) {
-          if (pending.length > maxPartHeaderBytes) throw badRequest("Expected a multipart/form-data request body.")
-          break
-        }
-        if (isFilePart(pending.slice(0, end), fieldName) && ++files > maxFiles) throw tooManyFiles(formKey, maxFiles)
-        pending = pending.slice(end + 4)
-        state = "body"
+        pending = pending.slice(at + delimiter.length)
+        state = "headers"
       }
+      if (pending.length < 2) break
+      if (pending.startsWith("--")) {
+        state = "done"
+        break
+      }
+      const end = pending.indexOf("\r\n\r\n")
+      if (end === -1) {
+        if (pending.length > maxPartHeaderBytes) throw badRequest("Expected a multipart/form-data request body.")
+        break
+      }
+      if (isFilePart(pending.slice(0, end), fieldName) && ++files > maxFiles) throw tooManyFiles(formKey, maxFiles)
+      pending = pending.slice(end + 4)
+      state = "body"
     }
-  }
-  finally {
-    reader.releaseLock()
-  }
-  return new Request(request.url, { body: concatBytes(chunks, size), headers: request.headers, method: request.method })
+  })
 }
 
 function concatBytes(chunks: Uint8Array[], size: number): Uint8Array<ArrayBuffer> {
@@ -186,7 +170,7 @@ function tooManyFiles(formKey: string, maxFiles: number): Error {
 }
 
 async function readForm(input: Request, formKey: string, maxFiles: number | undefined): Promise<FormData> {
-  const request = maxFiles === undefined ? await readBody(input) : await readFilesUpTo(input, formKey, maxFiles)
+  const request = maxFiles === undefined ? await readBoundedRequest(input) : await readFilesUpTo(input, formKey, maxFiles)
   try {
     return await request.formData()
   }
@@ -209,11 +193,15 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
   return value
 }
 
+function isValidPartNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10_000
+}
+
 export function validateMultipartParts(parts: BlobMultipartPart[]): void {
   if (!parts.length) throw badRequest("`parts` must be a non-empty array.")
   const partNumbers = new Set<number>()
   for (const part of parts) {
-    if (typeof part.etag !== "string" || !Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > 10_000) {
+    if (typeof part.etag !== "string" || !isValidPartNumber(part.partNumber)) {
       throw badRequest("Each part needs a string `etag` and an integer `partNumber`.")
     }
     if (partNumbers.has(part.partNumber)) throw badRequest(`Multipart part number ${part.partNumber} was provided more than once.`)
@@ -224,10 +212,10 @@ export function validateMultipartParts(parts: BlobMultipartPart[]): void {
 function readParts(value: unknown): BlobMultipartPart[] {
   if (!Array.isArray(value) || !value.length) throw badRequest("`parts` must be a non-empty array.")
   const parts = value.map((part: unknown) => {
-    if (!isPlainObject(part) || typeof part.etag !== "string" || typeof part.partNumber !== "number" || !Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > 10_000) {
+    if (!isPlainObject(part) || typeof part.etag !== "string" || !isValidPartNumber(part.partNumber)) {
       throw badRequest("Each part needs a string `etag` and an integer `partNumber`.")
     }
-    return { etag: part.etag, partNumber: part.partNumber as number }
+    return { etag: part.etag, partNumber: part.partNumber }
   })
   validateMultipartParts(parts)
   return parts
@@ -367,6 +355,25 @@ async function signDirectUpload(
   return [undefined, { action: "sign", pathname, request: signedRequest, ticket }]
 }
 
+async function ensureUploadedObject(
+  storage: Pick<BlobStorage, "delete">,
+  pathname: string,
+  object: Pick<BlobObject, "contentType" | "size">,
+  ensure: BlobUploadOptions["ensure"],
+): Promise<Result<void, BlobErrorCode>> {
+  if (!ensure) return [undefined, undefined]
+  try {
+    ensureBlobType(object.contentType ?? "", ensure)
+    if (object.size !== undefined) ensureBlobSize(object.size, ensure)
+    return [undefined, undefined]
+  }
+  catch (error) {
+    const [deleteError] = await storage.delete(pathname)
+    if (deleteError) return [deleteError, undefined]
+    throw error
+  }
+}
+
 async function completeDirectUpload(
   storage: UploadStorage,
   request: Request,
@@ -384,17 +391,8 @@ async function completeDirectUpload(
   if (!object) {
     throw badRequest(`The file "${ticket.pathname}" is not in the store. Send the signed PUT request before the \`complete\` step.`)
   }
-  if (options.ensure) {
-    try {
-      ensureBlobType(object.contentType ?? "", options.ensure)
-      if (object.size !== undefined) ensureBlobSize(object.size, options.ensure)
-    }
-    catch (error) {
-      const [deleteError] = await storage.delete(ticket.pathname)
-      if (deleteError) return [deleteError, undefined]
-      throw error
-    }
-  }
+  const [ensureError] = await ensureUploadedObject(storage, ticket.pathname, object, options.ensure)
+  if (ensureError) return [ensureError, undefined]
   await emitBlobUpload(store, object)
   await options.onCompleted?.(object, request)
   return [undefined, [object]]
@@ -437,7 +435,7 @@ export async function handleBlobMultipartUpload(
   const url = new URL(request.url)
   const uploadId = requireQuery(url, "uploadId")
   if (action === "upload") rejectDeclaredLength(request, maxBytes)
-  const partBody = action === "upload" ? await (await readBody(request)).arrayBuffer() : new ArrayBuffer(0)
+  const partBody = action === "upload" ? await (await readBoundedRequest(request)).arrayBuffer() : new ArrayBuffer(0)
   if (ensure) ensureBlobSize(partBody.byteLength, ensure)
   let completionParts: BlobMultipartPart[] | undefined
   let completionBody: Record<string, unknown> | undefined
@@ -450,7 +448,7 @@ export async function handleBlobMultipartUpload(
 
   if (action === "upload") {
     const partNumber = Number(requireQuery(url, "partNumber"))
-    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) throw badRequest("`partNumber` must be an integer from 1 to 10000.")
+    if (!isValidPartNumber(partNumber)) throw badRequest("`partNumber` must be an integer from 1 to 10000.")
     const [error, part] = await upload.uploadPart(partNumber, partBody)
     return error ? [error, undefined] : [undefined, { action, part }]
   }
@@ -464,15 +462,8 @@ export async function handleBlobMultipartUpload(
         if (headError) return [headError, undefined]
         if (metadata) stored = metadata
       }
-      try {
-        ensureBlobType(stored.contentType ?? "", ensure)
-        if (stored.size !== undefined) ensureBlobSize(stored.size, ensure)
-      }
-      catch (error) {
-        const [deleteError] = await storage.delete(object.pathname)
-        if (deleteError) return [deleteError, undefined]
-        throw error
-      }
+      const [ensureError] = await ensureUploadedObject(storage, object.pathname, stored, ensure)
+      if (ensureError) return [ensureError, undefined]
     }
     await emitBlobUpload(store, stored)
     return [undefined, { action, object }]
