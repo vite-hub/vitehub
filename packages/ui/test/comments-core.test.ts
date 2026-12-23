@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { createCommentsClient, type CommentSubject, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
+import { createCommentsClient, createMemoryOutboxStore, type CommentSubject, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -22,7 +22,7 @@ import {
   type CommentsCoreOptions,
   type CommentsCoreView,
 } from "../src/internal/comments-core.ts";
-import { commentAuthor as ana, commentSubject as pricing, makeCommentThread } from "./support/comments.ts";
+import { commentAuthor as ana, commentSubject as pricing, createOfflineOutboxEnvironment, makeCommentThread } from "./support/comments.ts";
 
 const ben: CommentUser = { id: "ben", name: "Ben Soto" };
 const about = { id: "/about", kind: "page" };
@@ -52,10 +52,10 @@ const pinned = (n: number, patch: Partial<CommentThread> = {}) => makeCommentThr
 const press = (key: string, init: KeyboardEventInit = {}, on: EventTarget = document) =>
   on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init }));
 
-function setup(threads: CommentThread[] = [], { options = {}, user: given }: { options?: CommentsCoreOptions; user?: CommentUser | null } = {}) {
+function setup(threads: CommentThread[] = [], { options = {}, outbox = false, user: given }: { options?: CommentsCoreOptions; outbox?: boolean; user?: CommentUser | null } = {}) {
   const user = given === null ? undefined : given ?? ana;
   const transport = createMemoryTransport({ threads, user: ana, users: [ana, ben] });
-  const client = createCommentsClient({ transport, user: ana });
+  const client = createCommentsClient({ transport, user: ana, ...(outbox ? { outbox: { account: ana.id, store: createMemoryOutboxStore(), environment: createOfflineOutboxEnvironment().environment } } : {}) });
   const view: CommentsCoreView = {
     active: false,
     scope: "page",
@@ -254,12 +254,34 @@ describe("connect", () => {
     expect(view.positions.get("thread-1")).not.toEqual(before.get("thread-1"));
   });
 
-  it("does nothing in a reaction while it is not connected", () => {
-    const { core, view } = setup([pinned(1)]);
-    core.sync.root();
-    core.sync.positions();
-    core.sync.session()();
-    expect(view.positions.size).toBe(0);
+  it("does nothing in a reaction while it is not connected", async () => {
+    const location = { href: "http://app.test/pricing?comment=1", origin: "http://app.test", search: "?comment=1" };
+    const { client, core, view } = setup([pinned(1)], { options: { location: () => location } });
+    const refresh = vi.spyOn(client, "refresh");
+    const idle = () => {
+      core.sync.root();
+      core.sync.positions();
+      core.sync.session()();
+      core.sync.ready();
+      core.sync.location();
+      core.sync.query();
+      core.sync.opened(pinned(1));
+    };
+    idle();
+    expect([view.positions.size, view.openId, refresh.mock.calls.length]).toEqual([0, null, 0]);
+
+    const stop = core.connect();
+    await vi.waitFor(() => expect(view.status).toBe("ready"));
+    stop();
+    view.draft = { anchor: { kind: "page" }, point: { x: 0, y: 0 }, body: "", mentions: [], attachments: [], busy: false, error: undefined };
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    idle();
+    expect([view.openId, view.draft === null, refresh.mock.calls.length, timers.mock.calls.length]).toEqual([null, false, 0, 0]);
+
+    onTestFinished(core.connect());
+    await vi.waitFor(() => expect(view.status).toBe("ready"));
+    core.sync.ready();
+    expect(view.openId).toBe("thread-1");
   });
 });
 
@@ -330,6 +352,28 @@ describe("drafts and threads", () => {
     view.draft!.body = "Hello";
     expect(await core.actions.send()).toBeUndefined();
     expect(view.draft).toMatchObject({ body: "Hello", busy: false, error: "No network" });
+  });
+
+  it("closes the draft at once with an outbox, and gives it back with the error when the outbox refuses it", async () => {
+    const { client, core, view } = await connected([], { outbox: true });
+    const create = vi.spyOn(client, "create").mockRejectedValue(new Error("The browser store is full"));
+    core.actions.startDraft(target);
+    const draft = view.draft!;
+    draft.body = "Hello";
+
+    const sending = core.actions.send();
+    expect(view.draft).toBeNull();
+    expect(await sending).toBeUndefined();
+    expect(view.draft).toBe(draft);
+    expect(draft).toMatchObject({ body: "Hello", busy: false, error: "The browser store is full" });
+
+    create.mockRejectedValue("no");
+    const again = core.actions.send();
+    core.actions.startDraft("page");
+    const next = view.draft;
+    expect(await again).toBeUndefined();
+    expect(view.draft).toBe(next);
+    expect(draft.error).toBe("The comment could not be sent. Try again.");
   });
 
   it("blocks every action that would drop unsent text", async () => {
