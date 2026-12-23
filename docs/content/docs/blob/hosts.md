@@ -145,6 +145,8 @@ export default defineEventHandler(async (event) => {
 
 Create the bucket first. Set `bucket` and `region`, and leave `endpoint` and `forcePathStyle` out. The AWS SDK can read `region` from `AWS_REGION` or `AWS_DEFAULT_REGION` at runtime. Stores with a `binding` or `roleArn` require an explicit `region`. Add `publicBaseUrl` only when a CDN or custom domain serves the bucket.
 
+Grant only the IAM actions your app uses. For basic reads, writes, and deletes, grant `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the objects the app uses. To list objects, grant `s3:ListBucket` on the bucket. Without `s3:ListBucket`, S3 returns `403` instead of `404` when you request a missing object.
+
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
