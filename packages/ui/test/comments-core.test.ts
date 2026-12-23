@@ -446,10 +446,17 @@ describe("links and navigation", () => {
     const early = setup([pinned(1)], { options: { location: location("?comment=1") } });
     early.core.sync.ready();
     expect(early.view.openId).toBeNull();
+    onTestFinished(early.core.connect());
+    await vi.waitFor(() => expect(early.view.status).toBe("ready"));
+    early.core.sync.ready();
+    expect(early.view.openId).toBe("thread-1");
 
-    const { core, view } = await connected([pinned(1), pinned(2, { subject: about })], { options: { location: location("?comment=2") } });
-    core.sync.ready();
-    expect(view.openId).toBeNull();
+    const site = setup([pinned(1), pinned(2, { subject: about })], { options: { location: location("?comment=2") } });
+    site.view.scope = "site";
+    onTestFinished(site.core.connect());
+    await vi.waitFor(() => expect(site.view.threads).toHaveLength(2));
+    site.core.sync.ready();
+    expect(site.view.openId).toBeNull();
   });
 
   it("asks for the threads of the new page and drops the open thread and the draft", async () => {
