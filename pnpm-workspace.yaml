@@ -15,7 +15,7 @@ packages:
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
   "@types/proper-lockfile": 4.1.4
-  ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
+  ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac
   forges: 0.4.1
   proper-lockfile: 4.1.2
   vite-doctor: 0.9.4

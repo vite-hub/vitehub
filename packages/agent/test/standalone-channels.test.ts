@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { H3 } from 'h3'
@@ -8,19 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hubChannels } from '@vite-hub/channels/vite'
 import { hubAgent } from '../src/vite.ts'
 import { discoverStandaloneChannels, standaloneChannelWebhookAliases } from '../src/vite/standalone-channels.ts'
+import { tempDir } from "./support/temp-dir-g.ts"
 
-const roots: string[] = []
 beforeEach(() => {
   vi.stubEnv('HOOKS_SECRET', 'secret')
 })
 afterEach(async () => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 async function app(files: Record<string, string>) {
-  const root = await mkdtemp(join(tmpdir(), 'vitehub-standalone-channel-'))
-  roots.push(root)
+  const root = await tempDir('vitehub-standalone-channel-')
   for (const [path, source] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), source)

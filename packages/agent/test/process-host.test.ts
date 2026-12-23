@@ -1,12 +1,12 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts";
 import { createProcessAgentHost } from "../src/runtime/process.ts";
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it("starts once and drains tracked work before closing", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "vitehub-process-host-"));
+  const dataDir = await tempDir("vitehub-process-host-");
   let release!: () => void;
   const work = new Promise<void>((resolve) => {
     release = resolve;
@@ -37,12 +37,11 @@ it("starts once and drains tracked work before closing", async () => {
   } finally {
     release();
     await host.close();
-    await rm(dataDir, { recursive: true, force: true });
   }
 });
 
 it("uses a shared journal and recovers only the configured Agent", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "vitehub-shared-process-host-"));
+  const dataDir = await tempDir("vitehub-shared-process-host-");
   const store = createMemoryAgentInvocationStore();
   for (const [id, agentName] of [["owned", "worker"], ["other", "another-agent"]] as const) {
     await store.create({
@@ -71,12 +70,11 @@ it("uses a shared journal and recovers only the configured Agent", async () => {
     await expect(host.health()).resolves.toMatchObject({ workload: { stale: 0, total: 1 } });
   } finally {
     await host.close();
-    await rm(dataDir, { recursive: true, force: true });
   }
 });
 
 it("keeps another Babysitter host's live work when a shared-journal host restarts", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "vitehub-babysitter-hosts-"));
+  const dataDir = await tempDir("vitehub-babysitter-hosts-");
   const store = createMemoryAgentInvocationStore();
   const invocations = defineAgentInvocations({ content: "content", store });
   const options = { invocations, capacity: { concurrency: 1 }, run: vi.fn() };
@@ -102,13 +100,12 @@ it("keeps another Babysitter host's live work when a shared-journal host restart
     }
   } finally {
     await first.close();
-    await rm(dataDir, { recursive: true, force: true });
   }
 });
 
 it("deletes the stored provider sessions of one thread for every invoker", { timeout: 60_000 }, async () => {
   const { openProviderSessionStore } = await import("../src/internal/provider-session-store.ts");
-  const dataDir = await mkdtemp(join(tmpdir(), "vitehub-process-host-sessions-"));
+  const dataDir = await tempDir("vitehub-process-host-sessions-");
   const host = await createProcessAgentHost({ dataDir, capacity: { concurrency: 1 }, run: () => {} });
   try {
     await host.deleteProviderSession("github:acme/app:pull-request:7:run-1");
@@ -128,6 +125,5 @@ it("deletes the stored provider sessions of one thread for every invoker", { tim
     expect(await c.consume()).toEqual({ cursor: "c" });
   } finally {
     await host.close();
-    await rm(dataDir, { recursive: true, force: true });
   }
 });
