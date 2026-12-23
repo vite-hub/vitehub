@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, statfs, writeFile } 
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 
@@ -164,27 +165,6 @@ function freshBytes(record: StoredRecord): number | undefined {
   return record.bytes !== undefined && Number.isFinite(record.bytes) && (record.bytesAt ?? 0) >= record.at
     ? record.bytes
     : undefined;
-}
-
-async function runBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  if (!items.length) return;
-  let index = 0;
-  let failed = false;
-  const worker = async () => {
-    while (!failed && index < items.length) {
-      const current = items[index++]!;
-      try {
-        await work(current);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
-  for (const result of settled) {
-    if (result.status === "rejected") throw result.reason;
-  }
 }
 
 /**
@@ -405,7 +385,7 @@ export function createPullRequestWorkspaces(options: {
           return { usedAt, reason };
         };
         try {
-          await runBounded(names, sweepInspectConcurrency, async (name) => {
+          await mapWithLimit(names, sweepInspectConcurrency, async (name) => {
             if (await hasActiveLock(name)) return;
             const directory = join(root, name);
             const record = await readRecord(directory);
@@ -442,8 +422,8 @@ export function createPullRequestWorkspaces(options: {
             }
           });
         } finally {
-          await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
-          await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
+          await mapWithLimit(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
+          await mapWithLimit(pendingTrash, sweepIoConcurrency, deleteTrash);
         }
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
@@ -460,7 +440,7 @@ export function createPullRequestWorkspaces(options: {
           }
           if (!batch.length) break;
           measuredAny = true;
-          await runBounded(batch, sweepIoConcurrency, async (entry) => {
+          await mapWithLimit(batch, sweepIoConcurrency, async (entry) => {
             const release = await tryLock(entry.name);
             if (!release) { entry.dropped = true; return; }
             try {
@@ -499,7 +479,7 @@ export function createPullRequestWorkspaces(options: {
               await deleteSession(result.record);
             }
           } finally {
-            await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
+            await mapWithLimit(budgetTrash, sweepIoConcurrency, deleteTrash);
           }
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);

@@ -96,6 +96,7 @@ const pages: Record<string, string> = {
   Message: "message",
   MorphText: "motion",
   MotionList: "motion",
+  PagePill: "page-pill",
   Progress: "motion",
   RollNumber: "motion",
   SwapIcon: "motion",

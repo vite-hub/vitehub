@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -7,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 import { runAgentInvocationsCli } from "../src/cli.ts"
 import { refreshWorkspaceDevToken } from "@vite-hub/workspace/server"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 function stream() {
   let value = ""
@@ -103,30 +103,25 @@ describe("vitehub agent invocations --url is the app URL", () => {
   })
 
   it.each([false, true])("cancels through the dev endpoint (discovered: %s)", async discovered => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-url-"))
+    const rootDir = await tempDir("vitehub-agent-invocations-url-")
     const serverId = `${process.pid + 1}:5173`
     await refreshWorkspaceDevToken(rootDir, { serverId })
-    try {
-      if (discovered) {
-        await mkdir(join(rootDir, ".vitehub"))
-        await writeFile(join(rootDir, ".vitehub/dev-server.json"), JSON.stringify({ root: rootDir, url: "http://localhost:5173/" }))
-      }
-      const app = localApp({ root: rootDir, serverId, ...(discovered ? { console: () => { throw new Error("The Console must not be called") } } : {}) })
-      const result = await run(["cancel", "ainv_1", "--url", "http://localhost:5173"], app.fetch, rootDir)
+    if (discovered) {
+      await mkdir(join(rootDir, ".vitehub"))
+      await writeFile(join(rootDir, ".vitehub/dev-server.json"), JSON.stringify({ root: rootDir, url: "http://localhost:5173/" }))
+    }
+    const app = localApp({ root: rootDir, serverId, ...(discovered ? { console: () => { throw new Error("The Console must not be called") } } : {}) })
+    const result = await run(["cancel", "ainv_1", "--url", "http://localhost:5173"], app.fetch, rootDir)
 
-      expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "ainv_1 cancel requested\n" })
-      expect(app.calls.at(-1)).toEqual({ method: "POST", url: "http://localhost:5173/__vitehub/agent/invocations/dev" })
-      expect(app.calls.some(call => call.url.includes("/_vitehub/rpc/"))).toBe(!discovered)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "ainv_1 cancel requested\n" })
+    expect(app.calls.at(-1)).toEqual({ method: "POST", url: "http://localhost:5173/__vitehub/agent/invocations/dev" })
+    expect(app.calls.some(call => call.url.includes("/_vitehub/rpc/"))).toBe(!discovered)
   })
 })
 
 describe("vitehub agent invocations without --url", () => {
   async function project(devServer?: string) {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-dev-server-"))
+    const rootDir = await tempDir("vitehub-agent-invocations-dev-server-")
     if (devServer) {
       await mkdir(join(rootDir, ".vitehub"), { recursive: true })
       await writeFile(join(rootDir, ".vitehub/dev-server.json"), `${JSON.stringify({ root: rootDir, url: devServer })}\n`)
@@ -136,32 +131,22 @@ describe("vitehub agent invocations without --url", () => {
 
   it("lists through the Console of the dev server of this project, like every vitehub command", async () => {
     const rootDir = await project("http://localhost:4741/")
-    try {
-      const app = localApp({ console: () => ({ invocations: [] }) })
-      const result = await run(["list"], app.fetch, rootDir)
+    const app = localApp({ console: () => ({ invocations: [] }) })
+    const result = await run(["list"], app.fetch, rootDir)
 
-      expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "" })
-      expect(app.calls).toEqual([{ method: "POST", operation: "invocations.list", url: "http://localhost:4741/_vitehub/rpc/invocations.list" }])
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "" })
+    expect(app.calls).toEqual([{ method: "POST", operation: "invocations.list", url: "http://localhost:4741/_vitehub/rpc/invocations.list" }])
   })
 
   it("names the fix and reads nothing when no dev server runs for this project", async () => {
     const rootDir = await project()
-    try {
-      const app = localApp({ console: () => ({ invocations: [] }) })
-      const result = await run(["list"], app.fetch, rootDir)
+    const app = localApp({ console: () => ({ invocations: [] }) })
+    const result = await run(["list"], app.fetch, rootDir)
 
-      expect(result.exitCode).toBe(1)
-      expect(result.stderr).toContain("AGENT_INVOCATIONS_NO_DEV_SERVER")
-      expect(result.stderr).toContain("--database .vitehub/data/agent-invocations.sqlite")
-      expect(app.calls).toEqual([])
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("AGENT_INVOCATIONS_NO_DEV_SERVER")
+    expect(result.stderr).toContain("--database .vitehub/data/agent-invocations.sqlite")
+    expect(app.calls).toEqual([])
   })
 })
 
