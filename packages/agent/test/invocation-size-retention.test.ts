@@ -1,5 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +8,7 @@ import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 
 import type { Client, InStatement } from "@libsql/client"
 import type { AgentInvocationStore, AgentInvocationStoreCreateInput } from "../src/invocations.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 type Statfs = (path: string) => Promise<{ blocks: number, bsize: number }>
 const volume = vi.hoisted(() => {
@@ -49,7 +49,7 @@ const clients: Client[] = []
 beforeEach(async () => {
   statfs.mockReset()
   statfs.mockImplementation(async path => await volume.original!(path))
-  directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-size-retention-"))
+  directory = await tempDir("vitehub-invocation-size-retention-")
   path = join(directory, "journal.sqlite")
   url = `file:${path}`
 })
@@ -57,7 +57,6 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients.splice(0)) client.close()
   vi.restoreAllMocks()
-  await rm(directory, { force: true, recursive: true })
 })
 
 function client(): Client {

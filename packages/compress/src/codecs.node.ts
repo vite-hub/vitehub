@@ -70,31 +70,28 @@ function codec(
       }),
     stream: (level = fallback) => {
       const compressor = create(level)
+      const wait = (run: (done: () => void) => void) =>
+        new Promise<void>((resolve, reject) => {
+          const onError = (error: Error) => reject(error)
+          compressor.once("error", onError)
+          run(() => {
+            compressor.off("error", onError)
+            resolve()
+          })
+        })
       return new TransformStream({
         start(controller) {
           compressor.on("data", (chunk: Uint8Array) => controller.enqueue(new Uint8Array(chunk)))
           compressor.on("error", error => controller.error(error))
         },
-        transform: chunk =>
-          new Promise<void>((resolve, reject) => {
-            const onError = (error: Error) => reject(error)
-            compressor.once("error", onError)
-            compressor.write(chunk)
-            compressor.flush(flush, () => {
-              compressor.off("error", onError)
-              resolve()
-            })
-          }),
-        flush: () =>
-          new Promise<void>((resolve, reject) => {
-            const onError = (error: Error) => reject(error)
-            compressor.once("error", onError)
-            compressor.once("end", () => {
-              compressor.off("error", onError)
-              resolve()
-            })
-            compressor.end()
-          }),
+        transform: chunk => wait((done) => {
+          compressor.write(chunk)
+          compressor.flush(flush, done)
+        }),
+        flush: () => wait((done) => {
+          compressor.once("end", done)
+          compressor.end()
+        }),
         cancel: () => {
           compressor.destroy()
         },
