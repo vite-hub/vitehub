@@ -74,10 +74,10 @@ Stores events in the app's default [KV](/docs/kv) store under the `vitehub:analy
 
 - Setting `driver: 'kv'` turns on `kv` automatically when `kv` is unset.
 - If you also set `kv: false`, `vitehub()` throws [`VITE_HUB_ANALYTICS_STORE_OFF`](/docs/development/diagnostics/vite_hub_analytics_store_off).
-- Each write stores its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
-- The first read that runs more than 1 hour after a UTC day ends joins that day's keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. The individual event keys stay until they expire. When the store refuses the joined key, reads keep using the event keys. Deno KV does this for a day over 64 KiB, which is a few hundred events.
-- Best suited for low-traffic sites: every query loads the events in its time range. Until a UTC day ends, each event is one key, and a read of more than 2,000 keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). Use `database` above about 2,000 events a day.
-- Deleting a user reads every kept event key and rewrites each write that holds that user's events. Cloudflare allows 1,000 KV operations per request, so use `database` there when signed-in visitors send many events.
+- Each write groups events by UTC day and user. Each group gets its own key (`vitehub:analytics:event:<day>:<uuid>`) so concurrent servers never overwrite each other.
+- If no event has a user ID, the first read more than 1 hour after a UTC day ends joins the keys into a single `vitehub:analytics:day:<day>` key. Later reads load only that key. Days with user IDs always read the individual keys so a concurrent read cannot restore a deleted ID. The individual keys stay until they expire. When the store refuses the joined key, reads keep using the event keys. Deno KV does this for a day over 64 KiB, which is a few hundred events.
+- Best suited for low-traffic sites: every query loads the events in its time range. For the current UTC day and the first hour after midnight, a read of more than 2,000 uncached keys fails with [`ANALYTICS_RANGE_TOO_LARGE`](/docs/analytics/diagnostics/analytics_range_too_large). On Cloudflare, long queries over days with signed-in users can exceed the limit of 1,000 KV operations per request even below 2,000 events a day. Use `database` for these queries.
+- Deleting a user reads every kept event key and clears the ID on that user's events. On eventually consistent stores, deletion can miss recent writes that are still invisible. Use Database if you need immediate deletion. Cloudflare allows 1,000 KV operations per request, so use `database` there when signed-in visitors send many events.
 
 ### PostHog
 
