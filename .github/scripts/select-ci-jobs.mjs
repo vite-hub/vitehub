@@ -25,6 +25,13 @@ function exportTargets(value) {
   return value && typeof value === "object" ? Object.values(value).flatMap(exportTargets) : []
 }
 
+function renamedOutputs(configPath, source) {
+  if (!existsSync(configPath)) return []
+  return [...readFileSync(configPath, "utf8").matchAll(/"([^"]+)": "(src\/[^"]+)"/g)]
+    .filter(([, , entrySource]) => entrySource === source)
+    .map(([, output]) => output)
+}
+
 export function changesPublicEntry(file) {
   if (file === "test/consumer/public-package-exports.test.ts") return true
   const [, directory, path] = /^(packages\/[^/]+)\/(.+)$/.exec(file) ?? []
@@ -33,8 +40,10 @@ export function changesPublicEntry(file) {
   if ((path !== "package.json" && !entry) || !existsSync(manifestPath)) return false
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
   if (manifest.private) return false
-  return path === "package.json" || exportTargets(manifest.exports)
-    .some(target => [entry, `${entry}/index`].includes(/^\.\/dist\/(.+?)(?:\.d)?\.m?[jt]s$/.exec(target)?.[1]))
+  if (path === "package.json") return true
+  const outputs = [entry, `${entry}/index`, ...renamedOutputs(join(root, directory, "vite.config.ts"), path)]
+  return exportTargets(manifest.exports)
+    .some(target => outputs.includes(/^\.\/dist\/(.+?)(?:\.d|\.iife)?\.m?[jt]s$/.exec(target)?.[1]))
 }
 
 export function selectJobs({ event, files = [], formalSpecs = "", fullSuite = false, lockfileDiff = "", serviceTests = [], stacked = false }) {
