@@ -71,7 +71,7 @@ describe("Connections in the Console", () => {
     })
     const rows = await operation("connections.list")({}, consoleCall()) as Array<{ name: string }>
     expect(rows.find(row => row.name === "chat")).toMatchObject({ credentialLabel: "ChatGPT", setupCommand: "vitehub connections connect 'chat'" })
-    expect(rows.find(row => row.name === "team's $feed")).toMatchObject({ setupCommand: `printf %s "$APP_PASSWORD" | vitehub connections set-key 'team'"'"'s $feed'` })
+    expect(rows.find(row => row.name === "team's $feed")).toMatchObject({ setupCommand: `printf %s "$APP_PASSWORD" | vitehub connections set-key 'team'\\''s $feed'` })
     expect(rows.find(row => row.name === "mail")).not.toHaveProperty("setupCommand")
   })
 

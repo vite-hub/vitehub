@@ -105,6 +105,7 @@ import type { KVVitePluginAPI } from "@vite-hub/kv/vite"
 import type { McpOptions } from "@vite-hub/mcp"
 import { resolveViteHubBundleDefines, type ViteAlias } from "@vite-hub/internal/build/bundle-options"
 import { cloneRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import type { DeploymentPlan, DeploymentService } from "@vite-hub/internal/deployment"
 import type { RateLimitOptions } from "@vite-hub/rate-limit"
@@ -918,13 +919,9 @@ function configureCloudflarePrerender(config: Record<string, unknown>): void {
   config.rollupConfig = rollupConfig
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 function outputRelativeArgument(outputDir: string, file: string): string {
   const path = relative(outputDir, file).replaceAll("\\", "/")
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
+  return `./${shellArgument(path)}`
 }
 
 type ResolvedBuildConfig = {

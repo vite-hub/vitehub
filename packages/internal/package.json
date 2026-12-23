@@ -438,6 +438,11 @@
       "import": "./dist/secret.js",
       "default": "./dist/secret.js"
     },
+    "./shell-quote": {
+      "types": "./dist/shell-quote.d.ts",
+      "import": "./dist/shell-quote.js",
+      "default": "./dist/shell-quote.js"
+    },
     "./runtime/user-agent": {
       "types": "./dist/runtime/user-agent.d.ts",
       "import": "./dist/runtime/user-agent.js",

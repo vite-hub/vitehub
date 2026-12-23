@@ -65,6 +65,7 @@ export default defineConfig({
       "src/presets.ts",
       "src/process-sweep.ts",
       "src/secret.ts",
+      "src/shell-quote.ts",
       "src/site-token.ts",
       "src/sitemap.ts",
       "src/source-files.ts",

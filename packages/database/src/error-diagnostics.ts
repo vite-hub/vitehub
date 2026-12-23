@@ -1,3 +1,4 @@
+import { shellArgument, shellQuote } from "@vite-hub/internal/shell-quote"
 import { defineErrors } from "@vite-hub/runtime"
 
 import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable } from "./internal/postgres-ledger.ts"
@@ -38,15 +39,10 @@ function quoteList(values: readonly string[]): string {
   return values.map(value => JSON.stringify(value)).join(", ")
 }
 
-function quoteShellArgument(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
-}
-
 function ownerSql(database: string, statement: string, grantor = "a role that owns the database"): string {
   const sqlClient = `As ${grantor}, run \`${statement}\` in a SQL client`
   if (database.startsWith("-")) return `${sqlClient}.`
-  const target = /^[\w./][\w./-]*$/.test(database) ? database : quoteShellArgument(database)
-  return `${sqlClient}, or run \`vitehub database sql --remote --database ${target} ${quoteShellArgument(statement)}\` with that role in \`connection.url\`.`
+  return `${sqlClient}, or run \`vitehub database sql --remote --database ${shellArgument(database)} ${shellQuote(statement)}\` with that role in \`connection.url\`.`
 }
 
 function fileList(files: readonly string[]): string {

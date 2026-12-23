@@ -1,3 +1,4 @@
+import { shellArgument } from "./shell-quote.ts"
 import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
 
@@ -873,7 +874,7 @@ export function quoteSupportedInstallSpecifier(value: string): string | undefine
 }
 
 export function formatInstallArgument(value: string): string {
-  return quoteSupportedInstallSpecifier(value) ?? (/^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+  return quoteSupportedInstallSpecifier(value) ?? shellArgument(value)
 }
 
 /** Additional Console owners selected by its enabled Agent integration. */

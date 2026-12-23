@@ -4,8 +4,9 @@ import { features, impliedFeatures } from "@vite-hub/internal/features"
 import { basename } from "pathe"
 import { subset } from "semver"
 
-import { readAddArgs, shellQuote } from "./add.ts"
+import { readAddArgs } from "./add.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { isSetupFailure } from "./envelope.ts"
 import { declaresNuxt5, nuxtReleases } from "./project.ts"
 
@@ -143,5 +144,5 @@ export async function deriveSetupStack(project: SetupProject, status: SetupStatu
       return { command: null, omits }
     }
   }
-  return { command: ["pnpm", "dlx", "vite-hub", "init", ...args.map(shellQuote)].join(" "), omits }
+  return { command: ["pnpm", "dlx", "vite-hub", "init", ...args.map(shellArgument)].join(" "), omits }
 }

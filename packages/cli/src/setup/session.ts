@@ -5,7 +5,7 @@ import { join } from "pathe"
 import * as v from "valibot"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { applySetupAdd, planSetupAdd, readAddArgs, shellQuote } from "./add.ts"
+import { applySetupAdd, planSetupAdd, readAddArgs } from "./add.ts"
 import { setupCatalog } from "./catalog.ts"
 import { setupExitCodes, setupFailure, writeSetupError } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
@@ -17,6 +17,7 @@ import type { SetupAddArgs, SetupAddPlan, SetupAddPlanned } from "./add.ts"
 import type { SetupCatalog } from "./catalog.ts"
 import type { PlannedRemove, SetupRemoveArgs, SetupRemovePlan } from "./remove.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 
 /**
  * Runs the package manager with an argument array and no shell. `onOutput` gets its stdout and stderr as they arrive.
@@ -173,7 +174,7 @@ export function createSetupSession(options: SetupSessionOptions): SetupSession {
   async function plan(request: unknown): Promise<SetupSessionResult> {
     try {
       const { action, argv } = setupRequestArgs(request)
-      const command = `vitehub ${action} ${[...argv, "--yes"].map(shellQuote).join(" ")}`
+      const command = `vitehub ${action} ${[...argv, "--yes"].map(shellArgument).join(" ")}`
       const project = await readSetupProject(options.root, options.env)
       let stored: StoredPlan
       if (action === "add") {

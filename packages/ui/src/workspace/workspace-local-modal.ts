@@ -1,3 +1,4 @@
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { computed, defineComponent, h, onMounted, type PropType, ref, watch } from "vue";
 import { useCopy } from "../components/copy-button.ts";
 import { ring } from "../motion/helpers/ring.ts";
@@ -9,8 +10,6 @@ const managers = ["pnpm", "npm", "yarn", "bun"] as const;
 type PackageManager = typeof managers[number];
 
 const storageKey = "vitehub:workspace:pm";
-
-const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** Whether the example declares a local development command. */
 export function canRunLocally(files: WorkspaceExample["files"]): boolean {
@@ -97,8 +96,8 @@ export const WorkspaceLocalModal = defineComponent({
     const tooLarge = computed(() => edited.value && url.value !== undefined && url.value.length > playgroundLinkLimit);
     const dir = computed(() => localDirectory(props.example.id));
     const command = computed(() => {
-      if (tooLarge.value) return localCommand(manager.value, dir.value, quote(`./${props.zip}.zip`));
-      return url.value === undefined ? undefined : localCommand(manager.value, dir.value, quote(url.value));
+      if (tooLarge.value) return localCommand(manager.value, dir.value, shellQuote(`./${props.zip}.zip`));
+      return url.value === undefined ? undefined : localCommand(manager.value, dir.value, shellQuote(url.value));
     });
 
     const { copy, copied } = useCopy();
