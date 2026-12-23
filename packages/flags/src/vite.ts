@@ -156,7 +156,8 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
         : [],
       async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        if (!options.database || !usesFlags({ projectRoot: root, ...(serverDirs ? { serverDirs } : {}) })) return []
+        const dirs = context.serverDirs ?? serverDirs
+        if (!options.database || !usesFlags({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
         const dialect = await readDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "flagsPostgresSchema" : "flagsSchema", module: imports.database },

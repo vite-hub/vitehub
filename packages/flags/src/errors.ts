@@ -11,8 +11,8 @@ export const flagsErrors = /*#__PURE__*/ defineErrors({
       status: 400,
     },
     FLAGS_CHOICE_REFUSED: {
-      why: ({ flag }: { flag: string }) => `The flag ${JSON.stringify(flag)} does not take a user's own choice.`,
-      fix: "Set `userChoice: true` on the flag in `server/flags.ts` when each user can choose its value, such as \"try the new editor\". Change other flags with a rule in the Console, `vitehub flags set`, or the flags.set MCP tool.",
+      why: "The flag does not take a user's own choice here.",
+      fix: "Set `userChoice: true` on the flag in `server/flags.ts` when each user can choose its value, such as \"try the new editor\". The browser can choose only flags that also have `public: true`. Change other flags with a rule in the Console, `vitehub flags set`, or the flags.set MCP tool.",
       status: 403,
     },
     FLAGS_DATABASE_FAILED: {
@@ -41,6 +41,11 @@ export const flagsErrors = /*#__PURE__*/ defineErrors({
       why: "A user's own choice needs a signed-in user.",
       fix: "Call `setFlagChoice()` in a route that only signed-in users reach, or pass `{ user }` with the user's `id`.",
       status: 401,
+    },
+    FLAGS_USER_FAILED: {
+      why: "Flags could not read the signed-in user of the request.",
+      fix: "Read `error.cause` for the Auth error. `useFlags()` gives the values of a visitor who is not signed in until the user read works again; `setFlagChoice()` stores nothing.",
+      status: 503,
     },
     FLAGS_UNKNOWN: {
       why: ({ flag }: { flag: string }) => `The app defines no flag named ${JSON.stringify(flag)}.`,

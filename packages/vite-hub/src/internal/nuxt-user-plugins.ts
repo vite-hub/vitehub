@@ -90,10 +90,13 @@ export default defineNuxtPlugin({
 `)
   const watchUser = `
     const session = useUserSession()
-    // A session read that failed names nobody, so the values stay until the next read.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (user, previous) => {
-      if (user !== undefined && previous !== undefined) state.refresh().catch(report)
-    })`
+    // A session read that failed names nobody, so the values stay until a read names a user other than the last one.
+    let known
+    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (user) => {
+      if (user === undefined) return
+      if (known !== undefined && user !== known) state.refresh().catch(report)
+      known = user
+    }, { immediate: true })`
   await writeFileIfChanged(client, `import { defineNuxtPlugin, useRuntimeConfig, useState${options.auth ? ", watch" : ""} } from "#imports"
 import { createFlagsState, flagsStateKey } from "vite-hub/flags/vue"
 ${options.auth ? `import { useUserSession } from "vite-hub/auth/vue"

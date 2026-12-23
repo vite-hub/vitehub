@@ -4,7 +4,7 @@
  */
 import { flagsErrors } from "./errors.ts"
 
-import type { AnyFlag, FlagsDefinition, FlagsInput } from "./types.ts"
+import type { AnyFlag, FlagsDefinition, FlagsShape } from "./types.ts"
 
 const namePattern = /^[A-Za-z_$][\w$]*$/
 const brand = Symbol.for("vitehub.flags.definition")
@@ -34,7 +34,7 @@ function checkFlag(name: string, flag: unknown): void {
 }
 
 /** The flags of the app. Default-export it from `server/flags.ts`. */
-export function defineFlags<const T extends FlagsInput<T>>(flags: T): FlagsDefinition<T> {
+export function defineFlags<const T extends FlagsShape<T>>(flags: T): FlagsDefinition<T> {
   if (typeof flags !== "object" || flags === null || Array.isArray(flags)) invalid("defineFlags() takes an object of flags, such as { newEditor: { default: false } }.")
   for (const [name, flag] of Object.entries(flags)) checkFlag(name, flag)
   return Object.freeze({ [brand]: true, flags: Object.freeze({ ...flags }) })

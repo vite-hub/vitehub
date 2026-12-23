@@ -36,7 +36,7 @@ export interface ValuesFlag<V extends string = string> extends FlagOptions {
 export type AnyFlag = BooleanFlag | ValuesFlag
 
 /** The argument of `defineFlags()`: each flag is a `BooleanFlag` or a `ValuesFlag` of its own values. */
-export type FlagsInput<T> = { [K in keyof T]: T[K] extends { values: readonly (infer V extends string)[] } ? ValuesFlag<V> : BooleanFlag }
+export type FlagsShape<T> = { [K in keyof T]: T[K] extends { values: readonly (infer V extends string)[] } ? ValuesFlag<V> : BooleanFlag }
 
 /** The value type of one flag. */
 export type FlagValue<F> = F extends { values: readonly (infer V extends string)[] } ? V : boolean

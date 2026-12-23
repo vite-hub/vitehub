@@ -11,8 +11,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts"
 
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
-import { defineFlags, percentBucket, setFlagChoice, useFlags } from "../src/index.ts"
-import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, setFlagRule } from "../src/runtime.ts"
+import { percentBucket } from "../src/evaluate.ts"
+import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
+import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
 import { createFlagsState } from "../src/vue.ts"
 
 import type { FlagsStore } from "../src/database.ts"
@@ -22,6 +23,7 @@ const definition = defineFlags({
   listLayout: { values: ["list", "grid"], default: "list", public: true },
   fastImport: { default: ({ user }) => user?.role?.split(",").includes("admin") ?? false },
   internalTool: { default: false },
+  betaSearch: { default: false, userChoice: true },
 })
 
 const ada = { id: "ada", role: "user" }
@@ -166,7 +168,7 @@ describe("flags without a Database", () => {
     const log = vi.fn()
     const broken: FlagsStore = { ...(await sqliteStore()), read: async () => { throw new Error("offline") } }
     installFlags({ definition, store: broken, log })
-    expect(await useFlags({ user: grace })).toEqual({ newEditor: false, listLayout: "list", fastImport: true, internalTool: false })
+    expect(await useFlags({ user: grace })).toEqual({ newEditor: false, listLayout: "list", fastImport: true, internalTool: false, betaSearch: false })
     expect(log).toHaveBeenCalledTimes(1)
   })
 })
@@ -190,7 +192,6 @@ describe("the flags route", () => {
       headers: { "content-type": "application/json", "origin": origin, "x-forwarded-proto": "https", "x-user": "ada", ...headers },
       body: JSON.stringify({ value: true }),
     }))
-    expect((await put("internalTool")).status).toBe(403)
     expect((await put("newEditor", "https://evil.test")).status).toBe(403)
     expect((await put("newEditor", "http://app.test")).status).toBe(403)
     expect((await put("newEditor", "https://app.test", { "sec-fetch-site": "cross-site" })).status).toBe(403)
@@ -198,6 +199,54 @@ describe("the flags route", () => {
     const response = await put("newEditor")
     expect(response.status).toBe(200)
     expect((await response.json()).flags.newEditor).toBe(true)
+  })
+
+  it("tells a browser nothing about the flags it cannot choose", async () => {
+    await route()
+    const put = (name: string, user = "ada") => handleFlagsRequest(new Request(`https://app.test/_vitehub/flags/${name}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-user": user },
+      body: JSON.stringify({ value: "secret" }),
+    }))
+    for (const name of ["internalTool", "nope"]) {
+      const response = await put(name, "nobody")
+      expect(response.status).toBe(401)
+      expect((await response.json()).code).toBe("FLAGS_SIGNED_OUT")
+    }
+    const answers = await Promise.all(["internalTool", "nope", "listLayout", "betaSearch"].map(async (name) => {
+      const response = await put(name)
+      return { status: response.status, body: await response.json() }
+    }))
+    expect(answers[0]).toMatchObject({ status: 403, body: { code: "FLAGS_CHOICE_REFUSED" } })
+    for (const answer of answers) expect(answer).toEqual(answers[0])
+    expect(JSON.stringify(answers[0])).not.toMatch(/internalTool|true or false/)
+  })
+})
+
+describe("flags when the Auth user read fails", () => {
+  it("reads the flags of a visitor who is not signed in, logs once, and refuses a choice", async () => {
+    const log = vi.fn()
+    const store = counted(await sqliteStore())
+    installFlags({ definition, store, log, readUser: async () => {
+      throw new Error("session store down")
+    } })
+    const request = new Request("https://app.test/")
+    expect((await useFlags(request)).newEditor).toBe(false)
+    expect((await readPublicFlags(request)).signedIn).toBe(false)
+    expect(log).toHaveBeenCalledOnce()
+    const [error] = await setFlagChoice(request, "newEditor", true)
+    expect(error?.code).toBe("FLAGS_USER_FAILED")
+    expect(error?.status).not.toBe(401)
+    expect((await store.read("ada")).choices.size).toBe(0)
+  })
+})
+
+describe("readPublicFlags", () => {
+  it("skips the Database when no flag is public", async () => {
+    const store = counted(await sqliteStore())
+    installFlags({ definition: defineFlags({ internalTool: { default: false } }), store, readUser: async () => ada })
+    expect(await readPublicFlags(new Request("https://app.test/"))).toEqual({ flags: {}, signedIn: true })
+    expect(store.reads).toBe(0)
   })
 })
 
@@ -212,6 +261,17 @@ describe("createFlagsState", () => {
     await chosen
     answers[0]!({ newEditor: false })
     await refreshed
+    expect(state.values.newEditor).toBe(true)
+  })
+
+  it("returns the error of the flags route as [error, data], with its code", async () => {
+    const refusal = { code: "FLAGS_CHOICE_REFUSED", name: "FLAGS_CHOICE_REFUSED", why: "No.", fix: "Fix it.", docs: "https://vitehub.dev/docs/flags/diagnostics/flags_choice_refused" }
+    const answers = [Response.json(refusal, { status: 403 }), Response.json({ flags: { newEditor: true }, signedIn: true })]
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch: async () => answers.shift()! })
+    const [error, refused] = await state.choose("internalTool", true)
+    expect(refused).toBeUndefined()
+    expect(error).toMatchObject({ code: "FLAGS_CHOICE_REFUSED", why: "No.", status: 403 })
+    expect(await state.choose("newEditor", true)).toEqual([undefined, { flag: "newEditor", value: true }])
     expect(state.values.newEditor).toBe(true)
   })
 })

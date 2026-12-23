@@ -6,7 +6,7 @@
 
 | Entry | Purpose |
 | --- | --- |
-| `@vite-hub/flags` | `defineFlags()`, `useFlags()`, `setFlagChoice()`, `evaluateFlag()`, `percentBucket()`, `flagsErrors` |
+| `@vite-hub/flags` | `defineFlags()`, `useFlags()`, `setFlagChoice()`, `flagsErrors` |
 | `@vite-hub/flags/vue` | `useFlags()`, `refreshFlags()`, `setFlagChoice()`, `createFlagsState()`, `flagsStateKey` |
 | `@vite-hub/flags/database` | `flagsSchema`, `flagsPostgresSchema`, `flagsTables`, `flagsPostgresTables`, `flagsTableNames`, `createDrizzleFlagsStore()` |
 | `@vite-hub/flags/runtime` | `installFlags()`, `handleFlagsRequest()`, `listFlags()`, `setFlagRule()`, `clearFlagRule()`, `explainFlag()` |

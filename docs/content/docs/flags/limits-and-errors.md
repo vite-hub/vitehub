@@ -15,7 +15,7 @@ icon: i-lucide-circle-alert
 
 ## Handle errors
 
-`useFlags()` never fails a request. When the Database fails, each flag uses its default and Flags logs one error per request. `setFlagChoice()` and the operations return `[error, data]`. Errors in `server/flags.ts` stop the build.
+`useFlags()` never fails a request. When the Database fails, each flag uses its default, and when the Auth user read fails, the request gets the values of a visitor who is not signed in. Flags logs one error per request. `setFlagChoice()` and the operations return `[error, data]`. Errors in `server/flags.ts` stop the build.
 
 ## Diagnostics
 
@@ -30,3 +30,4 @@ icon: i-lucide-circle-alert
 | [`FLAGS_RULE_INVALID`](/docs/flags/diagnostics/flags_rule_invalid) | A rule has a wrong value or condition. |
 | [`FLAGS_SIGNED_OUT`](/docs/flags/diagnostics/flags_signed_out) | A choice without a signed-in user. |
 | [`FLAGS_UNKNOWN`](/docs/flags/diagnostics/flags_unknown) | No flag has this name. |
+| [`FLAGS_USER_FAILED`](/docs/flags/diagnostics/flags_user_failed) | Flags could not read the signed-in user. |

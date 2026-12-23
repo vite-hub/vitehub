@@ -5,8 +5,13 @@
  * hydration, after sign-in and sign-out, and after `setFlagChoice()`. Without a provided state, the browser reads the
  * flags route on first use, and server rendering gets an empty record, so no user's values leak into shared HTML.
  */
+import { toResultError } from "@vite-hub/runtime"
+import { Diagnostic } from "nostics"
 import { getCurrentInstance, inject, reactive, readonly } from "vue"
 
+import { flagsErrors } from "./errors.ts"
+
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InjectionKey } from "vue"
 import type { FlagName, FlagValue, RegisteredFlags } from "./types.ts"
 
@@ -25,7 +30,7 @@ export interface FlagsState {
   /** The values belong to the visitor. `false` after server rendering of a route that a cache can share. */
   personal: boolean
   refresh: () => Promise<void>
-  choose: (name: string, value: boolean | string | null) => Promise<void>
+  choose: <V extends boolean | string | null>(name: string, value: V) => Promise<Result<{ flag: string, value: V }>>
 }
 
 export interface CreateFlagsStateOptions {
@@ -38,11 +43,28 @@ export interface CreateFlagsStateOptions {
 /** The key of the provided state. The ViteHub Nuxt plugin provides it. */
 export const flagsStateKey: InjectionKey<FlagsState> = Symbol.for("vitehub.flags.state")
 
-async function readPayload(response: Response): Promise<FlagsPayload> {
+function routeError(status: number, body: unknown): ResultError | undefined {
+  const field = (key: string) => {
+    const value: unknown = typeof body === "object" && body !== null ? Reflect.get(body, key) : undefined
+    return typeof value === "string" ? value : undefined
+  }
+  const code = field("code")
+  const why = field("why")
+  if (!code?.startsWith("FLAGS_") || why === undefined) return undefined
+  const error = toResultError(new Diagnostic({ code, why, fix: field("fix"), docs: field("docs") }))
+  Object.defineProperty(error, "status", { configurable: true, enumerable: false, value: status })
+  return error
+}
+
+async function readPayload(response: Response): Promise<FlagsPayload | ResultError> {
   const body: unknown = await response.json()
-  if (!response.ok) throw new Error(`[vitehub] The flags route answered ${response.status}: ${JSON.stringify(body)}`)
-  // SAFETY: the flags route answers this shape for a 2xx status.
-  return body as FlagsPayload
+  if (response.ok) {
+    // SAFETY: the flags route answers this shape for a 2xx status.
+    return body as FlagsPayload
+  }
+  const error = routeError(response.status, body)
+  if (!error) throw new Error(`[vitehub] The flags route answered ${response.status}: ${JSON.stringify(body)}`)
+  return error
 }
 
 /** A reactive flags state that reads `url`. */
@@ -50,10 +72,12 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
   let started = 0
-  const latest = async (send: () => Promise<Response>) => {
+  const latest = async (send: () => Promise<Response>): Promise<ResultError | undefined> => {
     const ticket = ++started
     const payload = await readPayload(await send())
+    if (payload instanceof Error) return payload
     if (ticket === started) apply(payload)
+    return undefined
   }
   const apply = (payload: FlagsPayload) => {
     for (const key of Object.keys(values)) if (!Object.hasOwn(payload.flags, key)) Reflect.deleteProperty(values, key)
@@ -63,13 +87,19 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const state: FlagsState = reactive({
     values,
     personal: options.initial?.personal ?? false,
-    refresh: () => latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } })),
-    choose: (name, value) => latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
-      body: JSON.stringify({ value }),
-      credentials: "same-origin",
-      headers: { "accept": "application/json", "content-type": "application/json" },
-      method: "PUT",
-    })),
+    async refresh() {
+      const error = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }))
+      if (error) throw error
+    },
+    async choose(name, value) {
+      const error = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
+        body: JSON.stringify({ value }),
+        credentials: "same-origin",
+        headers: { "accept": "application/json", "content-type": "application/json" },
+        method: "PUT",
+      }))
+      return error ? [error, undefined] : [undefined, { flag: name, value }]
+    },
   })
   if ("window" in globalThis) browserState = state
   return state
@@ -102,7 +132,13 @@ export async function refreshFlags(): Promise<void> {
   await currentState()?.refresh()
 }
 
-/** Store the visitor's own choice for a flag with `userChoice: true`, then read the flags again. `null` clears it. */
-export async function setFlagChoice<N extends FlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<void> {
-  await currentState()?.choose(name, value)
+/**
+ * Store the visitor's own choice for a flag with `public: true` and `userChoice: true`, then read the flags again.
+ * `null` clears it. It returns `[error, data]` with the codes of the server's `setFlagChoice()`.
+ */
+export async function setFlagChoice<N extends FlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+  const state = currentState()
+  if (!state) return [flagsErrors.FLAGS_NOT_INSTALLED(), undefined]
+  const [error] = await state.choose(name, value)
+  return error ? [error, undefined] : [undefined, { flag: name, value }]
 }

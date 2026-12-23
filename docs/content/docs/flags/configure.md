@@ -51,11 +51,12 @@ A flag with `userChoice: true` takes a value from each signed-in user. Set it fr
 ```ts
 import { setFlagChoice } from 'vite-hub/flags/vue'
 
-await setFlagChoice('newEditor', true)
+const [error] = await setFlagChoice('newEditor', true)
+if (error) console.error(error.code)
 await setFlagChoice('newEditor', null) // clear the choice
 ```
 
-Or from server code with `setFlagChoice(event, 'newEditor', true)`. Flags without `userChoice` refuse a choice with [`FLAGS_CHOICE_REFUSED`](/docs/flags/diagnostics/flags_choice_refused).
+Or from server code with `setFlagChoice(event, 'newEditor', true)`. Both return `[error, data]`. Flags without `userChoice` refuse a choice with [`FLAGS_CHOICE_REFUSED`](/docs/flags/diagnostics/flags_choice_refused). The browser can choose only flags that also have `public: true`.
 
 ViteHub reads the value in this order:
 

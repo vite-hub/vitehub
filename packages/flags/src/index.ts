@@ -1,8 +1,7 @@
-export { defineFlags, isFlagsDefinition } from "./define.ts"
-export { evaluateFlag, percentBucket } from "./evaluate.ts"
+export { defineFlags } from "./define.ts"
 export { flagsErrors } from "./errors.ts"
 export { setFlagChoice, useFlags } from "./runtime.ts"
-export type { FlagsInput, FlagsRequest } from "./runtime.ts"
+export type { FlagsInput } from "./runtime.ts"
 export type {
   AnyFlag,
   BooleanFlag,

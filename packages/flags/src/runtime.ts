@@ -15,10 +15,9 @@ import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
 import type { AnyFlag, FlagExplanation, FlagName, FlagRule, FlagUser, FlagValue, FlagValues, RegisteredFlags } from "./types.ts"
 
-/** A request: a Nitro or H3 event, or a `Request`. */
-export type FlagsRequest = object
+type FlagsRequest = object
 
-/** What `useFlags()` reads: a request with a ViteHub Auth session, or a user for jobs and scripts. */
+/** What `useFlags()` reads: a Nitro or H3 event or a `Request` with a ViteHub Auth session, or a user for jobs and scripts. */
 export type FlagsInput = FlagsRequest | { user: FlagUser | null }
 
 export interface InstallFlagsOptions {
@@ -37,6 +36,11 @@ interface InstalledFlags {
   log: (message: string, error: unknown) => void
 }
 
+interface UserRead {
+  user: FlagUser | null
+  failed: boolean
+}
+
 interface RequestState {
   user: FlagUser | null
   snapshot: FlagsSnapshot
@@ -44,6 +48,7 @@ interface RequestState {
 
 const installedKey = Symbol.for("vitehub.flags.installed")
 const requests = new WeakMap<object, Promise<RequestState>>()
+const users = new WeakMap<object, Promise<UserRead>>()
 const emptySnapshot = (): FlagsSnapshot => ({ rules: new Map(), choices: new Map() })
 
 /** Install the flags of the app. The generated Nitro plugin calls it; a test calls it with a store. */
@@ -87,16 +92,32 @@ async function readSnapshot(installed: InstalledFlags, user: FlagUser | null): P
   }
 }
 
-async function readUser(installed: InstalledFlags, input: FlagsInput): Promise<FlagUser | null> {
-  if (isUserInput(input)) return input.user
-  return installed.readUser ? await installed.readUser(input) : null
+async function readRequestUser(installed: InstalledFlags, request: FlagsRequest): Promise<UserRead> {
+  if (!installed.readUser) return { user: null, failed: false }
+  try {
+    return { user: await installed.readUser(request), failed: false }
+  }
+  catch (error) {
+    installed.log("[vitehub] Flags could not read the signed-in user, so the request has the flags of a visitor who is not signed in.", flagsErrors.FLAGS_USER_FAILED({ cause: error }))
+    return { user: null, failed: true }
+  }
+}
+
+function readUser(installed: InstalledFlags, input: FlagsInput): Promise<UserRead> {
+  if (isUserInput(input)) return Promise.resolve({ user: input.user, failed: false })
+  let read = users.get(input)
+  if (!read) {
+    read = readRequestUser(installed, input)
+    users.set(input, read)
+  }
+  return read
 }
 
 function requestState(installed: InstalledFlags, input: FlagsInput): Promise<RequestState> {
   if (isUserInput(input)) return readSnapshot(installed, input.user).then(snapshot => ({ user: input.user, snapshot }))
   let state = requests.get(input)
   if (!state) {
-    state = readUser(installed, input).then(async user => ({ user, snapshot: await readSnapshot(installed, user) }))
+    state = readUser(installed, input).then(async ({ user }) => ({ user, snapshot: await readSnapshot(installed, user) }))
     requests.set(input, state)
   }
   return state
@@ -121,6 +142,7 @@ export async function useFlags(input: FlagsInput): Promise<FlagValues<Registered
 /** The values of the `public: true` flags, which the browser may read, and whether a user is signed in. */
 export async function readPublicFlags(input: FlagsInput): Promise<{ flags: Record<string, boolean | string>, signedIn: boolean }> {
   const installed = installedFlags()
+  if (!Object.values(installed.flags).some(flag => flag.public === true)) return { flags: {}, signedIn: (await readUser(installed, input)).user !== null }
   const state = await requestState(installed, input)
   return { flags: evaluateAll(installed, state, flag => flag.public === true), signedIn: state.user !== null }
 }
@@ -129,30 +151,46 @@ function knownFlag(installed: InstalledFlags, name: string): AnyFlag | undefined
   return Object.hasOwn(installed.flags, name) ? installed.flags[name] : undefined
 }
 
-/**
- * Store the user's own choice for a flag with `userChoice: true`; `null` clears it. Any other flag returns
- * `FLAGS_CHOICE_REFUSED`, so a route that forwards the name cannot turn on an internal flag.
- */
-export async function setFlagChoice<N extends FlagName>(input: FlagsInput, name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+async function storeChoice(input: FlagsInput, name: string, value: unknown, fromBrowser: boolean): Promise<Result<{ flag: string, value: boolean | string | null }>> {
   const installed = installedFlags()
+  const { user, failed } = await readUser(installed, input)
+  if (failed) return [flagsErrors.FLAGS_USER_FAILED(), undefined]
+  if (!user) return [flagsErrors.FLAGS_SIGNED_OUT(), undefined]
   const flag = knownFlag(installed, name)
+  if (fromBrowser && !(flag?.public && flag.userChoice)) return [flagsErrors.FLAGS_CHOICE_REFUSED(), undefined]
   if (!flag) return [flagsErrors.FLAGS_UNKNOWN({ flag: name }), undefined]
-  if (!flag.userChoice) return [flagsErrors.FLAGS_CHOICE_REFUSED({ flag: name }), undefined]
-  if (value !== null && !isFlagValue(flag, value)) {
+  if (!flag.userChoice) return [flagsErrors.FLAGS_CHOICE_REFUSED(), undefined]
+  const choice = value === null || isFlagValue(flag, value) ? value : undefined
+  if (choice === undefined) {
     return [flagsErrors.FLAGS_CHOICE_INVALID({ message: `The flag ${name} takes ${flag.values ? flag.values.join(", ") : "true or false"}, not ${JSON.stringify(value)}.` }), undefined]
   }
-  const user = await readUser(installed, input)
-  if (!user) return [flagsErrors.FLAGS_SIGNED_OUT(), undefined]
   const store = installed.store
   if (!store) return [flagsErrors.FLAGS_DATABASE_FAILED(), undefined]
   try {
-    await store.setChoice(name, user.id, value)
+    await store.setChoice(name, user.id, choice)
   }
   catch (error) {
     return [flagsErrors.FLAGS_DATABASE_FAILED({ cause: error }), undefined]
   }
   if (!isUserInput(input)) requests.delete(input)
-  return [undefined, { flag: name, value }]
+  return [undefined, { flag: name, value: choice }]
+}
+
+/**
+ * Store the user's own choice for a flag with `userChoice: true`; `null` clears it. Any other flag returns
+ * `FLAGS_CHOICE_REFUSED`, so a route that forwards the name cannot turn on an internal flag.
+ */
+export async function setFlagChoice<N extends FlagName>(input: FlagsInput, name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+  // SAFETY: storeChoice() stores only a value of the flag `name` and returns that name and value.
+  return await storeChoice(input, name, value, false) as Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>
+}
+
+/**
+ * The choice of the flags route. Only a flag with `public: true` and `userChoice: true` takes it, and every other
+ * name, also of a flag that does not exist, gets the same `FLAGS_CHOICE_REFUSED`, so the browser learns no flag names.
+ */
+export async function setBrowserFlagChoice(request: FlagsRequest, name: string, value: unknown): Promise<Result<{ flag: string, value: boolean | string | null }>> {
+  return await storeChoice(request, name, value, true)
 }
 
 /** One flag of the code or of the Database, for `flags.list`. A stale flag is stored but no longer in the code. */
