@@ -58,18 +58,48 @@
     "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 1",
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
     "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
     "framework": "react",
     "field": "unmount",
     "match": "media query listeners: 1",
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
     "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
     "framework": "svelte",
     "field": "unmount",
     "match": "media query listeners: 1",
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
     "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
@@ -114,13 +144,6 @@
     "reference": " type=\"text\" value=\"alpha\">",
     "port": " type=\"text\" value=\"beta\">",
     "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
-  },
-  {
-    "framework": "react",
-    "field": "tree",
-    "match": "--vh-hold",
-    "example": "hold-to-delete",
-    "reason": "React StrictMode mounts the item, cleans it up and mounts it again. The cleanup of the hold engine leaves --vh-hold: 0 on the button; the Vue item is mounted once and never has it. The CSS reads var(--vh-hold, 0), so the paint is the same."
   },
   {
     "framework": "svelte",

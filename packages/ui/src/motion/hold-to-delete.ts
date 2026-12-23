@@ -334,7 +334,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     fill.style.opacity = "";
     can.style.color = "";
     text.style.opacity = "";
-    button.style.setProperty("--vh-hold", "0");
+    button.style.removeProperty("--vh-hold");
     setLid();
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
   }
