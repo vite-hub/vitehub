@@ -1708,6 +1708,8 @@ describe("vitehub", () => {
     config: Record<string, unknown>,
     serverDir = "/app/.output/server",
     rootDir = "/app",
+    dir = join(rootDir, ".output"),
+    publicDir = join(dir, "public"),
   ) {
     const plugins = vitehub(options)
     const preset = dependencyPluginByName(plugins, "vite-hub/deployment-host")
@@ -1720,7 +1722,7 @@ describe("vitehub", () => {
       options: {
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
-        output: { dir: join(rootDir, ".output"), publicDir: join(rootDir, ".output/public"), serverDir },
+        output: { dir, publicDir, serverDir },
         preset: "cloudflare_module",
         rootDir,
       },
@@ -1733,6 +1735,21 @@ describe("vitehub", () => {
   function runBuildBefore(nitro: { hooks: { hook: ReturnType<typeof vi.fn> } }) {
     for (const [name, callback] of nitro.hooks.hook.mock.calls) if (name === "build:before") callback()
   }
+
+  it("updates the Sandbox deploy command when the Cloudflare server starts inside the public folder", async () => {
+    const { nitro } = await cloudflareCommands(
+      { host: "cloudflare", sandbox: { tasks: true } },
+      {},
+      "/app/dist/_worker.js",
+      "/app",
+      "/app/dist",
+      "/app/dist",
+    )
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json --containers-rollout=gradual")
+  })
 
   it("moves a Cloudflare server folder that another plugin put inside the public folder to the standard layout", async () => {
     const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
@@ -1808,6 +1825,8 @@ describe("vitehub", () => {
     })
     expect(modules[1]).toBe(userModule)
     userModule(nitro)
+    nitro.options.output.publicDir = nitro.options.output.dir
+    runBuildBefore(nitro)
     expect(commands.deploy).toBe("node ./deploy.mjs")
   })
 

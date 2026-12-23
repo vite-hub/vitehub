@@ -1010,16 +1010,20 @@ function deploymentNitroModule(
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
+      const deployCommand = () => {
+        const { dir, serverDir } = nitro.options.output
+        const config = outputRelativeArgument(dir, join(serverDir, "wrangler.json"))
+        return `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
+      }
+      const generated = nitro.options.cloudflare.deployConfig !== false && !isDeployCommandOwned() ? deployCommand() : undefined
+      if (generated) nitro.options.commands.deploy = generated
       nitro.hooks.hook("build:before", () => {
         const { output, rootDir } = nitro.options
         if (!isPathInside(output.publicDir, output.serverDir)) return
         const dir = resolve(rootDir, plan.output.directory)
         nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
+        if (generated && nitro.options.commands.deploy === generated && nitro.options.cloudflare?.deployConfig !== false) nitro.options.commands.deploy = deployCommand()
       })
-    }
-    if (plan.host === "cloudflare" && nitro.options.cloudflare?.deployConfig !== false && !isDeployCommandOwned()) {
-      const config = outputRelativeArgument(nitro.options.output.dir, join(nitro.options.output.serverDir, "wrangler.json"))
-      nitro.options.commands.deploy = `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
     }
     let serverPackages: DenoServerPackages | undefined
     if (plan.output.packaging === "deno-node-modules") {
