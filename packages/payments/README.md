@@ -51,8 +51,8 @@ if (!error) return Response.redirect(checkout.url, 303)
 - Then `onPaid` runs. While it runs, the row is claimed for 5 minutes, and the same event answers `409`, so Stripe sends it again later. When `onPaid` returns, the order is `fulfilled`. When it throws, or the process stops, the next delivery after the claim ends runs it again with a higher `attempts`. An `onPaid` that runs longer than 5 minutes can run two times at the same moment. Stripe sends an event again for up to 3 days in live mode; after that, `vitehub payments retry <order>` runs `onPaid` for a `paid` order.
 - `checkout.session.expired` and `checkout.session.async_payment_failed` mark the order `failed` only while it is `open` with that session. A late event does not change a paid order. A paid event that comes after the failed event of the same session still runs `onPaid`. A new checkout clears the old session, so its events do not change the new attempt.
 - When the clock says that a session expired, `checkout()` asks Stripe first. `complete` returns `PAYMENTS_PROCESSING` and keeps the session, `expired` opens a new session, and `open` keeps the session. A processing bank payment keeps its session until `async_payment_failed`.
-- `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe.
-- Deleting an Auth user clears the email and the user id of its orders. The rows stay for the accounts.
+- `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe. The charge carries the order id and the creation time of its row in metadata, so a refund that comes before the paid event still finds the order. After a full refund, the paid event does not run `onPaid`. After a partial one, `onPaid` runs and gets `refundedAmount`. A refund of a charge that ViteHub did not open answers `200` and changes nothing.
+- Deleting an Auth user clears the email and the user id of its orders. The rows stay for the accounts, and no later event stores an email on them again.
 
 ## Local driver
 

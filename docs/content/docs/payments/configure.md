@@ -50,4 +50,4 @@ await payments.checkout({
 })
 ```
 
-ViteHub always sets `mode`, `line_items`, `client_reference_id`, `metadata[vitehub_order]`, `success_url`, `cancel_url`, and `customer_email`. Your values for these fields do not apply, also in nested or bracket form such as `line_items[1]`. Your other `metadata` keys go to Stripe.
+ViteHub always sets `mode`, `line_items`, `client_reference_id`, `success_url`, `cancel_url`, and `customer_email`. Your values for these fields do not apply, also in nested or bracket form such as `line_items[1]`. ViteHub also sets the `vitehub_order` and `vitehub_created_at` keys of `metadata` and of `payment_intent_data[metadata]`, so that a refund finds its order. You cannot change or clear these keys. Your other `metadata` and `payment_intent_data` keys go to Stripe.

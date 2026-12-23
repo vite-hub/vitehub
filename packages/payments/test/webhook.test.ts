@@ -25,6 +25,17 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     return { ...made, db, session: checkout!.session }
   }
 
+  function refund(session: string, amount: number, fields: Record<string, unknown> = {}) {
+    return { type: "charge.refunded", object: { id: "ch_1", payment_intent: `pi_${session}`, amount_refunded: amount, refunded: amount >= 1990, metadata: { vitehub_order: "order-1", vitehub_created_at: "1800000000000" }, ...fields } }
+  }
+
+  async function deleteUser(runtime: ReturnType<typeof makeRuntime>["runtime"], user: string) {
+    const app = {}
+    runtime.registerUserData(app)
+    const { viteHubUserData } = await import("@vite-hub/internal/runtime/user-data")
+    await viteHubUserData(app)[0]!.delete(user)
+  }
+
   it("runs onPaid once when Stripe sends the same event again", async () => {
     const onPaid = vi.fn()
     const { runtime, session } = await opened(onPaid)
@@ -167,6 +178,36 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "refunded", refundedAmount: 1990 })
   })
 
+  it("ends refunded and skips onPaid when a full refund comes before the paid event", async () => {
+    const onPaid = vi.fn()
+    const { runtime, session } = await opened(onPaid)
+    for (let delivery = 0; delivery < 2; delivery++) expect((await runtime.fetch(await signedRequest(refund(session, 1990)))).status).toBe(200)
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(200)
+    expect(onPaid).not.toHaveBeenCalled()
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "refunded", refundedAmount: 1990, paymentIntent: `pi_${session}` })
+  })
+
+  it("runs onPaid and keeps the refunded amount when a partial refund comes before the paid event", async () => {
+    const onPaid = vi.fn()
+    const { runtime, session } = await opened(onPaid)
+    for (let delivery = 0; delivery < 2; delivery++) expect((await runtime.fetch(await signedRequest(refund(session, 500)))).status).toBe(200)
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(200)
+    expect(onPaid).toHaveBeenCalledTimes(1)
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ refundedAmount: 500, paidAmount: 1990 }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", refundedAmount: 500 })
+    await runtime.fetch(await signedRequest(refund(session, 1990, { metadata: null })))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "refunded", refundedAmount: 1990 })
+  })
+
+  it("answers 200 and changes nothing for a refund of a charge that ViteHub did not open", async () => {
+    const { runtime } = await opened()
+    const [, before] = await runtime.get("order-1")
+    for (const fields of [{ metadata: { vitehub_order: "order-1", vitehub_created_at: "1700000000000" } }, { metadata: { vitehub_order: "order-1" } }, { metadata: null }]) {
+      expect((await runtime.fetch(await signedRequest(refund("cs_other_app", 1990, fields)))).status).toBe(200)
+    }
+    expect((await runtime.get("order-1"))[1]).toEqual(before)
+  })
+
   it("refuses a body with a wrong signature or another currency", async () => {
     const onPaid = vi.fn()
     const { runtime, session } = await opened(onPaid)
@@ -196,5 +237,24 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     const { viteHubUserData } = await import("@vite-hub/internal/runtime/user-data")
     await viteHubUserData(app)[0]!.delete("user-1")
     expect((await runtime.get("order-1"))[1]).toMatchObject({ email: null, amount: 1990 })
+  })
+
+  it("stores no email again after the user is deleted, also on a repeated paid event", async () => {
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid)
+    const [, checkout] = await runtime.checkout({ ...order(), user: "user-1" })
+    await deleteUser(runtime, "user-1")
+    for (let delivery = 0; delivery < 2; delivery++) expect((await runtime.fetch(await signedRequest(completed(checkout!.session)))).status).toBe(200)
+    expect(onPaid).toHaveBeenCalledTimes(1)
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ email: null }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", email: null })
+  })
+
+  it("stores the email of the payer on a guest order", async () => {
+    const db = await open()
+    const { runtime } = makeRuntime(db, () => {})
+    const [, checkout] = await runtime.checkout({ ...order(), email: undefined })
+    await runtime.fetch(await signedRequest(completed(checkout!.session)))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", email: "payer@example.com" })
   })
 })

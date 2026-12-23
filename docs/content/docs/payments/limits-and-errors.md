@@ -16,7 +16,9 @@ icon: i-lucide-circle-alert
 
 - A repeated paid event does not run `onPaid` again after it returned.
 - An `expired` or `async_payment_failed` event changes only an open order with that session. A late one leaves a paid order as it is. A paid event after the failed event of the same session still runs `onPaid`.
-- An event for a session that ViteHub did not open answers 200 and changes nothing.
+- An event for a session that ViteHub did not open answers 200 and changes nothing. So does a `charge.refunded` event for a charge that ViteHub did not open, also when another app on the same Stripe account uses the same order ids.
+- A refund can come before the paid event. After a full refund, the order is `refunded` and the paid event does not run `onPaid`. After a partial refund, the paid event runs `onPaid`, and the payment has the `refundedAmount`.
+- After you delete the user of an order, no later event or retry stores an email on that order, and `onPaid` gets `email: null`.
 - When the clock says that a session expired, `checkout()` asks Stripe for the state of the session before it opens a new one. If Stripe completed the session, `checkout()` returns `PAYMENTS_PROCESSING` and keeps the session, so its late event still completes the order. If Stripe refuses the call, `checkout()` returns `PAYMENTS_CHECKOUT_FAILED`. If the network fails, it returns `PAYMENTS_STRIPE_UNREACHABLE`. In both cases it changes nothing.
 - A bank payment that Stripe is still clearing keeps its session after the session expires. Only an `async_payment_failed` event opens the order again.
 

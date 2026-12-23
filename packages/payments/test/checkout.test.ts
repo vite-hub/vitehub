@@ -208,7 +208,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
 
 it("passes Stripe options through and keeps the order fields", () => {
   const form = checkoutSessionForm({
-    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
+    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
     params: { "locale": "es", "allow_promotion_codes": true, "custom_text": { submit: { message: "Sold by Shop" } }, "discounts": [{ promotion_code: "promo_1" }], "mode": "subscription" },
   })
   expect(Object.fromEntries(form)).toMatchObject({
@@ -224,7 +224,7 @@ it("passes Stripe options through and keeps the order fields", () => {
 
 it("drops the Stripe options that would change the charge or the order fields", () => {
   const form = checkoutSessionForm({
-    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
+    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
     params: {
       "line_items": [{ quantity: 1 }, { price: "price_extra", quantity: 3 }],
       "line_items[0][adjustable_quantity][enabled]": true,
@@ -234,6 +234,8 @@ it("drops the Stripe options that would change the charge or the order fields", 
       "customer_email": "other@example.com",
       "metadata": { vitehub_order: "other", campaign: "spring" },
       "metadata[vitehub_order]": "other",
+      "payment_intent_data": { description: "Book order", metadata: { vitehub_created_at: "1", campaign: "spring" } },
+      "payment_intent_data[metadata][vitehub_order]": "other",
     },
   })
   expect([...form.keys()].filter(key => key.startsWith("line_items")).sort()).toEqual([
@@ -242,9 +244,28 @@ it("drops the Stripe options that would change the charge or the order fields", 
     "line_items[0][price_data][unit_amount]",
     "line_items[0][quantity]",
   ])
-  expect(Object.fromEntries(form)).toMatchObject({ "client_reference_id": "o1", "success_url": "https://a.test/ok", "metadata[vitehub_order]": "o1", "metadata[campaign]": "spring" })
+  expect(Object.fromEntries(form)).toMatchObject({
+    "client_reference_id": "o1",
+    "success_url": "https://a.test/ok",
+    "metadata[vitehub_order]": "o1",
+    "metadata[campaign]": "spring",
+    "payment_intent_data[description]": "Book order",
+    "payment_intent_data[metadata][vitehub_order]": "o1",
+    "payment_intent_data[metadata][vitehub_created_at]": "1700",
+    "payment_intent_data[metadata][campaign]": "spring",
+  })
   expect(form.has("cancel_url[x]")).toBe(false)
   expect(form.has("customer_email")).toBe(false)
+})
+
+it("keeps the vitehub metadata when the Stripe options try to clear it", () => {
+  const form = checkoutSessionForm({
+    order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
+    params: { "metadata": "", "payment_intent_data[metadata]": "" },
+  })
+  expect(form.has("metadata")).toBe(false)
+  expect(form.has("payment_intent_data[metadata]")).toBe(false)
+  expect(form.get("payment_intent_data[metadata][vitehub_order]")).toBe("o1")
 })
 
 it("sends an idempotency key that fetch accepts for a non-Latin order id", async () => {

@@ -23,7 +23,7 @@ icon: i-lucide-code-2
 | `currency` | A three-letter ISO 4217 code, such as `eur`. |
 | `name` | The line that the payer sees. |
 | `email` | Optional. Stripe fills it in for the payer. |
-| `user` | Optional. The user id. Deleting that user clears the email of the order. |
+| `user` | Optional. The user id. Deleting that user clears the email of the order, and no later event stores it again. |
 | `successUrl`, `cancelUrl` | Absolute URLs. `{CHECKOUT_SESSION_ID}` becomes the session id. |
 | `stripe` | Optional. More [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
 
