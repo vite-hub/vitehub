@@ -52,7 +52,8 @@ const pinned = (n: number, patch: Partial<CommentThread> = {}) => makeCommentThr
 const press = (key: string, init: KeyboardEventInit = {}, on: EventTarget = document) =>
   on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init }));
 
-function setup(threads: CommentThread[] = [], { options = {}, user = ana }: { options?: CommentsCoreOptions; user?: CommentUser | undefined } = {}) {
+function setup(threads: CommentThread[] = [], { options = {}, user: given }: { options?: CommentsCoreOptions; user?: CommentUser | null } = {}) {
+  const user = given === null ? undefined : given ?? ana;
   const transport = createMemoryTransport({ threads, user: ana, users: [ana, ben] });
   const client = createCommentsClient({ transport, user: ana });
   const view: CommentsCoreView = {
@@ -137,7 +138,7 @@ describe("lists", () => {
   it("reads the user only for the Mine filter and never reads the scope for the page list", () => {
     const read: string[] = [];
     const query = {
-      filters,
+      filters: { ...filters },
       get scope() {
         read.push("scope");
         return "page" as const;
@@ -152,10 +153,8 @@ describe("lists", () => {
     };
     pageComments(threads, query);
     expect(read).toEqual([]);
-    pageComments(threads, { ...query, filters: { ...filters, mine: true }, get userId() {
-      read.push("userId");
-      return ana.id;
-    } });
+    query.filters = { ...filters, mine: true };
+    pageComments(threads, query);
     expect(read).toEqual(["userId", "userId"]);
   });
 });
@@ -359,11 +358,12 @@ describe("drafts and threads", () => {
     composer.dataset.dirty = "true";
     const shakes: unknown[] = [];
     composer.addEventListener("comments:shake", event => shakes.push((event as CustomEvent).detail));
+    core.actions.open("thread-1");
     document.body.append(composer);
 
-    core.actions.open("thread-1");
+    expect(core.actions.close()).toBe(false);
     press("Escape");
-    expect([view.openId, view.blocked, shakes]).toEqual([null, 2, [{ escape: false }, { escape: true }]]);
+    expect([view.openId, view.blocked, shakes]).toEqual(["thread-1", 2, [{ escape: false }, { escape: true }]]);
   });
 
   it("opens a thread, measures its pin, and closes it when it is deleted", async () => {
@@ -481,7 +481,7 @@ describe("permissions", () => {
 
     const can: CommentCan = action => action === "delete";
     expect(setup([], { options: { can }, user: ben }).core.actions.can("delete", target)).toBe(true);
-    expect(setup([], { options: { can }, user: undefined }).core.actions.can("delete", target)).toBe(false);
+    expect(setup([], { options: { can }, user: null }).core.actions.can("delete", target)).toBe(false);
     expect(defaultCommentCan(undefined)("reply", target)).toBe(false);
   });
 });

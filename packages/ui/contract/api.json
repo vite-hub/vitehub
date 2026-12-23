@@ -2336,7 +2336,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         }
       ],
@@ -2513,7 +2513,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -3265,7 +3265,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {

@@ -28,7 +28,8 @@ afterEach(() => {
 });
 
 it("does not compute or render the thread list again when a scroll moves a pin", async () => {
-  const threads = [1, 2].map(n => makeCommentThread(n, { anchor: { kind: "element", selector: "#cta", x: 500, y: 500 } }));
+  const anchor = { kind: "element" as const, selector: "#cta", x: 500, y: 500 };
+  const threads = [makeCommentThread(1, { anchor }), makeCommentThread(2, { anchor }), makeCommentThread(3, { anchor, status: "resolved" })];
   const client = createCommentsClient({ transport: createMemoryTransport({ threads, user: ana, users: [ana] }), user: ana });
   const runs = { counts: 0, list: 0, listed: 0, pageThreads: 0, pins: 0, shown: 0 };
   let comments!: CommentsState;
