@@ -1,4 +1,4 @@
-import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { buildDiagnostics } from "./build-diagnostics.ts"
 /** The host that ViteHub builds for: the `host` option of `vitehub()` and the value of `VITEHUB_HOST`. */
 export type ViteHubHost = "aws-lambda" | "cloudflare" | "deno" | "netlify" | "node" | "vercel"
 export type DeploymentRuntime = "deno" | "node" | "workerd"
@@ -140,7 +140,7 @@ const plans = {
 export function resolveDeploymentPlan(host: ViteHubHost): DeploymentPlan {
   const plan = plans[host]
   if (!plan) {
-    throw internalErrorDiagnostics.INTERNAL_R0001({ message: `Unknown ViteHub host: ${JSON.stringify(host)}.` })
+    throw buildDiagnostics.INTERNAL_R0001({ message: `Unknown ViteHub host: ${JSON.stringify(host)}.` })
   }
   return plan
 }
@@ -176,7 +176,7 @@ export function assertDeploymentService(plan: DeploymentPlan, service: Deploymen
   const hosts = new Intl.ListFormat("en", { type: "disjunction" }).format(hostsProviding(service).map(host => JSON.stringify(host)))
   const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${stopOptions[service] ?? `${option}: false`}\``
   const hostFix = `Build for ${hosts}, or ${stopFix}.`
-  throw internalErrorDiagnostics.INTERNAL_R0002({
+  throw buildDiagnostics.INTERNAL_R0002({
     message: `[vitehub] The ${JSON.stringify(plan.host)} host cannot provide \`${option}\`. ${policy.reason}`,
     fix: driverFix ? `${driverFix} Or: ${hostFix}` : hostFix,
   })
