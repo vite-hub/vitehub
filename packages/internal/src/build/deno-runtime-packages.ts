@@ -14,7 +14,7 @@ import { publishProviderSourcesToDeploymentOutputs } from "./provider-output-sou
 import { copyRuntimePackageFiles } from "./runtime-package-files.ts"
 import { scanModule, walk } from "./scan-module.ts"
 import type { CallExpression, Expression, NewExpression, Node, ScannedModule } from "./scan-module.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { invariant, invariantError } from "../invariant.ts"
 import { isPlainObject } from "../object.ts"
 import { denoDeployRunnerSource } from "./deno-deploy-runner.injected.ts"
@@ -540,7 +540,7 @@ function runtimePackageResolutionPlugin(
 function recordRuntimePackageResolution(packageJsonPaths: Map<string, string>, name: string, packageJsonPath: string): void {
   const existing = packageJsonPaths.get(name)
   if (existing && existing !== packageJsonPath) {
-    throw internalErrorDiagnostics.INTERNAL_B0015({ message: `Deno output imports ${JSON.stringify(name)} from multiple package installations. Bundle one version before deployment.` })
+    throw buildDiagnostics.INTERNAL_B0015({ message: `Deno output imports ${JSON.stringify(name)} from multiple package installations. Bundle one version before deployment.` })
   }
   packageJsonPaths.set(name, packageJsonPath)
 }
@@ -627,26 +627,26 @@ interface RuntimePackageJson {
 
 function parseRuntimePackageJson(source: string): RuntimePackageJson {
   const value: unknown = JSON.parse(source)
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw internalErrorDiagnostics.INTERNAL_B0016({ message: "Expected package.json to contain an object." })
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw buildDiagnostics.INTERNAL_B0016({ message: "Expected package.json to contain an object." })
   // SAFETY: The preceding runtime validation proves the parsed value is a non-null, non-array object.
   const record = value as Record<string, unknown>
   const stringList = (key: string): string[] | undefined => {
     const property = record[key]
     if (property === undefined) return
     if (typeof property === "string") return [property]
-    if (!Array.isArray(property) || !property.every(item => typeof item === "string")) throw internalErrorDiagnostics.INTERNAL_B0017({ message: `Expected package.json ${key} to contain strings.` })
+    if (!Array.isArray(property) || !property.every(item => typeof item === "string")) throw buildDiagnostics.INTERNAL_B0017({ message: `Expected package.json ${key} to contain strings.` })
     return property
   }
   const stringRecord = (key: string): Record<string, string> | undefined => {
     const property = record[key]
     if (property === undefined) return
-    if (!property || typeof property !== "object" || Array.isArray(property) || !Object.values(property).every(item => typeof item === "string")) throw internalErrorDiagnostics.INTERNAL_B0018({ message: `Expected package.json ${key} to contain string values.` })
+    if (!property || typeof property !== "object" || Array.isArray(property) || !Object.values(property).every(item => typeof item === "string")) throw buildDiagnostics.INTERNAL_B0018({ message: `Expected package.json ${key} to contain string values.` })
     // SAFETY: The preceding validation proves every property value is a string.
     return property as Record<string, string>
   }
   const peerMeta = record.peerDependenciesMeta
-  if (peerMeta !== undefined && (!peerMeta || typeof peerMeta !== "object" || Array.isArray(peerMeta))) throw internalErrorDiagnostics.INTERNAL_B0019({ message: "Expected package.json peerDependenciesMeta to contain an object." })
-  if (record.name !== undefined && typeof record.name !== "string") throw internalErrorDiagnostics.INTERNAL_B0020({ message: "Expected package.json name to contain a string." })
+  if (peerMeta !== undefined && (!peerMeta || typeof peerMeta !== "object" || Array.isArray(peerMeta))) throw buildDiagnostics.INTERNAL_B0019({ message: "Expected package.json peerDependenciesMeta to contain an object." })
+  if (record.name !== undefined && typeof record.name !== "string") throw buildDiagnostics.INTERNAL_B0020({ message: "Expected package.json name to contain a string." })
   return {
     cpu: stringList("cpu"),
     dependencies: stringRecord("dependencies"),
@@ -726,7 +726,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   packageJsonPath ??= await resolvePackageJson(name, createRequire(join(outputNodeModules, "package.json")), outputNodeModules)
   if (!packageJsonPath) {
     if (options.optional) return
-    throw internalErrorDiagnostics.INTERNAL_B0021({ message: "Could not resolve package.json for " + name + "." })
+    throw buildDiagnostics.INTERNAL_B0021({ message: "Could not resolve package.json for " + name + "." })
   }
   let resolvedPackageJsonPath = await realpath(packageJsonPath)
   let packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
@@ -740,7 +740,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
         resolvedPackageJsonPath = existingPath.path
         packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
       } else if (!existingPath.hoistedPeer || !packageJson.version || !satisfiesPeerRanges(packageJson.version)) {
-        throw internalErrorDiagnostics.INTERNAL_B0022({ message: `Conflicting runtime package installations for ${name}: ${existingPath.path} and ${resolvedPackageJsonPath}.` })
+        throw buildDiagnostics.INTERNAL_B0022({ message: `Conflicting runtime package installations for ${name}: ${existingPath.path} and ${resolvedPackageJsonPath}.` })
       }
     }
     rootPackagePaths.set(name, {
@@ -831,7 +831,7 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
   for (const match of executableSource.matchAll(/new URL\(\s*(["'`])(\.[^"'`]*)\1\s*,\s*import\.meta\.url\s*\)/g)) {
     const specifier = cookImportSpecifier(match[2]!)
     if (allowedLocalImports.includes(specifier)) continue
-    throw internalErrorDiagnostics.INTERNAL_B0025({ message: `Deno ${outputName} contains an unsupported computed local import ${JSON.stringify(specifier)}. Use a static import so ViteHub can bundle its dependency.` })
+    throw buildDiagnostics.INTERNAL_B0025({ message: `Deno ${outputName} contains an unsupported computed local import ${JSON.stringify(specifier)}. Use a static import so ViteHub can bundle its dependency.` })
   }
   let remaining = executableSource
     .replaceAll(/import\s*\(\s*new URL\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url\s*\)\.href\s*\)/g, (expression, _quote: string, rawSpecifier: string) => allowedLocalImports.includes(cookImportSpecifier(rawSpecifier)) ? "" : expression)
@@ -840,14 +840,14 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
   }
   for (const match of remaining.matchAll(/\bimport\s*\(/g)) {
     if (isStandaloneCall(remaining, match.index!)) {
-      throw internalErrorDiagnostics.INTERNAL_B0026({ message: `Deno ${outputName} contains an unsupported computed import. Use a static import so ViteHub can bundle its dependency.` })
+      throw buildDiagnostics.INTERNAL_B0026({ message: `Deno ${outputName} contains an unsupported computed import. Use a static import so ViteHub can bundle its dependency.` })
     }
   }
   const requireNames = ["__require", "require", ...createRequireAliases].map(escapeRegExp).join("|")
   const computedRequire = new RegExp(String.raw`\b(?:` + requireNames + String.raw`)(?:\s*\.\s*resolve)?\s*(?:\?\.)?\s*\(\s*(?=[^)\s])(?!["'\x60])`, "g")
   for (const match of remaining.matchAll(computedRequire)) {
     if (isStandaloneCall(remaining, match.index!)) {
-      throw internalErrorDiagnostics.INTERNAL_B0027({ message: `Deno ${outputName} contains an unsupported computed require. Use a static import so ViteHub can bundle its dependency.` })
+      throw buildDiagnostics.INTERNAL_B0027({ message: `Deno ${outputName} contains an unsupported computed require. Use a static import so ViteHub can bundle its dependency.` })
     }
   }
 }
@@ -952,7 +952,7 @@ export async function acquireDenoDeploymentLock(outputDir: string): Promise<() =
           else throw signalError
         }
       }
-      if (ownerAlive) throw internalErrorDiagnostics.INTERNAL_B0028({ message: `Deno deployment output ${JSON.stringify(outputDir)} is already being finalized by process ${owner}.` })
+      if (ownerAlive) throw buildDiagnostics.INTERNAL_B0028({ message: `Deno deployment output ${JSON.stringify(outputDir)} is already being finalized by process ${owner}.` })
 
       const claimedLockPath = `${lockPath}.orphan.${process.pid}.${randomUUID()}`
       try {
@@ -973,7 +973,7 @@ export async function acquireDenoDeploymentLock(outputDir: string): Promise<() =
       await rm(claimedLockPath, { force: true, recursive: true })
     }
   }
-  throw internalErrorDiagnostics.INTERNAL_B0029({ message: `Could not acquire the Deno deployment output lock for ${JSON.stringify(outputDir)}.` })
+  throw buildDiagnostics.INTERNAL_B0029({ message: `Could not acquire the Deno deployment output lock for ${JSON.stringify(outputDir)}.` })
 }
 
 async function recoverInterruptedDenoDeploymentOutput(outputDir: string): Promise<void> {
@@ -1099,11 +1099,11 @@ async function finalizeStagedDenoDeploymentOutput(
       )
       if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./schedule/deno-cron.mjs")
         && !hasRelocatableStaticImport(applicationBundle, "./schedule/deno-cron.mjs")) {
-        throw internalErrorDiagnostics.INTERNAL_B0031({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./schedule/deno-cron.mjs".' })
+        throw buildDiagnostics.INTERNAL_B0031({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./schedule/deno-cron.mjs".' })
       }
       if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./server/index.mjs")
         && !hasRelocatableStaticImport(applicationBundle, "./server/index.mjs")) {
-        throw internalErrorDiagnostics.INTERNAL_B0032({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./server/index.mjs".' })
+        throw buildDiagnostics.INTERNAL_B0032({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./server/index.mjs".' })
       }
       await rename(temporaryApplicationOutput, applicationOutput)
       await rename(temporaryScheduleOutput, scheduleOutput)
