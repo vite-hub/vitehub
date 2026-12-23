@@ -1,5 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { pathToFileURL } from "node:url"
@@ -16,11 +15,12 @@ vi.mock("@libsql/client", async importOriginal => {
 import { createLibsqlAgentState, createSqliteAgentState, type LibsqlAgentStateClient, type SqliteAgentStateDriver, ViteHubSqliteAgentStateAdapter } from "../src/state/sqlite.ts"
 
 import { describeAgentStateBehavior, webhookDelivery } from "./support/agent-state-suite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const tempDirs: string[] = []
 
 async function createState(tablePrefix = "test_agent_state_"): Promise<{ state: ViteHubSqliteAgentStateAdapter; url: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-agent-state-"))
+  const dir = await tempDir("vitehub-agent-state-")
   tempDirs.push(dir)
   const url = `file:${join(dir, "state.db")}`
   return {
@@ -61,8 +61,30 @@ describe("SQLite Agent State Provider", () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { force: true, recursive: true })))
   })
 
+  it("bounds each expiry sweep and keeps the newest list row until the last batch", async () => {
+    const { state, url } = await createState()
+    const client = createClient({ url })
+    await state.connect()
+    try {
+      await client.execute(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1002)
+        INSERT INTO test_agent_state_lists (key, value, expires_at) SELECT 'stale', i, CASE WHEN i = 1002 THEN 1 END FROM n`)
+      await client.execute("INSERT INTO test_agent_state_cache SELECT id, value, 1 FROM test_agent_state_lists")
+      const sweep = async () => {
+        Reflect.set(state, "nextCleanupAt", 0)
+        await state.set("live", true)
+        return (await client.execute(`SELECT (SELECT COUNT(*) FROM test_agent_state_cache WHERE expires_at = 1) AS entries,
+          COUNT(*) AS items, MAX(expires_at) AS expiry FROM test_agent_state_lists`)).rows[0]
+      }
+      expect(await sweep()).toMatchObject({ entries: 2, items: 2, expiry: 1 })
+      expect(await sweep()).toMatchObject({ entries: 0, items: 0, expiry: null })
+    } finally {
+      client.close()
+      await state.disconnect()
+    }
+  })
+
   it("coordinates independent file adapters across URL forms and reconnects", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-state-writers-"))
+    const dir = await tempDir("vitehub-state-writers-")
     tempDirs.push(dir)
     const path = join(dir, "state data.db")
     const first = createLibsqlAgentState({ url: `file:${pathToFileURL(path).pathname}?tls=0` })
@@ -379,7 +401,7 @@ describe("SQLite Agent State Provider", () => {
     busyCleanup = true
     await expect(contended.retryWebhookDelivery(retryLease!.scope, retryLease!.deliveryId, retryLease!.leaseToken, Date.now())).resolves.toBe(true)
     expect(execute.mock.calls.filter(([statement]) => String(statement).includes("SET status = 'queued'"))).toHaveLength(2)
-    expect(execute.mock.calls.some(([statement]) => String(statement).startsWith("DELETE FROM test_agent_state_locks WHERE expires_at <= CAST("))).toBe(true)
+    expect(execute.mock.calls.some(([statement]) => String(statement).includes("SELECT thread_id FROM test_agent_state_locks WHERE expires_at <= CAST("))).toBe(true)
     Reflect.set(contended, "nextCleanupAt", 0)
     busyCleanup = true
     await expect(contended.claimWebhookSteering(webhookDelivery("steering-busy"), "steer-token", Date.now() + 1_000)).resolves.toBe(true)
@@ -495,7 +517,7 @@ describe("SQLite Agent State Provider", () => {
   })
 
   it("creates parent directories for local libSQL file URLs", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-agent-state-"))
+    const dir = await tempDir("vitehub-agent-state-")
     tempDirs.push(dir)
     const state = createLibsqlAgentState({ url: `file:${join(dir, "nested", "state.db")}` })
 
