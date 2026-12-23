@@ -120,6 +120,21 @@ describe("kv.lock()", () => {
     expect((await kv.store("edge").lock("cron:daily", { ttl: "30s" }).acquire())[0]).toMatchObject({ code: "KV_OPERATION_UNSUPPORTED" })
   })
 
+  it("stops retrying at the wait deadline when every claim fails", async () => {
+    const store = createTestStore({ store: { driver: "fs-lite", base: join(root, randomUUID()) } })
+    store.setIfAbsentItem = async () => false
+    vi.useFakeTimers()
+    try {
+      const pending = createKVLock("default", () => fsLiteCapabilities, async () => store, "job", { ttl: "30s", wait: "300ms" }).acquire()
+      await vi.runAllTimersAsync()
+      expect(await pending).toEqual([undefined, { acquired: false }])
+      expect(performance.now()).toBe(300)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("rejects an invalid ttl or wait before it touches the store", async () => {
     expect((await kv.lock("job", { ttl: "0s" }).run(() => 1))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
     expect((await kv.lock("job", { ttl: Number.NaN as never }).acquire())[0]).toMatchObject({ code: "KV_INVALID_TTL" })
@@ -227,6 +242,5 @@ describe.each(targets)("lock on $name", (target) => {
 
     expect(result).toEqual([undefined, { acquired: false }])
     expect(Date.now() - started).toBeGreaterThanOrEqual(300)
-    expect(Date.now() - started).toBeLessThan(2_000)
   })
 })
