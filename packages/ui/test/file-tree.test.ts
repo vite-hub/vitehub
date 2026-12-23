@@ -11,6 +11,10 @@ function managedTree(options: Parameters<typeof useFileTree>[0]): FileTreeModel 
   return model;
 }
 
+type FileTreeSort = Extract<NonNullable<Parameters<typeof useFileTree>[0]["sort"]>, (...values: never[]) => unknown>;
+const oldDecoration = () => ({ text: "old" });
+const newDecoration = () => ({ text: "new" });
+
 describe("FileTree", () => {
   it("applies the engine default only to an owned model without a controlled path", () => {
     const paths = ["a.ts", "b.ts"];
@@ -131,6 +135,36 @@ describe("FileTree", () => {
     await wrapper.setProps({ options: { ...optionsOf(11), initialExpandedPaths: [] } });
     expect(wrapper.vm.$.exposed?.getModel()).not.toBe(model);
     expect(cleanUp).toHaveBeenCalledOnce();
+  });
+
+  it("sorts again and draws the new decoration when those functions change", async () => {
+    const ascending: FileTreeSort = (left, right) => left.basename.localeCompare(right.basename);
+    const descending: FileTreeSort = (left, right) => right.basename.localeCompare(left.basename);
+    const optionsOf = (sort: FileTreeSort, text: string) => ({
+      initialExpansion: "closed" as const,
+      renderRowDecoration: text === "old" ? oldDecoration : newDecoration,
+      sort,
+    });
+    const paths = ["a.ts", "b.ts", "lib/c.ts", "lib/d.ts"];
+    const wrapper = mountTest(FileTree, { attachTo: document.body, props: { paths, options: optionsOf(ascending, "old") } });
+    const model = (): FileTreeModel => wrapper.vm.$.exposed?.getModel();
+    const shown = () => model().getVisibleRows(0, 10).map((row) => row.path);
+    const first = model();
+    const lib = first.getItem("lib/");
+    if (lib && "expand" in lib) lib.expand();
+    first.getItem("b.ts")?.select();
+    expect(shown()).toEqual(["a.ts", "b.ts", "lib/", "lib/c.ts", "lib/d.ts"]);
+    expect(wrapper.element.shadowRoot?.textContent).toContain("old");
+
+    await wrapper.setProps({ options: optionsOf(descending, "old") });
+    expect(shown()).toEqual(["lib/", "lib/d.ts", "lib/c.ts", "b.ts", "a.ts"]);
+    expect(model()).toBe(first);
+    expect(model().getSelectedPaths()).toEqual(["b.ts"]);
+
+    await wrapper.setProps({ options: optionsOf(descending, "new") });
+    await vi.waitFor(() => expect(wrapper.element.shadowRoot?.textContent).toContain("new"));
+    expect(wrapper.element.shadowRoot?.textContent).not.toContain("old");
+    expect(shown().slice(-2)).toEqual(["b.ts", "a.ts"]);
   });
 
   it("selects the file of selectedPath, opens its folders, and reports the viewer's selection", async () => {

@@ -1,11 +1,13 @@
 <script lang="ts">
   import { PatchDiff } from "../.generated/svelte/components/vitehub/code-view/index.ts";
   import { FileTree } from "../.generated/svelte/components/vitehub/file-tree/index.ts";
-  import { counts, patchOf, paths } from "./pierre-counts.ts";
+  import { counts, decorations, patchOf, paths, sorts } from "./pierre-counts.ts";
 
   let turn = $state(0);
+  let sort = $state(0);
+  let decoration = $state(0);
   const shown = new URLSearchParams(location.search).get("case") ?? "handler";
-  Object.assign(window, { rerender: () => { turn += 1; counts.parentRenders += 1; } });
+  Object.assign(window, { rerender: () => { turn += 1; counts.parentRenders += 1; }, swapDecoration: () => { decoration = 1; }, swapSort: () => { sort = 1; } });
 </script>
 
 {#if shown === "tree"}
@@ -17,7 +19,9 @@
       initialExpandedPaths: turn < 0 ? [] : ["src"],
       initialExpansion: "closed",
       onSelectionChange: () => { counts.selected = turn; },
+      renderRowDecoration: decorations[decoration],
       search: true,
+      sort: sorts[sort],
     }}
   />
 {:else}

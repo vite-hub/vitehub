@@ -28,4 +28,7 @@ watch(FileTree.prototype as never, ["render", "getItemHeight"], "treesMade", "tr
 export const paths = ["README.md", "package.json", "server/api/chat.post.ts", "server/api/health.get.ts", "src/app.ts", "src/pages/index.ts"];
 const body = Array.from({ length: 1000 }, (_, line) => `-const before${line} = ${line}\n+const after${line} = ${line + 1}`).join("\n");
 export const patchOf = (name: string) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1,1000 +1,1000 @@\n${body}\n`;
+type Entry = { basename: string };
+export const sorts = [(left: Entry, right: Entry) => left.basename.localeCompare(right.basename), (left: Entry, right: Entry) => right.basename.localeCompare(left.basename)];
+export const decorations = [() => ({ text: "old" }), () => ({ text: "new" })];
 Object.assign(window, { counts });
