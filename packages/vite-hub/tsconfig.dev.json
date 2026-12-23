@@ -24,6 +24,7 @@
       "@vite-hub/agent": ["../../packages/agent/src/index.ts"],
       "@vite-hub/agent/invocations": ["../../packages/agent/src/invocations/index.ts"],
       "@vite-hub/agent/react": ["../../packages/agent/dist/react.d.ts"],
+      "@vite-hub/auth/react": ["../../packages/auth/dist/react.d.ts"],
       "@vite-hub/agent/*": ["../../packages/agent/src/*"],
       "@vite-hub/auth": ["../../packages/auth/src/index.ts"],
       "@vite-hub/auth/*": ["../../packages/auth/src/*"],

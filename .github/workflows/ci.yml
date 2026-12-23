@@ -518,7 +518,7 @@ jobs:
   # a DOM with React StrictMode and on the server, and typechecks the React and Svelte entries. React and Svelte have
   # their own lockfile in packages/agent/frameworks, so the job installs them only when the hooks or the list change.
   agent-frameworks:
-    name: Agent hooks for React and Svelte
+    name: Agent and Auth hooks for React and Svelte
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -536,10 +536,10 @@ jobs:
             exit 0
           fi
           files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^packages/agent/(frameworks/|src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))' <<<"$files"; then
+          if grep -qE '^packages/(agent/(frameworks/|src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))|auth/(src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|AuthPermission\.svelte|abilit|client-extension\.ts$)|test/fixtures/abilities\.ts$))' <<<"$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "This change does not touch the Agent hooks or their behavior list."
+            echo "This change does not touch the Agent or Auth hooks or their behavior lists."
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
       - if: ${{ steps.changed.outputs.run == 'true' }}

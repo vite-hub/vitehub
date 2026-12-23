@@ -193,10 +193,20 @@
       "import": "./dist/auth/schema.js",
       "default": "./dist/auth/schema.js"
     },
+    "./auth/react": {
+      "types": "./dist/auth/react.d.ts",
+      "import": "./dist/auth/react.js",
+      "default": "./dist/auth/react.js"
+    },
     "./auth/server": {
       "types": "./dist/auth/server.d.ts",
       "import": "./dist/auth/server.js",
       "default": "./dist/auth/server.js"
+    },
+    "./auth/svelte": {
+      "types": "./dist/auth/svelte.d.ts",
+      "import": "./dist/auth/svelte.js",
+      "default": "./dist/auth/svelte.js"
     },
     "./auth/vue": {
       "types": "./dist/auth/vue.d.ts",

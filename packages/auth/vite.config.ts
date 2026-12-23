@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { defineConfig } from "vite-plus"
 
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports"
@@ -12,6 +14,8 @@ export default defineConfig({
     deps: {
       neverBundle: [
         "better-auth",
+        "react",
+        /^svelte(?:\/|$)/,
         "vue",
         "vite",
         "#vitehub/auth/abilities",
@@ -29,9 +33,19 @@ export default defineConfig({
       onlyBundle: false,
     },
     plugins: [{
+      name: "auth-svelte-component",
+      resolveId(source) {
+        return source === "./AuthPermission.svelte" ? { external: true, id: source } : undefined
+      },
+      generateBundle() {
+        for (const [fileName, from, to] of [["AuthPermission.svelte", "./svelte.svelte.ts", "./svelte.svelte.js"], ["AuthPermission.svelte.d.ts", "./abilities.ts", "./abilities.js"]] as const) {
+          this.emitFile({ fileName, source: readFileSync(new URL(`./src/${fileName}`, import.meta.url), "utf8").replace(from, to), type: "asset" })
+        }
+      },
+    }, {
       name: "auth-host-declarations",
       generateBundle(_options, bundle) {
-        for (const file of ["agent.d.ts", "index.d.ts", "internal/server.d.ts", "nuxt.d.ts", "server.d.ts", "vite.d.ts", "vue.d.ts"]) {
+        for (const file of ["agent.d.ts", "index.d.ts", "internal/server.d.ts", "nuxt.d.ts", "server.d.ts", "react.d.ts", "svelte.svelte.d.ts", "vite.d.ts", "vue.d.ts"]) {
           const chunk = bundle[file]
           if (chunk?.type === "chunk") {
             const reference = file.includes("/") ? "../host-declarations.d.ts" : "./host-declarations.d.ts"
@@ -65,12 +79,14 @@ export default defineConfig({
       "src/schema.ts",
       "src/test.ts",
       "src/vue.ts",
+      "src/react.ts",
+      "src/svelte.svelte.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
         return normalizePackageExports(Object.fromEntries(
-          Object.entries(exports).filter(([key]) => !["./runtime/client-request-plugin", "./runtime/empty-abilities", "./runtime/empty-client", "./runtime/empty-definition", "./runtime/nuxt", "./runtime/vue-nuxt"].includes(key)),
+          Object.entries(exports).map(([key, value]) => [key.replace(/\.svelte$/, ""), value] as const).filter(([key]) => !["./runtime/client-request-plugin", "./runtime/empty-abilities", "./runtime/empty-client", "./runtime/empty-definition", "./runtime/nuxt", "./runtime/vue-nuxt"].includes(key)),
         ))
       },
       inlinedDependencies: false,
