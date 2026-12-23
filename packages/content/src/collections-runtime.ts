@@ -264,6 +264,12 @@ export interface ContentWriteOptions {
    * `ifDigest` still independently protects the draft. A moved published ref throws `WORKSPACE_CONFLICT`.
    */
   ifPublishedDigest?: string | null
+  /**
+   * Inside a tenant, in a collection with `tenants: "override"`: expected digest of the `published` base document. A
+   * save records it as the base that the override contains, so the next `rebase()` starts from it. Use it after
+   * resolving the conflicts of `rebase()`. A changed base document throws `WORKSPACE_CONFLICT`.
+   */
+  ifBaseDigest?: string
   /** Revision message. Defaults to a generated one such as `Save posts/hello`. */
   message?: string
   /** JSON-safe revision metadata, such as the author. The `content` key is reserved. */
@@ -353,7 +359,11 @@ export interface ContentDocumentStatus {
 }
 
 /** What `rebase()` did: the merged document it saved to the draft, or the clashes it left for the editor. */
-export type ContentRebaseResult<TData = Record<string, unknown>> = { document: ContentDocument<TData> } | { conflicts: ContentMergeConflict[] }
+export type ContentRebaseResult<TData = Record<string, unknown>> = { document: ContentDocument<TData> } | {
+  conflicts: ContentMergeConflict[]
+  /** Digest of the base document that clashes. Save the resolved override with it as `ifBaseDigest`. */
+  base: string
+}
 
 export interface ContentStatusOptions {
   /** The locale to compare in a collection with `locales`. Defaults to the source locale. */
@@ -451,8 +461,8 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   revert(id: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /**
    * Inside a tenant, merge the base changes since an override started into it, fields one by one and a Markdown body
-   * word by word, and save the result to the draft. Clashes are returned, and nothing is saved. Throws
-   * `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
+   * word by word, and save the result to the draft. Clashes are returned, and nothing is saved: resolve them with a
+   * `save()` that has `ifBaseDigest`. Throws `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
    */
   rebase(id: string, options?: ContentWriteOptions): Promise<ContentRebaseResult<ContentFieldsOutput<TFields>>>
   /**
@@ -1682,12 +1692,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 actual: shown, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
               })
             }
+            if (writeOptions.ifBaseDigest !== undefined && writeOptions.ifBaseDigest !== overridden?.digest) {
+              throw contentConflict(`[vitehub] The base of Content document ${JSON.stringify(`${name}/${id}`)} changed.`, {
+                actual: overridden?.digest ?? null, collection: name, expected: writeOptions.ifBaseDigest, id, path, ref: "published",
+              })
+            }
+            const recordedBase = "text" in change ? change.base ?? writeOptions.ifBaseDigest : undefined
             const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
               ? await retained.head({ ref: baseRef ?? "published" }) : null
             const published = publishedHead ? await openRevision(publishedHead) : undefined
             await checkPublished(published)
             if (!("text" in change) && current === null && !hide && !(action === "revert" && hidden)) throw contentNotFound(name, id)
-            if ("text" in change && current === change.digest && change.base === undefined && opened && writeOptions.ifPublishedDigest === undefined) {
+            if ("text" in change && current === change.digest && (recordedBase === undefined || recordedBase === opened?.metadata?.get(path)?.base) && opened && writeOptions.ifPublishedDigest === undefined) {
               const parsed = await parseEntry(opened, { path, digest: current })
               if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
             }
@@ -1708,7 +1724,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
                 ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
                 changes: moved?.changes ?? ("text" in change
-                  ? { put: { [path]: overridden ? { content: change.text, metadata: { base: change.base ?? overridden.base } } : change.text } }
+                  ? { put: { [path]: overridden ? { content: change.text, metadata: { base: recordedBase ?? overridden.base } } : change.text } }
                   : hide ? { put: { [path]: hide } } : { delete: [path] }),
                 message,
                 metadata,
@@ -1851,8 +1867,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         published.view.readFile(path),
         readText(own, path),
       ])
-      const merged = mergeContentDocument(base ?? "", ours, theirs, format)
-      if ("conflicts" in merged) return merged
+      const merged = mergeContentDocument(base, ours, theirs, format)
+      if ("conflicts" in merged) return { ...merged, base: current }
       const parsed = await parseText(merged.text)
       if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
       const change = { text: merged.text, digest: await sha256(merged.text), data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom, base: current }
@@ -1917,8 +1933,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         ? { ...parsed.derivedFrom, path: pathFor(id, sourceLocale) }
         : undefined
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
+      const base = opened.metadata?.get(sourcePath)?.base
       // SAFETY: commitDocument in restore mode always returns the restored document.
-      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom, ...(typeof base === "string" ? { base } : {}) }, writeOptions, "restore", locale))!
       await trash.forgetPath(path).catch(() => undefined)
       return document
     }
@@ -1953,7 +1970,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const ownDraft = overridable ? draft.opened?.overlay?.own : undefined
-      const hiddenEntries = ownDraft?.hidden ? entries(ownDraft.hidden, locale) : new Map<string, CollectionEntry>()
+      const hiddenEntries = entries(new Map([...ownDraft?.hidden ?? []].filter(([path]) => draft.opened?.overlay?.base.files.has(path))), locale)
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
       const renamedFrom = await draftRenames(name, locale, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
       const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
@@ -2588,10 +2605,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   async function draftDigests(paths: readonly string[]): Promise<Array<string | null>> {
+    if (options.base) {
+      const files = (await refState("draft")).opened?.files
+      return paths.map(path => files?.get(path) ?? null)
+    }
     const retained = await history()
     const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
-    const [view, base] = await Promise.all([head && revisionView(head.id), options.base?.published()])
-    return await Promise.all(paths.map(async path => (view && await pathDigest(view, path)) ?? base?.files.get(path) ?? null))
+    const view = head && await revisionView(head.id)
+    return await Promise.all(paths.map(async path => view ? await pathDigest(view, path) : null))
   }
 
   async function headId(ref: ContentRef): Promise<string | null> {
