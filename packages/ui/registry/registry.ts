@@ -125,6 +125,8 @@ const selfName = "@vite-hub/ui";
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
 const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`]);
 const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.0 <1.0.0"];
+/** A port can sit next to an item that needs the `/core` entries, so its lowest range has no upper minor: one version meets both. */
+const portBaseRange = ">=0.6.1 <1.0.0";
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
@@ -151,7 +153,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     }
     else packages.add(name);
   }
-  if (uiLevel >= 0) packages.add(`${selfName}@${uiRanges[uiLevel]}`);
+  if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? portBaseRange : uiRanges[uiLevel]}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
 
