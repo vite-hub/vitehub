@@ -1,31 +1,29 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { readViteHubConsoleActionFailure } from "@vite-hub/internal/console"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { registerWorkspacePlugin } from "@vite-hub/workspace"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
+import { textSha } from "../../workspace/test/fake-github.ts"
 import { documents } from "../src/collections.ts"
-import { defineContent, defineContentHandler } from "../src/index.ts"
+import { defineContentHandler } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { markdownPage as page } from "./support/temp.ts"
+import { createContent, createSqliteDatabase, registerGitHubWorkspace } from "./support/workspace.ts"
 
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentDocumentUrl } from "../src/index.ts"
 
-const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let workspaces = 0
+const { fake } = useGitHubSourceTest({
+  owner: "onmax",
+  repo: "repo",
+  testMode: false,
+  registerKV: false,
+  token: "",
+  spyWarn: false,
+})
 
-const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
 const ada = { user: { id: "ada" } } as never
 const branchesWith = (prefix: string) => fake.branchNames().filter(name => name.startsWith(prefix))
 const writeHistory = (workspace: string) => openWorkspaceFiles(workspace as never, { mode: "write" }).history
@@ -41,56 +39,26 @@ function mergePr(number = 1, method?: "merge" | "squash" | "rebase", advance = 6
   vi.advanceTimersByTime(advance)
 }
 
-beforeEach(() => {
-  fake = createFakeGitHub()
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
 async function setup(options: { authorize?: () => boolean, database?: boolean, files?: Record<string, string>, path?: string[], publish?: "commit" | "pr", invalidate?: (tags: string[]) => void, root?: string, url?: ContentDocumentUrl<{ title: string }>, seed?: boolean, token?: string | undefined } = {}) {
   if (options.seed !== false) fake.commit("main", options.files ?? {
     "README.md": "# Docs\n",
     "package.json": "{}\n",
     "content/posts/a.md": page("A"),
   })
-  let database: ReturnType<typeof drizzle> | undefined
-  if (options.database !== false) {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-github-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
-    const client = createClient({ url: `file:${join(root, "sessions.sqlite")}` })
-    cleanup.push(() => client.close())
-    database = drizzle({ client: client })
-    for (const statement of sessionsTable.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  }
-  const workspace = `github-${process.pid}-${++workspaces}`
-  registerWorkspace(workspace, {
-    store: {
-      driver: "github",
-      repo: "onmax/repo",
-      ...("token" in options ? (options.token === undefined ? {} : { token: options.token }) : { token: "token" }),
-      branch: "main",
-      root: options.root ?? "",
-      refs: { published: "main", draft: "vitehub/content" },
-      ...(database ? { database } : {}),
-    },
-    rules: { "**": { write: false } },
+  const database = options.database !== false
+    ? await createSqliteDatabase("vitehub-content-github-", { sessions: true })
+    : undefined
+  const workspace = registerGitHubWorkspace({
+    ...("token" in options ? { token: options.token } : {}),
+    root: options.root ?? "",
+    ...(database ? { database } : {}),
   })
-  const content = defineContent({
+  const content = createContent({
     ...(options.publish === "pr" ? { store: { repo: "onmax/repo", workspace, publish: "pr" as const } } : { workspace }),
     collections: { posts: documents({ path: options.path ?? ["content/posts/**/*.md"], fields: { title: z.string() }, ...(options.url ? { url: options.url } : {}) }) },
-    logger: false,
     ...(options.authorize ? { authorize: options.authorize } : {}),
     ...(options.invalidate ? { invalidate: options.invalidate } : {}),
   })
-  cleanup.push(() => content.dispose())
   return { content, posts: content.collection("posts"), workspace }
 }
 
@@ -190,7 +158,7 @@ describe("Content on the GitHub store", () => {
     const { posts, workspace } = await setup()
     await posts.save("b", { data: { title: "B" }, body: "Draft\n" })
     onMain({ "content/posts/a.md": page("Updated A") })
-    cleanup.push(registerWorkspacePlugin(workspace, {
+    onTestFinished(registerWorkspacePlugin(workspace, {
       id: "save-after-sync",
       hooks: { "write:after": async ({ ref, path }) => {
         if (ref === "draft" && path === "content/posts/a.md") await posts.save("from-hook", { data: { title: "From hook" }, body: "Draft\n" })
