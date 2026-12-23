@@ -65,9 +65,11 @@ export function validateHttpFetch(driver: string, value: unknown): typeof fetch 
 
 export function readHttpEndpoint(driver: string, value: unknown, defaultUrl: string, message: string): string {
   const candidate = value === undefined ? defaultUrl : value
+  if (!isString(candidate)) {
+    throw emailProviderError(driver, "NOT_CONFIGURED", message, { cause: new TypeError("Endpoint must be a string.") })
+  }
   let url: URL
   try {
-    if (!isString(candidate)) throw new TypeError("Endpoint must be a string.")
     url = new URL(candidate)
   }
   catch (cause) {
