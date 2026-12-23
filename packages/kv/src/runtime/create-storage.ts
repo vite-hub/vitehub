@@ -1,9 +1,10 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { createStorage, normalizeKey } from "unstorage"
 import type { Driver, StorageValue, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { assertKVKeyLength, assertKVTextValue, kvBytesAbove, kvMaxKeyBytes } from "../errors.ts"
-import { mapWithLimit, setItemsOneByOne } from "./batch.ts"
+import { kvBatchConcurrency, setItemsOneByOne } from "./batch.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 
 /** The batch methods behind `kv.getMany()` and `kv.setMany()`. */
@@ -54,14 +55,14 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
     const prefix = normalizeKVListPrefix(base)
     if (driver.clear) return driver.clear(prefix, options)
     const keys = (await storage.getKeys("", options)).filter(key => key.startsWith(prefix))
-    await mapWithLimit(keys, key => {
+    await mapWithLimit(keys, clearConcurrency, key => {
       const remover = kvBytesAbove(key, kvMaxKeyBytes) === undefined ? storage : listedStorage
       return remover.removeItem(key, options)
-    }, clearConcurrency)
+    })
   }
   async function readMany(reader: typeof storage, keys: readonly string[], options: TransactionOptions = {}): Promise<unknown[]> {
     if (keys.length === 0) return []
-    if (!getItems || isRawType(options.type)) return mapWithLimit(keys, key => reader.getItem(key, options))
+    if (!getItems || isRawType(options.type)) return mapWithLimit(keys, kvBatchConcurrency, key => reader.getItem(key, options))
     const entries = await reader.getItems(keys, options)
     if (entries.length !== keys.length) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "The batch read returned another number of values than keys." })
     return entries.map(entry => entry.value)
@@ -102,7 +103,7 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
         } })
         await serialized.setItems(writes, options)
       }
-      if (removals.length) await mapWithLimit(removals, key => storage.removeItem(key, options))
+      if (removals.length) await mapWithLimit(removals, kvBatchConcurrency, key => storage.removeItem(key, options))
     },
   }
   return Object.assign(storage, batch)

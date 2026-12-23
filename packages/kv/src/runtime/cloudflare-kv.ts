@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariant } from "@vite-hub/internal/invariant"
 import { isRecord } from "@vite-hub/internal/object"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -8,7 +9,7 @@ import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createCursorHistory, recordCursor } from "./cursor-history.ts"
 import { assertCloudflareKVKey, assertCloudflareKVWrite, installCloudflareKVLimits, validateCloudflareKVBatch } from "./cloudflare-kv-limits.ts"
-import { chunks, setItemsOneByOne } from "./batch.ts"
+import { chunks, kvBatchConcurrency, setItemsOneByOne } from "./batch.ts"
 
 import type { KVDriverPage, KVItemDetails, KVPageOptions } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
@@ -168,7 +169,7 @@ function createCloudflareDriver(options: Record<string, unknown>): KVRuntimeDriv
       keys.push(...page.keys)
       cursor = page.cursor
     } while (cursor)
-    for (const key of keys) await driver.removeItem(key, {})
+    await mapWithLimit(keys, kvBatchConcurrency, async key => driver.removeItem(key, {}))
   }
   return driver
 }
