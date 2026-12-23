@@ -125,6 +125,7 @@ describe("release workflow authority", () => {
     expect(publishConsole).toContain("uses: ./.github/workflows/console-image.yml")
     expect(consoleImage).toContain("  workflow_call:\n")
     expect(consoleImage).not.toContain("  push:\n")
+    expect(consoleImage).not.toContain("  workflow_dispatch:")
   })
 
   it("publishes the main Console image on a schedule", () => {

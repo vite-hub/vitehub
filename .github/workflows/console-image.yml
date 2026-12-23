@@ -8,7 +8,6 @@ on:
   # A build per push to main took two runners each time, and the next push cancelled most of them.
   schedule:
     - cron: "23 */3 * * *"
-  workflow_dispatch:
   workflow_call:
   pull_request:
     branches: [main]
