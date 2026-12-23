@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { MergeBlockedError } from "@vite-hub/forge";
 import type { GitHubCheckEvidence, GitHubRequiredCheckPolicy, GitHubRequiredCheckState } from "../github/index.ts";
 import type { GitHubEvidence, GitHubReviewThread } from "./inbox/types.ts";
 import type { Snapshot } from "./inbox/store.ts";
@@ -437,4 +438,22 @@ export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { 
   if (!hasRuntimeType(target, "string") || base?.ref !== target) return no(`base ${String(base?.ref ?? "unknown")} is not the default branch`);
   if (live.mergeable_state !== "clean" && live.mergeable_state !== "unstable") return no(`mergeable_state ${String(live.mergeable_state ?? "unknown")}`);
   return { ready: true, head };
+}
+
+/**
+ * GitHub settles most asynchronous merges in seconds, so poll a pending request less often as it ages:
+ * after 30 seconds at first, then after as long as it has been pending, at most every five minutes.
+ * A fixed 30-second poll can run for hours on a request that GitHub never settles.
+ */
+export function pendingMergeRetryAt(startedAt: number, now: number): number {
+  return now + Math.min(5 * 60_000, Math.max(30_000, now - startedAt));
+}
+
+export function mergeResultStatus(error: MergeBlockedError): string | undefined {
+  try {
+    const body: unknown = JSON.parse(error.body);
+    return isRuntimeRecord(body) && hasRuntimeType(body.status, "string") ? body.status : undefined;
+  } catch {
+    return undefined;
+  }
 }
