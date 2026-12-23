@@ -86,7 +86,7 @@ export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_
         <div ref={stage} data-slot="device-frame-stage" style={on ? { paddingBottom: `${insetBottom}px` } : undefined}>
           <div data-slot="device-frame-footprint" style={on ? { width: `${size.width * scale}px`, height: `${size.height * scale}px` } : undefined}>
             <div data-slot="device-frame-page" style={on ? { width: `${size.width}px`, height: `${size.height}px`, transform: `scale(${scale})` } : undefined}>
-              {children}
+              {renderSlot(children, ruled)}
             </div>
             {on && held !== null ? <p aria-live="polite" data-slot="device-frame-readout">{`${size.width} × ${size.height}`}</p> : null}
             {rulers

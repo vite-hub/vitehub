@@ -100,7 +100,7 @@
   <div bind:this={stage} data-slot="device-frame-stage" style:padding-bottom={on ? `${insetBottom}px` : undefined}>
     <div data-slot="device-frame-footprint" style:width={on ? `${size.width * scale}px` : undefined} style:height={on ? `${size.height * scale}px` : undefined}>
       <div data-slot="device-frame-page" style:width={on ? `${size.width}px` : undefined} style:height={on ? `${size.height}px` : undefined} style:transform={on ? `scale(${scale})` : undefined}>
-        {@render children?.()}
+        {@render children?.(ruled)}
       </div>
       {#if on && held !== null}<p aria-live="polite" data-slot="device-frame-readout">{size.width} × {size.height}</p>{/if}
       {#if rulers}
