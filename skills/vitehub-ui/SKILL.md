@@ -18,6 +18,7 @@ Use `@vite-hub/ui` structures and controls before building local equivalents. Ke
 | `PullRequestView` | `@vite-hub/ui` | One pull request: title, number, state, branches, checks, reviewers, labels, and a review box on top that emits `submit`. The app fetches and writes. |
 | `TicketView` | `@vite-hub/ui` | One ticket of any tracker: state among its ordered states, assignees, priority, labels, linked pull requests, and a checklist. `canSetState` and `canCheck` turn on the controls. |
 | `ActivityTimeline` | `@vite-hub/ui` | Events of a pull request, a ticket, comments and checks in one list by time, grouped by day. `mergeActivity()` merges the lists. |
+| `LineChart` | `@vite-hub/ui` | Lines over time with a tooltip that follows the pointer and the arrow keys. `dashedFrom` draws a projection, `bands` shade a range, `markers` draw lines and dots. |
 | `DocumentEditor` | `@vite-hub/ui` | Page that edits one Markdown document: `DocumentHeader` (title, top-right `#actions`, `#properties`, `#more`) above the editor in the default slot (`MarkdownEditor` or your own), with a Visual / Markdown switch (`source-toggle`). Use it before composing the two by hand. |
 | `WorkspaceShell`, `Workspace` | `@vite-hub/ui/workspace` | Interactive code playground or tutorial (file tree, editor, terminal, preview). |
 
