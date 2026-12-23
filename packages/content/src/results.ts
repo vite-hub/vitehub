@@ -133,8 +133,11 @@ export interface ContentDevRemoveResult {
   hidden?: true
 }
 
-/** What `content.rebase` did: the merged document it saved to the draft, or the clashes it left, with nothing saved. */
-export type ContentDevRebaseResult = ContentDevSaveResult | { collection: string, id: string, conflicts: ContentMergeConflict[] }
+/**
+ * What `content.rebase` did: the merged document it saved to the draft, or the clashes it left, with nothing saved.
+ * `base` is the digest of the base document that clashes: `content.save` takes it as `ifBaseDigest` to settle them.
+ */
+export type ContentDevRebaseResult = ContentDevSaveResult | { collection: string, id: string, base: string, conflicts: ContentMergeConflict[] }
 
 /** The document at its new `id` on the draft, and the old id it moved `from`. */
 export interface ContentDevRenameResult {

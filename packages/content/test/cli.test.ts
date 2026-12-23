@@ -703,9 +703,13 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await a.save("about", { data: { title: "About a, again", summary: "New summary" } })
     await base.save("about", { data: { title: "Base about, new", summary: "New summary" } })
     await content.base.publish()
-    expect(await run("rebase", "pages", "about")).toEqual({ code: 1, stderr: "The base and this tenant both changed pages/about in: title. Nothing was saved. Edit the draft, or revert it to the base document.\n", stdout: "" })
+    const clashing = (await base.get("about"))!.digest
+    expect(await run("rebase", "pages", "about")).toEqual({ code: 1, stderr: `The base and this tenant both changed pages/about in: title. Nothing was saved. Settle it with \`vitehub content edit pages about --if-base-digest ${clashing}\`, or revert it to the base document.\n`, stdout: "" })
     const conflicts = await run("rebase", "pages", "about", "--json")
-    expect(JSON.parse(conflicts.stdout)).toEqual({ collection: "pages", conflicts: [{ field: "title" }], id: "about" })
+    expect(JSON.parse(conflicts.stdout)).toEqual({ base: clashing, collection: "pages", conflicts: [{ field: "title" }], id: "about" })
+    const editing = cli(content, { editor: async () => {}, fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) })
+    expect(await editing.run("edit", "pages", "about", "--if-base-digest", clashing)).toMatchObject({ code: 0 })
+    expect((await a.status("about"))?.base).toEqual({ digest: clashing, changed: false })
 
     expect(await run("revert", "pages", "about")).toMatchObject({ code: 0, stdout: expect.stringMatching(/^Reverted pages\/about to the base document on the draft as [0-9a-f]{12}\. Publish to put it on the site\.\n$/) })
     expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")

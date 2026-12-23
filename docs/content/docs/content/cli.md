@@ -169,7 +169,7 @@ pnpm vitehub content rebase pages about
 pnpm vitehub content revert pages about
 ```
 
-`status` and `list` note `base`, `override`, or `own` for each document, `hidden` for a base document the tenant hides, and `base changed` when the base changed since the tenant's change started. `delete` on a base document hides it for the tenant and asks `Delete? [y/N]` after `Hide pages/about for this tenant on the draft.` `revert` drops the tenant's change or hide, so the draft shows the base document. `rebase` merges the base changes into the tenant's change. When both changed the same field or words, it prints them, saves nothing, and exits 1; `--json` prints the `conflicts`. Both fail if the draft changed after the read.
+`status` and `list` note `base`, `override`, or `own` for each document, `hidden` for a base document the tenant hides, and `base changed` when the base changed since the tenant's change started. `delete` on a base document hides it for the tenant and asks `Delete? [y/N]` after `Hide pages/about for this tenant on the draft.` `revert` drops the tenant's change or hide, so the draft shows the base document. `rebase` merges the base changes into the tenant's change. When both changed the same field or words, it prints them, saves nothing, and exits 1; `--json` prints the `conflicts` and the `base` digest. To settle them, run `edit pages about --if-base-digest <digest>` and save the text you want. Closing the editor without a change keeps the tenant's text. Both fail if the draft changed after the read.
 
 ## Rename
 

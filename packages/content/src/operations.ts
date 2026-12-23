@@ -530,6 +530,7 @@ const save = defineOperation({
   input: v.strictObject({
     collection: text,
     id: optionalText,
+    ifBaseDigest: optionalText,
     ifDigest: v.optional(digest),
     ifPublishedDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
@@ -557,6 +558,7 @@ const save = defineOperation({
     }
     const options: ContentWriteOptions = { metadata: metadata(ctx), ...lease }
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
+    if (input.ifBaseDigest !== undefined) options.ifBaseDigest = input.ifBaseDigest
     if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
     if (input.message !== undefined) options.message = input.message
     return saveResult(await collection.save(id, { body: parsed.body, data: parsed.frontmatter }, options))

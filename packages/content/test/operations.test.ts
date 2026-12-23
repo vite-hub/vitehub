@@ -265,8 +265,12 @@ it("reverts, rebases, and hides a base document for the tenant of the request", 
   await a.save("about", { data: { title: "About a, again", summary: "New summary" } })
   await base.save("about", { data: { title: "Base about, new", summary: "New summary" } })
   await content.base.publish()
-  expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { collection: "pages", conflicts: [{ field: "title" }], id: "about" } })
+  const clashing = (await base.get("about"))!.digest
+  expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { base: clashing, collection: "pages", conflicts: [{ field: "title" }], id: "about" } })
   expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("About a, again")
+  const kept = await a.raw("about", { ref: "draft" })
+  expect(await run("save", { collection: "pages", id: "about", ifBaseDigest: clashing, text: kept!.text })).toMatchObject({ ok: true })
+  expect((await a.status("about"))?.base).toEqual({ digest: clashing, changed: false })
 
   expect(await run("revert", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { id: "about" } })
   expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")

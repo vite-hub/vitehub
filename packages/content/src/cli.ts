@@ -68,6 +68,7 @@ interface ParsedContentArgs {
   help: boolean
   id?: string
   ids?: string[]
+  ifBaseDigest?: string
   ifDigest?: string
   ignore?: string[]
   media?: string[]
@@ -174,6 +175,9 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
     case "status":
       if (value !== "pending" && value !== "overdue" && value !== "failed") throw usageError("--status must be pending, overdue, or failed.")
       parsed.status = value
+      return
+    case "if-base-digest":
+      parsed.ifBaseDigest = value
       return
     case "if-digest":
       parsed.ifDigest = value
@@ -862,7 +866,7 @@ async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, ca
       await cleanup()
       return writeFailure(parsed, context, { message: `Could not read edited file: ${error instanceof Error ? error.message : String(error)}` })
     }
-    if (text === shown.result.text) {
+    if (text === shown.result.text && parsed.ifBaseDigest === undefined) {
       await cleanup()
       context.stderr.write(`No changes: ${document} was not saved.\n`)
       return 0
@@ -870,7 +874,7 @@ async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, ca
     ifDigest = shown.result.digest
     kept = file
   }
-  const saved = await call("save", { ...save, text, ...(ifDigest === undefined ? {} : { ifDigest }) })
+  const saved = await call("save", { ...save, text, ...(parsed.ifBaseDigest === undefined ? {} : { ifBaseDigest: parsed.ifBaseDigest }), ...(ifDigest === undefined ? {} : { ifDigest }) })
   if (saved.failure) return writeSaveFailure(parsed, context, saved.failure, document, kept)
   await cleanup?.()
   const result = saved.result
@@ -927,7 +931,7 @@ async function runOverride(operation: "rebase" | "revert", parsed: ParsedContent
   if (parsed.json) context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   if ("conflicts" in result) {
     const parts = result.conflicts.map(conflict => "field" in conflict ? conflict.field : "body")
-    if (!parsed.json) context.stderr.write(`The base and this tenant both changed ${document} in: ${parts.join(", ")}. Nothing was saved. Edit the draft, or revert it to the base document.\n`)
+    if (!parsed.json) context.stderr.write(`The base and this tenant both changed ${document} in: ${parts.join(", ")}. Nothing was saved. Settle it with \`vitehub content edit ${parsed.collection} ${parsed.id} --if-base-digest ${result.base}\`, or revert it to the base document.\n`)
     return 1
   }
   if (!parsed.json) context.stdout.write(`${operation === "rebase" ? "Merged the base changes into" : "Reverted"} ${document}${operation === "rebase" ? "" : " to the base document"} on the draft as ${shortDigest(result.digest)}. Publish to put it on the site.\n`)

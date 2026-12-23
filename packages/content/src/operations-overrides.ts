@@ -48,7 +48,7 @@ export const revertOperation = defineOperation({
 
 export const rebaseOperation = defineOperation({
   cli: { positional: ["collection", "id"] },
-  description: "Inside a tenant, merge the base changes since the tenant's override started into it, field by field and the Markdown body word by word, and save the result to the draft. Returns the clashes as conflicts and saves nothing when both sides changed the same part. Fails on a hidden document and when the base has no such document.",
+  description: "Inside a tenant, merge the base changes since the tenant's override started into it, field by field and the Markdown body word by word, and save the result to the draft. When both sides changed the same part, saves nothing and returns the clashes as conflicts, with the base digest: settle them with content.save and pass it as ifBaseDigest. Fails on a hidden document and when the base has no such document.",
   input: inputSchema,
   kind: "write",
   mcp: { catalog: true },
@@ -57,7 +57,7 @@ export const rebaseOperation = defineOperation({
   run: async (input, ctx): Promise<ContentDevRebaseResult> => write(ctx, async () => {
     const { collection, options } = await target(input, ctx)
     const result = await collection.rebase(input.id, options)
-    return "conflicts" in result ? { collection: collection.name, conflicts: result.conflicts, id: input.id } : saveResult(result.document)
+    return "conflicts" in result ? { base: result.base, collection: collection.name, conflicts: result.conflicts, id: input.id } : saveResult(result.document)
   }),
   section: "content",
   report: output => "conflicts" in output ? "The base and this tenant changed the same parts. Nothing was saved." : "Merged the base changes into this tenant's override on the draft.",

@@ -1,5 +1,5 @@
 type ContentCliOption =
-  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
+  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-base-digest" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
   | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
@@ -24,7 +24,7 @@ export const contentCommands: readonly ContentCliCommand[] = [
   { description: "Print a unified diff of one document from published to draft, frontmatter included. Omit the id for a singleton.", name: "diff", options: [], positionals: ["collection", "id?"] },
   { description: "Print a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
   { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
-  { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
+  { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-base-digest", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
   { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
@@ -55,6 +55,7 @@ export const optionUsage: Record<ContentCliOption, string> = {
   "dry-run": "[--dry-run]",
   "file": "[--file <path>|-]",
   "id": "[--id <id>...]",
+  "if-base-digest": "[--if-base-digest <digest>]",
   "if-digest": "[--if-digest <digest>]",
   "media": "[--media <store:path>...]",
   "ignore": "[--ignore <path>...]",
@@ -86,6 +87,7 @@ export const optionHelp: Record<ContentCliOption, string> = {
   "dry-run": "  --dry-run            List the changes, with each draft digest and field issue count, and change nothing.",
   "file": "  --file <path>        Save this file as the draft instead of opening an editor. `-` reads standard input.",
   "id": "  --id <id>            Select only this document of --collection. Repeatable.",
+  "if-base-digest": "  --if-base-digest <digest> In a tenant, settle a rebase conflict: record this base digest, as `rebase` prints it, for the saved override.",
   "if-digest": "  --if-digest <digest> Save only if the draft still has this digest, as `get --json` prints it.",
   "media": "  --media <store:path> Allow a referenced Blob file or folder (trailing /), such as default:covers/. Repeatable.",
   "ignore": "  --ignore <path>      With --dir: a link target that another route serves, such as /docs/*/diagnostics/**. Repeatable.",
@@ -110,4 +112,4 @@ export const optionHelp: Record<ContentCliOption, string> = {
 }
 
 export const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
-export const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
+export const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-base-digest", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
