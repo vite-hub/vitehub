@@ -85,6 +85,7 @@ The Agent name `coder` comes from the file path. `runtime: false` runs the Agent
 | `permissions` | `'ask'` (default), `'allow-edits'`, `'allow-edits-unattended'`, or `'allow-all'`. `'allow-edits-unattended'` allows file edits and denies other requests without a prompt. |
 | `requirements` | Commands Claude Code needs. `agent.status()` reports the ones missing on the host. |
 | `model` | Optional. A model ID that Claude Code and the gateway accept. |
+| `reasoningEffort` | Optional. `'low'`, `'medium'`, `'high'`, `'xhigh'`, or `'max'`, the same as `effort` in the Agent SDK. |
 
 [Agent Drivers](/docs/agents/agent-drivers#use-a-provider-backed-driver) lists all options, such as `env`, `launch`, `cwd`, `toolchain`, `sessionStorePath`, `output`, and `capacity`.
 
