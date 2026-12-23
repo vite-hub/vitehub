@@ -1544,13 +1544,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return result
     }
 
-    async function openFor(method: string, options: ContentReadOptions): Promise<OpenedRevision | undefined> {
-      if (options.revision !== undefined && options.ref !== undefined) {
+    async function openFor(method: string, readOptions: ContentReadOptions): Promise<OpenedRevision | undefined> {
+      if (readOptions.revision !== undefined && readOptions.ref !== undefined) {
         throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method })
       }
-      return options.revision !== undefined
-        ? await openRead(String(options.revision), options.base, openRevision, overlays)
-        : (await refState(assertRef(options.ref, defaultRef()))).opened
+      return readOptions.revision !== undefined
+        ? await openRead(String(readOptions.revision), options.base, openRevision, overlays)
+        : (await refState(assertRef(readOptions.ref, defaultRef()))).opened
     }
 
     async function get(id: string, options: ContentReadOptions = {}): Promise<IndexedDocument | null> {
