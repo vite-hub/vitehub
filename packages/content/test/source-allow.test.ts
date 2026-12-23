@@ -1,59 +1,26 @@
 import { createHmac } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
+import { readFile } from "node:fs/promises"
 import { github } from "@vite-hub/source"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { H3 } from "h3"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createFakeGitHub, fakeSha } from "../../workspace/test/fake-github.ts"
+import { fakeSha } from "../../workspace/test/fake-github.ts"
 import { prepareSourceGeneration } from "../../source/src/vite.ts"
-import { contentPreviewCookieName, contentRefTokenParameter, defineContent, registerContentKV } from "../src/index.ts"
+import { contentPreviewCookieName, contentRefTokenParameter } from "../src/index.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { createTempDir, markdownPage as page } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentSourceAccess } from "../src/index.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-
 const key = "11".repeat(32)
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
 const draftBranch = "vitehub/content"
 const publishBranch = "vitehub/publish/1a2b3c4-20261111-0000"
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-allow-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+const { fake } = useGitHubSourceTest({ prefix: "vitehub-content-allow-", contentKey: key })
 
 function server() {
-  const content = defineContent({ access: "public", store: { repo: "acme/site", draftBranch }, sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-  cleanup.push(() => content.dispose())
-  return content
+  return createContent({ access: "public", store: { repo: "acme/site", draftBranch }, sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
 }
 
 const anonymous = () => new Request("https://docs.example/guide")
@@ -170,10 +137,9 @@ describe("content.sources.allow()", () => {
     repository()
     const content = server()
     const { token } = await content.sources.sign(draftBranch, "docs", { maxAge: 60 })
-    const projectRoot = await mkdtemp(join(tmpdir(), "content-signed-cache-"))
-    cleanup.push(() => rm(projectRoot, { recursive: true, force: true }))
-    await mkdir(join(projectRoot, "server"))
-    await writeFile(join(projectRoot, "server/content.ts"), "import { defineContent } from '@vite-hub/content'\nexport default defineContent({ sources: {}, route: false })")
+    const projectRoot = await createTempDir("content-signed-cache-", {
+      "server/content.ts": "import { defineContent } from '@vite-hub/content'\nexport default defineContent({ sources: {}, route: false })",
+    })
     const handlers = await prepareSourceGeneration({ projectRoot })
 
     const seam = nitroCacheBypass().load.handler(`\0vitehub-nitro-cache:rules:${import.meta.resolve("h3/rules/cache")}`)!
@@ -189,7 +155,7 @@ describe("content.sources.allow()", () => {
         event.res.headers.set("cache-control", "public, max-age=3600, s-maxage=3600")
         return await view.get("/guide")
       })
-    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app, hooks: { hook: (name: string, close: () => void) => { if (name === "close") cleanup.push(close) } } }
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app, hooks: { hook: (name: string, close: () => void) => { if (name === "close") onTestFinished(close) } } }
     const preview = handlers.find(handler => handler.plugin && handler.handler.endsWith("/preview.mjs"))
     if (preview) {
       const generated = (await readFile(preview.handler, "utf8")).replace('"@vite-hub/content/preview"', JSON.stringify(import.meta.resolve("@vite-hub/content/preview")))
