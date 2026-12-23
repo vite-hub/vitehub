@@ -70,60 +70,30 @@ export function resolveCompressPlan(
   if (!normalized) return undefined
 
   const dev = opts.dev === true
-  const base = {
+  const plan = (
+    compressor: CompressPolicy["compressor"],
+    encodings: Encoding[],
+    staticPrecompress: StaticPrecompressOptions | false = false,
+  ): ResolvedCompressPlan => ({
+    compressor,
     dev,
+    encodings,
     etag: normalized.etag,
     exclude: [...normalized.exclude],
     mode: normalized.mode,
+    staticPrecompress,
     threshold: normalized.threshold,
-  }
+  })
+  const nodeStatic = !dev && host === "node" ? staticPrecompressFor(normalized.static) : false
 
-  if (normalized.mode === "off") {
-    return {
-      ...base,
-      compressor: "off",
-      encodings: [],
-      staticPrecompress: false,
-    }
-  }
-
+  if (normalized.mode === "off" || (normalized.mode === "auto" && dev)) return plan("off", [])
   if (normalized.mode === "auto") {
-    if (dev) {
-      return {
-        ...base,
-        compressor: "off",
-        encodings: [],
-        staticPrecompress: false,
-      }
-    }
-    if (host === "node") {
-      return {
-        ...base,
-        compressor: "server",
-        encodings: [...normalized.encodings],
-        staticPrecompress: staticPrecompressFor(normalized.static),
-      }
-    }
-    return {
-      ...base,
-      compressor: "host",
-      encodings: [],
-      staticPrecompress: false,
-    }
+    return host === "node" ? plan("server", [...normalized.encodings], nodeStatic) : plan("host", [])
   }
 
   const encodings = resolveEncodingsForHost(normalized.encodings, host)
   if (encodings.length === 0) {
-    throw compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED({
-      encodings: normalized.encodings,
-      host,
-    })
+    throw compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED({ encodings: normalized.encodings, host })
   }
-
-  return {
-    ...base,
-    compressor: "server",
-    encodings,
-    staticPrecompress: !dev && host === "node" ? staticPrecompressFor(normalized.static) : false,
-  }
+  return plan("server", encodings, nodeStatic)
 }
