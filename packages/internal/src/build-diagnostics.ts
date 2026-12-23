@@ -6,10 +6,6 @@ const dynamicError = { why: diagnosticMessage }
 export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
-    INTERNAL_DENO_SERVER_DIR_UNSUPPORTED: {
-      why: ({ expected, serverDir }: { expected: string, serverDir: string }) => `[vitehub] The "deno" host starts the server from ${expected}, and the Nitro \`output.serverDir\` of this build is ${serverDir}.`,
-      fix: "Remove the `output.serverDir` option from the Nitro config, so that Nitro writes the server to the `server` folder of its output folder.",
-    },
     INTERNAL_B0001: { ...dynamicError, fix: "Give the resource that the message names another name or binding in the `vitehub()` options of its feature, so that two different Cloudflare resources do not share one name." },
     INTERNAL_B0015: { ...dynamicError, fix: "Install one version of the package that the message names, for example with `pnpm dedupe` or an `overrides` entry in `package.json`." },
     INTERNAL_B0016: { ...dynamicError, fix: "Correct the field that the message names in the `package.json` of a runtime dependency of the app, such as a workspace package, or run `pnpm install` again to restore an installed package." },
@@ -38,6 +34,10 @@ export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     INTERNAL_C0001: { ...dynamicError, fix: "Rename or remove one of the two files that the message lists. ViteHub takes the Definition name from the file path." },
     INTERNAL_C0002: { ...dynamicError, fix: "Rename or remove one of the two files that the message lists. ViteHub takes the Definition name from the file path." },
+    INTERNAL_DENO_SERVER_DIR_UNSUPPORTED: {
+      why: ({ expected, serverDir }: { expected: string, serverDir: string }) => `[vitehub] The "deno" host starts the server from ${expected}, and the Nitro \`output.serverDir\` of this build is ${serverDir}.`,
+      fix: "Remove the `output.serverDir` option from the Nitro config, so that Nitro writes the server to the `server` folder of its output folder.",
+    },
     INTERNAL_R0001: { ...dynamicError, fix: "Set `host` in `vitehub()`, or in the `vitehub` options of `nuxt.config.ts`, to `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. Or remove `host` so that ViteHub finds the host from the environment." },
     INTERNAL_R0002: { ...dynamicError, fix: ({ fix }: { message?: unknown, fix?: string }) => fix ?? "Build for a host that provides this capability, or set the option named in the message to `false`." },
     INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT: {
