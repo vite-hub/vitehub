@@ -139,7 +139,7 @@ nitro: {
 | D1, R2, KV, Queues, Browser Run, the Rate Limit Durable Object, Workflows, and Sandbox resources | Primitive package configuration, plus Provision Steps where available. |
 | Credentials | Provider env vars for provisioning, or runtime secrets through Server Env. |
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
-| Agent state | Agent state provider configuration when you select Cloudflare state. |
+| Agent state | A generated Durable Object, unless you select another State. It has no [webhook queue](/docs/agents/chat-history-sessions#partition-transcripts). |
 
 ## Install Wrangler
 
