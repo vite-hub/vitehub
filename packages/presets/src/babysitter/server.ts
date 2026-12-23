@@ -52,11 +52,12 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
-import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
+import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
+import { createCiQueueLimit, queuedRunLimit } from "./ci-queue.ts";
 import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
 import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
@@ -68,7 +69,7 @@ import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recove
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
 import type { BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
-import { isTransientNetworkError, retryTransient } from "./transient.ts";
+import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
 export type { BabysitterSchedulerHealth } from "./queue-health.ts";
 import { isFailedBaseRun, mainRepairWorkerContext, repairBaseBranch } from "./main-repair.ts";
@@ -157,24 +158,6 @@ const externalRetryMs = 2 * 60 * 60_000;
 const unknownMergeabilityLimitMs = 10 * 60_000;
 const pendingMergeDeadlineMs = 30 * 60_000;
 const stoppedMergeRetryMs = 2 * 60 * 60_000;
-
-/**
- * GitHub settles most asynchronous merges in seconds, so poll a pending request less often as it ages:
- * after 30 seconds at first, then after as long as it has been pending, at most every five minutes.
- * A fixed 30-second poll can run for hours on a request that GitHub never settles.
- */
-export function pendingMergeRetryAt(startedAt: number, now: number): number {
-  return now + Math.min(5 * 60_000, Math.max(30_000, now - startedAt));
-}
-
-function mergeResultStatus(error: MergeBlockedError): string | undefined {
-  try {
-    const body: unknown = JSON.parse(error.body);
-    return isRuntimeRecord(body) && hasRuntimeType(body.status, "string") ? body.status : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 const providerFailureReleaseMs = 10 * 60_000;
 
@@ -335,7 +318,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const freshnessReader: BaseFreshnessReader = {
     rest: (path, signal, key) => readRest(path, key ? `.${key}[]` : ".[]", signal),
     page: readOnePage,
+    graphql: readGraphql,
   };
+
+  const ciHasRoom = createCiQueueLimit(readOnePage, (error, repository) => schedulerError("babysitter.ci_queue.read_failed", error, { repository }));
 
   const mainRepairPrefix = presetOptions.mainRepairBranchPrefix;
   const mainRepair = presetOptions.mainRepair && mainRepairPrefix ? presetOptions.mainRepair : undefined;
@@ -544,7 +530,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /**
    * Failed checks that ran on an older base get one retest on the current base before a model pass,
-   * when the base tip has no failing check. It does not wait for the head's other checks: they run on
+   * when the base recovered from one of them. It does not wait for the head's other checks: they run on
    * the same old base. Two retests per PR every six hours, so a retest that lands on a base that is
    * still broken gets one more after the base is fixed.
    */
@@ -891,13 +877,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return readForgePullRequestThreads(provider, repository, number, signal);
   }
 
-  function isAbortError(error: unknown): boolean {
-    return (
-      (error instanceof DOMException && error.name === "AbortError") ||
-      (error instanceof Error && error.name === "AbortError")
-    );
-  }
-
   function cancelWhenPullRequestStops(
     claim: Claim,
     controller: AbortController,
@@ -969,6 +948,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       retryAt ??= attempt ? pendingMergeRetryAt(attempt.startedAt, now) : now + 30_000;
       await pullRequestInbox.finish(claim, { text: reason, wait: { ...createCheckWait(snapshot, waitPolicy), kind: "external", reasonCode: "automatic", reason, ...blocker, retryAt } });
       return "blocked" as const;
+    };
+    const parkForCiQueue = async (reason: string) => {
+      schedulerEvent("babysitter.branch.update_deferred", { ...owner, reason: "ci-queue" });
+      return await parkMerge(`${reason}, but GitHub Actions already has at least ${queuedRunLimit} queued runs; the host updates the branch when the queue is shorter.`, Date.now() + 10 * 60_000);
     };
     const stoppedKey = `direct-merge-stopped:${repository}#${number}`;
     const firstCheckKey = `first-check-wait:${repository}#${number}`;
@@ -1114,6 +1097,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (!current.ready) {
         mergeSkipped(current.reason);
         if (!pending && current.reason === "mergeable_state behind") {
+          if (!await ciHasRoom(repository, signal)) return await parkForCiQueue(`${base} requires up-to-date branches`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live, { reopenFork: false })) return "not-ready";
           schedulerEvent("babysitter.branch.updated", { ...owner, reason: "behind" });
           return await parkMerge(`Updated the branch with ${base} because ${base} requires up-to-date branches; waiting for checks on the new head.`);
@@ -1125,6 +1109,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         if (overlap.length) {
           const files = overlap.slice(0, 3).join(", ") + (overlap.length > 3 ? ` and ${overlap.length - 3} more` : "");
           mergeSkipped(`${base} changed files this PR touches after its checks ran: ${files}`);
+          if (!await ciHasRoom(repository, signal)) return await parkForCiQueue(`${base} changed ${files} after its checks ran`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live)) {
             const reopened = isForkHead(live, repository) ? await pullRequestInbox.meta(forkReopenKey(repository, number)) : undefined;
             const at = isRuntimeRecord(reopened) ? Number(reopened.at) : Number.NaN;
@@ -1363,8 +1348,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /** A GitHub rate limit stops every forge request until it resets. Returns whether the error was one. */
   async function noteForgeQuota(error: unknown, operation: string): Promise<boolean> {
-    if (!(error instanceof RateLimitedError)) return false;
-    const until = await forgeQuota.block(error.resetAt?.getTime());
+    const limit = errorCauses(error).find(candidate => candidate instanceof RateLimitedError);
+    if (!limit) return false;
+    const until = await forgeQuota.block(limit.resetAt?.getTime());
     schedulerEvent("babysitter.forge.quota.blocked", { operation, blocked_until: new Date(until).toISOString(),
       reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
     return true;
@@ -2067,7 +2053,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
         let modelDispatch: "preparing" | "launched" | undefined;
-        let providerLimited = false;
         let foldInto: number | undefined;
         const titleNeedsRepair = (title: unknown) => merge.mode === "direct" && merge.conventionalTitles === true
           && foldInto === undefined && !isConventionalTitle(title);
@@ -3105,7 +3090,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               let recordedPass: { at: number; exemption?: string } | undefined;
               const result = await providerQuota.run({
                 owner: `${repository}#${number}`, signal: abortSignal, ownerLimit, cap: modelConcurrency,
-                retries: providerRetries, retryDelayMs: providerRetryDelayMs, onRateLimit: () => { providerLimited = true; },
+                retries: providerRetries, retryDelayMs: providerRetryDelayMs,
               }, async () => {
                 if (!modelDispatch && !placementLease?.sandbox) localPass.check();
                 if (workerSettings.sandbox && await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
@@ -3249,7 +3234,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.placement.waiting", { ...owner, reason: "placement-capacity", retryAt: wait.retryAt });
             return;
           }
-          if (isAbortError(error)) schedulerEvent("babysitter.owner.cancelled", {
+          const aborted = isAbortError(error) || error instanceof AggregateError && isAbortError(error.errors[0]);
+          if (aborted) schedulerEvent("babysitter.owner.cancelled", {
             reason: "pull-request-state-changed-or-aborted",
             cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
             repair_pushed: !!pushedHead,
@@ -3260,10 +3246,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (pushedHead && (await pullRequestInbox.claimState(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
-            await noteForgeQuota(error, "owner-pushed");
-            const expected = isAbortError(error) || (error instanceof Error && error.name === "TimeoutError") || error instanceof RateLimitedError;
+            const limited = await noteForgeQuota(error, "owner-pushed");
+            const expected = aborted || (error instanceof Error && error.name === "TimeoutError") || limited;
             if (!expected) schedulerError("babysitter.owner.failed", error, owner);
-          } else if (isAbortError(error)) {
+          } else if (aborted) {
             outcome = "completed";
             await pullRequestInbox.finish(inboxClaim, {
               text: pushSucceeded
@@ -3271,11 +3257,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 : "Pass interrupted; current webhook state retained.",
               retry: !pushSucceeded,
               terminal: (await pullRequestInbox.claimState(repository, number))?.status === "terminal",
-              ...modelDispatch && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
             });
-          } else if (error instanceof RateLimitedError) {
+          } else if (await noteForgeQuota(error, "owner")) {
             outcome = "deferred";
-            await noteForgeQuota(error, "owner");
             await pullRequestInbox.finish(inboxClaim, {
               text: pushSucceeded
                 ? "Repair pushed; waiting for new webhook evidence."
@@ -3289,6 +3273,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.deferred", { reason: "network", detail: (error instanceof Error ? error.message : String(error)).slice(0, 200), ...owner });
           } else if (!pushSucceeded && isProviderRateLimit(error) && await parkBlockedModelWork()) {
             schedulerEvent("babysitter.owner.deferred", { reason: "provider-rate-limit", ...owner });
+          } else if (!pushSucceeded && isProviderInfrastructureError(error)) {
+            outcome = "deferred";
+            await pullRequestInbox.finish(inboxClaim, { text: "Provider unavailable. Retrying the pass.", retry: true });
+            schedulerEvent("babysitter.owner.deferred", { reason: "provider-infrastructure", detail: String(error).slice(0, 200), ...owner });
           } else {
             outcome = "failed";
             if (/head.*(?:mismatch|changed)|expected.*head/i.test(String(error))) {

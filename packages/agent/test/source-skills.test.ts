@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { github } from "@vite-hub/workspace"
@@ -17,12 +16,11 @@ import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
 import type { WorkspaceDefinition, WorkspaceSource } from "../../workspace/src/core/types.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
-const roots: string[] = []
 
 async function tempRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-source-skills-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-source-skills-")
   return root
 }
 
@@ -58,7 +56,6 @@ function sourceModes(sources: WorkspaceDefinition["sources"]) {
 describe("Source Skills", () => {
   afterEach(async () => {
     vi.unstubAllGlobals()
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
   })
 
   it("fetches only the skill roots of a Source with materialize none", async () => {
