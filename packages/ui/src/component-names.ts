@@ -53,6 +53,7 @@ export const componentParts = {
   "filter-search": ["FilterSearch"],
   "hold-to-delete": ["HoldToDelete"],
   "inline-edit": ["InlineEdit"],
+  "line-chart": ["LineChart"],
   markdown: ["Markdown"],
   marker: ["Marker", "MarkerContent", "MarkerIcon", "MarkerSeparator"],
   message: ["Message", "MessageAvatar", "MessageContent", "MessageFooter", "MessageGroup", "MessageHeader"],
