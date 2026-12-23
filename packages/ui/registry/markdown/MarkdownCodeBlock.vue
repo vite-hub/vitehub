@@ -10,6 +10,7 @@ import {
   CodeBlockTitle,
   type CodeBlockLineKind,
 } from "../code-block/index.ts";
+import { codeLineKind } from "./content.ts";
 import type { MarkdownCodeBlockProps } from "./types.ts";
 
 defineOptions({ name: "MarkdownCodeBlock", inheritAttrs: false });
@@ -52,12 +53,7 @@ function isText(child: Child): boolean {
 }
 
 function kindOf(line: VNode): CodeBlockLineKind | undefined {
-  const classes = classesOf(line);
-  const diff = classes.includes("diff");
-  if (classes.includes("ck-del") || (diff && classes.includes("remove"))) return "removed";
-  if (classes.includes("ck-ins") || (diff && classes.includes("add"))) return "added";
-  if (classes.includes("highlight") || classes.includes("ck-mark")) return "highlighted";
-  return undefined;
+  return codeLineKind(classesOf(line));
 }
 
 function vnodeOf(child: Child): VNodeChild {
