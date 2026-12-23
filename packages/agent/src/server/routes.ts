@@ -9,7 +9,8 @@ import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure, startAgentRecove
 import { agentWebhookRouteStartedAt } from "../process-host.ts"
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { createExecutionContext, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { createExecutionContext, detectHost, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { createRuntimeWaitUntilController } from "@vite-hub/runtime/internal/context"
 import type { LeaseStore } from "@vite-hub/runtime"
 import { Chat, ThreadImpl } from "chat"
 
@@ -3485,7 +3486,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       return createBadRequest("Agent webhook route requires a webhook id.")
     }
 
-    const waitUntil = await resolveRuntimeWaitUntil(handlerOptions.waitUntil)
+    const hostWaitUntil = await resolveRuntimeWaitUntil(handlerOptions.waitUntil)
+    const pending = !hostWaitUntil && detectHost() === "aws-lambda" ? createRuntimeWaitUntilController() : undefined
+    const waitUntil = hostWaitUntil ?? pending?.waitUntil
     let context = createRuntimeContext(
       request,
       undefined,
@@ -4113,7 +4116,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         maximumInvocationDeadline === undefined ? undefined : Math.max(0, maximumInvocationDeadline - Date.now()),
         webhookDeadlineAbort,
       )
-    })
+    }).finally(pending?.flushWaitUntil)
   }
   handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)
   handler.channelIds = async (request, handlerOptions = {}) => {

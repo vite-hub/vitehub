@@ -7828,6 +7828,25 @@ describe("server helpers", () => {
     expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
   })
 
+  it("finishes a slow GitHub delivery before AWS Lambda returns without waitUntil", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    let completed = false
+    const agent = githubDeliveryAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed = true
+      return "accepted"
+    }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(new Request("https://example.com/_vitehub/agents/support/webhooks/github", {
+      body: JSON.stringify({ action: "opened" }),
+      headers: { "content-type": "application/json", "x-github-delivery": "delivery-lambda", "x-github-event": "pull_request" },
+      method: "POST",
+    }), "github")
+
+    expect(response.status).toBe(200)
+    expect(completed).toBe(true)
+  })
+
   it("acks slow GitHub channel webhooks before the background run completes", async () => {
     let markRunStarted!: () => void
     const runStarted = new Promise<void>(resolve => { markRunStarted = resolve })
@@ -19371,6 +19390,20 @@ describe("server helpers", () => {
     expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
     expect(finish).toHaveBeenCalledOnce()
     expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it("sends a deferred chat reply before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const adapter = createTestChatAdapter({ deferMessageProcessing: true })
+    const agent = defineAgent({
+      capabilities: [telegramChat(adapter)],
+      driver: { run: async () => "ok" },
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(telegramUpdateRequest(49, { messageId: 14 }), "telegram")
+
+    expect(response.status).toBe(200)
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", { markdown: "ok" })
   })
 
   it("flushes deferred non-streaming chat webhook work before returning", async () => {
