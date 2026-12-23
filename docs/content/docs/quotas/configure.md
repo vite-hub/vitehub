@@ -86,13 +86,17 @@ The update changes no row when another request wrote first, so the condition is 
 
 ## Commit the real amount
 
-`hold.commit(actual)` counts the hold alone. `actual` replaces the amounts of reserved meters, such as the real size after the work:
+`hold.commit(actual)` counts the hold alone. `actual` replaces the amounts of reserved meters. For a `per` meter, such as `tokens: { per: 'month' }` for AI tokens, reserve an estimate and commit the real count:
 
 ```ts
-await hold.commit({ bytes: written })
+const [error, hold] = await quotas.reserve(userId, { tokens: 4_000 })
+if (error) throw error
+const answer = await generate(prompt)
+const [commitError] = await hold.commit({ tokens: answer.usage.totalTokens })
+if (commitError) throw commitError
 ```
 
-A meter that the hold did not reserve fails with `QUOTAS_INPUT_INVALID`.
+A meter that the hold did not reserve fails with `QUOTAS_INPUT_INVALID`. For a stock meter, `commit()` only ends the hold, so write the row of the app first.
 
 ## Keep one hold per record
 

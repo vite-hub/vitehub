@@ -1,6 +1,6 @@
 /**
  * The two Quotas tables. `vitehub_quota_usage` holds one counter row for each subject, `per` meter, and window: it is
- * not a ledger, so a reserve reads one row for each meter. `vitehub_quota_holds` holds pending holds only, one row for
+ * not a ledger, so a reserve reads one row for each meter, and a count deletes the older windows. `vitehub_quota_holds` holds pending holds only, one row for
  * each hold, with the amounts as JSON. The `vitehub_quota_holds_when` CHECK makes the `when` statement of a hold fail,
  * because a statement that changes no row does not roll back a D1 batch.
  */

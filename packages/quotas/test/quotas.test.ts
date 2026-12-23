@@ -1,10 +1,13 @@
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
 import { sql } from "drizzle-orm"
+import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { Miniflare } from "miniflare"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/runtime/after-commit.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
@@ -32,11 +35,36 @@ async function sqlite(): Promise<Harness> {
   return {
     db,
     exec: async text => void await client.execute(text),
-    batch: async statements => await Reflect.apply(db.batch, db, [statements]),
+    batch: async statements => await runBatchWithCommitHooks(statements, () => Reflect.apply(db.batch, db, [statements])),
     rows: async query => await db.all(query),
     statement: query => db.run(query),
   }
 }
+
+let worker: Miniflare
+
+beforeAll(async () => {
+  worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('quotas d1 test') } }" })
+  await worker.ready
+}, 120_000)
+
+async function d1(): Promise<Harness> {
+  const database = await worker.getD1Database("DB")
+  const reset = ["DROP TABLE IF EXISTS drops", "DROP TABLE IF EXISTS vitehub_quota_usage", "DROP TABLE IF EXISTS vitehub_quota_holds", ...quotasTables, drops.sqlite]
+  await database.batch(reset.map(statement => database.prepare(statement)))
+  const db = drizzleD1(database)
+  return {
+    db,
+    exec: async text => void await database.prepare(text).run(),
+    batch: async statements => await runBatchWithCommitHooks(statements, () => Reflect.apply(db.batch, db, [statements])),
+    rows: async query => await db.all(query),
+    statement: query => db.run(query),
+  }
+}
+
+afterAll(async () => {
+  await worker?.dispose()
+})
 
 async function postgres(): Promise<Harness> {
   const client = new PGlite()
@@ -64,11 +92,15 @@ const definition = defineQuotas({
   plan: id => id.startsWith("pro-") ? "pro" : "free",
 })
 
+function setNow(time: number) {
+  vi.spyOn(Date, "now").mockReturnValue(time)
+}
+
 afterEach(() => {
-  vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
-describe.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("%s", (_, open) => {
+describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", { timeout: 60_000 }, (_, open) => {
   it("never lets concurrent reserves pass the limit", async () => {
     const { db } = await open()
     const quotas = createQuotas(definition, { db })
@@ -109,12 +141,11 @@ describe.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("%s", (_, o
   })
 
   it("counts an expired hold on commit", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
-    vi.setSystemTime(new Date("2026-12-23T10:00:00Z"))
+    setNow(Date.parse("2026-12-23T10:00:00Z"))
     const harness = await open()
     const quotas = createQuotas(definition, { db: harness.db })
     const [, slow] = await quotas.reserve("user", { publishes: 3 })
-    vi.setSystemTime(Date.now() + quotaHoldTtlMs + 1)
+    setNow(Date.now() + quotaHoldTtlMs + 1)
     const [, other] = await quotas.reserve("user", { publishes: 2 })
     expect(other).toBeDefined()
     expect(await harness.rows(sql`SELECT count(*) AS n FROM vitehub_quota_holds WHERE id = ${slow!.id}`)).toEqual([{ n: 0 }])
@@ -169,6 +200,68 @@ describe.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("%s", (_, o
     expect(state).toMatchObject({ plan: "pro", meters: { publishes: { used: 3, limit: 50 }, runs: { limit: null, remaining: null } } })
   })
 
+  it("counts once when two commits of one hold run at the same time", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    const [first, second] = await Promise.all([hold!.commit(), hold!.commit(), hold!.release()])
+    expect([first[0]?.code, second[0]?.code]).toEqual([undefined, "QUOTAS_HOLD_SETTLED"])
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("keeps a hold pending when its commit fails, so a retry counts it", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    await harness.exec("ALTER TABLE vitehub_quota_usage RENAME TO vitehub_quota_usage_moved")
+    expect((await hold!.commit())[0]?.code).toBe("QUOTAS_DATABASE_FAILED")
+    await harness.exec("ALTER TABLE vitehub_quota_usage_moved RENAME TO vitehub_quota_usage")
+    expect(await hold!.commit()).toEqual([undefined, undefined])
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("marks a hold committed when its `db.batch()` commits", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db, afterBatchCommit })
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 2 }))[1]!
+      await harness.batch([...hold.statements()])
+      expect((await hold.commit())[0]?.code).toBe("QUOTAS_HOLD_SETTLED")
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(2)
+    expect(await harness.rows(sql`SELECT id FROM vitehub_quota_holds`)).toEqual([])
+  })
+
+  it("deletes the older windows of a counter when it counts", async () => {
+    setNow(Date.parse("2026-12-23T09:30:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    await quotas.record("user", { runs: 1, publishes: 1 })
+    await quotas.record("other", { runs: 1 })
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
+    await quotas.record("user", { runs: 1 })
+    expect(await harness.rows(sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage ORDER BY subject, meter`)).toEqual([
+      { subject: "other", meter: "runs", window: "2026-12-23T09", used: 1 },
+      { subject: "user", meter: "publishes", window: "2026-12", used: 1 },
+      { subject: "user", meter: "runs", window: "2026-12-23T10", used: 1 },
+    ])
+  })
+
+  it("keeps the current counter when a late commit counts into an old window", async () => {
+    setNow(Date.parse("2026-12-23T09:59:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, late] = await quotas.reserve("user", { runs: 1 })
+    setNow(Date.parse("2026-12-23T10:05:00Z"))
+    await quotas.record("user", { runs: 1 })
+    expect(await late!.commit()).toEqual([undefined, undefined])
+    expect(await harness.rows(sql`SELECT "window", used FROM vitehub_quota_usage ORDER BY "window"`)).toEqual([
+      { window: "2026-12-23T09", used: 1 },
+      { window: "2026-12-23T10", used: 1 },
+    ])
+    expect((await quotas.read("user"))[1]?.meters.runs?.used).toBe(1)
+  })
+
   it("releases on dispose unless committed", async () => {
     const harness = await open()
     const quotas = createQuotas(definition, { db: harness.db })
@@ -185,8 +278,7 @@ describe.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("%s", (_, o
   })
 
   it("records, lists, and resets `per` meters", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
-    vi.setSystemTime(new Date("2026-12-23T10:30:00Z"))
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
     const { db } = await open()
     const quotas = createQuotas(definition, { db })
     expect(await quotas.record("a", { runs: 4 })).toEqual([undefined, undefined])
@@ -201,7 +293,7 @@ describe.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("%s", (_, o
     ])
     await quotas.reset("a", "runs")
     expect((await quotas.read("a"))[1]?.meters.runs?.used).toBe(0)
-    vi.setSystemTime(new Date("2026-12-23T11:00:00Z"))
+    setNow(Date.parse("2026-12-23T11:00:00Z"))
     expect((await quotas.read("b"))[1]?.meters.runs?.used).toBe(0)
   })
 

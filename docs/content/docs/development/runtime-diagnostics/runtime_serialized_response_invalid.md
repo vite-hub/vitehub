@@ -18,6 +18,6 @@ Pass `deserializeResponse()` the record that `serializeResponse()` returned, unc
 
 ## Source
 
-`RUNTIME_SERIALIZED_RESPONSE_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L156). It is raised in [`src/response.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/response.ts#L231).
+`RUNTIME_SERIALIZED_RESPONSE_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L156). It is raised in [`src/response.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/response.ts#L244).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

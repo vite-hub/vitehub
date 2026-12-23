@@ -64,7 +64,8 @@ export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   await using hold = await reserveRun(userId)
   const report = await buildReport(userId)
-  await hold.commit()
+  const [commitError] = await hold.commit()
+  if (commitError) throw commitError
   return report
 })
 
@@ -75,7 +76,7 @@ async function reserveRun(userId: string) {
 }
 ```
 
-The error of a refused reserve has status `429` and a `Retry-After` header, so Nitro answers with them. `await using` releases the hold when the work throws before the commit.
+The error of a refused reserve has status `429` and a `Retry-After` header, so Nitro answers with them. `await using` releases the hold when the work throws before the commit. A failed commit throws, so the user does not get the report without a count.
 
 ::
 

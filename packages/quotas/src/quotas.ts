@@ -4,6 +4,8 @@
  * - A reserve is atomic. On SQLite it is one `INSERT ... SELECT ... WHERE used + n <= limit` in a batch that first
  *   deletes the expired holds of the subject. On Postgres it opens its own READ COMMITTED transaction that takes an
  *   advisory lock on the subject, and never joins a transaction of the caller.
+ * - A count also deletes the older windows of the same subject and meter, so each counter keeps one row. A late commit
+ *   into an old window deletes only the windows before it.
  * - A commit adds literal amounts to the counter rows and deletes the hold. It does not read the hold row, so a hold
  *   that expired, or that a reserve deleted, still counts. Expiry ends only the guarantee.
  * - A `when` condition becomes an insert that the `vitehub_quota_holds_when` CHECK refuses, so the whole batch rolls
@@ -155,7 +157,11 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return Object.entries(amounts).flatMap(([name, amount]) => {
       const period = periodOf(meters[name])
       if (!period || amount === 0) return []
-      return [sql`INSERT INTO vitehub_quota_usage (subject, meter, "window", used) VALUES (${subject}, ${name}, ${windowOf(period, time)}, ${amount}) ON CONFLICT (subject, meter, "window") DO UPDATE SET used = vitehub_quota_usage.used + excluded.used`]
+      const window = windowOf(period, time)
+      return [
+        sql`INSERT INTO vitehub_quota_usage (subject, meter, "window", used) VALUES (${subject}, ${name}, ${window}, ${amount}) ON CONFLICT (subject, meter, "window") DO UPDATE SET used = vitehub_quota_usage.used + excluded.used`,
+        sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject} AND meter = ${name} AND "window" < ${window}`,
+      ]
     })
   }
 
@@ -166,7 +172,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   }
 
   function createHold(subject: string, amounts: QuotaAmounts, id: string, createdAt: number): QuotaHold {
-    let state: "pending" | "committed" | "released" = "pending"
+    let state: "pending" | "committing" | "committed" | "released" = "pending"
     const remove = sql`DELETE FROM vitehub_quota_holds WHERE id IN (${id}, ${`${id}:when`})`
     const queries = (counted: QuotaAmounts, when?: SQL) => [
       ...when ? [sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) VALUES (${`${id}:when`}, ${subject}, NULL, '{}', ${createdAt}, CASE WHEN (${when}) THEN 0 ELSE -1 END)`] : [],
@@ -196,8 +202,9 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         if (state !== "pending") return [quotasSettled(id), undefined]
         const issue = actual && check(actual, name => Object.hasOwn(amounts, name) ? undefined : `\`actual\` has \`${name}\`, but the hold did not reserve it.`)
         if (issue) return [issue, undefined]
+        state = "committing"
         const result = await attempt("commit a hold", () => adapter().run(queries({ ...amounts, ...actual })))
-        if (!result[0]) state = "committed"
+        state = result[0] ? "pending" : "committed"
         return result
       },
       release,
