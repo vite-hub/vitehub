@@ -202,6 +202,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/kv": true,
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
+  "@vite-hub/payments": true,
   "@vite-hub/presets": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
@@ -2069,6 +2070,14 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       rateLimit: "vite-hub/rate-limit",
     },
   }))
+  if (ownerModules.paymentsVite) plugins.push(ownerModules.paymentsVite.hubPayments({
+    imports: {
+      runtime: "vite-hub/payments/runtime",
+      operations: "vite-hub/payments/operations",
+      database: "vite-hub/payments/database",
+      databases: "@vite-hub/database/runtime/registry",
+    },
+  }))
   if (ownerModules.syncVite) plugins.push(ownerModules.syncVite.hubSync({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
@@ -2106,7 +2115,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

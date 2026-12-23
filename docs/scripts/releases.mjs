@@ -33,6 +33,7 @@ export const VALID_PRIMITIVES = [
   "logs",
   "markdown-template",
   "mcp",
+  "payments",
   "presets",
   "queue",
   "rate-limit",

@@ -31,6 +31,7 @@ const landingDemoLoaders = {
   kv: () => import("./specs/kv"),
   logs: () => import("./specs/logs"),
   mcp: () => import("./specs/mcp"),
+  payments: () => import("./specs/payments"),
   queue: () => import("./specs/queue"),
   "rate-limit": () => import("./specs/rate-limit"),
   realtime: () => import("./specs/realtime"),

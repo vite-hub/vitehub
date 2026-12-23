@@ -30,6 +30,7 @@ export const diagnosticSections: Record<string, string> = {
   "kv": "kv",
   "markdown-template": "markdown-template",
   "mcp": "mcp",
+  "payments": "payments",
   "presets": "presets",
   "queue": "queue",
   "rate-limit": "rate-limit",

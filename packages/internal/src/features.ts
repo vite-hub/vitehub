@@ -39,6 +39,7 @@ const unkeyedFeatures = [
   "forge",
   "forms",
   "gateways",
+  "payments",
   "shell",
   "source",
   "sync",
@@ -179,6 +180,22 @@ const sourceExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"] as const
 
 function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
+}
+
+const paymentsStarter: FeatureStarter = {
+  conflicts: () => sourceFiles("server/payments"),
+  dir: "server",
+  file: () => "server/payments.ts",
+  named: false,
+  template: () => `import { definePayments, stripe } from "vite-hub/payments"
+
+export default definePayments({
+  provider: stripe(),
+  async onPaid(order) {
+    console.log("paid", order.order, order.amount, order.currency)
+  },
+})
+`,
 }
 
 const editableContentStarter: FeatureStarter = {
@@ -551,6 +568,17 @@ export default defineForm({
     packages: ["evlog"],
     summary: "Request logs through Evlog, the logs that the Console reads, and Agent telemetry with a service name.",
     title: "Observability",
+  },
+  payments: {
+    definition: paymentsStarter,
+    docs: "/docs/payments",
+    discovery: { entries: ["payments.ts", "payments.mts", "payments.js", "payments.mjs"] },
+    hosts: everywhere("stripe", "Stripe Checkout", "Runs on every host with a ViteHub Database. Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Payments table, then set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `.env`. The dev server takes payments without a key."],
+    packages: ["@vite-hub/payments"],
+    summary: "One-time Stripe Checkout payments, stored in a ViteHub Database, with a paid hook that runs once.",
+    title: "Payments",
   },
   queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"

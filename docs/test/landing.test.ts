@@ -157,6 +157,7 @@ describe("landing page", () => {
       "channels",
       "email",
       "forms",
+      "payments",
       "rate-limit",
       "compress",
       "cms",

@@ -737,6 +737,26 @@
       "import": "./dist/observability.js",
       "default": "./dist/observability.js"
     },
+    "./payments": {
+      "types": "./dist/payments.d.ts",
+      "import": "./dist/payments.js",
+      "default": "./dist/payments.js"
+    },
+    "./payments/database": {
+      "types": "./dist/payments/database.d.ts",
+      "import": "./dist/payments/database.js",
+      "default": "./dist/payments/database.js"
+    },
+    "./payments/operations": {
+      "types": "./dist/payments/operations.d.ts",
+      "import": "./dist/payments/operations.js",
+      "default": "./dist/payments/operations.js"
+    },
+    "./payments/runtime": {
+      "types": "./dist/payments/runtime.d.ts",
+      "import": "./dist/payments/runtime.js",
+      "default": "./dist/payments/runtime.js"
+    },
     "./queue": {
       "types": "./dist/queue.d.ts",
       "import": "./dist/queue.js",
@@ -1277,6 +1297,7 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
@@ -1367,6 +1388,7 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
@@ -1516,6 +1538,9 @@
       "optional": true
     },
     "@vite-hub/mcp": {
+      "optional": true
+    },
+    "@vite-hub/payments": {
       "optional": true
     },
     "@vite-hub/presets": {

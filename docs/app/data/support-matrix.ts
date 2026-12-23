@@ -337,6 +337,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Evlog runs in the Nitro output of the selected host.",
       "Evlog",
     )),
+    featureRow("payments", "One-time Stripe Checkout payments", cell(
+      "package",
+      "Checkout and the signed Stripe webhook run in the generated Nitro handler. Orders are rows in the host database.",
+      "Stripe + host database",
+    )),
   ],
 };
 

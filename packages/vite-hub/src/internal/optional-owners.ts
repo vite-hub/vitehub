@@ -49,6 +49,7 @@ export const optionalFeaturePackages = {
   "kv": features.kv.packages,
   "markdown-template": ["@vite-hub/markdown-template"],
   "mcp": features.mcp.packages,
+  "payments": features.payments.packages,
   "presets": ["@vite-hub/presets", "@vite-hub/agent"],
   "queue": features.queue.packages,
   "rateLimit": features.rateLimit.packages,

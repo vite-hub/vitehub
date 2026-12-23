@@ -1,0 +1,64 @@
+---
+title: Payments server API
+description: Open a checkout, read an order, and run the paid hook again from server code, the CLI, or MCP.
+navigation.title: Server API
+navigation.order: 4
+icon: i-lucide-code-2
+---
+
+## Public imports
+
+| Import | Use |
+| --- | --- |
+| `vite-hub/payments` | `payments`, `definePayments()`, `stripe()`, and the types. |
+
+## checkout
+
+`payments.checkout(input)` returns `[error, { url, session }]`. Send the buyer to `url`.
+
+| Field | Value |
+| --- | --- |
+| `order` | Your order id, 1 to 200 characters. |
+| `amount` | A whole number of 0 or more, in the smallest currency unit, such as cents. |
+| `currency` | A three-letter ISO 4217 code, such as `eur`. |
+| `name` | The line that the payer sees. |
+| `email` | Optional. Stripe fills it in for the payer. |
+| `user` | Optional. The user id. Deleting that user clears the email of the order. |
+| `successUrl`, `cancelUrl` | Absolute URLs. `{CHECKOUT_SESSION_ID}` becomes the session id. |
+| `stripe` | Optional. More [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
+
+ViteHub stores the order before it calls Stripe, and sends an idempotency key. Two calls for the same order give the same session. After the session expires or fails, the next call opens a new one.
+
+| Error code | When |
+| --- | --- |
+| `PAYMENTS_ALREADY_PAID` | The order is paid. |
+| `PAYMENTS_ORDER_CHANGED` | The order exists with another amount or currency. Use a new order id. |
+| `PAYMENTS_PROCESSING` | Stripe is still clearing a bank payment for the order. |
+| `PAYMENTS_NOT_CONFIGURED` | A built app has no secret key. |
+| `PAYMENTS_CHECKOUT_FAILED` | Stripe refused the session. |
+
+## get
+
+`payments.get(order)` returns `[error, payment]`. `payment.status` is `open`, `paid`, `fulfilled`, `failed`, or `refunded`. `paid` means that `onPaid` has not finished yet.
+
+## The webhook route
+
+`POST /_vitehub/payments/webhook` checks the `Stripe-Signature` header, then finds the order by its session id.
+
+| Answer | When |
+| --- | --- |
+| 200 | ViteHub applied the event, or the event changes nothing, such as a repeat or an unknown session. |
+| 400 | The signature, the body, or the currency is wrong. |
+| 409 | Another request runs `onPaid` for the order now. Stripe sends the event again later. |
+| 500 | `onPaid` threw. Stripe sends the event again later. |
+| 503 | The webhook secret is not set. |
+
+## CLI and MCP
+
+| Operation | Command | Use |
+| --- | --- | --- |
+| `payments.list` | `vitehub payments list --status paid` | List orders, newest first. |
+| `payments.get` | `vitehub payments get <order>` | Read one order. |
+| `payments.retry` | `vitehub payments retry <order>` | Run `onPaid` again for a paid order that no request holds. |
+
+The MCP server has the same operations as tools.

@@ -39,7 +39,7 @@ describe("docs product navigation", () => {
     }
     expect(rail.map(group => group[0]?.category)).toEqual(categories.filter(category => !railExclude.includes(category)));
     expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets", "gateways", "choices", "mcp"]);
-    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "i18n"]);
+    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "payments", "i18n"]);
   });
 
   it("files every section under one catalog category", () => {
@@ -57,7 +57,7 @@ describe("docs product navigation", () => {
       Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
       Access: ["auth", "env", "connections", "forge", "rate-limit"],
       Messaging: ["email", "channels", "webhooks", "realtime"],
-      "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
+      "App and UI": ["ui", "docs-site", "comments", "forms", "payments", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
       "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "guides", "bundle", "compress", "codemods", "web-container"],
       Reference: ["reference", "compare"],

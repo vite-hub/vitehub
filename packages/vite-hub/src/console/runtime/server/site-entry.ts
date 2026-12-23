@@ -43,6 +43,7 @@ export const siteEntryReservedNames: ReadonlySet<string> = new Set([
   "i",
   "mcp",
   "page",
+  "payments",
   "ready",
   "realtime",
   "rpc",

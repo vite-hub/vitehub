@@ -182,6 +182,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     sectionOverrides.forms = describeViteHubConsoleSection(formsVite.formsConsoleSection)
     if (!entries.includes("forms")) entries.push("forms")
   }
+  const paymentsVite = ownerModules.paymentsVite
+  if (paymentsVite?.usesPayments({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content.payments = await readViteHubConsoleSection(paymentsVite.paymentsConsoleSection, undefined)
+    sectionOverrides.payments = describeViteHubConsoleSection(paymentsVite.paymentsConsoleSection)
+    if (!entries.includes("payments")) entries.push("payments")
+  }
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
   if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {
