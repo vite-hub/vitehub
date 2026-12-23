@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -8,18 +8,20 @@ import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES, VITEHUB_NITRO_SCAN_DIRS } fr
 
 import { getCloudflareRateLimitBindingName } from "../src/integrations/cloudflare.ts"
 import { hubRateLimit, inspectRateLimitDefinitions } from "../src/vite.ts"
+import { tempRoot } from "./support/temp.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-async function createTempRoot(prefix = "vitehub-rate-limit-"): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), prefix))
-  roots.push(root)
-  return root
+async function writeHandler(root: string, file: string, name: string, ...body: string[]): Promise<void> {
+  await writeFile(join(root, file), [
+    'import { requireRateLimit } from "@vite-hub/rate-limit"',
+    `export async function ${name}(event) {`,
+    ...body,
+    "}",
+    "",
+  ].join("\n"))
 }
 
 function runConfig(plugin: ReturnType<typeof hubRateLimit>, config: Record<string, unknown>, env: { command: "build" | "serve" } = { command: "build" }): unknown {
@@ -59,18 +61,12 @@ async function runBuildStart(plugin: ReturnType<typeof hubRateLimit>): Promise<v
 }
 
 async function writeCloudflareDeclaration(root: string): Promise<void> {
-  await writeFile(join(root, "upload.ts"), [
-    'import { requireRateLimit } from "@vite-hub/rate-limit"',
-    "export async function upload(event) {",
-    '  await requireRateLimit(event, "upload", { enforcement: "best-effort", limit: 10, window: "1m" })',
-    "}",
-    "",
-  ].join("\n"))
+  await writeHandler(root, "upload.ts", "upload", '  await requireRateLimit(event, "upload", { enforcement: "best-effort", limit: 10, window: "1m" })')
 }
 
 describe("hubRateLimit", () => {
   it.each(['{"schemaVersion":2,"rateLimits":[', '{"schemaVersion":2,"rateLimits":[null]}'])("ignores a malformed optional manifest: %s", async (manifest) => {
-    const root = await createTempRoot("vitehub-rate-limit-inspect-")
+    const root = await tempRoot("vitehub-rate-limit-inspect-")
     await writeCloudflareDeclaration(root)
     await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
     await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), manifest)
@@ -80,7 +76,7 @@ describe("hubRateLimit", () => {
   })
 
   it("uses the active Nuxt server directories and extra scan directories for output and inspection", async () => {
-    const workspace = await createTempRoot("vitehub-rate-limit-layers-")
+    const workspace = await tempRoot("vitehub-rate-limit-layers-")
     const root = join(workspace, "app")
     const layer = join(workspace, "layer/backend")
     const server = join(root, "api")
@@ -101,7 +97,7 @@ describe("hubRateLimit", () => {
   })
 
   it("writes generated files at the project root when Vite runs from app/", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-project-root-")
+    const root = await tempRoot("vitehub-rate-limit-project-root-")
     await mkdir(join(root, "app"), { recursive: true })
     await writeFile(join(root, "package.json"), "{}")
     await runConfigResolved(hubRateLimit({ driver: "memory" }), { command: "serve", root: join(root, "app") })
@@ -112,7 +108,7 @@ describe("hubRateLimit", () => {
   })
 
   it("passes the KV store to the kv provider at boot", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-kv-")
+    const root = await tempRoot("vitehub-rate-limit-kv-")
     await writeFile(join(root, "package.json"), "{}")
     await writeCloudflareDeclaration(root)
     const plugin = hubRateLimit({ kvImport: "vite-hub/kv", driver: "kv" } as Parameters<typeof hubRateLimit>[0])
@@ -130,7 +126,7 @@ describe("hubRateLimit", () => {
   })
 
   it.each(["fs-lite", "redis", "database", "upstash"])("reports the effective guarantees for KV driver %s when ViteHub selected kv", async (driver) => {
-    const root = await createTempRoot("vitehub-rate-limit-kv-manifest-")
+    const root = await tempRoot("vitehub-rate-limit-kv-manifest-")
     await writeCloudflareDeclaration(root)
     const warn = vi.fn()
     const plugin = hubRateLimit({ memoryFallback: true, driver: "kv" } as Parameters<typeof hubRateLimit>[0])
@@ -150,7 +146,7 @@ describe("hubRateLimit", () => {
   })
 
   it("refreshes KV guarantees after Database resolves without an early memory warning", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-kv-final-manifest-")
+    const root = await tempRoot("vitehub-rate-limit-kv-final-manifest-")
     await writeCloudflareDeclaration(root)
     const warn = vi.fn()
     let driver = "fs-lite"
@@ -167,7 +163,7 @@ describe("hubRateLimit", () => {
   })
 
   it("fails a build with an explicit kv provider on a KV store that cannot share counts", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-kv-explicit-")
+    const root = await tempRoot("vitehub-rate-limit-kv-explicit-")
     await writeCloudflareDeclaration(root)
     const plugin = hubRateLimit({ driver: "kv" })
     await runConfigResolved(plugin, { logger: { warn: vi.fn() }, plugins: [kvConfigPlugin("fs-lite")], root })
@@ -179,7 +175,7 @@ describe("hubRateLimit", () => {
   })
 
   it("lets an explicit kv driver count in memory in `vite dev`", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-kv-dev-")
+    const root = await tempRoot("vitehub-rate-limit-kv-dev-")
     await writeCloudflareDeclaration(root)
     const plugin = hubRateLimit({ driver: "kv" })
     await runConfigResolved(plugin, { command: "serve", logger: { warn: vi.fn() }, plugins: [kvConfigPlugin("fs-lite")], root })
@@ -189,7 +185,7 @@ describe("hubRateLimit", () => {
   })
 
   it("fails a build that counts a strict Rate Limit in memory, and accepts it in `vite dev`", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-memory-strict-")
+    const root = await tempRoot("vitehub-rate-limit-memory-strict-")
     await writeFile(join(root, "login.ts"), 'import { requireRateLimit } from "@vite-hub/rate-limit"\nrequireRateLimit(event, "login", { enforcement: "strict", limit: 5, window: "1m" })\n')
     const resolve = async (command: "build" | "serve") => {
       await runConfigResolved(hubRateLimit({ driver: "memory" }), { command, logger: { warn: vi.fn() }, root })
@@ -200,7 +196,7 @@ describe("hubRateLimit", () => {
   })
 
   it("warns when a build counts declared Rate Limits in memory", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-memory-build-")
+    const root = await tempRoot("vitehub-rate-limit-memory-build-")
     await writeFile(join(root, "package.json"), "{}")
     const warn = vi.fn()
     const resolveMemory = () => runConfigResolved(hubRateLimit({ driver: "memory" }), { logger: { warn }, root })
@@ -220,7 +216,7 @@ describe("hubRateLimit", () => {
   })
 
   it("fails configuration for conflicting policies with the same ID", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-conflicting-policies-")
+    const root = await tempRoot("vitehub-rate-limit-conflicting-policies-")
     await writeFile(join(root, "first.ts"), 'import { requireRateLimit } from "@vite-hub/rate-limit"\nrequireRateLimit(event, "upload", { limit: 1, window: "1m" })\n')
     await writeFile(join(root, "second.ts"), 'import { requireRateLimit } from "@vite-hub/rate-limit"\nrequireRateLimit(event, "upload", { limit: 2, window: "1m" })\n')
 
@@ -229,7 +225,7 @@ describe("hubRateLimit", () => {
   })
 
   it("composes discovered Rate Limits into a Nitro Cloudflare Worker", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-cloudflare-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-cloudflare-")
     await writeCloudflareDeclaration(root)
     const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
     const userConfig = {
@@ -259,7 +255,7 @@ describe("hubRateLimit", () => {
   })
 
   it("requires a namespace for discovered Nitro Cloudflare Rate Limits", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-namespace-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-namespace-")
     await writeCloudflareDeclaration(root)
 
     expect(() => runConfig(hubRateLimit({ driver: "cloudflare-binding" }), { nitro: { preset: "cloudflare-module" }, root }))
@@ -267,7 +263,7 @@ describe("hubRateLimit", () => {
   })
 
   it("composes after a Cloudflare Nitro preset resolves late", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-late-preset-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-late-preset-")
     await writeCloudflareDeclaration(root)
     const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test", projectRoot: "." })
 
@@ -283,7 +279,7 @@ describe("hubRateLimit", () => {
   })
 
   it("does not compose bindings for memory or non-Cloudflare Nitro builds", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-other-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-other-")
     await writeCloudflareDeclaration(root)
     const memoryUserConfig = { nitro: { preset: "cloudflare-module" }, root }
     runConfig(hubRateLimit({ driver: "memory" }), memoryUserConfig)
@@ -295,7 +291,7 @@ describe("hubRateLimit", () => {
   })
 
   it.each(["NITRO_PRESET", "SERVER_PRESET", "VITEHUB_HOST"])("composes Nitro hosting selected by %s", async (environmentVariable) => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-cloudflare-env-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-cloudflare-env-")
     await writeCloudflareDeclaration(root)
     vi.stubEnv(environmentVariable, "cloudflare")
     const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
@@ -312,7 +308,7 @@ describe("hubRateLimit", () => {
   })
 
   it("rejects Nitro Rate Limit declarations generated after config resolution", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-late-declaration-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-late-declaration-")
     const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
     const userConfig = { nitro: { preset: "cloudflare-module" }, root }
 
@@ -324,7 +320,7 @@ describe("hubRateLimit", () => {
   })
 
   it("registers provider runtime without global request middleware", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-vite-")
+    const root = await tempRoot("vitehub-rate-limit-vite-")
     const plugin = hubRateLimit({ namespace: "vite-test", projectRoot: ".", driver: "cloudflare-binding" })
     const userConfig = {
       nitro: {
@@ -350,7 +346,7 @@ describe("hubRateLimit", () => {
   })
 
   it("imports its runtime by file path, not through a package export", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-runtime-path-")
+    const root = await tempRoot("vitehub-rate-limit-runtime-path-")
     await runConfigResolved(hubRateLimit(), { command: "serve", root })
     const installer = await readInstaller(root)
     expect(installer).toContain(`from ${JSON.stringify(join(import.meta.dirname, "../dist/runtime.js"))}`)
@@ -358,7 +354,7 @@ describe("hubRateLimit", () => {
   })
 
   it("leaves operation RPC installation to the root integration", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-operations-")
+    const root = await tempRoot("vitehub-rate-limit-operations-")
     const plugin = hubRateLimit()
     const serveConfig: Record<string, unknown> = { nitro: { baseURL: "/app/" }, root, plugins: [plugin, { name: "vite-hub/dependencies" }] }
     expect(await runConfig(plugin, serveConfig, { command: "serve" })).toBeUndefined()
@@ -378,13 +374,13 @@ describe("hubRateLimit", () => {
   })
 
   it("fails automatic hosted fallback where no native driver exists", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-netlify-")
+    const root = await tempRoot("vitehub-rate-limit-netlify-")
     vi.stubEnv("VITEHUB_HOST", "netlify")
     await expect(runConfigResolved(hubRateLimit(), { root })).rejects.toThrow("no native netlify driver")
   })
 
   it("counts in KV on Vercel and fails when the app has no KV store", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-vercel-")
+    const root = await tempRoot("vitehub-rate-limit-vercel-")
     await writeCloudflareDeclaration(root)
     vi.stubEnv("VITEHUB_HOST", "vercel")
     const plugin = hubRateLimit()
@@ -402,7 +398,7 @@ describe("hubRateLimit", () => {
   })
 
   it("uses the preset from Nitro when Vite config has no preset", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-nitro-host-")
+    const root = await tempRoot("vitehub-rate-limit-nitro-host-")
     const plugin = hubRateLimit()
     plugin.nitro.setup({ options: { preset: "vercel" } })
     plugin.nitro.setup({ options: { preset: "nitro-prerender" } })
@@ -412,26 +408,20 @@ describe("hubRateLimit", () => {
   })
 
   it("requires an explicit driver for unknown production hosting", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-unknown-build-")
+    const root = await tempRoot("vitehub-rate-limit-unknown-build-")
     vi.stubEnv("VITEHUB_HOST", undefined)
     await expect(runConfigResolved(hubRateLimit(), { root })).rejects.toThrow("cannot be inferred for a production build")
   })
 
   it("infers Cloudflare only for a known Cloudflare production build", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-cloudflare-build-")
+    const root = await tempRoot("vitehub-rate-limit-cloudflare-build-")
     await runConfigResolved(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root })
     expect(await readInstaller(root)).toContain('const config = {"driver":"durable-object"')
   })
 
   it("counts every Cloudflare window in the ViteHubRateLimit Durable Object by default", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-cloudflare-durable-object-")
-    await writeFile(join(root, "tutor.ts"), [
-      'import { requireRateLimit } from "@vite-hub/rate-limit"',
-      "export async function ask(event) {",
-      '  await requireRateLimit(event, "tutor", { enforcement: "strict", limit: 5, window: "1d" })',
-      "}",
-      "",
-    ].join("\n"))
+    const root = await tempRoot("vitehub-rate-limit-cloudflare-durable-object-")
+    await writeHandler(root, "tutor.ts", "ask", '  await requireRateLimit(event, "tutor", { enforcement: "strict", limit: 5, window: "1d" })')
     const plugin = hubRateLimit()
     const userConfig: { nitro: Record<string, unknown>, root: string } = { nitro: { preset: "cloudflare-module" }, root }
 
@@ -456,16 +446,15 @@ describe("hubRateLimit", () => {
   })
 
   it("counts a window that the cloudflare-binding driver cannot bind in the Durable Object", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-cloudflare-binding-window-")
+    const root = await tempRoot("vitehub-rate-limit-cloudflare-binding-window-")
     await writeCloudflareDeclaration(root)
-    await writeFile(join(root, "tutor.ts"), [
-      'import { requireRateLimit } from "@vite-hub/rate-limit"',
-      "export async function ask(event) {",
+    await writeHandler(
+      root,
+      "tutor.ts",
+      "ask",
       '  const decision = await requireRateLimit(event, "tutor", { key: "learner", limit: 5, window: "1d" })',
       "  await decision.refund()",
-      "}",
-      "",
-    ].join("\n"))
+    )
     const resolvedConfig = await runConfigResolved(hubRateLimit({ namespace: "formula", driver: "cloudflare-binding" }), { nitro: { preset: "cloudflare-module" }, root })
 
     expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.ratelimits", [expect.objectContaining({ name: getCloudflareRateLimitBindingName("upload") })])
@@ -481,14 +470,8 @@ describe("hubRateLimit", () => {
 
   describe("kv driver on the Cloudflare host", () => {
     async function strictMinuteRoot(): Promise<string> {
-      const root = await createTempRoot("vitehub-rate-limit-cloudflare-kv-driver-")
-      await writeFile(join(root, "login.ts"), [
-        'import { requireRateLimit } from "@vite-hub/rate-limit"',
-        "export async function login(event) {",
-        '  await requireRateLimit(event, "login", { enforcement: "strict", limit: 3, window: "1m" })',
-        "}",
-        "",
-      ].join("\n"))
+      const root = await tempRoot("vitehub-rate-limit-cloudflare-kv-driver-")
+      await writeHandler(root, "login.ts", "login", '  await requireRateLimit(event, "login", { enforcement: "strict", limit: 3, window: "1m" })')
       return root
     }
 
@@ -543,14 +526,8 @@ describe("hubRateLimit", () => {
   })
 
   it("collects handler-local guards into the inspectable manifest", async () => {
-    const root = await createTempRoot("vitehub-rate-limit-manifest-")
-    await writeFile(join(root, "search.ts"), [
-      'import { requireRateLimit } from "@vite-hub/rate-limit"',
-      "export async function search(event) {",
-      '  await requireRateLimit(event, "search", { limit: 1, window: "1m" })',
-      "}",
-      "",
-    ].join("\n"))
+    const root = await tempRoot("vitehub-rate-limit-manifest-")
+    await writeHandler(root, "search.ts", "search", '  await requireRateLimit(event, "search", { limit: 1, window: "1m" })')
     await runConfigResolved(hubRateLimit({ driver: "memory" }), { command: "serve", root })
     await expect(readManifest(root)).resolves.toEqual({
       rateLimits: [{
@@ -567,14 +544,8 @@ describe("hubRateLimit", () => {
 
   describe("dev server for a Cloudflare build", () => {
     async function devRoot(window: string, enforcement = "best-effort"): Promise<string> {
-      const root = await createTempRoot("vitehub-rate-limit-dev-cloudflare-")
-      await writeFile(join(root, "upload.ts"), [
-        'import { requireRateLimit } from "@vite-hub/rate-limit"',
-        "export async function upload(event) {",
-        `  await requireRateLimit(event, "upload", { enforcement: "${enforcement}", limit: 10, window: "${window}" })`,
-        "}",
-        "",
-      ].join("\n"))
+      const root = await tempRoot("vitehub-rate-limit-dev-cloudflare-")
+      await writeHandler(root, "upload.ts", "upload", `  await requireRateLimit(event, "upload", { enforcement: "${enforcement}", limit: 10, window: "${window}" })`)
       return root
     }
 
