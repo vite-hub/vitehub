@@ -3,21 +3,14 @@ import { answers } from "@vite-hub/gateways/testing"
 import type { AiGatewayAsk, AskAnswers, AskQuestion } from "@vite-hub/gateways"
 import type { ChoicesPlan } from "./types.ts"
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
 const edge = String.raw`[\p{L}\p{M}\p{N}_]`
-
-function wordPattern(pattern: string): RegExp {
-  return new RegExp(`(?<!${edge})${pattern}(?!${edge})`, "u")
-}
+const wordPattern = (pattern: string) => new RegExp(`(?<!${edge})${pattern}(?!${edge})`, "u")
 
 function matchOption(text: string, option: { aliases?: readonly string[], label: string }): "exclude" | "include" | "none" {
   let named = false
   for (const name of [option.label, ...option.aliases ?? []]) {
     if (!name.trim()) continue
-    const pattern = escapeRegExp(name.toLowerCase())
+    const pattern = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     if (!wordPattern(pattern).test(text)) continue
     if (wordPattern(String.raw`(?:except|not|without)\s+(?:${edge}+\s+)?${pattern}`).test(text)) return "exclude"
     named = true
