@@ -1,7 +1,7 @@
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source"
 
-import { matchesAny } from "../core/path.ts"
+import { matchesAny } from "../core/glob.ts"
 import { resolveGitHubIgnore } from "./github-ignore.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { withWorkspaceRuntimeOptions } from "./runtime-options.ts"
