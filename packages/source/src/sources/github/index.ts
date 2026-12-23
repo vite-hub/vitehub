@@ -1,10 +1,8 @@
-import { defineCachedFunction } from "ocache"
-
 import { sourceError } from "../../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../../core/path.ts"
 import { createPathMatcher } from "../path.ts"
 import { parseGitHubArchive } from "./archive.ts"
-import { createGitHubCacheKey, githubAuthenticationScope, normalizeGitHubCache } from "./cache.ts"
+import { createGitHubCacheKey, dedupeProviderPromise, defineCachedFunction, githubAuthenticationScope, normalizeGitHubCache } from "./cache.ts"
 import { createGitHubClient, githubEnvToken, githubErrorStatus, loadForge } from "./client.ts"
 import { getGitSparsePatterns, loadGitArchiveFiles } from "./git.ts"
 
@@ -16,20 +14,6 @@ import type { GitHubFile, GitHubFileCommit, GitHubPullRequest, GitHubSource, Git
 const historyBatch = 150
 const historyBatchMin = 20
 const historyConcurrency = 4
-
-function dedupeProviderPromise<TResult>(
-  promises: Map<string, Promise<TResult>>,
-  key: string,
-  load: () => Promise<TResult>,
-) {
-  const promise = promises.get(key)
-  if (promise) return promise
-  const nextPromise = load().finally(() => {
-    promises.delete(key)
-  })
-  promises.set(key, nextPromise)
-  return nextPromise
-}
 
 async function waitForCachedGitHubResult<TResult>(load: () => Promise<TResult>, signal?: AbortSignal): Promise<TResult> {
   signal?.throwIfAborted()
