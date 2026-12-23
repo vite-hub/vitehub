@@ -136,7 +136,7 @@ function pluginKey(plugin: Plugin, seen: Map<string, number>): string {
 
 type SelectVariant = (config: CmsStoreConfig, env: ConfigEnv) => boolean
 
-const integratedDatabasePlugins = new WeakSet<Plugin>()
+const integratedDatabasePlugin = Symbol("vite-hub/integrated-database-plugin")
 const databasePluginName = "@vite-hub/database/vite"
 
 function withApply(apply: Plugin["apply"], when: SelectVariant): NonNullable<Plugin["apply"]> {
@@ -265,7 +265,7 @@ function databaseOwnerGuard(): Plugin {
       async handler(config, env) {
         const plugins = await resolvePluginOptions(config.plugins)
         const directOwner = plugins.some(plugin =>
-          isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
+          isPluginObject(plugin) && plugin.name === databasePluginName && !Reflect.has(plugin, integratedDatabasePlugin)
           && (typeof plugin.apply === "function" ? plugin.apply({ ...config, mode: env.mode }, env) : !plugin.apply || plugin.apply === env.command),
         )
         if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
@@ -308,7 +308,7 @@ function composeCmsStorePlugins<T extends CmsStoreFeatureOptions>(options: T, cr
 }
 
 function integratedPlugins(plugins: unknown[]): PluginOption[] {
-  for (const plugin of plugins) if (isPluginObject(plugin) && plugin.name === databasePluginName) integratedDatabasePlugins.add(plugin)
+  for (const plugin of plugins) if (isPluginObject(plugin) && plugin.name === databasePluginName) Reflect.set(plugin, integratedDatabasePlugin, true)
   // SAFETY: The merged list holds the Vite plugin options of every build.
   return plugins as PluginOption[]
 }
