@@ -4,6 +4,7 @@ import * as generatedConfig from "#vitehub/kv/config"
 
 import { readEnv } from "@vite-hub/internal/env"
 import { invariant } from "@vite-hub/internal/invariant"
+import { isRecord } from "@vite-hub/internal/object"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
@@ -65,6 +66,10 @@ interface HostedConfig {
   loadDatabases?: KVDatabasesLoader
 }
 
+function isPrerenderConfig(value: unknown): value is ResolvedKVModuleOptions | false {
+  return value === false || (isRecord(value) && isRecord(value.store) && typeof value.store.driver === "string")
+}
+
 function hostedConfig(): HostedConfig {
   if (generatedConfig.kv !== undefined) {
     const loadDatabases = "loadDatabases" in generatedConfig ? generatedConfig.loadDatabases : undefined
@@ -72,8 +77,11 @@ function hostedConfig(): HostedConfig {
   }
   const env = typeof process !== "undefined" ? process.env : {}
   const prerender = readEnv(env, "VITEHUB_PRERENDER_KV")
-  // SAFETY: the KV Vite plugin wrote this value with JSON.stringify from the stores it resolved for a prerender.
-  if (prerender) return { kv: JSON.parse(prerender) as ResolvedKVModuleOptions | false }
+  if (prerender) {
+    const kv: unknown = JSON.parse(prerender)
+    invariant(isPrerenderConfig(kv), "VITEHUB_PRERENDER_KV holds the KV stores that the ViteHub build resolved")
+    return { kv }
+  }
   return { kv: normalizeKVOptions(undefined, { env, hosting: inferHosting(env), prerender: readEnv(env, "VITEHUB_PRERENDER") === "1" }) || false }
 }
 
