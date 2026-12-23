@@ -9,8 +9,10 @@ const load = async (example: string) => (await (modules[`./.generated/react/comp
 
 export const entry: FrameworkEntry = {
   async render(example) {
-    const { renderToString } = await import("react-dom/server");
-    return renderToString(createElement(StrictMode, null, createElement(await load(example))));
+    const { renderToReadableStream } = await import("react-dom/server");
+    const stream = await renderToReadableStream(createElement(StrictMode, null, createElement(await load(example))));
+    await stream.allReady;
+    return new Response(stream).text();
   },
   async mount(example, target, hydrate) {
     const { createRoot, hydrateRoot } = await import("react-dom/client");

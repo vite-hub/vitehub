@@ -64,11 +64,12 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -80,11 +81,12 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "svelte",
@@ -96,11 +98,12 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "react",
