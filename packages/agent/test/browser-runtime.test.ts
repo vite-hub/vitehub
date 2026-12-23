@@ -1,5 +1,4 @@
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises"
 import { isAbsolute, join, relative } from "node:path"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -7,6 +6,7 @@ import { lock } from "proper-lockfile"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { closeBrowserRuntimeSession, browserRuntimeEnvironment, prepareBrowserRuntime, provideBrowserRuntimeEnvironment } from "../src/internal/browser-runtime.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { tempDir } from "./support/temp.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>()
@@ -18,11 +18,8 @@ vi.mock("proper-lockfile", async (importOriginal) => {
   return { ...original, lock: vi.fn(original.lock) }
 })
 
-const roots: string[] = []
-
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "vh-browser-test-"))
-  roots.push(root)
+  const root = await tempDir("vh-browser-test-")
   const npm = join(root, "npm-fixture")
   const count = join(root, "installs")
   await writeFile(npm, `#!/usr/bin/env node
@@ -43,7 +40,6 @@ const skill=path.join(prefix,'node_modules','agent-browser','skills','agent-brow
 afterEach(async () => {
   vi.mocked(lock).mockClear()
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("browser runtime", () => {
