@@ -1,4 +1,4 @@
-import type { HighlighterCore, LanguageRegistration } from "shiki/core";
+import type { HighlighterCore, LanguageRegistration } from "@shikijs/core";
 
 type LanguageModule = { default: LanguageRegistration[] };
 
@@ -34,7 +34,7 @@ let highlighter: Promise<HighlighterCore> | undefined;
 
 function loadHighlighter(): Promise<HighlighterCore> {
   highlighter ??= Promise.all([
-    import("shiki/core"),
+    import("@shikijs/core"),
     import("shiki/engine/javascript"),
     import("shiki/themes/github-light-default.mjs"),
     import("shiki/themes/github-dark-default.mjs"),

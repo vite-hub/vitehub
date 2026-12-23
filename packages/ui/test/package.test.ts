@@ -231,6 +231,20 @@ describe("@vite-hub/ui package contract", () => {
     expect(stylesheet).not.toContain("KaTeX_Main");
   });
 
+  it("imports Shiki's core and WebAssembly from declared dependencies that load without a WebAssembly bundler plugin", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const imported = new Set(
+      readdirSync(dist)
+        .filter((name) => name.endsWith(".js"))
+        .flatMap((name) => [...readFileSync(new URL(name, dist), "utf8").matchAll(/(?:from\s*|import\()"([^".][^"]*)"/g)].map((match) => match[1]!)),
+    );
+
+    expect([...imported].filter((name) => name === "shiki/core" || name.includes("wasm"))).toEqual(["@shikijs/engine-oniguruma/wasm-inlined"]);
+    expect(imported).toContain("@shikijs/core");
+    expect(packageJson.dependencies).toHaveProperty("@shikijs/core");
+    expect(packageJson.dependencies).toHaveProperty("@shikijs/engine-oniguruma");
+  });
+
   it("keeps the Pierre renderer behind an on-demand chunk", () => {
     const dist = new URL("../dist/", import.meta.url);
     const sources = ["index.js", ...readdirSync(dist).filter((name) => /^(?:code-view|PatchDiff)-[^/]+\.js$/.test(name))]
