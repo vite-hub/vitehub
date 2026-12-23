@@ -1,0 +1,253 @@
+/**
+ * The message scroller without a framework: it follows the end of a transcript, stops when the reader scrolls away,
+ * jumps back on demand, anchors a new message, and keeps the reader's place when older messages are added on top.
+ * `src/headless/message-scroller.ts` is its Vue binding, and a React or Svelte binding can use it the same way.
+ *
+ * The core keeps no observable state. It reads and writes one plain record, `host.view`, and each framework makes
+ * that record observable in its own way. Options come in through getters, so the core always reads the newest props.
+ *
+ * Each part owns its own DOM state: `viewport()` the observers and the reader's input, `content()` the measures
+ * around a render, `item()` one message element, `button()` the jump control. A `connect()` returns its cleanup and
+ * can run again. The core renders nothing and reads the DOM only in `connect()`, in an event, or in a call that the
+ * framework makes after it has rendered.
+ */
+
+export type MessageScrollBehavior = "auto" | "instant" | "smooth";
+export type MessageScrollPosition = "start" | "end";
+
+export interface MessageScrollerView {
+  atEnd: boolean;
+  isScrollable: boolean;
+  viewport: HTMLElement | null;
+}
+
+export interface MessageScrollerHost {
+  view: MessageScrollerView;
+  defaultScrollPosition: () => MessageScrollPosition;
+  edgeThreshold: () => number;
+  manualScroll: () => boolean;
+  previousItemPeek: () => number;
+  /** Runs `action` once the framework has applied the changes that are pending now. */
+  afterRender: (action: () => void) => void;
+}
+
+export interface MessageScrollerViewportCore {
+  /** Starts to follow new content. Call it once the viewport element is set. */
+  connect: () => () => void;
+  /** Observes the viewport and content elements that are set now. Call it after each render. */
+  observe: () => void;
+  onKeydown: (event: KeyboardEvent) => void;
+  onPointerdown: () => void;
+  onPointerup: () => void;
+  onScroll: () => void;
+  onWheel: (event: WheelEvent) => void;
+  setElement: (node: unknown) => void;
+}
+
+export interface MessageScrollerContentCore {
+  /** Call it after the first render. */
+  connect: () => void;
+  /** Reads the scroll height and offset. Call it before the framework changes the DOM. */
+  measure: () => void;
+  /** Restores the reader's place after older messages were added. Call it after each later render. */
+  rendered: () => void;
+  setElement: (node: unknown) => void;
+}
+
+export interface MessageScrollerItemCore {
+  /** Anchors the message when it asks for it. The cleanup forgets the element. */
+  connect: () => () => void;
+  setElement: (node: unknown) => void;
+}
+
+export interface MessageScrollerButtonCore {
+  active: () => boolean;
+  press: (event: MouseEvent) => void;
+}
+
+export interface MessageScrollerCore {
+  refresh: () => void;
+  scrollToEnd: (options?: { behavior?: MessageScrollBehavior }) => void;
+  scrollToMessage: (id: string, options?: { behavior?: MessageScrollBehavior; block?: ScrollLogicalPosition }) => void;
+  viewport: () => MessageScrollerViewportCore;
+  content: (options: { items: () => readonly string[]; jumpOnPrepend: () => boolean }) => MessageScrollerContentCore;
+  item: (options: { messageId: () => string; scrollAnchor: () => boolean }) => MessageScrollerItemCore;
+  button: (options: { behavior: () => MessageScrollBehavior }) => MessageScrollerButtonCore;
+}
+
+function toNativeBehavior(value: MessageScrollBehavior | undefined): ScrollBehavior {
+  const behavior = value ?? "smooth";
+  return behavior === "instant" || (behavior === "smooth" && globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+    ? "auto"
+    : behavior;
+}
+
+function elementOf(node: unknown): HTMLElement | null {
+  return node instanceof HTMLElement ? node : null;
+}
+
+export function calculatePrependScrollTop(previousTop: number, previousHeight: number, nextHeight: number): number {
+  return previousTop + (nextHeight - previousHeight);
+}
+
+/** Whether a scroller with these options starts at the end. It is the first value of `view.atEnd`. */
+export function startsAtEnd(host: Pick<MessageScrollerHost, "defaultScrollPosition">): boolean {
+  return host.defaultScrollPosition() === "end";
+}
+
+export function createMessageScrollerCore(host: MessageScrollerHost): MessageScrollerCore {
+  const { view } = host;
+  const items = new Map<string, HTMLElement>();
+  let content: HTMLElement | null = null;
+  let following = !host.manualScroll() && startsAtEnd(host);
+
+  const refresh = () => {
+    const node = view.viewport;
+    if (!node) return;
+    const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
+    view.atEnd = distance <= host.edgeThreshold();
+    view.isScrollable = node.scrollHeight > node.clientHeight + 1;
+  };
+  const scrollToEnd: MessageScrollerCore["scrollToEnd"] = (scroll = {}) => {
+    const node = view.viewport;
+    if (!node) return;
+    following = true;
+    node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
+    host.afterRender(refresh);
+  };
+  const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
+    const item = items.get(id);
+    if (!item) return;
+    following = scroll.block === "end";
+    item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
+    host.afterRender(refresh);
+  };
+
+  return {
+    refresh,
+    scrollToEnd,
+    scrollToMessage,
+    viewport() {
+      let resizeObserver: ResizeObserver | undefined;
+      let mutationObserver: MutationObserver | undefined;
+      let pointerScrolling = false;
+      let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
+      const follow = () => {
+        refresh();
+        if (following) scrollToEnd({ behavior: "instant" });
+      };
+      const observe = () => {
+        const viewport = view.viewport;
+        if (observed[0] === viewport && observed[1] === content) return;
+        observed = [viewport, content];
+        resizeObserver?.disconnect();
+        mutationObserver?.disconnect();
+        if (viewport) resizeObserver?.observe(viewport);
+        if (content && content !== viewport) {
+          resizeObserver?.observe(content);
+          mutationObserver?.observe(content, { characterData: true, childList: true, subtree: true });
+        }
+      };
+      return {
+        connect() {
+          if (!view.viewport) return () => {};
+          resizeObserver = new ResizeObserver(follow);
+          mutationObserver = new MutationObserver(follow);
+          observed = [null, null];
+          observe();
+          follow();
+          return () => {
+            resizeObserver?.disconnect();
+            mutationObserver?.disconnect();
+            resizeObserver = undefined;
+            mutationObserver = undefined;
+          };
+        },
+        observe,
+        onKeydown(event) {
+          const movesBackward = ["ArrowUp", "Home", "PageUp"].includes(event.key) || (event.key === " " && event.shiftKey);
+          const movesForward = ["ArrowDown", "End", "PageDown", " "].includes(event.key);
+          if (movesBackward || (movesForward && !view.atEnd)) following = false;
+        },
+        onPointerdown() {
+          pointerScrolling = true;
+        },
+        onPointerup() {
+          pointerScrolling = false;
+        },
+        onScroll() {
+          refresh();
+          if (view.atEnd) following = true;
+          else if (pointerScrolling) following = false;
+          pointerScrolling = false;
+        },
+        onWheel(event) {
+          if (event.deltaY < 0 || !view.atEnd) following = false;
+        },
+        setElement(node) {
+          view.viewport = elementOf(node);
+        },
+      };
+    },
+    content(options) {
+      let previousFirst: string | undefined;
+      let previousHeight = 0;
+      let previousTop = 0;
+      return {
+        connect() {
+          previousFirst = options.items()[0];
+        },
+        measure() {
+          const viewport = view.viewport;
+          previousHeight = viewport?.scrollHeight ?? 0;
+          previousTop = viewport?.scrollTop ?? 0;
+        },
+        rendered() {
+          const viewport = view.viewport;
+          const ids = options.items();
+          const first = ids[0];
+          if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
+            viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
+          }
+          previousFirst = first;
+          refresh();
+        },
+        setElement(node) {
+          content = elementOf(node);
+        },
+      };
+    },
+    item(options) {
+      let element: HTMLElement | null = null;
+      return {
+        connect() {
+          if (element) items.set(options.messageId(), element);
+          if (options.scrollAnchor() && element) {
+            following = false;
+            const viewport = view.viewport;
+            if (viewport) viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - host.previousItemPeek();
+          }
+          return () => {
+            items.delete(options.messageId());
+          };
+        },
+        setElement(node) {
+          if (element) items.delete(options.messageId());
+          element = elementOf(node);
+          if (element) items.set(options.messageId(), element);
+        },
+      };
+    },
+    button(options) {
+      const active = () => view.isScrollable && !view.atEnd;
+      return {
+        active,
+        press(event) {
+          if (!active()) return;
+          if (document.activeElement === event.currentTarget) view.viewport?.focus({ preventScroll: true });
+          scrollToEnd({ behavior: options.behavior() });
+        },
+      };
+    },
+  };
+}
