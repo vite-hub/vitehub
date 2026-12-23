@@ -23,7 +23,7 @@ icon: i-lucide-circle-alert
 | `funnel()` steps | 2 to 10 distinct event names | Duplicate or fewer than 2 steps return `ANALYTICS_QUERY_INVALID`. |
 | Session gap | 30 minutes | Two events from the same visitor 30 minutes or more apart start a new session. |
 | `database` retention | `365d` default | Configurable with `analytics.retention`. Cleaned on the first event of each UTC day. |
-| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. Each event of the current UTC day is one key, and a finished day is one key, so a read fails with `ANALYTICS_RANGE_TOO_LARGE` once the day passes about 2,000 events. |
+| `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. The cap applies to days that ended less than an hour ago or are still open. Older days are read in full. Only days without user IDs can use a single cached key. |
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
 | `posthog` requests | 30-second HTTP timeout | Unbounded HogQL queries cap at 50,000 rows. |
 
