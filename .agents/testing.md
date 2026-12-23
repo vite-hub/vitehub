@@ -59,7 +59,7 @@ Each time is one run of typecheck plus tests through `heavy` on the shared machi
 
 ## CI checks that local runs miss
 
-A package check does not run these. CI runs them on every pull request, except the consumer contract: `consumer contracts (select)` skips its shards when the change cannot affect a packed package, for example a docs-only change.
+A package check does not run these. CI runs them on every pull request, except the consumer contract, which runs on pushes to `main`. To run it in CI for a branch, use `gh workflow run ci.yml --ref <branch>`.
 
 | Check | Command | What it proves | Time |
 | --- | --- | --- | --- |
