@@ -947,11 +947,30 @@ describe("hubWorkspace", () => {
   })
 
   it("checks the effective Workspace Store when building for AWS Lambda", async () => {
+    vi.stubEnv("BLOB_STORE_ID", "")
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
     const root = await createViteRoot()
     const build = () => nitroConfigHook(hubWorkspace())({ nitro: { preset: "aws-lambda" }, root }, { command: "build", mode: "production" })
     await expect(build()).rejects.toThrow(/AWS Lambda/)
     await writeFile(join(root, "src/docs.workspace.ts"), 'export default { store: { driver: "memory" } }\n')
     await expect(build()).resolves.toHaveProperty("nitro")
+    vi.stubEnv("BLOB_STORE_ID", "store_123")
+    await writeFile(join(root, "src/docs.workspace.ts"), 'export default { store: {} }\n')
+    await expect(build()).resolves.toHaveProperty("nitro")
+  })
+
+  it("rejects the default local Store without Definitions on AWS Lambda", async () => {
+    const root = await tempRoot("vitehub-workspace-lambda-")
+    await expect(createWorkspaceNitroConfig({ command: "build", hosting: "aws-lambda", viteRoot: root })).rejects.toThrow(/AWS Lambda/)
+    await expect(nitroConfigHook(hubWorkspace())({ nitro: { preset: "aws-lambda" }, root }, { command: "build", mode: "production" })).rejects.toThrow(/AWS Lambda/)
+  })
+
+  it("rejects a local Store when Nitro selects AWS Lambda after Vite config", async () => {
+    const root = await createViteRoot()
+    const plugin = hubWorkspace()
+    await nitroConfigHook(plugin)({ nitro: {}, root }, { command: "build", mode: "production" })
+    plugin.nitro?.setup({ options: { preset: "aws-lambda", devServer: {} } })
+    await expect((plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, root })).rejects.toThrow(/AWS Lambda/)
   })
 
   it("imports Workspace runtime files by path in the Nitro plugin", async () => {
