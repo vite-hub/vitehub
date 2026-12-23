@@ -69,6 +69,12 @@ const rows = await db.select({ id: schema.posts.id, title: schema.posts.title, s
 | `score` | How well the row matches. Higher is better. Compare scores of one query only. |
 | `snippet` | A short part of the text around the matched words. |
 
+The index keeps each `id` as text. If the `id` of your table is a number, give `put()` and `rows()` the id as a string, such as `String(post.id)`. On Postgres, also compare the id as text in the join:
+
+```ts fragment
+.innerJoin(match, eq(match.id, sql`${schema.posts.id}::text`))
+```
+
 There is no search function that runs without your query. The `where` of your query is the access rule: a row that it excludes never comes back.
 
 In the snippet, each matched word is between two private characters. `snippetParts()` splits the snippet, so you render the matched words without HTML from the text:

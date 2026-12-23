@@ -130,10 +130,10 @@ describe("vitehub database export", () => {
   })
 
   it.each([
-    { key: "id", schema: "CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID" },
-    { key: "id", schema: "CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT, _rowid_ AS (1), rowid AS (1), oid AS (1))" },
-    { key: "rowid", schema: "CREATE VIRTUAL TABLE items USING fts5(value)" },
-  ])("keeps proxy rows complete during writes without offset paging: $schema", async ({ key, schema }) => {
+    { added: [], key: "id", reads: 1, schema: "CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID" },
+    { added: [], key: "id", reads: 1, schema: "CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT, _rowid_ AS (1), rowid AS (1), oid AS (1))" },
+    { added: ["new value"], key: "rowid", reads: 3, schema: "CREATE VIRTUAL TABLE items USING fts5(value)" },
+  ])("keeps proxy rows complete during writes without offset paging: $schema", async ({ added, key, reads: pages, schema }) => {
     const project = await createProject({ default: { cloudflare: { binding: "DB", http: { authToken: "proxy-secret", url: "https://proxy.example.com/raw" }, migrationsDir: "migrations" } } })
     const client = openClient(`file:${join(project.rootDir, "source.db")}`)
     let reads = 0
@@ -153,8 +153,8 @@ describe("vitehub database export", () => {
     await expect(project.run(["--remote", "--output", "dump.sql"], { fetch: request as typeof fetch })).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     const restored = openClient(`file:${join(project.rootDir, "restored.db")}`)
     await restored.executeMultiple(`BEGIN;\n${await readFile(join(project.rootDir, "dump.sql"), "utf8")}COMMIT;`)
-    expect((await restored.execute("SELECT value FROM items ORDER BY value")).rows.map(row => row[0])).toEqual(expected)
-    expect(reads).toBe(1)
+    expect((await restored.execute("SELECT value FROM items ORDER BY value")).rows.map(row => row[0])).toEqual([...added, ...expected])
+    expect(reads).toBe(pages)
   })
 
   it.each(["_rowid_", "rowid", "oid", "_rowid_,rowid", "_rowid_,rowid,oid"])("restores over 500 rows when generated columns shadow %s", async (alias) => {
@@ -386,12 +386,16 @@ describe("vitehub database export", () => {
     await source.executeMultiple(`${migration}
       INSERT INTO vitehub_search_rows (idx, id) VALUES ('posts', '1'), ('posts', '2'), ('posts', '3');
       DELETE FROM vitehub_search_rows WHERE id = '2';
-      INSERT INTO vitehub_search (rowid, idx, f0, f1) VALUES (1, 'posts', 'Block editor', 'Write long posts.'), (3, 'posts', 'Café menu', '');`)
+      INSERT INTO vitehub_search (rowid, idx, f0, f1) VALUES (1, 'posts', 'Block editor', 'Write long posts.'), (3, 'posts', 'Café menu', '');
+      WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 1209) INSERT INTO vitehub_search (rowid, idx, f0, f1) SELECT i, 'many', 'Row ' || i, '' FROM n;`)
     const urls: string[] = []
+    const queries: string[] = []
     const request = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       urls.push(String(input))
       if (!String(input).endsWith("/d1/database/db-uuid/query")) return Response.json({ errors: [{ message: "Currently, export is not supported for virtual tables" }], success: false }, { status: 400 })
-      const result = await source.execute(String((JSON.parse(String(init!.body)) as { sql: string }).sql))
+      const sql = String((JSON.parse(String(init!.body)) as { sql: string }).sql)
+      queries.push(sql)
+      const result = await source.execute(sql)
       const results = result.rows.map(row => Object.fromEntries(result.columns.map((column, index) => [column, row[index]])))
       return Response.json({ result: [{ results, success: true }], success: true })
     })
@@ -399,6 +403,9 @@ describe("vitehub database export", () => {
     const result = await project.run(["--remote", "--output", "d1.sql"], { env: { CLOUDFLARE_ACCOUNT_ID: "account-1", CLOUDFLARE_API_TOKEN: "token-1" }, fetch: request as typeof fetch })
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     expect(new Set(urls)).toEqual(new Set(["https://api.cloudflare.com/client/v4/accounts/account-1/d1/database/db-uuid/query"]))
+    const ftsReads = queries.filter(sql => /^SELECT .* FROM "vitehub_search"(?: |$)/.test(sql))
+    expect(ftsReads).toHaveLength(3)
+    for (const sql of ftsReads) expect(sql).toMatch(/ORDER BY "_rowid_" LIMIT 500$/)
 
     const restored = openClient(`file:${join(project.rootDir, "restored.db")}`)
     await restored.executeMultiple(`BEGIN;\n${await readFile(join(project.rootDir, "d1.sql"), "utf8")}COMMIT;`)
@@ -406,9 +413,11 @@ describe("vitehub database export", () => {
     expect(await read("SELECT rowid, f0 FROM vitehub_search WHERE vitehub_search MATCH 'cafe*'")).toEqual([[3, "Café menu"]])
     expect(await read("SELECT rowid FROM vitehub_search WHERE vitehub_search MATCH 'block editor'")).toEqual([[1]])
     expect(await read("SELECT row, idx, id FROM vitehub_search_rows ORDER BY row")).toEqual([[1, "posts", "1"], [3, "posts", "3"]])
+    expect(await read("SELECT count(*), min(rowid), max(rowid) FROM vitehub_search WHERE idx = 'many'")).toEqual([[1200, 10, 1209]])
+    expect(await read("SELECT rowid FROM vitehub_search WHERE vitehub_search MATCH 'row 1209'")).toEqual([[1209]])
     await restored.execute("INSERT INTO vitehub_search_rows (idx, id) VALUES ('posts', '4')")
     expect(await read("SELECT row FROM vitehub_search_rows WHERE id = '4'")).toEqual([[4]])
-  })
+  }, 30_000)
 
   it.each(["0", "1.5", "1e6", "2147483648"])("rejects an invalid D1 export timeout (%s)", async (timeout) => {
     const project = await createProject({})

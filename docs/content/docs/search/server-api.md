@@ -53,7 +53,3 @@ Splits a snippet into the matched words and the text between them.
 | `search-index.test` | `vitehub search-index test <index> <query> [--limit]` | Shows the best rows of the index for a query, with their score and snippet. |
 
 The Console and the app's MCP server run the same operations. `search-index.test` has no access rule: it is for the operator, not for users. The commands are `search-index`, because `vitehub search` searches Agent invocations.
-
-## Tables
-
-On SQLite, libSQL, and D1, the text is in the FTS5 table `vitehub_search`, and `vitehub_search_rows` maps each index and id to its row. On Postgres, the text is in `vitehub_search`, with a GIN index on its `tsvector` column, and the function `vitehub_search_snippet` makes the snippets. Every index shares these tables. `vitehub database generate` adds the migration.

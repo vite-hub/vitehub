@@ -13,7 +13,7 @@ export const searchConsoleSection: ViteHubConsoleOperationSection = {
       { key: "entries", label: "Rows" },
     ],
     kind: "operation-view",
-    notice: "`vitehub search-index test <index> <query>` shows the best rows for a query. `vitehub search-index rebuild <index>` adds the rows that the index does not have and removes the rows that are gone.",
+    notice: "`vitehub search-index test <index> <query>` shows the best rows for a query. `vitehub search-index rebuild <index>` adds the rows that the index does not have, replaces the text that changed, and removes the rows that are gone.",
     operation: "search-index.list",
   },
 }

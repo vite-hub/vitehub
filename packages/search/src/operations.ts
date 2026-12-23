@@ -50,7 +50,7 @@ const list = defineSearchOperation<Record<string, never>, SearchIndexSummary[]>(
 
 const rebuild = defineSearchOperation<{ index: string }, SearchRebuildResult>({
   cli: { format: row => `${reportRebuild(row)}\n`, positional: ["index"] },
-  description: "Add the rows of rows() that the index does not have, and remove the rows whose id rows() no longer gives. It does not change the text of a row that the index has, so a write during the rebuild keeps its newer text.",
+  description: "Add the rows of rows() that the index does not have, replace the text that differs from rows(), and remove the rows whose id rows() no longer gives. A write during the rebuild keeps its newer text.",
   input: v.object({ index: indexName }),
   kind: "write",
   mcp: { catalog: true },

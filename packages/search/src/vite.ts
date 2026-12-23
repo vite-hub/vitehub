@@ -143,11 +143,11 @@ export function hubSearch(options: HubSearchOptions = {}): Plugin & { vitehub: {
         : [],
       async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        const indexes = options.database ? discoverSearchIndexes(root, serverDirs) : []
+        const indexes = options.database ? discoverSearchIndexes(root, context.serverDirs ?? serverDirs) : []
         if (!indexes.length) return []
         const typesFile = resolve(root, ".vitehub/search.d.ts")
         await mkdir(dirname(typesFile), { recursive: true })
-        await writeFile(typesFile, renderSearchTypes(typesFile, indexes, await readDefaultDialect(context, root, serverDirs), imports.types))
+        await writeFile(typesFile, renderSearchTypes(typesFile, indexes, await readDefaultDialect(context, root, context.serverDirs ?? serverDirs), imports.types))
         return [{ migrations: searchMigrations, name: "search", reason: "Stores the text of the indexes of `server/search/`." }]
       },
     },

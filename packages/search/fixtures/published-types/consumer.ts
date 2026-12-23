@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { defineSearch, MAX_QUERY_WORDS, searchErrors, snippetParts, useSearch } from "@vite-hub/search"
+import { defineSearch, searchErrors, snippetParts, useSearch } from "@vite-hub/search"
 import { searchOperations } from "@vite-hub/search/operations"
 import { installSearch, listSearchIndexes, rebuildSearch, testSearch } from "@vite-hub/search/runtime"
 import { discoverSearchIndexes, hubSearch, searchConsoleSection, usesSearch } from "@vite-hub/search/vite"
@@ -50,7 +50,6 @@ export async function operate(): Promise<SearchRebuildResult | undefined> {
 }
 
 export const parts: boolean[] = snippetParts("a").map(part => part.match)
-export const words: number = MAX_QUERY_WORDS
 export const operations: number = searchOperations.length
 export const plugin: Plugin = hubSearch({ database: true })
 export const uses: boolean = usesSearch({ projectRoot: "." })

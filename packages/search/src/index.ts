@@ -1,7 +1,7 @@
-export { defineSearch, isSearchDefinition, MAX_SEARCH_FIELDS } from "./define.ts"
+export { defineSearch } from "./define.ts"
 export { searchErrors } from "./errors.ts"
 export { useSearch } from "./runtime.ts"
-export { MAX_QUERY_WORDS, snippetParts } from "./text.ts"
+export { snippetParts } from "./text.ts"
 export type {
   RegisteredSearchIndexes,
   SearchDefinition,

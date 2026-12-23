@@ -174,7 +174,7 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
         throw fail(`Cannot export contentless FTS5 table ${quoteIdentifier(object.name)} without losing its search index. Use a SQLite backup that preserves FTS shadow tables.`)
       }
       await write(`${object.sql};\n`)
-      await writeRows(query, object.name, kinds.get(object.name), write, inTransaction)
+      await writeRows(query, object.name, kinds.get(object.name), isFts5(object.sql), write, inTransaction)
     }
     if (objects.some(object => object.type === "table" && object.name === "sqlite_sequence")) {
       await write("DELETE FROM sqlite_sequence;\n")
@@ -192,15 +192,23 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
   }
 }
 
-function isContentlessFts5(sql: string): boolean {
-  const tokens = (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
+function sqlTokens(sql: string): string[] {
+  return (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
     .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
     .map(token => (/^['"`[]/.test(token) ? token.slice(1, -1) : token).toLowerCase())
-  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
-    && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
 }
 
-async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, write: (text: string) => Promise<void>, inTransaction: boolean) {
+function isFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
+}
+
+function isContentlessFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return isFts5(sql) && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
+}
+
+async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, fts5: boolean, write: (text: string) => Promise<void>, inTransaction: boolean) {
   const info = await query(`PRAGMA table_xinfo(${quoteIdentifier(table)})`)
   const columns = info.filter(row => Number(field(row, "hidden", 6)) === 0).map(row => String(field(row, "name", 1)))
   if (!columns.length) return
@@ -219,7 +227,7 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
   const writePage = async (rows: unknown[], offset: number) => {
     for (const row of rows) await write(`${insert}${columns.map((_, index) => field(row, `c${index}`, index + offset)).join(",")});\n`)
   }
-  const pageRowid = kind?.type === "table" ? rowid : undefined
+  const pageRowid = kind?.type === "table" || fts5 ? rowid : undefined
   if (!pageRowid && !inTransaction) {
     await writePage(await query(`SELECT ${values} FROM ${quoteIdentifier(table)}`), 0)
     return

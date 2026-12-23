@@ -65,6 +65,12 @@ describe("hubSearch", () => {
     expect(await hubSearch({ database: false }).vitehub.databases({ projectRoot: root, rootDir: root })).toEqual([])
   })
 
+  it("finds the indexes in the server directories that the Database gives", async () => {
+    const root = await project({ "app/server/search/posts.ts": definition })
+    const contributions = await hubSearch({ database: true }).vitehub.databases({ projectRoot: root, rootDir: root, serverDirs: ["app/server"] })
+    expect(contributions).toEqual([{ migrations: searchMigrations, name: "search", reason: expect.any(String) }])
+  })
+
   it("stops the build when the app has an index and no Database", async () => {
     const root = await project({ "server/search/posts.ts": definition })
     const config: UserConfig = { root }
