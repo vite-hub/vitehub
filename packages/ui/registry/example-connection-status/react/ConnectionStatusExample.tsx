@@ -20,7 +20,7 @@ export function ConnectionStatusExample() {
         )}
       </ConnectionStatus>
       <ConnectionStatus status={online ? "connected" : "disconnected"} />
-      <div><Button size="sm" label={online ? "Disconnect" : "Connect"} onClick={() => setOnline(!online)} /></div>
+      <div data-slot="example-connection-status-actions"><Button size="sm" label={online ? "Disconnect" : "Connect"} onClick={() => setOnline(!online)} /></div>
     </div>
   );
 }

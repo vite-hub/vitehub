@@ -18,5 +18,5 @@
     <SyncStatusLabel>Saved 2 min ago</SyncStatusLabel>
   </SyncStatus>
   <SyncStatus status={order[turn % order.length] ?? "loading"} />
-  <div><Button size="sm" label="Next status" onclick={() => (turn += 1)} /></div>
+  <div data-slot="example-sync-status-actions"><Button size="sm" label="Next status" onclick={() => (turn += 1)} /></div>
 </div>

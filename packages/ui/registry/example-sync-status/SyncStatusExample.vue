@@ -19,6 +19,6 @@ const turn = ref(0);
       <SyncStatusLabel>Saved 2 min ago</SyncStatusLabel>
     </SyncStatus>
     <SyncStatus :status="order[turn % order.length] ?? 'loading'" />
-    <div><Button size="sm" label="Next status" @click="turn += 1" /></div>
+    <div data-slot="example-sync-status-actions"><Button size="sm" label="Next status" @click="turn += 1" /></div>
   </div>
 </template>
