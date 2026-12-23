@@ -1,28 +1,25 @@
-import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
-
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { getFilesSdkPeerInstall } from "../internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { createDriver as createNativeDriver, getOptionalBucket } from "./cloudflare-native.ts"
-import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
+import { r2AccountId, r2BucketName, r2Credential, r2S3Endpoint, r2SignContext } from "./cloudflare-runtime.ts"
 import { createFilesSdkDriver } from "./files-sdk.ts"
 import { signS3Request } from "./s3-sign.ts"
 
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
-import { cloudflareCapabilities } from "../capabilities.ts"
 import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
 const s3PeerInstall = getFilesSdkPeerInstall("cloudflare")
 
 function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
-  const bucketName = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
+  const bucketName = r2BucketName(options)
   if (!bucketName) {
     throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
   }
   return createFilesSdkDriver({
     ...options,
-    accountId: runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"),
+    accountId: r2AccountId(options),
     accessKeyId: r2Credential(options, "accessKeyId"),
     bucketName,
     secretAccessKey: r2Credential(options, "secretAccessKey"),
@@ -38,17 +35,10 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
-  const accessKeyId = r2Credential(options, "accessKeyId")
-  const secretAccessKey = r2Credential(options, "secretAccessKey")
-  const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
-  }
-
+  const { accessKeyId, bucket, endpoint, secretAccessKey } = r2SignContext(options, pathname, signOptions)
   return await signS3Request({
     bucket,
-    client: { credentials: { accessKeyId, secretAccessKey }, endpoint: r2S3Endpoint(accountId, options.jurisdiction), region: "auto" },
+    client: { credentials: { accessKeyId, secretAccessKey }, endpoint, region: "auto" },
     driver: options.driver,
   }, pathname, signOptions)
 }
