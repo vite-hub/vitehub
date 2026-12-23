@@ -196,13 +196,16 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/email": true,
   "@vite-hub/env": true,
   "@vite-hub/forge": true,
+  "@vite-hub/flags": true,
   "@vite-hub/forms": true,
   "@vite-hub/gateways": true,
   "@vite-hub/i18n": true,
   "@vite-hub/kv": true,
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
+  "@vite-hub/payments": true,
   "@vite-hub/presets": true,
+  "@vite-hub/quotas": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
   "@vite-hub/realtime": true,
@@ -2058,6 +2061,17 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     const contentOptions = { importBase: "vite-hub/content", kvImport: "vite-hub/kv" }
     plugins.push(ownerModules.contentVite.hubContent(contentOptions))
   }
+  if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
+    database: Boolean(options.database),
+    auth: Boolean(options.auth),
+    imports: {
+      runtime: "vite-hub/flags/runtime",
+      operations: "vite-hub/flags/operations",
+      database: "vite-hub/flags/database",
+      databases: "@vite-hub/database/runtime/registry",
+      types: "vite-hub/flags",
+    },
+  }))
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2073,6 +2087,19 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       standard: "vite-hub/runtime",
       rateLimit: "vite-hub/rate-limit",
     },
+  }))
+  if (ownerModules.paymentsVite) plugins.push(ownerModules.paymentsVite.hubPayments({
+    database: Boolean(options.database),
+    imports: {
+      runtime: "vite-hub/payments/runtime",
+      operations: "vite-hub/payments/operations",
+      database: "vite-hub/payments/database",
+      databases: "@vite-hub/database/runtime/registry",
+    },
+  }))
+  if (ownerModules.quotasVite) plugins.push(ownerModules.quotasVite.hubQuotas({
+    database: Boolean(options.database),
+    imports: { runtime: "vite-hub/quotas/runtime", operations: "vite-hub/quotas/operations", database: "vite-hub/quotas/database", databases: "vite-hub/database", types: "vite-hub/quotas" },
   }))
   if (ownerModules.searchVite) plugins.push(ownerModules.searchVite.hubSearch({
     database: Boolean(options.database),
@@ -2120,7 +2147,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

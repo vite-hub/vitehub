@@ -18,6 +18,6 @@ Read the server logs for the error. To send a code, a why, and a fix to the clie
 
 ## Source
 
-`RUNTIME_HIDDEN_ERROR` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L144). It is raised in [`src/response.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/response.ts#L183).
+`RUNTIME_HIDDEN_ERROR` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L144). It is raised in [`src/response.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/response.ts#L195).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

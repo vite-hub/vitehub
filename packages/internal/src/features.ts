@@ -1,5 +1,6 @@
 import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
+export { formatInstallArgument, installSpecifier, quoteSupportedInstallSpecifier } from "./install-specifiers.ts"
 
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
@@ -36,9 +37,12 @@ const unkeyedFeatures = [
   "cms",
   "content",
   "device",
+  "flags",
   "forge",
   "forms",
   "gateways",
+  "payments",
+  "quotas",
   "search",
   "shell",
   "source",
@@ -180,6 +184,22 @@ const sourceExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"] as const
 
 function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
+}
+
+const paymentsStarter: FeatureStarter = {
+  conflicts: () => sourceFiles("server/payments"),
+  dir: "server",
+  file: () => "server/payments.ts",
+  named: false,
+  template: () => `import { definePayments, stripe } from "vite-hub/payments"
+
+export default definePayments({
+  provider: stripe(),
+  async onPaid(payment) {
+    console.log("paid", payment.order, payment.paidAmount, payment.currency)
+  },
+})
+`,
 }
 
 const editableContentStarter: FeatureStarter = {
@@ -475,6 +495,33 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
   },
+  flags: {
+    definition: {
+      conflicts: () => sourceFiles("server/flags"),
+      dir: "server",
+      file: () => "server/flags.ts",
+      named: false,
+      template: () => `import { defineFlags } from "vite-hub/flags"
+
+export default defineFlags({
+  newEditor: {
+    description: "The new editor.",
+    default: false,
+    public: true,
+    userChoice: true,
+  },
+})
+`,
+    },
+    docs: "/docs/flags",
+    discovery: { entries: ["flags.ts", "flags.mts", "flags.js", "flags.mjs"] },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Flags tables, then change a flag with `vitehub flags set newEditor true`."],
+    packages: ["@vite-hub/flags"],
+    summary: "Feature flags in `server/flags.ts` with rules and user choices that change with no deploy.",
+    title: "Flags",
+  },
   forge: {
     docs: "/docs/forge",
     hosts: everywhere("forge", "GitHub / GitLab / Forgejo / Gitea", "Runs on every host over HTTP. Set VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY (or VITEHUB_GITHUB_TOKEN) for GitHub."),
@@ -502,6 +549,35 @@ export default defineForm({
     packages: ["@vite-hub/forms", "valibot"],
     summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
     title: "Forms",
+  },
+  quotas: {
+    definition: {
+      conflicts: () => sourceFiles("server/quotas"),
+      dir: "server",
+      file: () => "server/quotas.ts",
+      named: false,
+      template: () => `import { defineQuotas } from "vite-hub/quotas"
+
+export default defineQuotas({
+  meters: {
+    runs: { per: "day" },
+  },
+  plans: {
+    free: { runs: 100 },
+    pro: { runs: null },
+  },
+  plan: () => "free",
+})
+`,
+    },
+    docs: "/docs/quotas",
+    discovery: { entries: sourceFiles("quotas") },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database: SQLite, libSQL, D1, or Postgres."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Quotas tables. The dev server applies it on start."],
+    packages: ["@vite-hub/quotas"],
+    summary: "Plan limits for each user in `server/quotas.ts`: reserve before the work, commit with it in one Database batch.",
+    title: "Quotas",
   },
   gateways: {
     docs: "/docs/gateways",
@@ -552,6 +628,17 @@ export default defineForm({
     packages: ["evlog"],
     summary: "Request logs through Evlog, the logs that the Console reads, and Agent telemetry with a service name.",
     title: "Observability",
+  },
+  payments: {
+    definition: paymentsStarter,
+    docs: "/docs/payments",
+    discovery: { entries: ["payments.ts", "payments.mts", "payments.js", "payments.mjs"] },
+    hosts: everywhere("stripe", "Stripe Checkout", "Runs on every host with a ViteHub Database. Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Payments table, then set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `.env`. The dev server takes payments without a key."],
+    packages: ["@vite-hub/payments"],
+    summary: "One-time Stripe Checkout payments, stored in a ViteHub Database, with a paid hook that runs once.",
+    title: "Payments",
   },
   queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
@@ -865,35 +952,6 @@ const vercelProviderPackages = {
   queue: ["@vercel/queue", "@vercel/functions"],
   workflow: ["@vercel/functions"],
 } as const
-
-const drizzleRange = "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
-
-const installRanges: Readonly<Record<string, string>> = {
-  "drizzle-kit": drizzleRange,
-  "drizzle-orm": drizzleRange,
-}
-
-/**
- * The package manager argument that installs `name`, such as `drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0`. Drizzle tags 0.x as
- * `latest` and the next 1.0 candidate as `rc`, so a plain name installs a version that ViteHub cannot import. npm saves
- * the range as written, and an exact version would be saved as `^1.0.0-rc.5`, which also matches later candidates.
- * Other packages keep their name. Feature catalogs, status, and removal use the plain name.
- */
-export function installSpecifier(name: string): string {
-  const range = installRanges[name]
-  return range ? `${name}@${range}` : name
-}
-
-export function quoteSupportedInstallSpecifier(value: string): string | undefined {
-  const separator = value.indexOf("@", 1)
-  if (separator < 0) return undefined
-  const name = value.slice(0, separator)
-  return Object.hasOwn(installRanges, name) && value === installSpecifier(name) ? `"${value}"` : undefined
-}
-
-export function formatInstallArgument(value: string): string {
-  return quoteSupportedInstallSpecifier(value) ?? (/^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
-}
 
 /** Additional Console owners selected by its enabled Agent integration. */
 export const consoleFeaturePackages = {

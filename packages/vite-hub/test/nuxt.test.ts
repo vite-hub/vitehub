@@ -4843,6 +4843,35 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
+  it("auto-imports Quotas only with server/quotas.ts and the Database, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-quotas-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node", ...options }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, quotas: config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name) }
+    }
+    const definition = resolve(root, "server/quotas.ts")
+
+    const withoutDefinition = await setup({ database: true })
+    expect(withoutDefinition.quotas).toEqual([])
+    await withoutDefinition.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutDefinition.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(definition, "export default defineQuotas({ limits: { runs: 10 } })\n")
+    await withoutDefinition.app.runBuilderWatchHook(definition, "add")
+    expect(withoutDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup({ database: false })).quotas).toEqual([])
+    const withDefinition = await setup({ database: true })
+    expect(withDefinition.quotas).toEqual(["defineQuotas", "quotas"])
+    await rm(definition)
+    await withDefinition.app.runBuilderWatchHook(definition, "unlink")
+    expect(withDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
   it("auto-imports Source and the server helpers of enabled features", async () => {
     const kvOnly = serverAutoImports(createNuxt())
     await viteHubNuxtModule({ env: false, kv: true, host: "node" }, kvOnly.nuxt)
@@ -4873,6 +4902,62 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...["defineQueue", "useQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
       { from: "vite-hub/source", name: "useSource", priority: -1 },
     ])
+  })
+
+  it("auto-imports payments only when the app has server/payments.ts, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-payments-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, payments: config.imports.imports.filter(entry => entry.name === "payments") }
+    }
+    const entry = resolve(root, "server/payments.ts")
+
+    const withoutEntry = await setup(true)
+    expect(withoutEntry.payments).toEqual([])
+    await withoutEntry.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutEntry.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(entry, "export default definePayments({ provider: stripe(), onPaid() {} })\n")
+    await withoutEntry.app.runBuilderWatchHook(entry, "add")
+    expect(withoutEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withEntry = await setup(true)
+    expect(withEntry.payments).toEqual([expect.objectContaining({ from: "vite-hub/payments", name: "payments" })])
+    await rm(entry)
+    await withEntry.app.runBuilderWatchHook(entry, "unlink")
+    expect(withEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
+  it("auto-imports useSearch only when the app has an index in server/search/, and restarts the dev server when it comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-search-"))
+    await mkdir(resolve(root, "server/search"), { recursive: true })
+    const setup = async () => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, search: config.imports.imports.filter(entry => entry.from === "vite-hub/search") }
+    }
+    const index = resolve(root, "server/search/posts.ts")
+
+    const withoutIndex = await setup()
+    expect(withoutIndex.search).toEqual([])
+    await withoutIndex.app.runBuilderWatchHook(resolve(root, "server/api/posts.ts"), "add")
+    expect(withoutIndex.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(index, "export default defineSearch({ fields: ['title'], rows: () => [] })\n")
+    await withoutIndex.app.runBuilderWatchHook(index, "add")
+    expect(withoutIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withIndex = await setup()
+    expect(withIndex.search).toEqual([expect.objectContaining({ from: "vite-hub/search", name: "useSearch" })])
+    await rm(index)
+    await withIndex.app.runBuilderWatchHook(index, "unlink")
+    expect(withIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
   it.each([
@@ -5342,6 +5427,29 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       src: resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"),
       mode: "client",
     })
+  })
+
+  it("auto-imports the Flags server helpers only with server/flags.ts, and restarts the dev server when the file comes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-flags-"))
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ host: "node" }, app.nuxt)
+      const config: { imports: { imports: Array<{ from: string, name: string }> } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, flags: config.imports.imports.filter(entry => entry.from === "vite-hub/flags").map(entry => entry.name) }
+    }
+
+    const development = await setup(true)
+    expect(development.flags).toEqual([])
+    await development.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(development.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await mkdir(resolve(root, "server"), { recursive: true })
+    await writeFile(resolve(root, "server/flags.ts"), "export default {}\n")
+    await development.app.runBuilderWatchHook(resolve(root, "server/flags.ts"), "add")
+    expect(development.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup(false)).flags).toEqual(["setFlagChoice", "useFlags"])
   })
 
   it("restarts the dev server when a Sync definition comes or goes, also before server/sync/ exists", async () => {

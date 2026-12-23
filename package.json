@@ -35,6 +35,7 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",

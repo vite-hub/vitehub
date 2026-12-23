@@ -134,8 +134,9 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "search", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 12)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "flags", "forge", "forms", "gateways", "payments", "quotas", "search", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 15)
+    expect(features.flags.enabledByDiscovery).toEqual(["flags.ts", "flags.mts", "flags.js", "flags.mjs"])
     expect(features.search.enabledByDiscovery).toEqual(["search"])
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
@@ -146,6 +147,8 @@ describe("feature catalog", () => {
 
   it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
+    expect(impliedFeatures(["flags"])).toEqual(["database"])
+    expect(features.flags.definition?.file("")).toBe("server/flags.ts")
     expect(impliedFeatures(["forms"])).toEqual(["database"])
     expect(impliedFeatures(["search"])).toEqual(["database"])
     expect(features.search.definition?.file("posts")).toBe("server/search/posts.ts")
@@ -209,6 +212,15 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Quotas as a Definition file that turns on the Database", () => {
+    expect(features.quotas.configKey).toBe(false)
+    expect(features.quotas.enabledByDiscovery).toEqual(["quotas.ts", "quotas.mts", "quotas.js", "quotas.mjs", "quotas.cts", "quotas.cjs"])
+    expect(featurePackages("quotas", undefined, "node")).toEqual(["@vite-hub/quotas"])
+    expect(impliedFeatures(["quotas"])).toEqual(["database"])
+    expect(features.quotas.definition?.named).toBe(false)
+    expect(features.quotas.definition?.file("")).toBe("server/quotas.ts")
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {

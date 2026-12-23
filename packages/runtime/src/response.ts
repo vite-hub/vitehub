@@ -155,13 +155,24 @@ export function toResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), { headers: jsonHeaders })
 }
 
+function errorHeaders(extra: unknown): Headers {
+  const headers = new Headers(jsonHeaders)
+  const entries = extra instanceof Headers ? [...extra] : extra && typeof extra === "object" ? Object.entries(extra) : []
+  for (const [name, value] of entries) {
+    if (typeof value === "string" && name.toLowerCase() !== "content-type") headers.set(name, value)
+  }
+  return headers
+}
+
 function errorResponse(error: Error): Response {
   let body: { code: string, why: string, fix: string | undefined } | undefined
   let status: unknown
+  let headers: unknown
   if (isRuntimeDiagnostic(error)) {
     try {
       body = { code: error.code, why: error.why, fix: error.fix }
       status = Reflect.get(error, "status")
+      headers = Reflect.get(error, "headers")
     }
     catch {
       body = undefined
@@ -173,6 +184,7 @@ function errorResponse(error: Error): Response {
       body = { code: shape.code, why: shape.message, fix: undefined }
       try {
         status = Reflect.get(error, "status")
+        headers = Reflect.get(error, "headers")
       }
       catch {
         status = 500
@@ -183,9 +195,10 @@ function errorResponse(error: Error): Response {
     const hidden = runtimeErrorDiagnostics.RUNTIME_HIDDEN_ERROR()
     body = { code: hidden.code, why: hidden.why, fix: hidden.fix }
     status = 500
+    headers = undefined
   }
   return new Response(JSON.stringify(body), {
-    headers: jsonHeaders,
+    headers: errorHeaders(headers),
     status: typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500,
   })
 }

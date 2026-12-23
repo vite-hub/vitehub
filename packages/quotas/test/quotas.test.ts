@@ -1,0 +1,337 @@
+import { createClient } from "@libsql/client"
+import { PGlite } from "@electric-sql/pglite"
+import { sql } from "drizzle-orm"
+import { drizzle as drizzleD1 } from "drizzle-orm/d1"
+import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
+import { Miniflare } from "miniflare"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/runtime/after-commit.ts"
+import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
+
+import { quotasPostgresTables, quotasTables } from "../src/database.ts"
+import { defineQuotas } from "../src/define.ts"
+import { createQuotas, quotaHoldTtlMs } from "../src/quotas.ts"
+
+import type { QuotasDatabase } from "../src/quotas.ts"
+
+const drops = {
+  sqlite: "CREATE TABLE drops (id text PRIMARY KEY, owner text NOT NULL, size integer NOT NULL, version integer NOT NULL, writer text)",
+  postgres: "CREATE TABLE drops (id text PRIMARY KEY, owner text NOT NULL, size bigint NOT NULL, version integer NOT NULL, writer text)",
+}
+
+interface Harness {
+  db: QuotasDatabase
+  exec: (text: string) => Promise<void>
+  batch: (statements: unknown[]) => Promise<unknown>
+  rows: (query: ReturnType<typeof sql>) => Promise<Record<string, unknown>[]>
+  statement: (query: ReturnType<typeof sql>) => unknown
+}
+
+async function sqlite(): Promise<Harness> {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${[...quotasTables, drops.sqlite].join(";\n")};`)
+  const db = drizzle({ client })
+  return {
+    db,
+    exec: async text => void await client.execute(text),
+    batch: async statements => await runBatchWithCommitHooks(statements, () => Reflect.apply(db.batch, db, [statements])),
+    rows: async query => await db.all(query),
+    statement: query => db.run(query),
+  }
+}
+
+let worker: Miniflare
+
+beforeAll(async () => {
+  worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('quotas d1 test') } }" })
+  await worker.ready
+}, 120_000)
+
+async function d1(): Promise<Harness> {
+  const database = await worker.getD1Database("DB")
+  const reset = ["DROP TABLE IF EXISTS drops", "DROP TABLE IF EXISTS vitehub_quota_usage", "DROP TABLE IF EXISTS vitehub_quota_holds", ...quotasTables, drops.sqlite]
+  await database.batch(reset.map(statement => database.prepare(statement)))
+  const db = drizzleD1(database)
+  return {
+    db,
+    exec: async text => void await database.prepare(text).run(),
+    batch: async statements => await runBatchWithCommitHooks(statements, () => Reflect.apply(db.batch, db, [statements])),
+    rows: async query => await db.all(query),
+    statement: query => db.run(query),
+  }
+}
+
+afterAll(async () => {
+  await worker?.dispose()
+})
+
+async function postgres(): Promise<Harness> {
+  const client = new PGlite()
+  await client.exec(`${[...quotasPostgresTables, drops.postgres].join(";\n")};`)
+  const db = withPostgresBatch(drizzlePostgres({ client }))
+  return {
+    db,
+    exec: async text => void await client.exec(text),
+    batch: async statements => await Reflect.apply(db.batch, db, [statements]),
+    rows: async query => (await db.execute(query)).rows as Record<string, unknown>[],
+    statement: query => db.execute(query),
+  }
+}
+
+const definition = defineQuotas({
+  meters: {
+    publishes: { per: "month" },
+    runs: { per: "hour" },
+    bytes: { current: id => sql`(SELECT coalesce(sum(size), 0) FROM drops WHERE owner = ${id})` },
+  },
+  plans: {
+    free: { publishes: 5, runs: 2, bytes: 100 },
+    pro: { publishes: 50, runs: null, bytes: 1000 },
+  },
+  plan: id => id.startsWith("pro-") ? "pro" : "free",
+})
+
+function setNow(time: number) {
+  vi.spyOn(Date, "now").mockReturnValue(time)
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", (_, open) => {
+  it("never lets concurrent reserves pass the limit", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    const results = await Promise.all(Array.from({ length: 20 }, () => quotas.reserve("user", { publishes: 1 })))
+    const holds = results.flatMap(([, hold]) => hold ? [hold] : [])
+    expect(holds).toHaveLength(5)
+    expect(results.filter(([error]) => error?.code === "QUOTAS_EXCEEDED")).toHaveLength(15)
+    await Promise.all(holds.map(hold => hold.commit()))
+    const [, state] = await quotas.read("user")
+    expect(state?.meters.publishes).toMatchObject({ used: 5, limit: 5, remaining: 0 })
+  })
+
+  it("never lets two engines on one Database pass the limit", async () => {
+    const { db } = await open()
+    const first = createQuotas(definition, { db })
+    const second = createQuotas(definition, { db })
+    const results = await Promise.all(Array.from({ length: 10 }, (_, index) => (index % 2 ? first : second).reserve("user", { runs: 1 })))
+    expect(results.filter(([, hold]) => hold)).toHaveLength(2)
+  })
+
+  it("aborts the whole batch of a lost update race through `when`", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    await harness.exec("INSERT INTO drops (id, owner, size, version, writer) VALUES ('d1', 'user', 10, 1, NULL)")
+    const [, a] = await quotas.reserve("user", { publishes: 1, bytes: 20 })
+    const [, b] = await quotas.reserve("user", { publishes: 1, bytes: 30 })
+    const write = (writer: string, size: number) => harness.statement(sql`UPDATE drops SET version = version + 1, size = ${size}, writer = ${writer} WHERE id = 'd1' AND version = 1`)
+    const won = (writer: string) => sql`EXISTS (SELECT 1 FROM drops WHERE id = 'd1' AND writer = ${writer})`
+    await harness.batch([write("a", 30), ...a!.statements({ when: won("a") })])
+    const error = await harness.batch([write("b", 40), ...b!.statements({ when: won("b") })]).then(() => undefined, (cause: unknown) => cause)
+    expect(quotas.aborted(error)).toMatchObject({ code: "QUOTAS_ABORTED", status: 409 })
+    expect(await harness.rows(sql`SELECT size, version, writer FROM drops`)).toEqual([{ size: 30, version: 2, writer: "a" }])
+    await b![Symbol.asyncDispose]()
+    const [, state] = await quotas.read("user")
+    expect(state?.meters.publishes?.used).toBe(1)
+    expect(state?.meters.bytes?.used).toBe(30)
+    expect(await harness.rows(sql`SELECT id FROM vitehub_quota_holds`)).toEqual([])
+  })
+
+  it("counts an expired hold on commit", async () => {
+    setNow(Date.parse("2026-12-23T10:00:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, slow] = await quotas.reserve("user", { publishes: 3 })
+    setNow(Date.now() + quotaHoldTtlMs + 1)
+    const [, other] = await quotas.reserve("user", { publishes: 2 })
+    expect(other).toBeDefined()
+    expect(await harness.rows(sql`SELECT count(*) AS n FROM vitehub_quota_holds WHERE id = ${slow!.id}`)).toEqual([{ n: 0 }])
+    expect(await slow!.commit()).toEqual([undefined, undefined])
+    const [, state] = await quotas.read("user")
+    expect(state?.meters.publishes?.used).toBe(5)
+    const [error] = await quotas.reserve("user", { publishes: 1 })
+    expect(error).toMatchObject({ code: "QUOTAS_EXCEEDED", status: 429, data: { meter: "publishes", used: 5, limit: 5 } })
+  })
+
+  it("refuses a second pending hold with the same key", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    const [, first] = await quotas.reserve("user", { publishes: 1 }, { key: "d1" })
+    const [error] = await quotas.reserve("user", { publishes: 1 }, { key: "d1" })
+    expect(error).toMatchObject({ code: "QUOTAS_BUSY", status: 409 })
+    const [full] = await quotas.reserve("user", { publishes: 5 }, { key: "d1" })
+    expect(full).toMatchObject({ code: "QUOTAS_BUSY", status: 409 })
+    await first!.release()
+    const [, again] = await quotas.reserve("user", { publishes: 1 }, { key: "d1" })
+    expect(again).toBeDefined()
+  })
+
+  it("lets an amount of 0 pass over the limit after a downgrade", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    await harness.exec("INSERT INTO drops (id, owner, size, version) VALUES ('big', 'user', 500, 1)")
+    const [, zero] = await quotas.reserve("user", { bytes: 0, publishes: 1 })
+    expect(zero).toBeDefined()
+    const [error] = await quotas.reserve("user", { bytes: 1 })
+    expect(error).toMatchObject({ code: "QUOTAS_EXCEEDED", status: 403, data: { meter: "bytes", used: 500, limit: 100, resetAt: null } })
+    expect(Reflect.get(error!, "headers")).toBeUndefined()
+  })
+
+  it("counts a stock meter only while the hold is pending", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { bytes: 60 })
+    expect((await quotas.read("user"))[1]?.meters.bytes?.used).toBe(60)
+    const [error] = await quotas.reserve("user", { bytes: 60 })
+    expect(error?.code).toBe("QUOTAS_EXCEEDED")
+    await hold!.commit()
+    expect((await quotas.read("user"))[1]?.meters.bytes?.used).toBe(0)
+  })
+
+  it("commits the actual amounts of reserved meters only", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    const [, hold] = await quotas.reserve("pro-user", { publishes: 10 })
+    expect((await hold!.commit({ runs: 1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
+    expect(await hold!.commit({ publishes: 3 })).toEqual([undefined, undefined])
+    expect((await hold!.commit())[0]?.code).toBe("QUOTAS_HOLD_SETTLED")
+    const [, state] = await quotas.read("pro-user")
+    expect(state).toMatchObject({ plan: "pro", meters: { publishes: { used: 3, limit: 50 }, runs: { limit: null, remaining: null } } })
+  })
+
+  it("counts once when two commits of one hold run at the same time", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    const [first, second] = await Promise.all([hold!.commit(), hold!.commit(), hold!.release()])
+    expect([first[0]?.code, second[0]?.code]).toEqual([undefined, "QUOTAS_HOLD_SETTLED"])
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("keeps a hold pending when its commit fails, so a retry counts it", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    await harness.exec("ALTER TABLE vitehub_quota_usage RENAME TO vitehub_quota_usage_moved")
+    expect((await hold!.commit())[0]?.code).toBe("QUOTAS_DATABASE_FAILED")
+    await harness.exec("ALTER TABLE vitehub_quota_usage_moved RENAME TO vitehub_quota_usage")
+    expect(await hold!.commit()).toEqual([undefined, undefined])
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("marks a hold committed when its `db.batch()` commits", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db, afterBatchCommit })
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 2 }))[1]!
+      await harness.batch([...hold.statements()])
+      expect((await hold.commit())[0]?.code).toBe("QUOTAS_HOLD_SETTLED")
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(2)
+    expect(await harness.rows(sql`SELECT id FROM vitehub_quota_holds`)).toEqual([])
+  })
+
+  it("sends no query when `await using` ends after a commit", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    {
+      const [error, hold] = await quotas.reserve("user", { publishes: 1 })
+      if (error) throw error
+      await using _ = hold
+      expect(await hold.commit()).toEqual([undefined, undefined])
+      await harness.exec("ALTER TABLE vitehub_quota_holds RENAME TO vitehub_quota_holds_moved")
+    }
+    await harness.exec("ALTER TABLE vitehub_quota_holds_moved RENAME TO vitehub_quota_holds")
+    expect(logged).not.toHaveBeenCalled()
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("deletes the older windows of a counter when it counts", async () => {
+    setNow(Date.parse("2026-12-23T09:30:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    await quotas.record("user", { runs: 1, publishes: 1 })
+    await quotas.record("other", { runs: 1 })
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
+    await quotas.record("user", { runs: 1 })
+    expect(await harness.rows(sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage ORDER BY subject, meter`)).toEqual([
+      { subject: "other", meter: "runs", window: "2026-12-23T09", used: 1 },
+      { subject: "user", meter: "publishes", window: "2026-12", used: 1 },
+      { subject: "user", meter: "runs", window: "2026-12-23T10", used: 1 },
+    ])
+  })
+
+  it("keeps the current counter when a late commit counts into an old window", async () => {
+    setNow(Date.parse("2026-12-23T09:59:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, late] = await quotas.reserve("user", { runs: 1 })
+    setNow(Date.parse("2026-12-23T10:05:00Z"))
+    await quotas.record("user", { runs: 1 })
+    expect(await late!.commit()).toEqual([undefined, undefined])
+    expect(await harness.rows(sql`SELECT "window", used FROM vitehub_quota_usage ORDER BY "window"`)).toEqual([
+      { window: "2026-12-23T09", used: 1 },
+      { window: "2026-12-23T10", used: 1 },
+    ])
+    expect((await quotas.read("user"))[1]?.meters.runs?.used).toBe(1)
+  })
+
+  it("releases on dispose unless committed", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 2 }))[1]!
+      expect(hold.subject).toBe("user")
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(0)
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 2 }))[1]!
+      await hold.commit()
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(2)
+  })
+
+  it("records, lists, and resets `per` meters", async () => {
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    expect(await quotas.record("a", { runs: 4 })).toEqual([undefined, undefined])
+    await quotas.record("b", { runs: 1 })
+    expect((await quotas.record("a", { bytes: 1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
+    const [error] = await quotas.reserve("a", { runs: 1 })
+    expect(error).toMatchObject({ code: "QUOTAS_EXCEEDED", data: { retryAfter: 1800, resetAt: new Date("2026-12-23T11:00:00Z") } })
+    expect(Reflect.get(error!, "headers")).toEqual({ "Retry-After": "1800" })
+    expect((await quotas.list({ meter: "runs" }))[1]).toEqual([
+      { subject: "a", meter: "runs", window: "2026-12-23T10", used: 4 },
+      { subject: "b", meter: "runs", window: "2026-12-23T10", used: 1 },
+    ])
+    await quotas.reset("a", "runs")
+    expect((await quotas.read("a"))[1]?.meters.runs?.used).toBe(0)
+    setNow(Date.parse("2026-12-23T11:00:00Z"))
+    expect((await quotas.read("b"))[1]?.meters.runs?.used).toBe(0)
+  })
+
+  it("refuses unknown meters and negative amounts", async () => {
+    const { db } = await open()
+    const quotas = createQuotas(definition, { db })
+    expect((await quotas.reserve("user", { other: 1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
+    expect((await quotas.reserve("user", { publishes: -1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
+  })
+})
+
+describe("defineQuotas", () => {
+  it("refuses a plan without a limit for each meter", () => {
+    // @ts-expect-error The plan has no limit for `runs`.
+    expect(() => defineQuotas({ meters: { publishes: { per: "month" }, runs: { per: "hour" } }, plans: { free: { publishes: 1 } }, plan: () => "free" })).toThrow(/no limit for the meter `runs`/)
+  })
+
+  it("refuses a meter without `per` or `current`", () => {
+    // @ts-expect-error A meter needs `per` or `current`.
+    expect(() => defineQuotas({ meters: { publishes: {} }, plans: { free: { publishes: 1 } }, plan: () => "free" })).toThrow(/one of `per` or `current`/)
+  })
+})

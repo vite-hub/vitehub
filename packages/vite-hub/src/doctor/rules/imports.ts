@@ -43,9 +43,10 @@ const serverOnlyAliases = new Set(["#vitehub/env/server", "#vitehub/auth/server"
 const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
   "blob", "browser", "channels", "channels/adapters", "channels/operations", "comments", "content",
-  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "flags", "flags/database", "flags/operations", "flags/runtime", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "payments", "payments/database", "payments/operations", "payments/runtime",
   "env", "env/bridge", "env/database", "env/seal", "events",
-  "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
+  "forge", "gateways", "kv", "markdown-template/file", "queue", "quotas", "quotas/database", "quotas/operations", "quotas/runtime", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
   "schedule", "schedule/os",
   "search", "search/operations", "search/runtime",
