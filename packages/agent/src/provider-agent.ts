@@ -47,7 +47,7 @@ import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
 import { addProviderSandboxSkills, assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "./internal/provider-skills.ts"
-import { sourceSkillMounts } from "./internal/source-skills.ts"
+import { inlineSourceSkills, sourceSkillMounts } from "./internal/source-skills.ts"
 import { assertProviderExecutionOptions, defaultAgentProviderPermissions } from "./internal/agent-driver.ts"
 import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-packages.ts"
 import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
@@ -2945,7 +2945,7 @@ async function startProviderDriver<
   if (state.codexCredentialHome && providerEnvironmentOverrides?.CODEX_HOME !== undefined) {
     throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
   }
-  if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
+  if (options.provider === "codex" && (options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
     && providerEnvironmentOverrides?.[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })
   }
@@ -3184,8 +3184,9 @@ async function startProviderDriver<
     }
   }
   const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
+  const colocated = context.context.get(colocatedAgentSkillsContextKey)
   const providerSkills = await selectProviderSkills({
-    colocated: context.context.get(colocatedAgentSkillsContextKey),
+    colocated: ownsRoot ? colocated : { ...inlineSourceSkills(context.workspaceDefinition?.sources), ...(isRuntimeRecord(colocated) ? colocated : {}) },
     cwd: state.providerCwd,
     privateHome: privateHome !== undefined,
     provider: options.provider,
@@ -3241,7 +3242,9 @@ async function startProviderDriver<
   const environmentLaunchArgs = state.providerRuntimeEnvironment[codexLaunchArgsEnv]
   const composeEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
   const overrideLaunchArgs = isolated && !composeEnvironmentLaunchArgs && environmentLaunchArgs?.trim() ? environmentLaunchArgs : undefined
-  const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
+  const generatedLaunchArgs = options.provider === "codex"
+    ? codexLaunchArgs(options)
+    : options.provider === "claude-code" && options.reasoningEffort ? `--effort ${options.reasoningEffort}` : undefined
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
