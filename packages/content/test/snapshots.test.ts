@@ -1,7 +1,6 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { readdir, writeFile } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { gzipSync } from "node:zlib"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
@@ -11,9 +10,9 @@ import json from "comark-content/plugins/json"
 import type { Plugin as RolldownPlugin } from "vite/rolldown"
 
 import { buildContentSnapshots, defineContent, registerContentSnapshots } from "../src/index.ts"
-import type { BuiltContentSnapshot, ContentSnapshot } from "../src/index.ts"
 import { withContentSnapshot } from "../src/snapshots.ts"
 import { buildContentSnapshotModules, hubContent } from "../src/vite.ts"
+import { createTempDir, servedSnapshot as served } from "./support/temp.ts"
 
 const docs = {
   "guide/index.md": "---\ntitle: Guide\n---\n# Guide\n\nStart here.\n",
@@ -39,12 +38,6 @@ function recorder() {
 async function snapshotOf(entries: Record<string, string>) {
   const { snapshots } = await buildContentSnapshots(defineContent({ sources: { docs: files(entries) } }))
   return snapshots.docs!
-}
-
-const gzip = (text: string) => gzipSync(text).toString("base64")
-
-function served(built: BuiltContentSnapshot, loaded: number[] = []): () => Promise<ContentSnapshot> {
-  return async () => ({ index: gzip(built.index), shards: built.shards.map((shard, number) => async () => (loaded.push(number), gzip(shard))) })
 }
 
 afterEach(() => {
@@ -243,20 +236,12 @@ describe("Content snapshots", () => {
 })
 
 describe("Content snapshot build", () => {
-  let root: string | undefined
-  afterEach(async () => {
-    if (root) await rm(root, { recursive: true, force: true })
-    root = undefined
-  })
-
-  async function fixture(contentModule: string, serverDir = "server") {
-    await mkdir(join(import.meta.dirname, ".vitest-tmp"), { recursive: true })
-    root = await mkdtemp(join(import.meta.dirname, ".vitest-tmp/snapshot-app-"))
-    await mkdir(join(root, serverDir), { recursive: true })
-    await writeFile(join(root, "package.json"), "{ \"type\": \"module\" }\n")
-    await writeFile(join(root, serverDir, "content.ts"), contentModule)
-    await writeFile(join(root, serverDir, "entry.ts"), "export { default } from \"./content.ts\"\n")
-    return root
+  function fixture(contentModule: string, serverDir = "server") {
+    return createTempDir("snapshot-app-", {
+      "package.json": "{ \"type\": \"module\" }\n",
+      [`${serverDir}/content.ts`]: contentModule,
+      [`${serverDir}/entry.ts`]: "export { default } from \"./content.ts\"\n",
+    }, join(import.meta.dirname, ".vitest-tmp"))
   }
 
   const importBase = join(import.meta.dirname, "../src/index.ts")

@@ -1,61 +1,33 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgresProxy } from "drizzle-orm/pg-proxy"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { pullWorkspaces, pushWorkspaces } from "@vite-hub/workspace/checkout"
 import { workspaceOperations } from "../../workspace/src/operations.ts"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { contentSessionsSchema } from "../src/database.ts"
 import { documents, singleton } from "../src/collections.ts"
-import { contentSessionTimeouts, defineContent } from "../src/index.ts"
-
-const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
-const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
-async function migrate(database: ReturnType<typeof drizzle>, migration: string) {
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-}
+import { contentSessionTimeouts } from "../src/index.ts"
+import { markdownPage, rejection, tempDir } from "./support/temp.ts"
+import { createBlobDatabaseWorkspace, createContent, createSqliteDatabase } from "./support/workspace.ts"
 
 async function setup(options: { table?: boolean, lease?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client })
-  await migrate(database, history)
-  if (options.table !== false) await migrate(database, sessionsTable)
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const workspace = `sessions-${++workspaces}`
-  registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }) })
-  const content = defineContent({
+  const database = await createSqliteDatabase("vitehub-content-sessions-", { history: true, sessions: options.table !== false })
+  const workspace = await createBlobDatabaseWorkspace("vitehub-content-sessions-", database, "sessions")
+  const content = createContent({
     workspace,
     collections: {
       posts: documents({ path: "posts/*.md", fields: { title: z.string() }, ...(options.lease === false ? { editing: { lease: false } } : {}) }),
       notes: documents({ path: "notes/*.md", fields: { title: z.string() }, editing: { lease: false } }),
       settings: singleton({ path: "settings.json", fields: { title: z.string() } }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   const elapse = async (milliseconds: number, column: "expires_at" | "last_input_at" = "expires_at") => {
     await database.run(sql.raw(`update vitehub_content_sessions set ${column} = ${column} - ${milliseconds} where workspace = '${workspace}'`))
   }
@@ -67,18 +39,8 @@ const ben = { id: "ben", name: "Ben" }
 const tabA = "tab-ana-0001"
 const tabB = "tab-ben-0001"
 
-const post = (title: string, body = "") => `---\ntitle: ${title}\n---\n${body}`
+const post = (title: string, body = "") => markdownPage(title, body)
 const cli = { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" } as const
-
-async function rejection(promise: Promise<unknown>) {
-  try {
-    await promise
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the call to fail.")
-}
 
 describe("Content sessions", { timeout: 30_000 }, () => {
   it("ships the table that the fixture migration creates", () => {
@@ -315,8 +277,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     await posts.save("hello", { data: { title: "Hello" } })
     await posts.save("other", { data: { title: "Other" } })
     const registry = createOperationRegistry([{ operations: workspaceOperations }])
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-content-push-"))
-    cleanup.push(() => rm(rootDir, { recursive: true, force: true }))
+    const rootDir = await tempDir("vitehub-content-push-")
     const commits: unknown[] = []
     const checkout = {
       rootDir,
@@ -359,26 +320,19 @@ describe("Content sessions", { timeout: 30_000 }, () => {
   })
 
   it("reads sessions from a Workspace that keeps its history in Postgres", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
-    const workspace = `sessions-${++workspaces}`
     const queries: string[] = []
     const database = drizzlePostgresProxy(async (query) => {
       queries.push(query)
       return { rows: [] }
     })
-    registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace }) })
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createBlobDatabaseWorkspace("vitehub-content-sessions-", database, "sessions")
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) } })
 
     await expect(content.sessions.list()).resolves.toEqual([])
     expect(queries).toEqual([expect.stringContaining("statement_timestamp()")])
   })
 
   it("writes sessions in one batch on a Postgres driver without interactive transactions, such as Neon HTTP", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
-    const workspace = `sessions-${++workspaces}`
     const queries: string[] = []
     const batches: number[] = []
     const proxy = drizzlePostgresProxy(async (query) => {
@@ -394,9 +348,8 @@ describe("Content sessions", { timeout: 30_000 }, () => {
       },
       transaction: () => Promise.reject(new Error("No transactions support in neon-http driver")),
     })
-    registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace }) })
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createBlobDatabaseWorkspace("vitehub-content-sessions-", database, "sessions")
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) } })
 
     await expect(content.sessions.report("posts", "hello", { session: "tab-neon-a", user: { id: "ana", name: "Ana" }, kind: "view" })).resolves.toMatchObject({ collection: "posts" })
     expect(batches).toHaveLength(1)

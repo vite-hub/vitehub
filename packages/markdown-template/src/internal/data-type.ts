@@ -1,4 +1,4 @@
-import { parseMarkdown } from "comark"
+import { parseMarkdown } from "comark/core"
 import type { ElementNode, Node } from "comark"
 
 import { assertBindingRoot } from "../bindings.ts"
