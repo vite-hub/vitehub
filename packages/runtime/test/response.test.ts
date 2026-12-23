@@ -178,6 +178,13 @@ describe("durable Response representation", () => {
     expect(() => deserializeResponse(serialized as never)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
+  it("validates the headers while constructing the restored response", async () => {
+    const record = await serializeResponse(new Response("saved"))
+    using response = vi.spyOn(globalThis, "Response")
+    expect(await deserializeResponse(record).text()).toBe("saved")
+    expect(response).toHaveBeenCalledOnce()
+  })
+
   it("rejects response fields that the native Response constructor cannot read", async () => {
     const serialized = await serializeResponse(new Response("ok", {
       headers: { "x-test": "value" },
@@ -188,7 +195,9 @@ describe("durable Response representation", () => {
       expect(isSerializedResponse({ ...serialized, body: { ...serialized.body, data } })).toBe(false)
     }
     expect(isSerializedResponse({ ...serialized, statusText: "\u0000" })).toBe(false)
-    expect(isSerializedResponse({ ...serialized, headers: [["invalid name", "value"]] })).toBe(false)
+    const invalid = { ...serialized, headers: [["invalid name", "value"]] } as const
+    expect(isSerializedResponse(invalid)).toBe(false)
+    expect(() => deserializeResponse(invalid)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
     expect(isSerializedResponse({ ...serialized, headers: [["x-test", "\u0000"]] })).toBe(false)
   })
 
