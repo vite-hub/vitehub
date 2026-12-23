@@ -69,7 +69,7 @@ const usage = "vitehub add <feature...> [--name <definition>] [--option <key=val
 
 const optionChoices: Partial<Record<string, { values: readonly [string, ...string[]], requires?: FeatureId }>> = {
   "cache.driver": { requires: "kv", values: ["kv"] },
-  "email.driver": { values: ["resend", "log"] },
+  "email.driver": { values: ["resend", "posthog", "log"] },
   "kv.driver": { values: ["upstash"] },
   "realtime.driver": { values: ["memory"] },
   "sandbox.tasks.driver": { values: ["vercel"] },

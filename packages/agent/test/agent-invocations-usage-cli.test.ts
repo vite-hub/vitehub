@@ -1,8 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
@@ -11,6 +9,7 @@ import { agentUsagePeriod, agentUsageRow, summarizeAgentUsage } from "../src/usa
 import type { AgentInvocationRecordStatus } from "../src/invocations.ts"
 import type { AgentUsageQuery } from "../src/usage.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 function stream() {
   let value = ""
@@ -23,17 +22,11 @@ function stream() {
   }
 }
 
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
 const hour = 3_600_000
 const priced = (usd: string, tokens: number) => ({ cost: { estimated: false, usd }, model: "provider:model", usage: { inputTokens: tokens, outputTokens: 1, totalTokens: tokens + 1 } })
 
 async function fixtureJournal() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-usage-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-invocation-usage-")
   const path = join(directory, "journal.sqlite")
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${path}` })
   const records: Array<{ id: string, agentName: string, status: AgentInvocationRecordStatus, at: string, usage?: unknown }> = [
