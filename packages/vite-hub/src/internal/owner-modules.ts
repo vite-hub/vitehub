@@ -36,6 +36,7 @@ const [
   markdownTemplateVite,
   mcpVite,
   queueVite,
+  quotasVite,
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
@@ -69,6 +70,7 @@ const [
   importOptionalOwner("@vite-hub/markdown-template", () => import("@vite-hub/markdown-template/vite")),
   importOptionalOwner("@vite-hub/mcp", () => import("@vite-hub/mcp/vite")),
   importOptionalOwner("@vite-hub/queue", () => import("@vite-hub/queue/vite")),
+  importOptionalOwner("@vite-hub/quotas", () => import("@vite-hub/quotas/vite")),
   importOptionalOwner("@vite-hub/rate-limit", () => import("@vite-hub/rate-limit/vite")),
   importOptionalOwner("@vite-hub/realtime", () => import("@vite-hub/realtime/vite")),
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/task/vite")),
@@ -104,6 +106,7 @@ export const ownerModules = {
   markdownTemplateVite,
   mcpVite,
   queueVite,
+  quotasVite,
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
@@ -132,8 +135,8 @@ function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PR
 }
 
 /**
- * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, a Definition file directly
- * in `server/forms/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A
+ * Comments, Forms, Quotas, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/quotas.ts`, a
+ * Definition file directly in `server/forms/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A
  * `server/content.ts` whose `defineContent()` has `collections` and no `workspace` also needs `@vite-hub/cms`, which
  * adds the default store. This plugin fails the build when such a file exists but its package is not installed.
  */
@@ -146,13 +149,14 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
       const features: OptionalFeature[] = []
-      const has = (id: "comments" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
+      const has = (id: "comments" | "forms" | "quotas" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
       if (has("comments")) features.push("comments", "database")
       if (has("forms")) {
         features.push("forms")
         if (options.database !== false) features.push("database")
       }
       if (has("sync")) features.push("sync", "database")
+      if (has("quotas")) features.push("quotas", "database")
       if (has("webhooks")) features.push("webhooks")
       if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
       if (content) {
@@ -195,6 +199,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "events": "database",
   "forge": "forge",
   "forms": "forms",
+  "quotas": "quotas",
   "gateways": "gateways",
   "kv": "kv",
   "markdown-template": "markdown-template",

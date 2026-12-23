@@ -18,6 +18,6 @@ Move each listed primitive to a shared store, or set \<instancesEnvName\>=1 and 
 
 ## Source
 
-`RUNTIME_R0017` belongs to the `runtime` package. Its catalog entry is in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L150). It is raised in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L210).
+`RUNTIME_R0017` belongs to the `runtime` package. Its catalog entry is in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L163). It is raised in [`src/durability.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/durability.ts#L223).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

@@ -39,6 +39,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Email | Log | Cloudflare Email | Resend / PostHog | Resend / PostHog | Resend / PostHog | Host driver | Resend / PostHog / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
+| Quotas | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Rate Limit | memory | Durable Object | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |

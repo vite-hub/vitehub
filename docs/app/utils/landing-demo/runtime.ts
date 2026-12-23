@@ -32,6 +32,7 @@ const landingDemoLoaders = {
   logs: () => import("./specs/logs"),
   mcp: () => import("./specs/mcp"),
   queue: () => import("./specs/queue"),
+  quotas: () => import("./specs/quotas"),
   "rate-limit": () => import("./specs/rate-limit"),
   realtime: () => import("./specs/realtime"),
   sandbox: () => import("./specs/sandbox"),

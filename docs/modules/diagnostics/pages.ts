@@ -32,6 +32,7 @@ export const diagnosticSections: Record<string, string> = {
   "mcp": "mcp",
   "presets": "presets",
   "queue": "queue",
+  "quotas": "quotas",
   "rate-limit": "rate-limit",
   "realtime": "realtime",
   "runtime": "runtime",

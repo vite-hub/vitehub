@@ -44,6 +44,7 @@ export const optionalFeaturePackages = {
   "email": features.email.packages,
   "forge": features.forge.packages,
   "forms": ["@vite-hub/forms"],
+  "quotas": ["@vite-hub/quotas"],
   "gateways": features.gateways.packages,
   "i18n": features.i18n.packages,
   "kv": features.kv.packages,

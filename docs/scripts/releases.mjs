@@ -35,6 +35,7 @@ export const VALID_PRIMITIVES = [
   "mcp",
   "presets",
   "queue",
+  "quotas",
   "rate-limit",
   "realtime",
   "runtime",

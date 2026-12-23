@@ -34,6 +34,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubEmail: { sources: ["@vite-hub/email/vite"], key: "email", form: "feature" },
   hubEnv: { sources: ["@vite-hub/env/vite", "vite-hub/env/vite"], key: "env", form: "off-or-object" },
   hubForms: { sources: ["@vite-hub/forms/vite"] },
+  hubQuotas: { sources: ["@vite-hub/quotas/vite"] },
   hubI18n: { sources: ["@vite-hub/i18n/vite"], key: "i18n", form: "object" },
   hubKV: { sources: ["@vite-hub/kv/vite"], key: "kv", form: "feature" },
   hubMarkdownTemplate: { sources: ["@vite-hub/markdown-template/vite"] },

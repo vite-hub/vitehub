@@ -18,6 +18,7 @@ import { discoverConnectionDefinitions } from "../../connections/src/discovery.t
 import { discoverDatabaseDefinitions, resolveDBViteConfig } from "../../database/src/config.ts"
 import { discoverForms } from "../../forms/src/vite.ts"
 import { discoverQueueDefinitions } from "../../queue/src/discovery.ts"
+import { findQuotasFile } from "../../quotas/src/vite.ts"
 import { discoverRealtimeDefinitions } from "../../realtime/src/discovery.ts"
 import { discoverScheduleDefinitions } from "../../schedule/src/discovery.ts"
 import { discoverSources } from "../../source/src/internal/source-discovery.ts"
@@ -137,6 +138,7 @@ const owners: Record<string, (root: string, dir: string) => unknown> = {
   daemon: (root, dir) => discoverDaemons({ rootDir: root, serverDirs: [dir] }).length,
   database: (root, dir) => discoverDatabaseDefinitions(root, { serverDirs: [join(root, dir)] }).length,
   forms: (root, dir) => discoverForms(root, [dir]).length,
+  quotas: (root, dir) => findQuotasFile(root, [dir]),
   queue: (root, dir) => discoverQueueDefinitions({ mode: "server-queues", scanDirs: [join(root, dir)] }).length,
   realtime: (root, dir) => discoverRealtimeDefinitions(root, [join(root, dir)]).length,
   schedule: (root, dir) => discoverScheduleDefinitions({ mode: "server-schedules", scanDirs: [join(root, dir)] }).length,

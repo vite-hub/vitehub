@@ -430,7 +430,7 @@ export const preferBuiltInCommands: DoctorRule = createRule({
 })
 
 const ownedTableModule = /^(?!auth\/)([\w-]+)(?:\/[\w-]+)*\/(?:database|blob-database)(?:\/postgres)?$/
-const serverApiPages = new Set(["comments", "content", "env", "forms", "sync", "webhooks"])
+const serverApiPages = new Set(["comments", "content", "env", "forms", "quotas", "sync", "webhooks"])
 const docsFolders: Record<string, string> = { agent: "agents" }
 const sqlWrite = String.raw`\b(?:insert\s+(?:or\s+\w+\s+)?into|replace\s+into|update(?:\s+or\s+\w+)?|delete\s+from)\s+`
 const sqlSchema = "(?:(?:\\w+|\"[^\"]+\"|`[^`]+`|\\[[^\\]]+\\])\\s*\\.\\s*)?"

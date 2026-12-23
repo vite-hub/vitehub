@@ -25,6 +25,7 @@ import kv from "./specs/kv";
 import logs from "./specs/logs";
 import mcp from "./specs/mcp";
 import queue from "./specs/queue";
+import quotas from "./specs/quotas";
 import rateLimit from "./specs/rate-limit";
 import realtime from "./specs/realtime";
 import sandbox from "./specs/sandbox";
@@ -64,6 +65,7 @@ export const landingDemos = {
   logs,
   mcp,
   queue,
+  quotas,
   "rate-limit": rateLimit,
   realtime,
   sandbox,

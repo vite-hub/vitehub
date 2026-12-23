@@ -182,6 +182,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     sectionOverrides.forms = describeViteHubConsoleSection(formsVite.formsConsoleSection)
     if (!entries.includes("forms")) entries.push("forms")
   }
+  const quotasVite = ownerModules.quotasVite
+  if (quotasVite?.findQuotasFile(projectRoot, serverDirs ?? ["server"])) {
+    content.quotas = await readViteHubConsoleSection(quotasVite.quotasConsoleSection, undefined)
+    sectionOverrides.quotas = describeViteHubConsoleSection(quotasVite.quotasConsoleSection)
+    if (!entries.includes("quotas")) entries.push("quotas")
+  }
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
   if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {

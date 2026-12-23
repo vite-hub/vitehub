@@ -757,6 +757,26 @@
       "import": "./dist/queue/vercel.js",
       "default": "./dist/queue/vercel.js"
     },
+    "./quotas": {
+      "types": "./dist/quotas.d.ts",
+      "import": "./dist/quotas.js",
+      "default": "./dist/quotas.js"
+    },
+    "./quotas/database": {
+      "types": "./dist/quotas/database.d.ts",
+      "import": "./dist/quotas/database.js",
+      "default": "./dist/quotas/database.js"
+    },
+    "./quotas/operations": {
+      "types": "./dist/quotas/operations.d.ts",
+      "import": "./dist/quotas/operations.js",
+      "default": "./dist/quotas/operations.js"
+    },
+    "./quotas/runtime": {
+      "types": "./dist/quotas/runtime.d.ts",
+      "import": "./dist/quotas/runtime.js",
+      "default": "./dist/quotas/runtime.js"
+    },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js",
@@ -1279,6 +1299,7 @@
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
@@ -1369,6 +1390,7 @@
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
@@ -1522,6 +1544,9 @@
       "optional": true
     },
     "@vite-hub/queue": {
+      "optional": true
+    },
+    "@vite-hub/quotas": {
       "optional": true
     },
     "@vite-hub/rate-limit": {

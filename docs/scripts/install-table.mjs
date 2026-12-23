@@ -34,6 +34,7 @@ const labels = {
   "kv": '`kv`, and `cache: { driver: "kv" }`',
   "markdown-template": "`.template.md` imports",
   "presets": "`vite-hub/presets/*`",
+  "quotas": "`server/quotas.ts`",
   "sync": "Sync",
   "ui": "`vite-hub/ui`",
   "webContainer": "`vite-hub/web-container`",

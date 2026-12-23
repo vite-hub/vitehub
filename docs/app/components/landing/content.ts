@@ -441,6 +441,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-rate-limit",
   },
   {
+    id: "quotas",
+    name: "Quotas",
+    description: "Plan limits per user",
+    text: "Limit each user by plan",
+    to: "/docs/quotas",
+    icon: "i-vitehub-quotas",
+  },
+  {
     id: "compress",
     name: "Compress",
     description: "Smaller responses",
@@ -528,7 +536,7 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
   { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
-  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms"] },
+  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "quotas", "compress", "forms"] },
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },

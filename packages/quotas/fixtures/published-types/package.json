@@ -1,0 +1,14 @@
+{
+  "name": "quotas-published-types-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/database": "file:./vite-hub-database-0.0.1.tgz",
+    "@vite-hub/quotas": "file:./vite-hub-quotas-0.0.1.tgz",
+    "drizzle-orm": "1.0.0-rc.6",
+    "vite": "^8.3.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

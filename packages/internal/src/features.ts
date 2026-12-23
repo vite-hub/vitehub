@@ -39,6 +39,7 @@ const unkeyedFeatures = [
   "forge",
   "forms",
   "gateways",
+  "quotas",
   "shell",
   "source",
   "sync",
@@ -501,6 +502,35 @@ export default defineForm({
     packages: ["@vite-hub/forms", "valibot"],
     summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
     title: "Forms",
+  },
+  quotas: {
+    definition: {
+      conflicts: () => sourceFiles("server/quotas"),
+      dir: "server",
+      file: () => "server/quotas.ts",
+      named: false,
+      template: () => `import { defineQuotas } from "vite-hub/quotas"
+
+export default defineQuotas({
+  meters: {
+    runs: { per: "day" },
+  },
+  plans: {
+    free: { runs: 100 },
+    pro: { runs: null },
+  },
+  plan: () => "free",
+})
+`,
+    },
+    docs: "/docs/quotas",
+    discovery: { entries: sourceFiles("quotas") },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database: SQLite, libSQL, D1, or Postgres."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Quotas tables. The dev server applies it on start."],
+    packages: ["@vite-hub/quotas"],
+    summary: "Plan limits for each user in `server/quotas.ts`: reserve before the work, commit with it in one Database batch.",
+    title: "Quotas",
   },
   gateways: {
     docs: "/docs/gateways",

@@ -164,6 +164,10 @@ the same behavior.
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
 | `vite-hub/queue/netlify` | Types for the Netlify Queue driver, such as `NetlifyQueueSendBatchMessage`. |
+| `vite-hub/quotas` | `defineQuotas()` for `server/quotas.ts`, and `quotas`: reserve, commit, read, list, and reset the limits of each user by plan. Re-exports `@vite-hub/quotas`. See [Quotas](/docs/quotas/server-api). |
+| `vite-hub/quotas/database` | The `vitehub_quota_usage` and `vitehub_quota_holds` tables. Re-exports `@vite-hub/quotas/database`. |
+| `vite-hub/quotas/operations` | The `quotas.list`, `quotas.read`, and `quotas.reset` operations of the Console, `vitehub quotas`, and MCP. Re-exports `@vite-hub/quotas/operations`. |
+| `vite-hub/quotas/runtime` | `installQuotas()` and `installedQuotas()`, which the generated Nitro plugin calls. Re-exports `@vite-hub/quotas/runtime`. |
 | `vite-hub/rate-limit` | Rate Limit handles declared in your source, and direct Rate Limiters. |
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |
@@ -271,6 +275,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
 | `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
+| `@vite-hub/quotas/vite` | The plugin that `vitehub()` adds when `server/quotas.ts` exists. It adds the Quotas tables, the Nitro plugin, and the operations. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
 | `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds. |

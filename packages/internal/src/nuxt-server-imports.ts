@@ -26,6 +26,7 @@ export const viteHubServerImports = {
   i18n: { "vite-hub/i18n/server": ["getRequestI18n", "useTranslations"] },
   kv: { "vite-hub/kv": ["kv"] },
   queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
+  quotas: { "vite-hub/quotas": ["defineQuotas", "quotas"] },
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"] },
   realtime: { "vite-hub/realtime": ["defineRealtime", "useRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable"] },
   sandbox: { "vite-hub/sandbox/task": ["useSandboxTask"] },

@@ -63,6 +63,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
+| `server/quotas.ts` | `@vite-hub/quotas @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
 | `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |

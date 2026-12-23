@@ -134,8 +134,8 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "quotas", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 12)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -206,6 +206,15 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Quotas as a Definition file that turns on the Database", () => {
+    expect(features.quotas.configKey).toBe(false)
+    expect(features.quotas.enabledByDiscovery).toEqual(["quotas.ts", "quotas.mts", "quotas.js", "quotas.mjs", "quotas.cts", "quotas.cjs"])
+    expect(featurePackages("quotas", undefined, "node")).toEqual(["@vite-hub/quotas"])
+    expect(impliedFeatures(["quotas"])).toEqual(["database"])
+    expect(features.quotas.definition?.named).toBe(false)
+    expect(features.quotas.definition?.file("")).toBe("server/quotas.ts")
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {

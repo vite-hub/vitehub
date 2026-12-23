@@ -158,6 +158,7 @@ describe("landing page", () => {
       "email",
       "forms",
       "rate-limit",
+      "quotas",
       "compress",
       "cms",
       "i18n",
