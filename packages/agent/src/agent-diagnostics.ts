@@ -1291,7 +1291,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0981: withFix("Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides })."),
     AGENT_R0982: withFix("Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override."),
     AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms. Set replay to \"safe\" or \"never\", or remove it."),
-    AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex."),
+    AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex or Claude Code."),
     AGENT_R0925: withFix("Set title({ model }) to a non-empty model id, or remove it."),
     AGENT_R0950: withFix("Remove the file that the message names from sandbox.home.files. The provider Driver writes it."),
     AGENT_R0951: withFix("Use a Sandbox runtime that can run long processes, such as trusted-host or crabbox, in defineAgent({ sandbox })."),
@@ -1923,7 +1923,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED: {
       why: ({ driver, variant }: { driver: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but the ${driver} Driver has no reasoning effort setting.`,
-      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver or a Codex Driver.",
+      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver, a Codex Driver, or a Claude Code Driver.",
     },
     AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
       why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
