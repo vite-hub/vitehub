@@ -5,7 +5,7 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { createError } from "nitro/h3"
 
-import { ambientRateLimitScope, createRateLimitHandle, declaredRateLimitPolicyOf, resolveRateLimitCounter, setupError } from "./handle.ts"
+import { ambientRateLimitScope, checkRateLimitWithPolicy, createRateLimitHandle, declaredRateLimitPolicyOf, resolveRateLimitCounter, setupError } from "./handle.ts"
 import { normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRateLimitPrerender } from "./runtime/state.ts"
@@ -74,11 +74,13 @@ function validateRateLimitCall(
   guard: keyof typeof guardOptionKeys,
 ) {
   const id = validateRateLimitId(name, guard)
-  const unknownKey = options && typeof options === "object" && !Array.isArray(options)
-    ? Object.keys(options).find(key => !guardOptionKeys[guard].has(key))
-    : undefined
-  if (unknownKey) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0011({ message: `\`${guard}()\` does not support the "${unknownKey}" option.` })
+  if (options && typeof options === "object" && !Array.isArray(options)) {
+    const allowed = guardOptionKeys[guard]
+    for (const key in options) {
+      if (Object.hasOwn(options, key) && !allowed.has(key)) {
+        throw rateLimitErrorDiagnostics.RATE_LIMIT_R0011({ message: `\`${guard}()\` does not support the "${key}" option.` })
+      }
+    }
   }
   if ("key" in options && options.key !== undefined && (typeof options.key !== "string" || options.key.length === 0)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0012({ message: `\`${guard}()\` key must be a non-empty string.` })
@@ -115,14 +117,13 @@ async function consumeRateLimit(
 ): Promise<RateLimitResult> {
   const { id, policy } = validateRateLimitCall(name, options, guard)
   const scope = getRequestScope(event)
-  const handle = createRateLimitHandle(id, () => policy, () => scope)
   const checkOptions = { cost: options.cost, limit: options.keyLimit }
-  if (isRateLimitPrerender()) return await handle.check("prerender", checkOptions)
+  if (isRateLimitPrerender()) return await checkRateLimitWithPolicy(id, policy, scope, "prerender", checkOptions)
   const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [setupError(policy, `\`${guard}()\` could not determine a request key, because the request has no client address.`, "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address."), undefined]
   }
-  const result = await handle.check(key, checkOptions)
+  const result = await checkRateLimitWithPolicy(id, policy, scope, key, checkOptions)
   const [refused, decision] = result
   if (refused?.code === "RATE_LIMIT_LIMITED") reportLimited(event, id, key, policy.windowMs)
   if (refused || decision.cause !== undefined) {
