@@ -1,25 +1,18 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 
 import { join } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { agentDiagnostics } from "../src/agent-diagnostics.ts"
 
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentOptions } from "../src/types.ts"
 
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
 async function project(files: Record<string, string>) {
-  const root = await mkdtemp(join(tmpdir(), "agent-error-fixes-"))
-  roots.push(root)
+  const root = await tempDir("agent-error-fixes-")
   for (const [file, source] of Object.entries(files)) {
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), source)
