@@ -5,5 +5,59 @@ packages:
 # The Vue items run on this patch, so the ports must run on it too.
 minimumReleaseAgeExclude:
   - svelte-check@4.8.2
+  - comark-annotate@0.19.0
+  - comark-badge@0.19.0
+  - comark-blocks@0.19.0
+  - comark-bundle@0.19.0
+  - comark-calendar@0.19.0
+  - comark-cards@0.19.0
+  - comark-carousel@0.19.0
+  - comark-cast@0.19.0
+  - comark-charts@0.19.0
+  - comark-chat@0.19.0
+  - comark-chips@0.19.0
+  - comark-cjk@0.19.0
+  - comark-code-notes@0.19.0
+  - comark-code@0.19.0
+  - comark-colors@0.19.0
+  - comark-comments@0.19.0
+  - comark-critic@0.19.0
+  - comark-deflist@0.19.0
+  - comark-details@0.19.0
+  - comark-diagrams@0.19.0
+  - comark-diff@0.19.0
+  - comark-embed@0.19.0
+  - comark-fields@0.19.0
+  - comark-figure@0.19.0
+  - comark-file-tree@0.19.0
+  - comark-files@0.19.0
+  - comark-footnotes@0.19.0
+  - comark-git-graph@0.19.0
+  - comark-github@0.19.0
+  - comark-icon@0.19.0
+  - comark-include@0.19.0
+  - comark-keys@0.19.0
+  - comark-links@0.19.0
+  - comark-magic-move@0.19.0
+  - comark-mark@0.19.0
+  - comark-mathml@0.19.0
+  - comark-media@0.19.0
+  - comark-metrics@0.19.0
+  - comark-motion@0.19.0
+  - comark-outline@0.19.0
+  - comark-properties@0.19.0
+  - comark-qr@0.19.0
+  - comark-quiz@0.19.0
+  - comark-reading-time@0.19.0
+  - comark-social@0.19.0
+  - comark-sources@0.19.0
+  - comark-steps@0.19.0
+  - comark-table@0.19.0
+  - comark-tabs@0.19.0
+  - comark-tests@0.19.0
+  - comark-time@0.19.0
+  - comark-ui@0.19.0
+  - comark-xref@0.19.0
+  - comark-zoom@0.19.0
 patchedDependencies:
   "@ui-sdk/core@0.1.0-beta.25": ../../../patches/@ui-sdk__core@0.1.0-beta.25.patch

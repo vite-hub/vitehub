@@ -12,6 +12,8 @@
     "test:pierre": "node --test pierre.test.mjs"
   },
   "devDependencies": {
+    "@comark/react": "0.10.1",
+    "@comark/svelte": "0.10.1",
     "@lucide/svelte": "1.80.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^24.19.5",
@@ -21,6 +23,7 @@
     "@ui-sdk/react": "0.1.0-beta.25",
     "@ui-sdk/svelte": "0.1.0-beta.25",
     "@vitejs/plugin-vue": "6.0.11",
+    "comark-ui": "0.19.0",
     "lucide-react": "^1.94.0",
     "playwright-core": "1.66.0",
     "react": "^19.3.1",
