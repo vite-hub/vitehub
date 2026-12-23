@@ -51,6 +51,15 @@ describe("LineChart", () => {
     expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([expect.stringContaining("--line-chart-x: 0%; --line-chart-y: 50%")]);
   });
 
+  it("shows isolated readings on both sides of a forecast gap", () => {
+    const points = [{ x: 0, y: 1 }, { x: 1, y: null }, { x: 2, y: 3 }];
+    const chart = mount(LineChart, { props: { ...props, series: [{ id: "a", label: "A", dashedFrom: 0, points }] } });
+    expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([
+      expect.stringContaining("--line-chart-x: 0%; --line-chart-y: 99%"),
+      expect.stringContaining("--line-chart-x: 100%; --line-chart-y: 97%"),
+    ]);
+  });
+
   it("moves the tooltip with the pointer and hides it when the pointer leaves", async () => {
     const chart = mount(LineChart, { props });
     const plot = chart.find(slot("plot"));

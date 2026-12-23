@@ -799,9 +799,10 @@ type ViteHubNuxtModule = {
 async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
   if (!nuxt.hook) return
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
-  if (!ui) return
   const hook = nuxt.hook
   nuxt.hook("modules:done", () => {
+    addViteHubUIStyles(nuxt, ui !== undefined)
+    if (!ui) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
       options: {
@@ -811,7 +812,6 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
       },
     })
     ui.addViteHubUIComponents(nuxt)
-    addViteHubUIStyles(nuxt)
   })
 }
 

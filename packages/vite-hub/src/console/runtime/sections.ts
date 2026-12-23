@@ -245,6 +245,7 @@ export const consoleOverviewShortcut: readonly [typeof consoleGoToKey, "o"] = [c
 export const consoleSectionShortcutKeys: Readonly<Record<string, string>> = {
   auth: "h",
   agents: "a",
+  analytics: "z",
   content: "t",
   skills: "i",
   comments: "n",
@@ -345,6 +346,7 @@ export function describeConsoleSectionRoutes(section: { id: ConsoleSectionId, pa
  * `workspaces`, `workflows`, `queues`, and `schedules`. `console/contributions.ts` maps each id to its owner.
  */
 export function resolveConsoleSectionIds(options: {
+  analytics?: unknown;
   auth?: unknown;
   env?: unknown;
   agent?: unknown;
@@ -364,6 +366,7 @@ export function resolveConsoleSectionIds(options: {
   workspace?: unknown
 }): ConsoleSectionId[] {
   return [
+    ...(options.analytics ? ["analytics"] : []),
     ...(options.auth ? ["auth"] : []),
     ...(options.logs ? ["logs"] : []),
     ...(options.env ? ["env"] : []),

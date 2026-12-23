@@ -37,6 +37,7 @@
 @import "../registry/activity-timeline/activity-timeline.css";
 @import "../registry/line-chart/line-chart.css";
 @import "./tokens.css";
+@import "./page-pill.css";
 @import "./image.css";
 @import "./primitive-rail-parts.css";
 @import "./collaboration.css";
