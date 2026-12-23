@@ -261,7 +261,7 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "vitest.artifact.config.ts"] },
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
-    "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue", "e2e.mjs", "vitehub.mjs"] },
+    "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),
