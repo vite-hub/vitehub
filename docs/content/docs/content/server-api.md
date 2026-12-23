@@ -163,7 +163,7 @@ export default defineEventHandler(async (event) => {
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
 | `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/configure#base-documents-in-every-tenant) for that tenant instead. |
 | `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/configure#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
-| `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
+| `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts, base }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
 | `posts.trash()`, `content.trash()` | Documents removed from `draft` and not back on it, as `{ collection, id, locale?, path, revision, removedAt, published, metadata? }`, sorted by path, also after the deletion is published. `content.trash()` lists every collection. The list has no pages, so call `purgeTrash()` regularly. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. |
@@ -286,6 +286,7 @@ await posts.remove('old-post')
 | --- | --- |
 | `ifDigest` | The `draft` digest you edited. `null` requires that the document does not exist yet. Omit it to overwrite the draft. |
 | `ifPublishedDigest` | The `published` digest you reviewed, or `null` if absent. On the GitHub store, it replaces the document's publish base after you reapply your edit to the published version. A changed published ref refuses the save. `ifDigest` still protects the draft on its own. |
+| `ifBaseDigest` | In a tenant, the digest of the [base document](/docs/cms/configure#base-documents-in-every-tenant) you reviewed, such as the `base` of a `rebase()` conflict. The save records it as the base of the override. A changed base document refuses the save. |
 | `message` | Revision message. Defaults to one such as `Save posts/hello`. |
 | `metadata` | JSON-safe revision metadata, such as the author. Content reserves the `content` key. |
 | `session` | The caller's [session](/docs/content/editing-together) token. Its own edit lease does not block the write, which renews it. |
