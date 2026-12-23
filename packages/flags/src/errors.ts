@@ -32,6 +32,10 @@ export const flagsErrors = /*#__PURE__*/ defineErrors({
       why: "The app has no flags. The code runs outside the ViteHub server, or the app has no `server/flags.ts`.",
       fix: "Add `server/flags.ts` that default-exports `defineFlags({ ... })`, then start the app again. In a test, call `installFlags({ definition })` from `@vite-hub/flags/runtime` first.",
     },
+    FLAGS_REQUEST_FAILED: {
+      why: "The browser got no answer of Flags from the flags route.",
+      fix: "Read `error.cause` for the network error or the answer. Check that the app serves `/_vitehub/flags` and that no proxy answers in its place.",
+    },
     FLAGS_RULE_INVALID: {
       ...message,
       fix: "Set a rule as `{ value }` for everyone, or add `users` (user ids), `roles`, or `percent` (0 to 100). The value is `true` or `false`, or one of the flag's `values`.",

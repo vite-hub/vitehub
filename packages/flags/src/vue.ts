@@ -62,9 +62,7 @@ async function readPayload(response: Response): Promise<FlagsPayload | ResultErr
     // SAFETY: the flags route answers this shape for a 2xx status.
     return body as FlagsPayload
   }
-  const error = routeError(response.status, body)
-  if (!error) throw new Error(`[vitehub] The flags route answered ${response.status}: ${JSON.stringify(body)}`)
-  return error
+  return routeError(response.status, body) ?? flagsErrors.FLAGS_REQUEST_FAILED({ cause: new Error(`[vitehub] The flags route answered ${response.status}: ${JSON.stringify(body)}`) })
 }
 
 /** A reactive flags state that reads `url`. */
@@ -72,11 +70,21 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
   let started = 0
+  let applied = 0
   const latest = async (send: () => Promise<Response>): Promise<ResultError | undefined> => {
     const ticket = ++started
-    const payload = await readPayload(await send())
+    let payload: FlagsPayload | ResultError
+    try {
+      payload = await readPayload(await send())
+    }
+    catch (cause) {
+      return flagsErrors.FLAGS_REQUEST_FAILED({ cause })
+    }
     if (payload instanceof Error) return payload
-    if (ticket === started) apply(payload)
+    if (ticket > applied) {
+      applied = ticket
+      apply(payload)
+    }
     return undefined
   }
   const apply = (payload: FlagsPayload) => {
