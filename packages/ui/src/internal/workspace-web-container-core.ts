@@ -24,7 +24,7 @@ const stageLabels: Partial<Record<string, string>> = {
 export function webContainerRunState(run: { failure: { kind: string } | undefined, status: string, previewUrl: string | undefined }): WorkspaceRunState {
   if (run.failure) return { tone: "error", label: run.failure.kind === "install" ? "Install failed" : run.failure.kind === "server" ? "The dev server stopped" : "Did not start" };
   if (run.status === "ready" && run.previewUrl) return { tone: "ready", label: "Running" };
-  return { tone: "busy", label: stageLabels[run.status] ?? "Starting" };
+  return { tone: "busy", label: (Object.hasOwn(stageLabels, run.status) ? stageLabels[run.status] : undefined) ?? "Starting" };
 }
 
 const npmFiles = ["package-lock.json", "npm-shrinkwrap.json", ".npmrc"];
@@ -78,7 +78,7 @@ export function keepsExample(input: {
 
 /** The providers that have a token. */
 export function connectedProviders(providers: readonly { name: ConnectProviderName }[], credentials: Partial<Record<ConnectProviderName, string>>): ConnectProviderName[] {
-  return providers.filter(provider => credentials[provider.name]).map(provider => provider.name);
+  return providers.flatMap(provider => credentials[provider.name] ? [provider.name] : []);
 }
 
 /** The tabs of a WebContainer run. Connect shows only with providers, with the count of connected ones. */

@@ -33,6 +33,7 @@ describe("workspace core", () => {
     expect(firstSelection(undefined, alpha, alpha.files ?? {})).toBe("a.ts");
     expect(firstSelection("lib.ts", beta, beta.files ?? {})).toBe("lib.ts");
     expect(firstSelection("gone.ts", beta, beta.files ?? {})).toBe("main.ts");
+    expect(firstSelection("toString", { ...beta, open: "constructor" }, beta.files ?? {})).toBe("lib.ts");
   });
 
   it("decides the layout, the step, the gate, and the actions", () => {
@@ -333,6 +334,7 @@ describe("workspace web container core", () => {
     const run = { failure: undefined, previewUrl: undefined, status: "installing" };
     expect(webContainerRunState(run)).toEqual({ label: "Installing dependencies", tone: "busy" });
     expect(webContainerRunState({ ...run, status: "ready" })).toEqual({ label: "Starting", tone: "busy" });
+    expect(webContainerRunState({ ...run, status: "constructor" })).toEqual({ label: "Starting", tone: "busy" });
     expect(webContainerRunState({ ...run, previewUrl: "http://x", status: "ready" })).toEqual({ label: "Running", tone: "ready" });
     expect(["install", "server", "boot"].map(kind => webContainerRunState({ ...run, failure: { kind } }).label)).toEqual(["Install failed", "The dev server stopped", "Did not start"]);
   });

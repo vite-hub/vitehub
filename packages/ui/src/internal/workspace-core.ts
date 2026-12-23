@@ -91,7 +91,7 @@ export function groupExamples<T extends WorkspaceExample>(examples: readonly T[]
     list.push(example);
     groups.set(example.group, list);
   }
-  return [...groups].filter(([, list]) => list.length > 0).map(([group, list]) => ({ examples: list, group }));
+  return [...groups].flatMap(([group, list]) => list.length > 0 ? [{ examples: list, group }] : []);
 }
 
 /** The tone of `Status` for each tone of a run. */
@@ -101,12 +101,12 @@ export const filesOf = (example: WorkspaceExample): WorkspaceFiles => ({ ...exam
 
 /** The file that the editor opens first: `example.open` when the files have it, or else the first path. */
 export function firstFile(example: WorkspaceExample, files: Readonly<WorkspaceFiles>): string {
-  return example.open !== undefined && files[example.open] !== undefined ? example.open : Object.keys(files).sort()[0] ?? "";
+  return example.open !== undefined && Object.hasOwn(files, example.open) ? example.open : Object.keys(files).sort()[0] ?? "";
 }
 
 /** The file that a session selects first: `selected` when the files have it, or else `firstFile()`. */
 export function firstSelection(selected: string | undefined, example: WorkspaceExample, files: Readonly<WorkspaceFiles>): string {
-  return selected !== undefined && files[selected] !== undefined ? selected : firstFile(example, files);
+  return selected !== undefined && Object.hasOwn(files, selected) ? selected : firstFile(example, files);
 }
 
 export const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
