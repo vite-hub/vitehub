@@ -10,8 +10,8 @@ export interface LockOptions {
 }
 
 export async function lock(target: string, { signal, timeout = 0 }: LockOptions = {}): Promise<() => void> {
-  if (!Number.isFinite(timeout) || timeout < 0) throw new RangeError("Expected a non-negative timeout in milliseconds.")
-  if (!target) throw new TypeError("Expected a lock target.")
+  if (!Number.isFinite(timeout) || timeout < 0) throw Object.assign(new RangeError("Expected a finite, non-negative timeout in milliseconds."), { code: "ERR_OUT_OF_RANGE" })
+  if (typeof target !== "string" || !target) throw Object.assign(new TypeError("Expected a non-empty lock target string."), { code: "ERR_INVALID_ARG_VALUE" })
   const file = resolve(target) + ".lock.sqlite"
   const deadline = performance.now() + timeout
   let pause = 1

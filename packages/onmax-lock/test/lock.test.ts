@@ -56,8 +56,8 @@ it("does not block the event loop or accept a late release", async () => {
 it("propagates filesystem failures and invalid options", async () => {
   const file = await fixture()
   await expect(lock(join(file, "missing"))).rejects.toMatchObject({ code: "ERR_SQLITE_ERROR" })
-  await expect(lock("")).rejects.toThrow(TypeError)
-  for (const timeout of [-1, NaN, Infinity]) await expect(lock(file, { timeout })).rejects.toThrow(RangeError)
+  await expect(lock("")).rejects.toMatchObject({ name: "TypeError", code: "ERR_INVALID_ARG_VALUE" })
+  for (const timeout of [-1, NaN, Infinity]) await expect(lock(file, { timeout })).rejects.toMatchObject({ name: "RangeError", code: "ERR_OUT_OF_RANGE" })
 })
 
 it("serializes read-modify-write across eight independent processes", async () => {
