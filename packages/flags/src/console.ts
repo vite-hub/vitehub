@@ -7,6 +7,9 @@ export const flagsConsoleSection: ViteHubConsoleOperationSection = {
   id: "flags",
   label: "Flags",
   view: {
+    actions: [
+      { confirm: "Clear the rule of {name}? The users' own choices and the default in code apply again.", input: { flag: "name" }, label: "Clear rule", operation: "flags.clear", when: { hasRule: ["true"] } },
+    ],
     columns: [
       { key: "name", label: "Flag" },
       { key: "default", label: "Default" },
