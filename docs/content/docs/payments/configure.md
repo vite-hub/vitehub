@@ -126,6 +126,8 @@ export default defineDatabase({
 })
 ```
 
+Run `pnpm vitehub database generate` after you add `entitlements`. Restart the dev server to apply the migration before you test `onPaid`.
+
 ```ts [server/payments.ts]
 import { useDatabase } from 'vite-hub/database'
 import { definePayments, stripe } from 'vite-hub/payments'
