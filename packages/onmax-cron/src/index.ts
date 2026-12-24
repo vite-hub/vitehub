@@ -1,3 +1,11 @@
+function invalidCron(error: SyntaxError | RangeError) {
+  return Object.assign(error, {
+    code: "CRON_INVALID_EXPRESSION",
+    why: error.message,
+    fix: "Use five space-separated fields, such as 0 9 * * 1-5. Use complete numbers, ascending ranges and positive steps.",
+  })
+}
+
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
@@ -9,11 +17,11 @@ function field(min: number, max: number, names?: string[]) {
     if (/^\d+$/.test(token)) {
       const number = Number(token)
       if (number >= min && number <= max) return number
-      throw new RangeError(`Failed to parse ${token}: ${token} is outside of constraint range of ${min} - ${max}.`)
+      throw invalidCron(new RangeError(`Failed to parse ${token}: ${token} is outside of constraint range of ${min} - ${max}.`))
     }
     const index = names?.indexOf(token.toLowerCase()) ?? -1
     if (index >= 0) return index + 1
-    throw new SyntaxError(`Failed to parse ${token}: ${token} is NaN.`)
+    throw invalidCron(new SyntaxError(`Failed to parse ${token}: ${token} is NaN.`))
   }
 
   function normalize(number: number): number {
@@ -34,7 +42,7 @@ function field(min: number, max: number, names?: string[]) {
       const end = range[2] ? value(range[2]) : max
       if (names === weekdays && start === 7 && end !== 7) start = 0
       const step = range[3] ? Number(range[3]) : 1
-      if (start > end || !Number.isSafeInteger(step) || step < 1) throw new RangeError(`Invalid cron range: ${part}`)
+      if (start > end || !Number.isSafeInteger(step) || step < 1) throw invalidCron(new RangeError(`Invalid cron range: ${part}`))
       for (let n = start; n <= end; n += step) selected.add(normalize(n))
     }
     return [...selected].sort((a, b) => a - b)
@@ -49,7 +57,7 @@ const parseWeekdays = field(0, 7, weekdays)
 
 export function parseCronExpression(expression: string) {
   const fields = expression.split(/ +/)
-  if (fields.length !== 5) throw new SyntaxError("Expected five cron fields.")
+  if (fields.length !== 5) throw invalidCron(new SyntaxError("Expected five cron fields."))
   return {
     minutes: parseMinutes(fields[0]!),
     hours: parseHours(fields[1]!),

@@ -47,6 +47,21 @@ it.each([
   expect(() => parse(expression)).toThrow()
 })
 
+it.each([
+  ["5x * * * *", SyntaxError],
+  ["* * * *", SyntaxError],
+  ["60 * * * *", RangeError],
+  ["*/0 * * * *", RangeError],
+] as const)("explains how to correct %s", (expression, errorType) => {
+  const parseInvalid = () => parse(expression)
+  expect(parseInvalid).toThrow(errorType)
+  expect(parseInvalid).toThrow(expect.objectContaining({
+    code: "CRON_INVALID_EXPRESSION",
+    why: expect.any(String),
+    fix: expect.stringContaining("five space-separated fields"),
+  }))
+})
+
 it("keeps the Schedule diagnostic for an unsupported last day", () => {
   expect(() => parse("59 23 L * *")).toThrow("Failed to parse L: L is NaN.")
 })
