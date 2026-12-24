@@ -4,7 +4,7 @@ import { basename, join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { collectDatabaseContributions } from "../src/contributions.ts"
-import { orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations } from "../src/internal/contributed-migrations.ts"
+import { extensionMigrations, orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations } from "../src/internal/contributed-migrations.ts"
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { tempDir, writeProjectFile } from "./support/temp.ts"
 
@@ -21,6 +21,14 @@ async function createDirs() {
 }
 
 describe("contributed migrations", () => {
+  it("keeps an extension after a schema file that also grants access", async () => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons; GRANT USAGE ON SCHEMA addons TO PUBLIC;")
+    await writeFile(join(source, "0002_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    expect(extensionMigrations(pending, "postgresql")).toEqual([])
+  })
+
   it("keeps later generation after future SQL folders", async () => {
     const { migrationsDir } = await createDirs()
     const before = await readdir(migrationsDir)

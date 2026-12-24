@@ -128,7 +128,7 @@ vitehub: {
 `vitehub database generate` copies each new file to `<timestamp>_<name>_<file>/migration.sql`, in file name order. Commit them. Each file applies once.
 
 - Contributed files go after the generated migrations, so they can refer to generated tables.
-- A Postgres file with only `CREATE EXTENSION`, and `CREATE SCHEMA` for it, goes before them, so a table can use a type such as `vector`. Keep other SQL out of that file.
+- A Postgres file with only `CREATE EXTENSION`, and `CREATE SCHEMA` for it, goes before them, so a table can use a type such as `vector`. If an earlier file creates the extension’s target schema, it goes first too. If that file also contains other SQL, both files stay after the generated tables.
 - `<name>.<dialect>.sql` applies only to that dialect.
 - ViteHub adds `--> statement-breakpoint` at semicolons. Add them yourself for triggers.
 - Inspect shows `Contributed migrations`. A build fails with `DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED` until every file is copied.

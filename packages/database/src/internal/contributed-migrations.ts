@@ -149,29 +149,41 @@ function schemaName(name: string) {
 /** Include earlier schema files only when an extension names their schema. Keep the original file order. */
 export function extensionMigrations(pending: readonly ContributedMigration[], dialect: DatabaseDialect): ContributedMigration[] {
   if (dialect !== "postgresql") return []
-  const required = new Set<string>()
-  return pending.toReversed().filter((migration) => {
+  const providers = new Map<string, ContributedMigration | null>()
+  const early = new Set<ContributedMigration>()
+  for (const migration of pending) {
     const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
     const schemas: string[] = []
-    const extensions: string[] = []
+    const prerequisites = new Set<ContributedMigration>()
+    let hasExtension = false
+    let eligible = true
     for (const statement of statements) {
-      if (extensionStatement.test(statement)) {
-        extensions.push(statement)
+      const match = schemaStatement.exec(statement)
+      if (match) {
+        schemas.push(schemaName(match[1] ?? match[2]!))
         continue
       }
-      const match = schemaStatement.exec(statement)
-      if (!match) return false
-      schemas.push(schemaName(match[1] ?? match[2]!))
-    }
-    if (!extensions.length && !schemas.some(name => required.has(name))) return false
-    for (const extension of extensions) {
-      const tokens = extension.match(extensionToken) ?? []
+      if (!extensionStatement.test(statement)) {
+        eligible = false
+        continue
+      }
+      hasExtension = true
+      const tokens = statement.match(extensionToken) ?? []
       const index = tokens.findIndex(token => token.toUpperCase() === "SCHEMA")
-      if (index >= 0 && tokens[index + 1]) required.add(schemaName(tokens[index + 1]!))
+      if (index < 0 || !tokens[index + 1]) continue
+      const name = schemaName(tokens[index + 1]!)
+      if (schemas.includes(name)) continue
+      const provider = providers.get(name)
+      if (provider === null) eligible = false
+      else if (provider) prerequisites.add(provider)
     }
-    for (const name of schemas) required.delete(name)
-    return true
-  }).reverse()
+    for (const name of schemas) providers.set(name, eligible ? migration : null)
+    if (eligible && hasExtension) {
+      for (const prerequisite of prerequisites) early.add(prerequisite)
+      early.add(migration)
+    }
+  }
+  return pending.filter(migration => early.has(migration))
 }
 
 /** Describes a contributed migration file for messages, such as `0001_feedback.sql from "feedback" (plugin "x")`. */
