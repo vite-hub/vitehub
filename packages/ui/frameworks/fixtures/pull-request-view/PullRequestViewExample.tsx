@@ -4,6 +4,7 @@ import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge
 
 export function PullRequestViewExample() {
   const [log, setLog] = useState<string[]>([]);
+  const [bound, setBound] = useState<string>();
   const note = (name: string) => (payload: unknown) => setLog((list) => [...list, `${name} ${JSON.stringify(payload)}`]);
   return (
     <div data-slot="example-pull-request-view" style={{ maxWidth: "44rem" }}>
@@ -50,6 +51,10 @@ export function PullRequestViewExample() {
           requestChangesLabel="Ask for changes"
           commentLabel="Say something"
         />
+      </div>
+      <div data-slot="example-bound">
+        <PullRequestView pull={draft} canReview summary={bound} onSummaryChange={setBound} />
+        <output data-slot="example-bound-value">{bound ?? "unset"}</output>
       </div>
       <output data-slot="example-log">{log.join(" | ")}</output>
     </div>

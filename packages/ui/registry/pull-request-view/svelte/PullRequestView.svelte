@@ -84,14 +84,17 @@
   const needsText = $derived(!body && !pending);
 
   function change(value: string) {
-    if (summary === undefined) local = value;
-    else summary = value;
+    local = value;
+    summary = value;
     onSummaryChange?.(value);
   }
 
   function send(event: PullRequestViewReviewEvent) {
     onSubmit?.({ event, body });
-    if (summary === undefined) local = "";
+    if (summary === undefined || summary === local) {
+      local = "";
+      summary = "";
+    }
   }
 
   const badge = $derived.by(() => {

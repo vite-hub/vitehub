@@ -3,6 +3,7 @@
   import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown } from "./data.ts";
 
   let log = $state<string[]>([]);
+  let bound = $state<string>();
   const note = (name: string) => (payload: unknown) => log.push(`${name} ${JSON.stringify(payload)}`);
 </script>
 
@@ -41,6 +42,10 @@
       requestChangesLabel="Ask for changes"
       commentLabel="Say something"
     />
+  </div>
+  <div data-slot="example-bound">
+    <PullRequestView pull={draft} canReview bind:summary={bound} />
+    <output data-slot="example-bound-value">{bound ?? "unset"}</output>
   </div>
   <output data-slot="example-log">{log.join(" | ")}</output>
 </div>

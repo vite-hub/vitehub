@@ -4,6 +4,7 @@ import { PullRequestView } from "../../../registry/pull-request-view/index.ts";
 import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown } from "./data.ts";
 
 const log = ref<string[]>([]);
+const bound = ref<string>();
 const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.stringify(payload)}`);
 </script>
 
@@ -42,6 +43,10 @@ const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.
         request-changes-label="Ask for changes"
         comment-label="Say something"
       />
+    </div>
+    <div data-slot="example-bound">
+      <PullRequestView :pull="draft" can-review v-model:summary="bound" />
+      <output data-slot="example-bound-value">{{ bound ?? "unset" }}</output>
     </div>
     <output data-slot="example-log">{{ log.join(" | ") }}</output>
   </div>

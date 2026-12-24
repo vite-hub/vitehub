@@ -177,6 +177,16 @@ export default named([
     },
   },
   {
+    name: "a binding that starts undefined receives what is typed",
+    run: async (page) => {
+      const value = '[data-slot="example-bound-value"]'
+      assert.equal(await text(page, value), "unset")
+      await page.fill(field("bound"), "Hello")
+      await page.waitForFunction(selector => document.querySelector(selector).textContent === "Hello", value)
+      assert.equal(await page.inputValue(field("bound")), "Hello")
+    },
+  },
+  {
     name: "a name from data does not pick up an object method",
     run: async (page) => {
       assert.equal(await page.locator(part("hostile", "state")).count(), 0)
