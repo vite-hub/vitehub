@@ -79,7 +79,7 @@ function step(event: Event) {
         </g>
       </svg>
       <template v-for="line in lines" :key="line.series.id">
-        <span v-for="dot in line.dots" :key="dot.x" data-slot="line-chart-dot" :style="{ '--line-chart-x': `${dot.x}%`, '--line-chart-y': `${dot.y}%`, '--line-chart-color': color(line.series) }" />
+        <span v-for="(dot, index) in line.dots" :key="index" data-slot="line-chart-dot" :style="{ '--line-chart-x': `${dot.x}%`, '--line-chart-y': `${dot.y}%`, '--line-chart-color': color(line.series) }" />
       </template>
       <span
         v-for="(marker, index) in markers"

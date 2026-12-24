@@ -1,3 +1,5 @@
+"use client";
+
 import "../../core/vitehub.css";
 import "../document-header.css";
 import { ChevronDown } from "lucide-react";

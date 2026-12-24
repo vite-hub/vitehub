@@ -1,3 +1,5 @@
+"use client";
+
 import "../../core/vitehub.css";
 import "../line-chart.css";
 import { useId, useState } from "react";
