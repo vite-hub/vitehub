@@ -30,7 +30,9 @@ async function editor(user) {
 
 async function page(path, user) {
   const html = await (await fetch(`${base}${path}`, { headers: user ? { cookie: user.cookie } : {} })).text()
-  return /<output id="new-editor">(\w+)<\/output>/.exec(html)?.[1]
+  const payload = JSON.parse(/<script[^>]* id="__NUXT_DATA__"[^>]*>([^<]*)<\/script>/.exec(html)[1])
+  const state = payload.find(item => typeof item === "object" && item !== null && "values" in item && "personal" in item)
+  return { value: /<output id="new-editor">(\w+)<\/output>/.exec(html)?.[1], personal: payload[state.personal] }
 }
 
 const first = await signUp("first")
@@ -38,16 +40,16 @@ const second = await signUp("second")
 await cli("clear", "newEditor")
 
 assert.equal(await editor(first), false)
-assert.equal(await page("/", first), "false")
+assert.deepEqual(await page("/", first), { value: "false", personal: true })
 
 await cli("set", "newEditor", "true", "--users", first.id)
 assert.equal(await editor(first), true)
 assert.equal(await editor(second), false)
-assert.equal(await page("/", first), "true")
-assert.equal(await page("/", second), "false")
+assert.deepEqual(await page("/", first), { value: "true", personal: true })
+assert.deepEqual(await page("/", second), { value: "false", personal: true })
 
-assert.equal(await page("/cached", first), "false")
-assert.equal(await page("/cached", second), "false")
+assert.deepEqual(await page("/cached", first), { value: "false", personal: false })
+assert.deepEqual(await page("/cached", second), { value: "false", personal: false })
 const route = await fetch(`${base}/_vitehub/flags`, { headers: { cookie: first.cookie } })
 assert.equal(route.headers.get("cache-control"), "private, no-store")
 assert.deepEqual(await route.json(), { flags: { newEditor: true }, signedIn: true })

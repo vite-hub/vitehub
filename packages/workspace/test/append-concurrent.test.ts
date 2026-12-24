@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it } from "vitest"
@@ -16,18 +13,16 @@ import { createWorkspaceSourceResolutionFacade } from "../src/runtime.ts"
 
 import type { Workspace, WorkspaceDefinition } from "../src/core/types.ts"
 import type { WritableWorkspaceFacade } from "../src/index.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
 const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } }
 
 afterEach(async () => {
   resetWorkspaceRegistry()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function definition_(driver: "memory" | "local") {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-append-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-append-")
   return defineWorkspace({ store: driver === "local" ? { driver, root, locks: "process" } : { driver } })
 }
 

@@ -36,6 +36,7 @@ export function queueGeneratedPaths(owner: ViteHubGeneratedOwner = "app") {
     middleware: `${dir}/nitro/queue/middleware.ts`,
     netlifyConsumer: `${dir}/nitro/queue/netlify.mjs`,
     plugin: `${dir}/nitro/queue/plugin.ts`,
+    registry: `${dir}/${productName}/${generatedRegistryFileName}`,
     registryDir: `${dir}/${productName}`,
     testSetup: `${dir}/${productName}/test-setup.mjs`,
     vercelConsumerDir: `${dir}/nitro/queue/vercel`,

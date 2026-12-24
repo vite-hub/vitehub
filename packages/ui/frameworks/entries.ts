@@ -2,7 +2,7 @@ export type FrameworkName = "vue" | "react" | "svelte";
 
 export interface FrameworkEntry {
   render: (example: string) => Promise<string>;
-  mount: (example: string, target: HTMLElement, hydrate: boolean) => Promise<void>;
+  mount: (example: string, target: HTMLElement, hydrate: boolean) => Promise<() => void>;
 }
 
 export function componentName(example: string): string {

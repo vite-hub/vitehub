@@ -639,7 +639,7 @@ vitehub agent invocations compact --database /data/agent-invocations.sqlite --js
 
 - Only a local SQLite file works. A remote libSQL URL or in-memory database fails with `AGENT_INVOCATIONS_COMPACT_FILE_REQUIRED`.
 - `VACUUM` writes a copy of the live data to the SQLite temporary directory, then a journal or WAL of about the same size next to the database. Compact refuses when a volume lacks 1.1 times the live data per file, plus the current WAL, counting both files on a shared volume. Set `SQLITE_TMPDIR` to put the copy elsewhere.
-- `VACUUM` holds the write lock until done, so server writes wait. Stop the server or run it when quiet. If another process holds the lock over 5 seconds, compact fails without changes.
+- `VACUUM` holds the write lock until done, so server writes wait up to 5 seconds and then fail. Stop the server or run it when quiet. If another process holds the lock over 5 seconds, compact fails without changes.
 
 `--database` reads another SQLite journal file in the same way, for example inside a running container:
 

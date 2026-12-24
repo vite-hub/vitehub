@@ -15,7 +15,7 @@ import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
-import { namedTruncationAttributes, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
+import { namedTruncationAttributes, serializedObservationsByteLength, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
 import { createAgentStepLog } from "./internal/step-log.ts"
@@ -1815,6 +1815,17 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
+  if (isAppend && record.origin === "otlp" && incomingObservation?.attributes?.["otlp.span.id"]) {
+    if (input.timestamp < record.createdAt) updated.createdAt = updated.startedAt = input.timestamp
+    if (!record.completedAt || input.timestamp > record.completedAt) updated.completedAt = input.timestamp
+    if (incomingObservation.name === "agent.invocation.start") {
+      const agent = incomingObservation.attributes["gen_ai.agent.name"]
+      const session = incomingObservation.attributes["gen_ai.conversation.id"]
+      if (typeof agent === "string" && agent) updated.agentName = agent.slice(0, 512)
+      if (typeof session === "string" && session) updated.threadId = session.slice(0, 512)
+    }
+    if (incomingObservation.name === "agent.invocation.error") updated.status = "failed"
+  }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["channelId", "origin", "threadId"] as const) {
@@ -1864,6 +1875,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
+  const observationBytes = new WeakMap<readonly TraceEventLogEntry[], number>()
   const steps = new Map<string, Map<string, string>>()
   let order: string[] = []
   let cursor = 0
@@ -1997,8 +2009,13 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     update(id, input, claimId) {
       const record = records.get(id)
       if (!record || (claimId && claims.get(id)?.claimId !== claimId)) return
-      const updated = applyAgentInvocationStoreUpdate(record, input)
-      records.set(id, cloneRecord(updated))
+      const budget = {
+        bytes: observationBytes.get(record.observations)
+          ?? (record.observationsTruncated ? undefined : serializedObservationsByteLength(record.observations)),
+      }
+      const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budget)
+      records.set(id, { ...cloneSummary(updated), observations: updated.observations })
+      if (budget.bytes !== undefined) observationBytes.set(updated.observations, budget.bytes)
       if (terminalStatus(updated.status)) steps.delete(id)
       return cloneRecord(updated)
     },

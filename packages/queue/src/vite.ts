@@ -407,7 +407,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
     if (host !== "node") return
     nodeWrites.set(rootDir, { cloudflareQueues, definitions, development: localDevelopment, nitroQueue, owner: generatedOwner, postgres: postgresDatabase, queue })
   }
-  function syncHostState(config: object, nitro: Record<string, unknown>, activeQueue: QueueOptions | undefined, development: boolean): ViteHubHost | undefined {
+  function syncHostState(config: UserConfig | ResolvedConfig | { nitro: unknown }, nitro: Record<string, unknown>, activeQueue: QueueOptions | undefined, development: boolean): ViteHubHost | undefined {
     const host = resolveQueueHost(config, nitro)
     postgresDatabase = host === "node" && hasPostgresDefaultDatabase(databasePlugin)
     hosting = resolveQueueHosting(activeQueue, host, postgresDatabase)
@@ -562,7 +562,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
         resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) },
       }
     },
-    async handleHotUpdate(context) {
+    async hotUpdate(context) {
       const file = context.file.replace(/\\/g, "/")
       const isDirectoryDefinition = /\.(?:c|m)?[jt]s$/i.test(file)
         && (/\/server\/queues\//.test(file) || nuxtServerQueueDirs.some(dir => file.startsWith(dir)))
@@ -571,6 +571,10 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       const outputRoot = nuxtProjectRoot || frameworkProjectRoot(resolved) || resolve(resolved.root)
       const definitions = resolveNuxtDefinitions?.() ?? discoverViteQueueDefinitions(resolved.root, outputRoot, contributions)
       await writeIntegration(outputRoot, definitions)
+      const environment = this.environment
+      if (context.type === "update" || environment.config.consumer !== "server") return
+      for (const module of environment.moduleGraph.getModulesByFile(resolve(outputRoot, queueGeneratedPaths(generatedOwner).registry)) ?? []) environment.moduleGraph.invalidateModule(module)
+      environment.hot.send({ type: "full-reload" })
     },
     async buildStart() {
       const databaseConfig = databasePlugin?.api?.getConfig?.()

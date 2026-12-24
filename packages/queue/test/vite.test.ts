@@ -37,8 +37,8 @@ async function runBuildStart(plugin: QueuePlugin) {
   await (plugin.buildStart as unknown as () => Promise<void>)()
 }
 
-function runHotUpdate(plugin: QueuePlugin, file: string, config: unknown) {
-  return (plugin.handleHotUpdate as (context: unknown) => Promise<void>)({ file, server: { config } })
+function runHotUpdate(plugin: QueuePlugin, file: string, config: unknown, type = "update", environment: unknown = { config: { consumer: "client" } }) {
+  return (plugin.hotUpdate as (this: unknown, context: unknown) => Promise<void>).call({ environment }, { file, server: { config }, type })
 }
 
 function runConfig(plugin: QueuePlugin, config: Record<string, unknown>, env?: { command: string, isPreview?: boolean }) {
@@ -967,6 +967,31 @@ describe("hubQueue", () => {
     await writeQueueFile(root, "welcome")
     await runHotUpdate(plugin, definition, resolved)
     expect(await readFile(join(root, ".vitehub", "queue", "registry.mjs"), "utf8")).toContain("welcome.queue.ts")
+  })
+
+  it("reloads a server environment when a Queue Definition is added or removed", async () => {
+    const root = await createWelcomeRoot("vitehub-queue-reload-")
+    const plugin = hubQueue({ driver: "vercel" })
+    const resolved = { root, nitro: { preset: "vercel" } }
+    await runConfigResolved(plugin, resolved)
+    const registry = {}
+    const calls: string[] = []
+    const server = {
+      config: { consumer: "server" },
+      hot: { send: (message: { type: string }) => calls.push(message.type) },
+      moduleGraph: { getModulesByFile: (file: string) => file === join(root, ".vitehub", "queue", "registry.mjs") ? [registry] : [], invalidateModule: (module: unknown) => calls.push(module === registry ? "invalidate" : "other") },
+    }
+    const added = join(root, "follow-up.queue.ts")
+    await writeFile(added, "export default { run: async () => undefined }\n")
+    await runHotUpdate(plugin, added, resolved, "create", server)
+    expect(await readFile(join(root, ".vitehub", "queue", "registry.mjs"), "utf8")).toContain("follow-up.queue.ts")
+    expect(calls).toEqual(["invalidate", "full-reload"])
+    await runHotUpdate(plugin, added, resolved, "update", server)
+    expect(calls).toEqual(["invalidate", "full-reload"])
+    await rm(added)
+    await runHotUpdate(plugin, added, resolved, "delete", server)
+    expect(await readFile(join(root, ".vitehub", "queue", "registry.mjs"), "utf8")).not.toContain("follow-up.queue.ts")
+    expect(calls).toEqual(["invalidate", "full-reload", "invalidate", "full-reload"])
   })
 
   it("uses the final Nitro preset and skips disabled runtime registration", async () => {
