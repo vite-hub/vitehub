@@ -5,7 +5,6 @@ import { quotasOperations } from "../src/operations.ts"
 function format(name: string, output: unknown): string {
   const found = quotasOperations.find(candidate => candidate.name === name)
   if (!found?.cli?.format) throw new TypeError(`Missing the CLI format of ${name}`)
-  // SAFETY: the test gives each formatter the output shape that its operation returns, or that shape after JSON.
   return found.cli.format(output as never)
 }
 
