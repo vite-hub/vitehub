@@ -211,7 +211,7 @@ it("keeps a ViteHub tool call that PreToolUse denies from running", async () => 
 it("starts one more Codex turn with the reasons when Stop asks to continue", async () => {
   plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Run the tests." })` })
   harness.usage.push(
-    { usageScope: "main_agent", usageStatus: "partial", hasSubagents: true, inputTokens: 7, outputTokens: 3 },
+    { usageScope: "main_agent", usageStatus: "partial", hasSubagents: true, inputTokens: 7, outputTokens: 3, cachedInputTokens: 4, reasoningTokens: 1 },
     { usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 5, outputTokens: 2 },
   )
   harness.turns.push(async () => [{ id: "first", phase: "final", text: "First.", type: "text" } as HarnessEvent])
@@ -221,7 +221,18 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
   expect(harness.prompts).toEqual([expect.stringContaining("Fix it."), "Run the tests."])
   expect(result?.text).toContain("Tested.")
   expect(result?.usageRecord?.usage).toMatchObject({ inputTokens: 12, outputTokens: 5, totalTokens: 17, details: { usageStatus: "partial", hasSubagents: true } })
+  expect(result?.usageRecord?.usage?.inputTokenDetails?.cacheReadTokens).toBeUndefined()
+  expect(result?.usageRecord?.usage?.outputTokenDetails?.reasoningTokens).toBeUndefined()
   expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
+})
+
+it("drops the rejected answer when a Stop continuation has only commentary", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
+  harness.turns.push(async () => [{ id: "answer", phase: "final", text: "Rejected.", type: "text" } as HarnessEvent])
+  harness.turns.push(async () => [{ id: "note", phase: "commentary", text: "Checking.", type: "text" } as HarnessEvent])
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(result?.text ?? "").toBe("")
 })
 
 it.each([false, true])("counts cumulative usage once across Stop continuations (resumed %s)", async (resumed) => {

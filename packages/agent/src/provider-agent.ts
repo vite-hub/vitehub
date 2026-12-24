@@ -2739,9 +2739,16 @@ async function* runProvider<
           if (!combined.usage) continue
           const details = { ...combined.usage.details }
           const complete = records.every(record => record.usage?.inputTokens !== undefined && record.usage.outputTokens !== undefined)
-          if (!complete) {
-            delete details.cachedInputTokens
-            delete details.reasoningOutputTokens
+          for (const key of ["cachedInputTokens", "reasoningOutputTokens"]) {
+            if (!complete || records.some(record => typeof record.usage?.details?.[key] !== "number")) delete details[key]
+          }
+          for (const group of ["inputTokenDetails", "outputTokenDetails"] as const) {
+            if (!combined.usage[group]) continue
+            const counts = { ...combined.usage[group] }
+            combined.usage[group] = counts
+            for (const key of Object.keys(counts)) {
+              if (records.some(record => record.usage?.[group]?.[key] === undefined)) delete counts[key]
+            }
           }
           if (!complete || records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
           if (records.some(record => record.usage?.details?.hasSubagents)) details.hasSubagents = true
@@ -2815,6 +2822,7 @@ async function* runProvider<
         turnUsage = undefined
         state.completed = false
         await events.return?.()
+        yield { type: "text-delta", phase: "final", messageId: `continuation:${completedUsage.length}:start`, text: "" }
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
         acceptingSteering = true

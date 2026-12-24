@@ -504,7 +504,7 @@ export function withStreamedResult(
           explicitTextPhaseSeen = true
           unphasedText = ""
         }
-        if (event?.type === "text-delta" && event.text) {
+        if (event?.type === "text-delta") {
           if (event.phase === "final") {
             const next = appendLatestFinalText(finalText, finalTextId, event)
             finalText = next.text
