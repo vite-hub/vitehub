@@ -29,7 +29,7 @@
  * The module has no framework name and no public entry. Its callers own those.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 
 import { createBuilder, mergeConfig, type ConfigEnv, type Environment, type Plugin, type PluginOption, type InlineConfig, type ResolvedConfig } from "vite"
 
@@ -75,11 +75,12 @@ async function gated(option: PluginOption, wanted: (env: ConfigEnv) => boolean):
   return plugins
 }
 
-function writeBothPageFiles(dir: string): void {
+export function writeBothPageFiles(dir: string, publicDir?: string): void {
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".html")) continue
     if (entry.name === "index.html" && entry.parentPath === dir) continue
     const file = resolve(entry.parentPath, entry.name)
+    if (publicDir && existsSync(resolve(publicDir, relative(dir, file)))) continue
     const twin = entry.name === "index.html" ? `${entry.parentPath}.html` : resolve(file.slice(0, -".html".length), "index.html")
     if (existsSync(twin)) continue
     mkdirSync(dirname(twin), { recursive: true })
