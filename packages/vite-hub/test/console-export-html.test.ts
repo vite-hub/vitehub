@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils"
+import ConsoleMediaBrowser from "../src/console/runtime/components/console-media-browser.vue"
+import { createConsoleMediaClient } from "../src/console/runtime/client/media-library"
 import ConsoleSchemaForm from "../src/console/runtime/components/console-schema-form.vue"
 import { expect, it, vi } from "vitest"
 import { consoleExportItem } from "../src/console/runtime/client/download"
 
-it("omits MCP arguments and editable or read-only drafts and starts a scrolled Logs snapshot at the first mounted row", async () => {
+it("omits unmatched searches, MCP arguments and editable or read-only drafts and starts a scrolled Logs snapshot at the first mounted row", async () => {
   document.body.innerHTML = `<main class="vitehub-console">
     <section class="vitehub-markdown-editor"><div contenteditable="false"><p>private-local-markdown</p></div></section>
     <textarea>private-draft</textarea>
@@ -28,10 +30,20 @@ it("omits MCP arguments and editable or read-only drafts and starts a scrolled L
       schema: { type: "object", required: ["options"], properties: { options: { type: "object", properties: { name: { type: "string" } } } } },
     },
   })
+  const client = createConsoleMediaClient("/_vitehub/api/media", "content")
+  vi.spyOn(client, "list").mockResolvedValue({
+    access: { manage: false, read: true, write: false },
+    folder: "", folders: [], hasMore: false, items: [], served: null, store: "default",
+  })
+  const media = mount(ConsoleMediaBrowser, {
+    attachTo: document.querySelector("main")!,
+    props: { client, mode: "page", search: "private-filename" },
+  })
   document.querySelector("#logs")!.scrollTop = 3240
   const save = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:console")
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
   try {
+    await vi.waitFor(() => expect(media.text()).toContain("No file names match “private-filename”"))
     expect(args.text()).toContain("private-argument")
     await consoleExportItem.onSelect()
     const file = save.mock.calls[0]?.[0]
@@ -48,6 +60,7 @@ it("omits MCP arguments and editable or read-only drafts and starts a scrolled L
     expect(wrapper.style.width).toBe("100%")
     expect(document.querySelector("[data-virtual-list]")?.getAttribute("style")).toContain("3000px")
   } finally {
+    media.unmount()
     args.unmount()
     vi.restoreAllMocks()
     document.body.replaceChildren()

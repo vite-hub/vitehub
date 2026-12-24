@@ -478,6 +478,7 @@ onBeforeUnmount(() => {
                 variant="naked"
                 size="xs"
                 icon="i-lucide-search"
+                data-export-omit
                 :title="`No loaded thread matches “${threadSearch.trim()}”`"
                 description="The search checks only the threads that loaded."
                 :actions="[{ label: 'Clear search', variant: 'ghost', onClick: clearThreadSearch }]"
