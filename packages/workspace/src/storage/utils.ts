@@ -1,24 +1,14 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+
 import { sha256 } from "../core/path.ts"
 
 import type { WorkspaceDiff, WorkspaceEntry, WorkspaceSnapshot, WorkspaceStore } from "../core/types.ts"
 
 const snapshotStatConcurrency = 16
 
-async function mapWithConcurrency<T, U>(values: readonly T[], concurrency: number, visit: (value: T) => Promise<U>) {
-  const results: U[] = []
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, async () => {
-    while (next < values.length) {
-      const index = next++
-      results[index] = await visit(values[index]!)
-    }
-  }))
-  return results
-}
-
 export async function createCurrentSnapshotFromStore(store: WorkspaceStore, name?: string): Promise<WorkspaceSnapshot> {
   const entries = await store.list("", { recursive: true })
-  const completeEntries = await mapWithConcurrency(entries, snapshotStatConcurrency, async (entry) => {
+  const completeEntries = await mapWithLimit(entries, snapshotStatConcurrency, async (entry) => {
     if (entry.type !== "file" || entry.digest) return entry
     return await store.stat(entry.path) || entry
   })
@@ -44,7 +34,11 @@ export async function createSnapshotFromEntries(entries: WorkspaceEntry[], name?
   }
 }
 
-export function diffSnapshots(from: WorkspaceSnapshot | undefined, to: WorkspaceSnapshot): WorkspaceDiff {
+export function diffSnapshots(
+  from: WorkspaceSnapshot | undefined,
+  to: WorkspaceSnapshot,
+  options: { compareMissingDigests?: boolean } = {},
+): WorkspaceDiff {
   const entries: WorkspaceDiff["entries"] = []
   const keys = new Set([...Object.keys(from?.entries || {}), ...Object.keys(to.entries)])
   for (const path of [...keys].sort()) {
@@ -52,8 +46,16 @@ export function diffSnapshots(from: WorkspaceSnapshot | undefined, to: Workspace
     const after = Object.hasOwn(to.entries, path) ? to.entries[path] : undefined
     if (!before && after) entries.push({ path, type: "added", after })
     else if (before && !after) entries.push({ path, type: "removed", before })
-    else if (before && after && ((before.digest !== undefined && after.digest !== undefined && before.digest !== after.digest) || before.type !== after.type || before.size !== after.size || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata))) {
-      entries.push({ path, type: "modified", before, after })
+    else if (before && after) {
+      const compareDigest = options.compareMissingDigests || (before.digest !== undefined && after.digest !== undefined)
+      if (
+        (compareDigest && before.digest !== after.digest)
+        || before.type !== after.type
+        || before.size !== after.size
+        || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata)
+      ) {
+        entries.push({ path, type: "modified", before, after })
+      }
     }
   }
   return { from: from?.id, to: to.id, entries }

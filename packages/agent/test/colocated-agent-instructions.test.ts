@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { resolvePublicUrl } from "@vite-hub/runtime"
@@ -12,6 +11,7 @@ import { markDiscoveredAgentName, readDiscoveredAgentName } from "../src/interna
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { createViteWorkspaceAgentLoader, loadViteAgent } from "../src/vite/runtime-adapter.ts"
 import { installAgentInvocations, resolveDefaultAgentInvocations } from "../src/invocations/app.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { ViteDevServer } from "vite"
 import type { DiscoveredAgentDefinition } from "../src/index.ts"
@@ -165,7 +165,7 @@ describe("colocated Agent instructions", () => {
   })
 
   it.each([true, false])("binds the app-wide journal without reconfiguring a preset (explicit: %s)", async (explicit) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-preset-"))
+    const root = await tempDir("vitehub-console-preset-")
     try {
       const handler = join(root, "agent.ts")
       await writeFile(handler, "export default {}", "utf8")
@@ -184,123 +184,107 @@ describe("colocated Agent instructions", () => {
     }
     finally {
       installAgentInvocations({})
-      await rm(root, { force: true, recursive: true })
     }
   })
 
   it("loads instructions in the Vite Agent Dev Loop", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-colocated-instructions-"))
+    const root = await tempDir("vitehub-colocated-instructions-")
     const handler = join(root, "reviewer", "agent.ts")
-    try {
-      await mkdir(join(root, "reviewer"), { recursive: true })
-      await writeFile(handler, "export default {}", "utf8")
-      await writeFile(join(root, "reviewer", "instructions.md"), "Review the local invocation.\n", "utf8")
-      const agent = defineAgent({ driver: { model }, runtime: false })
-      const server = {
-        config: { plugins: [] },
-        ssrLoadModule: async () => ({ default: agent }),
-      } as unknown as ViteDevServer
+    await mkdir(join(root, "reviewer"), { recursive: true })
+    await writeFile(handler, "export default {}", "utf8")
+    await writeFile(join(root, "reviewer", "instructions.md"), "Review the local invocation.\n", "utf8")
+    const agent = defineAgent({ driver: { model }, runtime: false })
+    const server = {
+      config: { plugins: [] },
+      ssrLoadModule: async () => ({ default: agent }),
+    } as unknown as ViteDevServer
 
-      const loaded = await loadViteAgent(server, {
-        handler,
-        name: "reviewer",
-      } as DiscoveredAgentDefinition)
+    const loaded = await loadViteAgent(server, {
+      handler,
+      name: "reviewer",
+    } as DiscoveredAgentDefinition)
 
-      expect(settings(loaded?.agent)?.driver?.instructions).toBe("Review the local invocation.\n")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(settings(loaded?.agent)?.driver?.instructions).toBe("Review the local invocation.\n")
   })
 
   it.each(["discovered", "explicit", "override"] as const)("mounts colocated instructions and skills in the Vite Workspace loader with %s sources", async (sourceConfiguration) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-colocated-workspace-"))
+    const root = await tempDir("vitehub-colocated-workspace-")
     const handler = join(root, "support", "agent.ts")
-    try {
-      await mkdir(join(root, "support", "skills", "review"), { recursive: true })
-      await writeFile(handler, "export default {}", "utf8")
-      await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
-      await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
-      const explicitInstructions = {
-        content: "Explicit provider instructions.\n",
-        materialize: "build" as const,
-        mount: "",
-        workspacePath: "AGENTS.md",
-      }
-      const agent = defineAgent({
-        workspace: {
-          ...(sourceConfiguration !== "discovered" ? { sourceRootDir: join(root, "support") } : {}),
-          ...(sourceConfiguration === "override" ? { sources: { __vitehubAgentInstructions: explicitInstructions } } : {}),
-        },
-        driver: { model },
-      })
-      if (sourceConfiguration === "explicit") {
-        expect(agent.sources?.__vitehubAgentInstructions).toMatchObject({
-          materialize: "build",
-          path: "instructions.md",
-        })
-      }
-      if (sourceConfiguration === "override") expect(agent.sources?.__vitehubAgentInstructions).toEqual(explicitInstructions)
-      const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
-
-      const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
-      const sources = loaded.default.sources as Record<string, { content: string | Uint8Array, materialize: string, workspacePath: string }>
-
-      expect(sources.__vitehubAgentInstructions).toEqual(sourceConfiguration === "override" ? explicitInstructions : {
-        content: "Support the local invocation.\n",
-        materialize: "startup",
-        mount: "",
-        workspacePath: "AGENTS.md",
-      })
-      expect(new TextDecoder().decode(sources["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content as Uint8Array)).toBe("# Review\n")
+    await mkdir(join(root, "support", "skills", "review"), { recursive: true })
+    await writeFile(handler, "export default {}", "utf8")
+    await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
+    await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
+    const explicitInstructions = {
+      content: "Explicit provider instructions.\n",
+      materialize: "build" as const,
+      mount: "",
+      workspacePath: "AGENTS.md",
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
+    const agent = defineAgent({
+      workspace: {
+        ...(sourceConfiguration !== "discovered" ? { sourceRootDir: join(root, "support") } : {}),
+        ...(sourceConfiguration === "override" ? { sources: { __vitehubAgentInstructions: explicitInstructions } } : {}),
+      },
+      driver: { model },
+    })
+    if (sourceConfiguration === "explicit") {
+      expect(agent.sources?.__vitehubAgentInstructions).toMatchObject({
+        materialize: "build",
+        path: "instructions.md",
+      })
     }
+    if (sourceConfiguration === "override") expect(agent.sources?.__vitehubAgentInstructions).toEqual(explicitInstructions)
+    const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
+
+    const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
+    const sources = loaded.default.sources as Record<string, { content: string | Uint8Array, materialize: string, workspacePath: string }>
+
+    expect(sources.__vitehubAgentInstructions).toEqual(sourceConfiguration === "override" ? explicitInstructions : {
+      content: "Support the local invocation.\n",
+      materialize: "startup",
+      mount: "",
+      workspacePath: "AGENTS.md",
+    })
+    expect(new TextDecoder().decode(sources["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content as Uint8Array)).toBe("# Review\n")
   })
 
   it.each(["discovered", "explicit", "override"] as const)("delivers colocated instructions and skills to a provider Driver outside the Workspace store with %s sources", async (sourceConfiguration) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-colocated-provider-workspace-"))
+    const root = await tempDir("vitehub-colocated-provider-workspace-")
     const handler = join(root, "support", "agent.ts")
-    try {
-      await mkdir(join(root, "support", "skills", "review"), { recursive: true })
-      await writeFile(handler, "export default {}", "utf8")
-      await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
-      await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
-      const explicitInstructions = {
-        materialize: "build" as const,
-        mount: "",
-        path: "instructions.md",
-        workspacePath: "AGENTS.md",
-      }
-      const agent = defineAgent({
-        workspace: {
-          ...(sourceConfiguration !== "discovered" ? { sourceRootDir: join(root, "support") } : {}),
-          ...(sourceConfiguration === "override" ? { sources: { __vitehubAgentInstructions: explicitInstructions } } : {}),
-        },
-        driver: codexDriver(),
-      })
-      const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
-
-      const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
-      const sources = (loaded.default.sources ?? {}) as Record<string, unknown>
-      const skills = Reflect.get(loaded.default, Symbol.for("vitehub.agent.colocatedSkills")) as Record<string, { content: Uint8Array }> | undefined
-
-      expect(Object.keys(sources).filter(key => key.startsWith("__vitehubAgentSkill:"))).toEqual([])
-      if (sourceConfiguration === "override") expect(sources.__vitehubAgentInstructions).toEqual(explicitInstructions)
-      else expect(sources).not.toHaveProperty("__vitehubAgentInstructions")
-      expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ kind: "provider" })
-      if (sourceConfiguration === "override") {
-        expect((Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver")) as { instructions?: unknown } | undefined)?.instructions).toBeUndefined()
-      }
-      else {
-        expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ instructions: "Support the local invocation.\n" })
-      }
-      expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
+    await mkdir(join(root, "support", "skills", "review"), { recursive: true })
+    await writeFile(handler, "export default {}", "utf8")
+    await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
+    await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
+    const explicitInstructions = {
+      materialize: "build" as const,
+      mount: "",
+      path: "instructions.md",
+      workspacePath: "AGENTS.md",
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
+    const agent = defineAgent({
+      workspace: {
+        ...(sourceConfiguration !== "discovered" ? { sourceRootDir: join(root, "support") } : {}),
+        ...(sourceConfiguration === "override" ? { sources: { __vitehubAgentInstructions: explicitInstructions } } : {}),
+      },
+      driver: codexDriver(),
+    })
+    const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
+
+    const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
+    const sources = (loaded.default.sources ?? {}) as Record<string, unknown>
+    const skills = Reflect.get(loaded.default, Symbol.for("vitehub.agent.colocatedSkills")) as Record<string, { content: Uint8Array }> | undefined
+
+    expect(Object.keys(sources).filter(key => key.startsWith("__vitehubAgentSkill:"))).toEqual([])
+    if (sourceConfiguration === "override") expect(sources.__vitehubAgentInstructions).toEqual(explicitInstructions)
+    else expect(sources).not.toHaveProperty("__vitehubAgentInstructions")
+    expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ kind: "provider" })
+    if (sourceConfiguration === "override") {
+      expect((Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver")) as { instructions?: unknown } | undefined)?.instructions).toBeUndefined()
     }
+    else {
+      expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ instructions: "Support the local invocation.\n" })
+    }
+    expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
   })
 })
 

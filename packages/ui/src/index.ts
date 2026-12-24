@@ -14,6 +14,7 @@ export { Workbench, type WorkbenchEmits, type WorkbenchExposed, type WorkbenchLo
 export * from "./components/pull-request-view.ts";
 export * from "./components/ticket-view.ts";
 export * from "./components/activity-timeline.ts";
+export * from "./components/line-chart.ts";
 export * from "./components/chat-session.ts";
 export * from "./components/tool-list.ts";
 export * from "./components/trace-run.ts";
@@ -47,6 +48,8 @@ export { MotionList } from "./components/motion-list.ts";
 export type * from "./components/motion-list.ts";
 export { MorphText, RollNumber, SwapIcon, vRing } from "./components/motion.ts";
 export type * from "./components/motion.ts";
+export { PagePill } from "./components/page-pill.ts";
+export type * from "./components/page-pill.ts";
 export { Progress } from "./components/progress.ts";
 export type * from "./components/progress.ts";
 export * from "./components/relative-time.ts";

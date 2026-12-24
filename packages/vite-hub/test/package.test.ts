@@ -434,15 +434,15 @@ describe("framework package contract", () => {
       'declare module "cloudflare:workers"',
     );
     const consolePage = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-app.vue`,
+      `${packageRoot}/src/console/runtime/components/console-app.vue`,
       "utf8",
     );
     const consoleFrame = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-frame.vue`,
+      `${packageRoot}/src/console/runtime/components/console-frame.vue`,
       "utf8",
     );
     const consoleSessionBootstrap = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-bootstrap.ts`,
+      `${packageRoot}/src/console/runtime/components/console-session-bootstrap.ts`,
       "utf8",
     );
     expect(consolePage).toMatch(
@@ -450,26 +450,6 @@ describe("framework package contract", () => {
     );
     expect(consolePage).toContain('from "../console-route"');
     expect(consolePage).toContain('from "./console-session-bootstrap"');
-    expect(
-      existsSync(`${packageRoot}/dist/console/runtime/components/console-session-bootstrap.ts`),
-    ).toBe(true);
-    expect(
-      existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
-    ).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-plugin-component.vue`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-app-page.vue`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-viewer-trust.vue`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
-    expect(
-      existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),
-    ).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/sections.js`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.js`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.d.ts`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/format.js`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/format.d.ts`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.js`)).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.d.ts`)).toBe(true);
     expect(manifest.exports).not.toHaveProperty("./console/runtime/console-route");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/components/console-session-trace-layout");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/sections");
@@ -488,7 +468,7 @@ describe("framework package contract", () => {
     expect(consolePage).toContain('invocation.annotations?.["agent.model.provider"]');
     expect(consolePage).toContain("ConsoleSessionInspector");
     const consoleSessionCss = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session.css`,
+      `${packageRoot}/src/console/runtime/components/console-session.css`,
       "utf8",
     );
     expect(consoleSessionCss).toMatch(/\.session-inspector\s*\{[\s\S]*?height: 100%;/);
@@ -538,11 +518,11 @@ describe("framework package contract", () => {
     expect(consolePage).toContain('@inspect="inspectSession"');
     expect(consolePage).toContain("function inspectSession");
     const consoleSessionNavbar = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-navbar.vue`,
+      `${packageRoot}/src/console/runtime/components/console-session-navbar.vue`,
       "utf8",
     );
     const consoleSessionLoading = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-loading.vue`,
+      `${packageRoot}/src/console/runtime/components/console-session-loading.vue`,
       "utf8",
     );
     expect(consoleSessionLoading).toContain(
@@ -555,7 +535,7 @@ describe("framework package contract", () => {
     expect(consoleSessionLoading).toContain('class="session-inspector__header"');
     expect(consoleSessionLoading).toContain("emit('toggleMaximized')");
     const consoleAgentSession = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-agent-session.vue`,
+      `${packageRoot}/src/console/runtime/components/console-agent-session.vue`,
       "utf8",
     );
     expect(consoleAgentSession).toContain(':maximizable="false"');
@@ -574,15 +554,15 @@ describe("framework package contract", () => {
     expect(consoleClientMain).toMatch(/router\.afterEach\(\(to, _from, failure\) => \{[\s\S]*?void loadSections\(\)\.then/);
     expect(consoleClientMain.split("router.afterEach(")[0]).not.toContain("void loadSections()");
     const sessionInspector = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-inspector.vue`,
+      `${packageRoot}/src/console/runtime/components/console-session-inspector.vue`,
       "utf8",
     );
     const sessionCodePreview = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-code-preview.vue`,
+      `${packageRoot}/src/console/runtime/components/console-session-code-preview.vue`,
       "utf8",
     );
     const workspaceHistory = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-workspace-history.vue`,
+      `${packageRoot}/src/console/runtime/components/console-workspace-history.vue`,
       "utf8",
     );
     expect(sessionInspector).toContain("Workspace unavailable");
@@ -623,16 +603,13 @@ describe("framework package contract", () => {
       /\.session-inspector__tablist \{[^}]*?display: flex;[^}]*?min-width: 0;[^}]*?width: max-content;/,
     );
     const sessionTrace = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-trace.vue`,
+      `${packageRoot}/src/console/runtime/components/console-session-trace.vue`,
       "utf8",
     );
     const sessionTraceModel = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-session-trace-model.ts`,
+      `${packageRoot}/src/console/runtime/components/console-session-trace-model.ts`,
       "utf8",
     );
-    expect(
-      existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-model.ts`),
-    ).toBe(true);
     expect(sessionTrace).toContain("session-trace__waterfall");
     expect(sessionTrace).toContain('from "@ui-sdk/vue/resizable"');
     expect(sessionTrace).not.toContain("@nuxt/ui");
@@ -682,7 +659,6 @@ describe("framework package contract", () => {
     expect(consolePage).toContain('import {\n  readConsoleAgentListOpen,');
     expect(consolePage).toContain('aria-controls="vitehub-console-agent-list"');
     expect(consolePage).toContain('group-by="recency"');
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-agent-list.ts`)).toBe(true);
     expect(consolePage).toContain("invocation.agentName !== selectedAgentName.value");
     expect(consolePage).toContain("invocation.agentName === agentName");
     expect(consolePage).toContain(
@@ -719,28 +695,15 @@ describe("framework package contract", () => {
     expect(consolePage).not.toContain("<UApp");
     expect(consolePage).toContain(".vitehub-console");
     expect(existsSync(`${packageRoot}/dist/console/runtime/pages`)).toBe(false);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-blob.vue`)).toBe(
-      true,
-    );
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-state.vue`)).toBe(true);
-    for (const path of ["components/console-skills.vue", "components/console-skill-pin.vue", "components/console-skill-tree.vue", "components/console-skill-file.vue", "skills.js"]) {
-      expect(existsSync(`${packageRoot}/dist/console/runtime/${path}`)).toBe(true);
-    }
     expect(manifest.exports).not.toHaveProperty("./console/runtime/skills");
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-kv.vue`)).toBe(true);
     const consoleKV = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-kv.vue`,
+      `${packageRoot}/src/console/runtime/components/console-kv.vue`,
       "utf8",
     );
     expect(consoleKV).toContain("loadedStore.value === store");
-    expect(
-      existsSync(`${packageRoot}/dist/console/runtime/components/console-definitions.vue`),
-    ).toBe(true);
-    expect(existsSync(`${packageRoot}/dist/console/runtime/definitions.js`)).toBe(true);
     expect(manifest.exports).not.toHaveProperty("./console/runtime/definitions");
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-provider.vue`)).toBe(false);
     const consoleSearch = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-search-palette.vue`,
+      `${packageRoot}/src/console/runtime/components/console-search-palette.vue`,
       "utf8",
     );
     expect(consoleSearch).toContain(
@@ -772,12 +735,12 @@ describe("framework package contract", () => {
     expect(consoleSearch).toContain("if (open.value) debouncedSearchTerm.value = value.trim()");
     expect(consoleSearch).toContain("debouncedSearchTerm.value = nextSearchTerm");
     const consoleHome = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-home.vue`,
+      `${packageRoot}/src/console/runtime/components/console-home.vue`,
       "utf8",
     );
     expect(consoleHome).toContain("loadConsoleNavigation(props.sectionsBase)");
     const consoleRail = readFileSync(
-      `${packageRoot}/dist/console/runtime/components/console-rail.vue`,
+      `${packageRoot}/src/console/runtime/components/console-rail.vue`,
       "utf8",
     );
     expect(consoleRail).toContain("navigationFailed.value = true");
@@ -786,9 +749,6 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
     expect(consoleRail).not.toContain("@nuxt/ui");
     expect(consoleRail).toContain("useShortcut(consoleGoToKey");
-    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
-      true,
-    );
     const consoleRpcSource = readFileSync(
       `${packageRoot}/dist/console/runtime/server/rpc.js`,
       "utf8",

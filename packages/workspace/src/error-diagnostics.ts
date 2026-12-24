@@ -144,8 +144,12 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Read `error.cause` for the first error. Make sure that the module of the Workspace loads without errors and exports its Definition: the default export of a file in `server/workspaces/`, or the export that the Vite plugin names in its Workspace contribution. Then restart the dev server or build again.",
     },
     WORKSPACE_STORE_IN_WORKER_MEMORY: {
-      why: "At least one Workspace in this Cloudflare build uses the default Memory Store. It keeps the files that the app writes in the memory of the Worker isolate. The files are lost when the isolate stops, and other isolates do not see them. Sources still read from the bundle.",
-      fix: "Set `workspace: { store: { driver: \"cloudflare\" } }` in `vitehub()` to keep the files in Cloudflare Artifacts, or use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice.",
+      why: ({ host }: { host: "cloudflare" | "vercel" }) => host === "vercel"
+        ? "At least one Workspace in this Vercel build uses the default Memory Store, because the build has no `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN`. It keeps the files that the app writes in the memory of the Vercel Function instance. The files are lost when the instance stops, and other instances do not see them. Sources still read from the bundle."
+        : "At least one Workspace in this Cloudflare build uses the default Memory Store. It keeps the files that the app writes in the memory of the Worker isolate. The files are lost when the isolate stops, and other isolates do not see them. Sources still read from the bundle.",
+      fix: ({ host }: { host: "cloudflare" | "vercel" }) => host === "vercel"
+        ? "Connect a Vercel Blob store to the project, so that the build gets `BLOB_STORE_ID`, or set `workspace: { store: { driver: \"vercel\" } }` in `vitehub()`. You can also use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice."
+        : "Set `workspace: { store: { driver: \"cloudflare\" } }` in `vitehub()` to keep the files in Cloudflare Artifacts, or use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice.",
     },
 
     // Source errors. The build checks the Sources that the app reads after deploy.

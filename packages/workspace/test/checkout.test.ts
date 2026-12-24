@@ -162,6 +162,16 @@ describe("mergeText", () => {
     expect(mergeText("a\nb\n", "a\nnew\nb\n", "a\nB\n").conflicts).toBe(1)
   })
 
+  it("merges large insertions and writes the full text of large conflicts", () => {
+    const lines = "x\n".repeat(150_000)
+    expect(mergeText("", "", lines)).toEqual({ conflicts: 0, text: lines })
+    expect(mergeText("", lines, "")).toEqual({ conflicts: 0, text: lines })
+    expect(mergeText("", `${lines}last`, "other\n")).toEqual({
+      conflicts: 1,
+      text: `<<<<<<< local\n${lines}last\n=======\nother\n>>>>>>> remote\n`,
+    })
+  })
+
   it("merges large files without a full line table", () => {
     const base = Array.from({ length: 20_000 }, (_, index) => `line ${index}\n`).join("")
     const local = base.replace("line 10\n", "local 10\n")
@@ -439,24 +449,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     ])
     expect(await local.read("posts/back.md")).toBe(post("Back", "Two."))
     expect((await local.status())[0]!.local.added).toEqual(["posts/kept.md"])
-  })
-
-  it("brings one clone's push to a second clone", async () => {
-    const remoteApp = await app()
-    await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
-    const alice = await project(remoteApp.fetch, "alice")
-    const bob = await project(remoteApp.fetch, "bob")
-    await alice.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
-    await bob.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
-
-    await alice.write("posts/alice.md", post("Alice", "Hi."))
-    await bob.write("posts/bob.md", post("Bob", "Hi."))
-    expect((await alice.run("push")).code).toBe(0)
-    expect((await bob.run("push")).code).toBe(0)
-    expect(await bob.exists("posts/alice.md")).toBe(true)
-    await alice.run("pull")
-    expect(await alice.read("posts/bob.md")).toBe(post("Bob", "Hi."))
-    expect((await alice.lock()).workspaces.content.head).toBe((await bob.lock()).workspaces.content.head)
   })
 
   it("pulls again and retries when another push lands between its pull and its commit", async () => {

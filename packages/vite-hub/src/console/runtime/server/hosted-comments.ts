@@ -1,4 +1,5 @@
 import { consolePublicKeyPrefix, readConsolePublicKeys } from "@vite-hub/internal/console-signature"
+import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { injectViteHubPageScript } from "@vite-hub/internal/runtime/page-tools"
 import { hostedCommentsLoader, viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import { forwardedRequestOrigin, matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -28,8 +29,7 @@ function isPagePath(url: URL): boolean {
 }
 
 function isLoopback(request: Request): boolean {
-  const { hostname } = new URL(forwardedRequestOrigin(request))
-  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname)
+  return isLocalHostname(new URL(forwardedRequestOrigin(request)).hostname)
 }
 
 /**
