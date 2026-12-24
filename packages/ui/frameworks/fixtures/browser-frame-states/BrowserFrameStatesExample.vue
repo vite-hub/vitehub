@@ -16,7 +16,7 @@ const bands = [{ label: "Small", width: 200 }, { label: "Medium", width: 360 }];
         <template #end><span data-slot="example-end">End</span></template>
         <template #address-leading><span data-slot="example-leading">L</span></template>
         <template #address-trailing><span data-slot="example-trailing">T</span></template>
-        <p>Free</p>
+        <template #default="{ viewport, width }"><p>Free {{ viewport }} {{ width }}</p></template>
       </BrowserFrame>
     </div>
     <div data-slot="example-refused" :style="box">
