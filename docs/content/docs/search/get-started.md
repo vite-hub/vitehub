@@ -183,9 +183,9 @@ pnpm vitehub search-index test posts "block edi"
 You get both posts:
 
 ```text [output/test.txt]
-ID  SCORE  SNIPPET
-1   0.000  [Block] [editor]
-2   0.000  [Block] [editor] draft
+ID  SCORE       SNIPPET
+1   0.00000200  [Block] [editor]
+2   0.00000200  [Block] [editor] draft
 ```
 
 `test` shows the best rows of the index for the query, with no access rule. Your route applies the rule.
