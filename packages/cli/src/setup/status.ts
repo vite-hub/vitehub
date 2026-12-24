@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { parse } from "@babel/parser"
 import { cmsStoreSync } from "@vite-hub/cms/store-discovery"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
+import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureDiscovery, featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { isRecord } from "@vite-hub/internal/object"
@@ -135,9 +135,28 @@ export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
   return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
 }
 
+function hasNamedExportsOnly(file: string): boolean {
+  const program = parseOrUndefined(readFileSync(file, "utf8"))
+  if (!program) return false
+  let named = false
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") return false
+    if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue
+    const declaration = statement.declaration
+    if (declaration && declaration.type !== "TSInterfaceDeclaration" && declaration.type !== "TSTypeAliasDeclaration") named = true
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ExportSpecifier" && specifier.exportKind === "type") continue
+      const name = specifier.exported
+      if ((name.type === "Identifier" ? name.name : name.value) === "default") return false
+      named = true
+    }
+  }
+  return named
+}
+
 export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
   const location = setupDefinitionLocation(project, id)
-  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
+  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs, hasNamedExportsOnly)
 }
 
 function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {

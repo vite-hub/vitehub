@@ -5,21 +5,15 @@
  * nothing, stays a Definition, so its package still reports it. This reads the module with Vite's parser, which
  * is why it lives here and not in the Definition catalog.
  */
-import { resolve } from "pathe"
-
 import {
-  createDirectoryDefinitionSource,
+  daemonSources,
+  findDefinitionActivations as findActivations,
   createSuffixDefinitionSource,
   discoverDefinitions,
-  hasDefinitionFiles,
-  hasFlatDefinitionFiles,
-  hasServerDatabaseDefinitions,
-  normalizeSuffixDefinitionName,
-  scanDefinitions,
 } from "../definition-catalog.ts"
 import { exportNames, scanSourceFile } from "./scan-module.ts"
 
-import type { DefinitionCatalogSource, DiscoveredDefinition, SuffixDefinitionCatalogSource } from "../definition-catalog.ts"
+import type { DiscoveredDefinition, SuffixDefinitionCatalogSource } from "../definition-catalog.ts"
 import type { FeatureDiscovery } from "../features.ts"
 
 function hasNamedExportsOnly(file: string): boolean {
@@ -43,27 +37,12 @@ export function createModuleSuffixDefinitionSource<TDefinition extends Discovere
   }, options)
 }
 
-const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
-
-function daemonSources(options: { rootDir: string, serverDirs?: readonly string[] }): DefinitionCatalogSource<DiscoveredDefinition>[] {
-  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
-  return [
-    createModuleSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
-    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
-  ]
-}
-
 /** Finds Daemon definitions, even when the optional Daemon package is not installed. */
 export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
-  return discoverDefinitions("daemon", daemonSources(options))
+  return discoverDefinitions("daemon", daemonSources(hasNamedExportsOnly, options))
 }
 
 /** Files or folders that enable a feature, even when its optional package is absent. */
 export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[]): string[] {
-  if (!discovery) return []
-  if (discovery.layout === "daemon") {
-    return [...new Set(daemonSources({ rootDir, serverDirs }).flatMap(source => Array.from(scanDefinitions(source), definition => definition.handler)))].sort()
-  }
-  const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
-  return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
+  return findActivations(discovery, rootDir, serverDirs, hasNamedExportsOnly)
 }

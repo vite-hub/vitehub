@@ -7,6 +7,8 @@ import { generatedDirSegments } from "./build/paths.ts"
 import { buildDiagnostics } from "./build-diagnostics.ts"
 import { fileErrorCode, listSourceTreeFiles } from "./source-files.ts"
 
+import type { FeatureDiscovery } from "./features.ts"
+
 const sourceFilePattern = /\.(?:c|m)?[jt]sx?$/i
 const declarationFilePattern = /\.d\.(?:c|m)?[jt]sx?$/i
 const testFilePattern = /\.(?:test|spec)\.(?:c|m)?[jt]sx?$/i
@@ -424,4 +426,24 @@ export async function writeFileIfChanged(file: string, contents: string): Promis
   }
   await writeFile(file, contents, "utf8")
   return true
+}
+
+const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
+
+export function daemonSources(hasNamedExportsOnly: (file: string) => boolean, options: { rootDir: string, serverDirs?: readonly string[] }): DefinitionCatalogSource<DiscoveredDefinition>[] {
+  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
+  return [
+    createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => hasNamedExportsOnly(file) ? undefined : normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
+    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
+  ]
+}
+
+/** Files or folders that enable a feature, even when its optional package is absent. */
+export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[], hasNamedExportsOnly: (file: string) => boolean): string[] {
+  if (!discovery) return []
+  if (discovery.layout === "daemon") {
+    return [...new Set(daemonSources(hasNamedExportsOnly, { rootDir, serverDirs }).flatMap(source => Array.from(scanDefinitions(source), definition => definition.handler)))].sort()
+  }
+  const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
+  return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
 }
