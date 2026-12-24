@@ -297,20 +297,21 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "leaving" && mine === exit) toUndo();
   }
 
+  function resetHoldStyles(): void {
+    hold = 0;
+    button.style.setProperty("--vh-hold", "0");
+    fill.style.opacity = "";
+    can.style.color = "";
+  }
+
   function toUndo(): void {
     if (destroyed) return;
     setState("undo");
-    const reset = () => {
-      hold = 0;
-      button.style.setProperty("--vh-hold", "0");
-      fill.style.opacity = "";
-      can.style.color = "";
-    };
-    if (still()) reset();
+    if (still()) resetHoldStyles();
     else {
       const fade = playTween(0.26, p => (fill.style.opacity = (1 - p).toFixed(3)));
       stopTweens.push(fade.stop);
-      void fade.done.then(done => done && reset());
+      void fade.done.then(done => done && resetHoldStyles());
     }
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
     setText(undoLabel, true);
@@ -325,13 +326,10 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     stopTweens = [];
     clearTimeout(undoTimer);
     undoTimer = undefined;
-    hold = 0;
     direction = 0;
-    fill.style.opacity = "";
-    can.style.color = "";
     text.style.opacity = "";
-    button.style.setProperty("--vh-hold", "0");
     setLid();
+    resetHoldStyles();
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
   }
 
@@ -411,15 +409,15 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     clear();
     toUndo();
   });
-  button.addEventListener("pointerdown", onPointerDown);
-  button.addEventListener("pointerup", release);
-  button.addEventListener("pointerleave", release);
-  button.addEventListener("pointercancel", release);
-  button.addEventListener("keydown", onKeyDown);
-  button.addEventListener("keyup", onKeyUp);
-  button.addEventListener("blur", releaseKey);
-  button.addEventListener("click", onClick);
-  window.addEventListener("pagehide", onPageHide);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  button.addEventListener("pointerdown", onPointerDown, { signal });
+  for (const type of ["pointerup", "pointerleave", "pointercancel"] as const) button.addEventListener(type, release, { signal });
+  button.addEventListener("keydown", onKeyDown, { signal });
+  button.addEventListener("keyup", onKeyUp, { signal });
+  button.addEventListener("blur", releaseKey, { signal });
+  button.addEventListener("click", onClick, { signal });
+  window.addEventListener("pagehide", onPageHide, { signal });
   setText(label, false);
   setState("idle");
 
@@ -436,15 +434,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       clear();
       width.stop();
       button.style.width = "";
-      button.removeEventListener("pointerdown", onPointerDown);
-      button.removeEventListener("pointerup", release);
-      button.removeEventListener("pointerleave", release);
-      button.removeEventListener("pointercancel", release);
-      button.removeEventListener("keydown", onKeyDown);
-      button.removeEventListener("keyup", onKeyUp);
-      button.removeEventListener("blur", releaseKey);
-      button.removeEventListener("click", onClick);
-      window.removeEventListener("pagehide", onPageHide);
+      listeners.abort();
       stopWatchingMotion();
     },
   };

@@ -1,5 +1,4 @@
 import type { BigIntStats } from "node:fs"
-import { createHash } from "node:crypto"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { Readable } from "node:stream"
@@ -7,6 +6,7 @@ import { Readable } from "node:stream"
 import type { BlobDriverByteRange } from "../types.ts"
 import { checkBlobReadSize } from "./bounded-read.ts"
 import { byteRangeBounds } from "./byte-range.ts"
+import { hashFileContents } from "./fs-hash.ts"
 
 const readFlags = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0)
 
@@ -29,11 +29,9 @@ export async function readBoundedPayload(path: string, pathname: string, maxByte
   return bytes
 }
 
-export async function sha256File(path: string) {
-  const hash = createHash("sha256")
+export async function sha256File(path: string, size = Number.POSITIVE_INFINITY) {
   await using file = await open(path, readFlags)
-  for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk)
-  return hash.digest("hex")
+  return await hashFileContents(file, size)
 }
 
 export async function streamPayload(path: string, stats: BigIntStats, range?: BlobDriverByteRange) {

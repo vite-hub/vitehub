@@ -26,6 +26,7 @@ export type OptionalOwnerPackage = Exclude<Extract<keyof typeof import("../../pa
  */
 export const optionalFeaturePackages = {
   "agent": features.agent.packages,
+  "analytics": features.analytics.packages,
   "auth": features.auth.packages,
   "blob": features.blob.packages,
   "browser": features.browser.packages,
@@ -43,6 +44,7 @@ export const optionalFeaturePackages = {
   "device": features.device.packages,
   "email": features.email.packages,
   "forge": features.forge.packages,
+  "flags": features.flags.packages,
   "forms": ["@vite-hub/forms"],
   "gateways": features.gateways.packages,
   "i18n": features.i18n.packages,

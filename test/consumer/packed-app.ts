@@ -13,6 +13,7 @@ import { featureIds } from "../../packages/internal/src/features.ts"
 import { packedWorkspacePackages } from "../../packages/internal/test-utils/published-types.ts"
 import { listWorkspacePackageInfos } from "../../packages/internal/src/workspace-inventory.ts"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "../utils/release-artifacts"
+import { skipVersionsYoungerThanADay } from "./release-age"
 
 export const execFileAsync = promisify(execFile)
 export const repoRoot = resolve(import.meta.dirname, "../..")
@@ -383,6 +384,7 @@ export function workspaceConfig(specs: Record<string, string>, additionalOverrid
     "  \"vue-demi\": false",
     "  \"workerd\": false",
     "blockExoticSubdeps: false",
+    ...skipVersionsYoungerThanADay(repoRoot),
     "overrides:",
     "  \"@napi-rs/wasm-runtime\": \"1.2.4\"",
     "  \"@emnapi/core\": \"1.9.2\"",

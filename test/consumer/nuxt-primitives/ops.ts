@@ -67,6 +67,11 @@ async function startFakeServices(): Promise<FakeServices> {
     request.on("end", () => {
       response.setHeader("content-type", "application/json")
       const path = request.url ?? "/"
+      if (path === "/browser") {
+        response.setHeader("content-type", "text/html; charset=utf-8")
+        response.end("<!doctype html><main>Nuxt primitives</main>")
+        return
+      }
       if (path.startsWith("/api/v1/")) {
         response.end(JSON.stringify({ authorization: request.headers.authorization ?? null, full_name: "acme/web", path }))
         return
@@ -412,8 +417,8 @@ export const ops: PrimitiveRow[] = [
       `,
     },
     prepare: context => setServerEnv(context, { BROWSER_SANDBOX: "false" }),
-    async probe({ fetch, origin }) {
-      await retry(3, async () => expectJson(await fetch(`/api/primitives/browser?url=${encodeURIComponent(`${origin}/`)}`), { rendered: true }))
+    async probe({ fetch }) {
+      await retry(3, async () => expectJson(await fetch(`/api/primitives/browser?url=${encodeURIComponent(`${fake.origin}/browser`)}`), { rendered: true }))
     },
   },
   {
@@ -458,6 +463,29 @@ export const ops: PrimitiveRow[] = [
       })
       expectEqual("compress 304 status", notModified.status, 304)
       expectEqual("compress 304 body", await notModified.text(), "")
+    },
+  },
+  {
+    id: "analytics",
+    packages: ["@vite-hub/analytics", "@vite-hub/kv"],
+    vitehub: () => ({ analytics: { driver: "kv" } }),
+    files: {
+      "server/api/primitives/analytics.post.ts": `
+        import { defineEventHandler, getQuery } from "nitro/h3"
+        import { analytics } from "vite-hub/analytics"
+
+        export default defineEventHandler(async (event) => {
+          const key = String(getQuery(event).key)
+          const [failed] = await analytics.track("primitive_checked", { key }, { event })
+          if (failed) throw failed
+          const [error, rows] = await analytics.query({ event: "primitive_checked", metric: "visitors", where: { "props.key": key } })
+          if (error) throw error
+          return rows
+        })
+      `,
+    },
+    async probe({ fetch, mode }) {
+      await expectJson(await fetch(`/api/primitives/analytics?key=${mode}-${crypto.randomUUID()}`, { method: "POST" }), [{ value: 1 }])
     },
   },
 ]
