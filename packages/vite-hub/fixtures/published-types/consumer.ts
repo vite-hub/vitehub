@@ -15,6 +15,8 @@ import * as agentSqliteState from "vite-hub/agent/state"
 import { useAgent, useChat } from "vite-hub/agent/vue"
 import * as authAgent from "vite-hub/auth/agent"
 import { createAuthClient, useUserSession } from "vite-hub/auth/vue"
+import { analytics } from "vite-hub/analytics"
+import { track } from "vite-hub/analytics/client"
 import { createCompressor, type Compressor, type Encoding } from "vite-hub/compress"
 import { decodeUrlState, encodeUrlState } from "vite-hub/compress/url"
 import { useUrlState } from "vite-hub/compress/vue"
@@ -56,6 +58,9 @@ export const compressedToken: string = encodeUrlState({ page: 1 })
 export const decodedToken: unknown = decodeUrlState(compressedToken)
 export const urlFilters = useUrlState("f", { page: 1 })
 export const compressDefaults = vitehub({ compress: true })
+export const analyticsKv = vitehub({ analytics: { driver: "kv", retention: "30d" } })
+export const visitorsByDay = analytics.query({ metric: "visitors", every: "day", since: "7d" })
+export const trackBrowserEvent: typeof track = track
 export const compressAlways = vitehub({ compress: { mode: "always", encodings: ["gzip"] } })
 
 export const nuxtModule = viteHubNuxtModule
