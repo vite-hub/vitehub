@@ -1,10 +1,14 @@
 /**
  * The runtime of Payments: `checkout()`, `get()`, the webhook route, and in development the local pay page. A
  * completion event marks the order paid and claims it in one statement, then runs `onPaid` while the request waits. The
- * route answers 200 only after `onPaid` returned. When `onPaid` throws, when another claim holds the order, or when the
- * process stops, Stripe gets no 200 and sends the event again, so Stripe's retries deliver `onPaid` with the Database
- * alone and no Queue or Schedule. The local pay page calls the same completion code with a session that it builds
- * itself, with no signed event, and exists only when the generated handler passes `local` on a development server.
+ * route answers 200 only when the order is fulfilled or refunded. When `onPaid` throws, when another claim holds the
+ * order or took it after the lease ended, or when the process stops, Stripe gets no 200 and sends the event again, so
+ * Stripe's retries deliver `onPaid` with the Database alone and no Queue or Schedule. A paid session in another
+ * currency, which Adaptive Pricing gives on Stripe API versions before 2025-03-31, gets 200 and no `onPaid`: the order
+ * stays open with the reason in `lastError`, and offers no checkout URL, so the payer cannot pay again. The local pay
+ * page calls the same completion code with a session that it builds itself, with no signed event, and exists only when
+ * the generated handler passes `local` on a development server. Its URL carries the return URLs, so a reload of the
+ * development server between checkout and Pay keeps them.
  */
 import { verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
@@ -18,7 +22,7 @@ import { readServerEnv } from "./server-env.ts"
 import { createStripeSession, parseStripeEvent, readStripeSessionState, sessionEmail, sessionPaymentIntent } from "./stripe.ts"
 import { paymentsTableNames } from "./table-names.ts"
 
-import type { PaymentRecord, PaymentsDatabase, PaymentsStore } from "./database.ts"
+import type { CheckoutPayer, PaymentRecord, PaymentsDatabase, PaymentsStore } from "./database.ts"
 import type { StripeCheckoutSession, StripeEvent } from "./stripe.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 
@@ -41,7 +45,7 @@ export interface PaymentsRuntime {
   checkout: (input: CheckoutInput) => Promise<Result<Checkout>>
   get: (order: string) => Promise<Result<Payment>>
   list: (options?: { status?: PaymentStatus, limit?: number }) => Promise<Payment[]>
-  /** Runs `onPaid` now for a paid order that no claim holds. */
+  /** Runs `onPaid` now for a paid order that no claim holds. A fulfilled order returns unchanged. An open, failed, held, or refunded order is an error: a refunded order never runs `onPaid` again. */
   retry: (order: string) => Promise<Result<Payment>>
   fetch: (request: Request) => Promise<Response>
   registerUserData: (app: unknown) => void
@@ -110,17 +114,17 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   const now = options.now ?? Date.now
   const claimMs = options.claimMs ?? paymentsClaimMs
   const store: PaymentsStore = createPaymentsStore(() => options.useDatabase().db)
-  const localReturns = new Map<string, { successUrl: string, cancelUrl: string }>()
 
-  async function createSession(row: PaymentRecord, input: CheckoutInput) {
+  /** Stripe gets the payer fields of this call, not those of the row, so a call after a refused session can correct them. */
+  async function createSession(row: PaymentRecord, payer: CheckoutPayer, input: CheckoutInput) {
     const secretKey = readServerEnv(secretKeyEnv)
     if (secretKey) {
-      return await createStripeSession(secretKey, { ...row, attempt: row.checkoutAttempt, successUrl: input.successUrl, cancelUrl: input.cancelUrl, params: input.stripe }, options.fetch)
+      return await createStripeSession(secretKey, { ...row, ...payer, attempt: row.checkoutAttempt, successUrl: input.successUrl, cancelUrl: input.cancelUrl, params: input.stripe }, options.fetch)
     }
     if (!options.local) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
     const id = `cs_local_${await sessionHash(`${row.order}:${row.checkoutAttempt}`)}`
-    localReturns.set(id, { successUrl: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancelUrl: input.cancelUrl })
-    return { id, url: `${route}/local/${id}`, expiresAt: now() + 86_400_000 }
+    const returns = new URLSearchParams({ success: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancel: input.cancelUrl })
+    return { id, url: `${route}/local/${id}?${returns}`, expiresAt: now() + 86_400_000 }
   }
 
   /** The clock can be wrong and an event can be late, so only Stripe can say that a session expired. A local session has no Stripe. */
@@ -135,8 +139,9 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     const issue = inputIssue(input)
     if (issue) return fail(paymentsErrors.PAYMENTS_INPUT_INVALID({ message: issue }))
     const currency = input.currency.toLowerCase()
+    const payer: CheckoutPayer = { name: input.name.trim(), email: input.email ?? null, user: input.user ?? null }
     try {
-      await store.open({ order: input.order, amount: input.amount, currency, name: input.name.trim(), email: input.email ?? null, user: input.user ?? null }, now())
+      await store.open({ order: input.order, amount: input.amount, currency, ...payer }, now())
       for (let round = 0; round < 4; round++) {
         const row = await store.get(input.order)
         if (!row) break
@@ -161,8 +166,8 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
           }
           return ok({ url: row.sessionUrl, session: row.session })
         }
-        const session = await createSession(row, input)
-        if (await store.setSession(row.order, row.checkoutAttempt, session, now())) return ok({ url: session.url, session: session.id })
+        const session = await createSession(row, payer, input)
+        if (await store.setSession(row.order, row.checkoutAttempt, session, payer, now())) return ok({ url: session.url, session: session.id })
       }
       return fail(paymentsErrors.PAYMENTS_STORE_FAILED({ action: "start a checkout: the order changed during the call" }))
     }
@@ -171,35 +176,47 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     }
   }
 
-  async function runOnPaid(row: PaymentRecord, token: string): Promise<{ ok: true } | { ok: false, error: unknown }> {
+  /**
+   * `lost`: the lease ended while `onPaid` ran, and another run took the order, so this run cannot mark it fulfilled. It
+   * is `done` only when the order is fulfilled or refunded.
+   */
+  async function runOnPaid(row: PaymentRecord, token: string): Promise<{ outcome: "done" | "lost" } | { outcome: "threw", error: unknown }> {
     try {
       await onPaid({ ...publicPayment(row), paidAmount: row.paidAmount ?? row.amount })
     }
     catch (error) {
       await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. Stripe sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. Stripe sends the event again.", error))
-      return { ok: false, error }
+      return { outcome: "threw", error }
     }
-    await store.finish(row.order, token, now())
-    return { ok: true }
+    if (await store.finish(row.order, token, now())) return { outcome: "done" }
+    const current = await store.get(row.order)
+    if (current?.status === "fulfilled" || current?.status === "refunded") return { outcome: "done" }
+    console.error(`[vitehub] payments: onPaid of order ${JSON.stringify(row.order)} returned after its ${claimMs / 60_000}-minute claim ended, and another run took the order. It stays paid.`)
+    return { outcome: "lost" }
   }
 
   async function complete(session: StripeCheckoutSession): Promise<Response> {
     const row = await store.bySession(session.id)
     if (!row) return json(200, { received: true, ignored: "unknown session" })
     if (session.currency && session.currency.toLowerCase() !== row.currency) {
-      console.error(`[vitehub] payments: the session of order ${JSON.stringify(row.order)} is in ${session.currency}, not ${row.currency}.`)
-      return json(400, { error: "currency mismatch" })
+      const reason = `Stripe reported the payment in ${session.currency.toLowerCase()}, not ${row.currency}, so onPaid did not run. Check the payment in the Stripe Dashboard.`
+      await store.hold(session.id, reason, now())
+      console.error(`[vitehub] payments: order ${JSON.stringify(row.order)}: ${reason}`)
+      return json(200, { received: true, held: "currency mismatch" })
     }
     const token = crypto.randomUUID()
-    const claimed = await store.claim(session.id, { paidAmount: session.amount_total ?? row.amount, email: sessionEmail(session), paymentIntent: sessionPaymentIntent(session) }, token, now(), claimMs)
+    const paid = { paidAmount: session.amount_total ?? row.amount, email: sessionEmail(session), paymentIntent: sessionPaymentIntent(session) }
+    const claimed = await store.claim(session.id, paid, token, now(), claimMs)
     if (!claimed) {
       const current = await store.bySession(session.id)
       if (current?.status === "paid") return json(409, { error: "onPaid runs for this order" })
+      if (current?.status === "refunded") await store.paidRefunded(session.id, paid, now())
       return json(200, { received: true, duplicate: true })
     }
     const result = await runOnPaid(claimed, token)
-    return result.ok ? json(200, { received: true }) : json(500, { error: "onPaid failed" })
+    if (result.outcome === "threw") return json(500, { error: "onPaid failed" })
+    return result.outcome === "lost" ? json(409, { error: "the claim ended before onPaid returned" }) : json(200, { received: true })
   }
 
   async function apply(event: StripeEvent): Promise<Response> {
@@ -232,14 +249,14 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   async function local(request: Request, id: string): Promise<Response> {
     const row = await store.bySession(id)
     if (!row) return new Response("No local payment has this session.", { status: 404 })
-    if (request.method === "GET") return new Response(localPage(row, `${route}/local/${id}`), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })
+    const { search, searchParams: returns } = new URL(request.url)
+    if (request.method === "GET") return new Response(localPage(row, `${route}/local/${id}${search}`), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } })
-    const back = localReturns.get(id) ?? { successUrl: "/", cancelUrl: "/" }
     const action = (await request.formData()).get("action")
-    if (action !== "pay") return Response.redirect(new URL(back.cancelUrl, request.url), 303)
+    if (action !== "pay") return Response.redirect(new URL(returns.get("cancel") ?? "/", request.url), 303)
     const response = await complete({ id, payment_status: "paid", amount_total: row.amount, currency: row.currency })
     if (!response.ok) return new Response("onPaid failed. Read the server log, then press Pay again.", { status: response.status })
-    return Response.redirect(new URL(back.successUrl, request.url), 303)
+    return Response.redirect(new URL(returns.get("success") ?? "/", request.url), 303)
   }
 
   async function routeRequest(request: Request): Promise<Response> {
@@ -276,10 +293,13 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
         const claimed = await store.claimOrder(order, token, now(), claimMs)
         if (!claimed) {
           const row = await store.get(order)
-          return row ? ok(publicPayment(row)) : fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
+          if (!row) return fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
+          if (row.status === "fulfilled") return ok(publicPayment(row))
+          return fail(paymentsErrors.PAYMENTS_RETRY_REFUSED({ order, reason: retryRefusal(row) }))
         }
         const result = await runOnPaid(claimed, token)
-        if (!result.ok) return fail(paymentsErrors.PAYMENTS_ON_PAID_FAILED({ order, cause: result.error }))
+        if (result.outcome === "threw") return fail(paymentsErrors.PAYMENTS_ON_PAID_FAILED({ order, cause: result.error }))
+        if (result.outcome === "lost") return fail(paymentsErrors.PAYMENTS_RETRY_REFUSED({ order, reason: "onPaid returned after its claim ended, and another run took the order. It stays paid" }))
         const row = await store.get(order)
         return row ? ok(publicPayment(row)) : fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
       }
@@ -293,6 +313,12 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     },
   }
   return runtime
+}
+
+function retryRefusal(row: PaymentRecord): string {
+  if (row.status === "refunded") return "it is refunded, so onPaid does not run"
+  if (row.status === "paid") return `another run holds it${row.claimedUntil ? ` until ${new Date(row.claimedUntil).toISOString()}` : ""}`
+  return row.status === "failed" ? "its checkout failed or expired, and it is not paid" : "it is not paid yet"
 }
 
 function publicPayment(row: PaymentRecord): Payment {

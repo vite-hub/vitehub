@@ -55,6 +55,11 @@ export const paymentsErrors = /*#__PURE__*/ defineErrors({
       fix: "Wait for the webhook. Stripe sends `checkout.session.completed`, `async_payment_succeeded`, or `async_payment_failed`. When the event does not arrive, resend it from the Stripe Dashboard.",
       status: 409,
     },
+    PAYMENTS_RETRY_REFUSED: {
+      why: ({ order, reason }: { order: string, reason: string }) => `[vitehub] payments.retry() did not run onPaid for the order ${JSON.stringify(order)}: ${reason}.`,
+      fix: "Retry runs `onPaid` only for a paid order that no other run holds. Read the order with `vitehub payments get <order>`, then wait for the run or the payment that the reason names.",
+      status: 409,
+    },
     PAYMENTS_STORE_FAILED: {
       why: ({ action }: { action: string }) => `[vitehub] Payments could not ${action}.`,
       fix: "Read `error.cause`. When it names a missing table, run `vitehub database generate` and `vitehub database migrate`.",
