@@ -2303,7 +2303,10 @@
         "comment-composer-extra",
         "comment-composer-mention",
         "comment-composer-mention-empty",
+        "comment-composer-mention-kind",
+        "comment-composer-mention-label",
         "comment-composer-mention-name",
+        "comment-composer-mention-username",
         "comment-composer-mentions",
         "comment-composer-status",
         "prompt-input-attachments"
@@ -2336,7 +2339,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         }
       ],
@@ -2513,7 +2516,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -3265,7 +3268,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -6780,7 +6783,14 @@
         "."
       ],
       "source": "registry/prompt-input/PromptInputSubmit.vue",
-      "props": [],
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        }
+      ],
       "events": [],
       "slots": [
         "default"

@@ -1,3 +1,4 @@
+import { installedAnalyticsKey, recordPrimitiveEvent } from "@vite-hub/internal/runtime/primitive-analytics"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { isObject } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -11,7 +12,7 @@ import { isRateLimitPrerender } from "./runtime/state.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type { RateLimitRequestScope } from "./handle.ts"
-import type { CheckRateLimitOptions, RateLimitDecision, RateLimitHandle, RateLimitPolicy, RateLimitRequestEvent, RateLimitResult, RequireRateLimitOptions } from "./types.ts"
+import type { CheckRateLimitOptions, RateLimitDecision, RateLimitHandle, RateLimitLimitedData, RateLimitPolicy, RateLimitRequestEvent, RateLimitResult, RequireRateLimitOptions } from "./types.ts"
 
 const guardOptionKeys = {
   useRateLimit: new Set(rateLimitPolicyKeys),
@@ -88,6 +89,33 @@ function validateRateLimitCall(
   return { id, policy: normalizeRateLimitPolicy(options) }
 }
 
+const maxReportsPerMinute = 120
+const maxReportedClients = 10_000
+const reportedUntil = new Map<string, number>()
+let reports = { minute: 0, count: 0 }
+
+function reportLimited(event: RateLimitRequestEvent, name: string, key: string, counts: RateLimitLimitedData): void {
+  if (!Reflect.has(globalThis, installedAnalyticsKey)) return
+  const now = Date.now()
+  const minute = Math.floor(now / 60_000)
+  if (reports.minute !== minute) reports = { minute, count: 0 }
+  const client = JSON.stringify([name, key])
+  if ((reportedUntil.get(client) ?? 0) > now || reports.count >= maxReportsPerMinute) return
+  reports.count++
+  reportedUntil.delete(client)
+  reportedUntil.set(client, counts.resetAt?.getTime() ?? now + counts.windowMs)
+  if (reportedUntil.size > maxReportedClients) reportedUntil.delete(reportedUntil.keys().next().value ?? client)
+  if (isRequestEvent(event)) {
+    const standard = getStandardContext(event)
+    const context = !standard.waitUntil && Reflect.get(event, "req") === standard.req
+      ? event
+      : { req: standard.req, waitUntil: standard.waitUntil?.bind(standard) }
+    recordPrimitiveEvent("rate_limited", { name }, context)
+  } else {
+    recordPrimitiveEvent("rate_limited", { name }, isWebRequest(event) ? event : undefined)
+  }
+}
+
 async function consumeRateLimit(
   event: RateLimitRequestEvent,
   name: string,
@@ -104,6 +132,7 @@ async function consumeRateLimit(
   }
   const result = await checkRateLimitWithPolicy(id, policy, scope, key, checkOptions)
   const [refused, decision] = result
+  if (refused?.code === "RATE_LIMIT_LIMITED") reportLimited(event, id, key, refused.data)
   if (refused || decision.cause !== undefined) {
     const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined
     requestLog(event)?.set({ rateLimit: [{

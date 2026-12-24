@@ -72,6 +72,7 @@ export const consoleOperationRequestBytes = {
   "media.action": maximumConsoleMediaRequestBytes + maximumConsoleRpcRequestBytes,
   "media.crop": consoleMediaUploadRequestBytes,
   "media.upload": consoleMediaUploadRequestBytes,
+  "traces.import": 4 * 1024 * 1024 + maximumConsoleRpcRequestBytes,
 } as const
 
 /** Defines an operation that checks the Console access of the caller and loads the Console runtime before it runs. */
@@ -93,13 +94,13 @@ export function defineConsoleOperation<const Name extends string, Input, Output,
 const definitionsList = defineConsoleOperation({
   description: "Read the definitions of one Console section.",
   exclude: { cli: "The Console page reads it to show a section. Use `vitehub inspect` for definitions in a terminal." },
-  input: v.strictObject({ section: text }),
+  input: v.strictObject({ section: text, tenant: v.optional(text) }),
   kind: "read",
   mcp: { catalog: true },
   name: "definitions.list",
-  run: async ({ section }, ctx) => {
+  run: async ({ section, tenant }, ctx) => {
     if (!section) throw selectionError()
-    return (await import("./definitions.get.ts")).listConsoleDefinitions({ section }, ctx.app.access)
+    return (await import("./definitions.get.ts")).listConsoleDefinitions({ section, tenant }, ctx.app.access)
   },
   section: input => input.section,
 })

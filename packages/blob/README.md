@@ -90,6 +90,8 @@ This maintenance removes staging files. Published objects and their metadata rem
 On Vercel, the `vercel` driver uses OIDC when the project has `BLOB_STORE_ID`, which Vercel adds when you connect a store. Off Vercel, it uses `BLOB_READ_WRITE_TOKEN`. Configured Vercel Blob tokens that match `BLOB_READ_WRITE_TOKEN` are masked at build time and read from that variable again at runtime. Configured tokens always take precedence over OIDC.
 `vitehub inspect resources` reports other configured tokens with source `config`, without printing a token value or an environment store id.
 
+Use [Supabase Storage](https://vitehub.dev/docs/guides/supabase) with `blob: { driver: "supabase", bucket: "uploads" }`. Set `SUPABASE_URL` and `SUPABASE_S3_REGION` at build time. Keep `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` on the server. An explicit Supabase store uses the selected bucket in development too.
+
 ## Remote stores in development
 
 `vite dev` keeps Blob local unless a store sets `remote: true`. A store without a `driver` that ViteHub infers as S3 from the `S3_*` variables, or as Vercel Blob from `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, or the Vercel host, uses the local `fs` driver in `.vitehub/data/blob`. A `cloudflare` store, and a store without a `driver` on the Cloudflare host, uses the dev runner's emulated R2 binding. Without a binding, only the Node runner falls back to `fs`. With Miniflare, add a local `r2_buckets` entry to your Wrangler config with the same `binding` as the store.
