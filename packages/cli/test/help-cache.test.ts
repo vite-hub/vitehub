@@ -65,6 +65,26 @@ describe("help cache", () => {
     expect(cli.loads()).toBe(1)
   })
 
+  it("keeps the Console account group in cached root help", async () => {
+    const workspace = await createWorkspace()
+    const commands = [
+      { description: "Deploy the app. More details.", name: "deploy", run: async () => 0, usage: "vitehub deploy" },
+      { description: "Manage the apps. More details.", group: "console" as const, name: "apps", run: async () => 0, usage: "vitehub apps" },
+    ]
+    let loads = 0
+    const loadConfig = async () => {
+      loads++
+      return { plugins: [], root: workspace.rootDir, vitehubConfigResolved: true as const }
+    }
+    const run = async () => (await runCli({ args: ["--help"], commands, cwd: workspace.rootDir, env: {}, helpCache: true, loadConfig })).stdout
+
+    const first = await run()
+    expect(first).toMatch(/^Project:\n  deploy +Deploy the app\.$/m)
+    expect(first).toMatch(/^Console account:\n  apps +Manage the apps\.$/m)
+    expect(await run()).toBe(first)
+    expect(loads).toBe(1)
+  })
+
   it.each([
     ["a project file", async ({ rootDir }: Awaited<ReturnType<typeof createWorkspace>>) => writeFile(join(rootDir, "server/kv.ts"), "export default 22\n")],
     ["a new project file", async ({ rootDir }: Awaited<ReturnType<typeof createWorkspace>>) => writeFile(join(rootDir, ".env"), "A=1\n")],
