@@ -12,6 +12,7 @@ export type {
   SearchMatch,
   SearchMatchColumns,
   SearchPage,
+  SearchRebuildCursor,
   SearchRebuildResult,
   SearchRegister,
   SearchRow,

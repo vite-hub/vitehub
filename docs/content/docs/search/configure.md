@@ -125,4 +125,4 @@ vitehub search-index rebuild posts
 
 The rebuild reads `rows()` page by page. It adds the rows that the index does not have, replaces the text that is not the text of `rows()`, and removes the entries whose id `rows()` no longer gives. The app can write during the rebuild. Before it replaces a text, the rebuild reads the page again, and it replaces the text only if no `put()` wrote the entry since that read. A `put()` during the rebuild keeps its newer text.
 
-The command prints how many entries it added, updated, and removed.
+One call reads at most five pages or removes at most 2,500 old entries, and returns `next`. The command calls again with `next` until the rebuild is done, and then prints how many entries it added, updated, and removed. The row of each index in the Console has a **Rebuild** button that does the same.

@@ -17,7 +17,7 @@ import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/inde
 import { installSearch, listSearchIndexes, rebuildSearch, testSearch } from "../src/runtime.ts"
 import { postgresFoldTable } from "../src/text.ts"
 
-import type { SearchPage, SearchRow } from "../src/index.ts"
+import type { SearchPage, SearchRebuildResult, SearchRow } from "../src/index.ts"
 
 const sqliteDrops = sqliteTable("drops", { id: text("id").primaryKey(), owner: text("owner").notNull(), title: text("title").notNull(), body: text("body").notNull() })
 const postgresDrops = pgTable("drops", { id: pgText("id").primaryKey(), owner: pgText("owner").notNull(), title: pgText("title").notNull(), body: pgText("body").notNull() })
@@ -36,7 +36,7 @@ interface Harness {
   insert: (drop: Drop) => unknown
   find: (query: string, owner: string) => Promise<Array<{ id: string, score: number, snippet: string }>>
   batch: (statements: readonly unknown[]) => Promise<unknown>
-  explain: (statement: unknown) => Promise<string>
+  explain: (statement: unknown, verbose?: boolean) => Promise<string>
 }
 
 async function sqliteHarness(): Promise<Harness> {
@@ -102,10 +102,10 @@ async function postgresHarness(): Promise<Harness> {
       return await db.select({ id: postgresDrops.id, score: match.score, snippet: match.snippet }).from(postgresDrops).innerJoin(match, eq(match.id, postgresDrops.id)).where(eq(postgresDrops.owner, owner)).orderBy(desc(match.score)).limit(20)
     },
     batch: async statements => await db.batch(statements as [never]),
-    async explain(statement) {
+    async explain(statement, verbose) {
       const query = (statement as { toSQL: () => { sql: string, params: unknown[] } }).toSQL()
       await client.exec("SET enable_seqscan = off")
-      const result = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${query.sql}`, query.params)
+      const result = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN${verbose ? " (VERBOSE)" : ""} ${query.sql}`, query.params)
       await client.exec("RESET enable_seqscan")
       return result.rows.map(row => row["QUERY PLAN"]).join("\n")
     },
@@ -135,15 +135,38 @@ function entry(drop: Drop): SearchRow<readonly ["title", "text"]> {
   return { id: drop.id, title: drop.title, text: drop.body }
 }
 
+let notes: Array<SearchRow<readonly ["title", "summary", "text"]>> = []
+
+const notesIndex = defineSearch({
+  fields: ["title", "summary", "text"],
+  rows: page => notes.filter(row => page.after === undefined || row.id > page.after).slice(0, page.limit),
+})
+
+async function rebuildAll(name: string): Promise<SearchRebuildResult[]> {
+  const results: SearchRebuildResult[] = []
+  let [error, result] = await rebuildSearch(name)
+  for (;;) {
+    if (error) throw error
+    results.push(result!)
+    if (!result!.next) return results
+    ;[error, result] = await rebuildSearch(name, result!.next)
+  }
+}
+
+function counts(result: SearchRebuildResult) {
+  return { added: result.added, updated: result.updated, removed: result.removed, rows: result.rows, done: !result.next }
+}
+
 describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgresHarness]])("search on %s", (name, createHarness) => {
   let harness: Harness
 
   beforeEach(async () => {
     harness = await createHarness()
     source = []
+    notes = []
     onPage = async () => {}
     pageCap = Number.POSITIVE_INFINITY
-    installSearch({ indexes: { drops: dropsIndex }, useDatabase: () => harness.db })
+    installSearch({ indexes: { drops: dropsIndex, notes: notesIndex }, useDatabase: () => harness.db })
     await harness.batch(drops.flatMap(drop => [harness.insert(drop), ...useSearch("drops").put(entry(drop))]))
   })
 
@@ -200,9 +223,66 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await testSearch("drops", "renamed"))[1]?.map(row => row.id)).toEqual(["1"])
     const ids = Array.from({ length: 100 }, (_, position) => `many-${position}`)
     await harness.batch(ids.flatMap(id => useSearch("drops").put({ id, title: "Many", text: id })))
-    expect((await listSearchIndexes())[1]).toEqual([{ name: "drops", fields: ["title", "text"], entries: 103 }])
+    expect((await listSearchIndexes())[1]).toEqual([{ name: "drops", fields: ["title", "text"], entries: 103 }, { name: "notes", fields: ["title", "summary", "text"], entries: 0 }])
     await harness.batch(useSearch("drops").remove([...ids, "1", "1"]))
     expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(2)
+  })
+
+  it("keeps the entries of two indexes apart, also for the same id", async () => {
+    notes = [{ id: "1", title: "Block memo" }]
+    await harness.batch(useSearch("notes").put(notes[0]!))
+    expect((await testSearch("notes", "block"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await testSearch("drops", "memo"))[1]).toEqual([])
+    expect((await harness.find("memo", "ana"))).toEqual([])
+    await harness.batch(useSearch("drops").remove("1"))
+    expect((await testSearch("notes", "block"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 0, updated: 0, removed: 2, rows: 0 })
+    expect((await rebuildSearch("notes"))[1]).toEqual({ index: "notes", added: 0, updated: 0, removed: 0, rows: 1 })
+    expect((await listSearchIndexes())[1]?.map(index => [index.name, index.entries])).toEqual([["drops", 0], ["notes", 1]])
+    expect((await testSearch("notes", "block"))[1]?.map(row => row.id)).toEqual(["1"])
+  })
+
+  it("takes the snippet from a field with a word of the query, and reads the symbols of an email as spaces", async () => {
+    await harness.batch(useSearch("notes").put({ id: "split", title: "Unrelated heading", summary: "alpha report", text: "beta numbers" }))
+    const [split] = (await testSearch("notes", "alpha beta"))[1]!
+    expect(snippetParts(split!.snippet).filter(part => part.match).length).toBeGreaterThan(0)
+    expect(split!.snippet).not.toContain("Unrelated")
+    await harness.batch(useSearch("drops").put({ id: "mail", title: "Contact", text: "Write to ada@example.com today" }))
+    const [mail] = (await testSearch("drops", "example"))[1]!
+    expect(snippetParts(mail!.snippet).filter(part => part.match).map(part => part.text)).toEqual(["example"])
+    expect(snippetParts(mail!.snippet).map(part => part.text).join("")).toContain("ada@example.com")
+  })
+
+  it.runIf(name === "Postgres")("builds the snippet only for the rows that the query returns", async () => {
+    const match = useSearch("drops").match("block")
+    const query = (harness.db as ReturnType<typeof drizzlePostgres>).select({ id: postgresDrops.id, snippet: match.snippet }).from(postgresDrops).innerJoin(match, eq(match.id, postgresDrops.id)).orderBy(desc(match.score)).limit(1)
+    const plan = await harness.explain(query, true)
+    const limit = plan.indexOf("Limit")
+    const sort = plan.indexOf("Sort")
+    expect(limit).toBeGreaterThanOrEqual(0)
+    expect(sort).toBeGreaterThan(limit)
+    expect(plan.slice(limit, sort)).toContain("vitehub_search_snippet")
+    expect(plan.slice(sort)).not.toContain("vitehub_search_snippet")
+  })
+
+  it.skipIf(name === "D1")("rebuilds a large index in calls that each read at most five pages or remove at most 2,500 entries", async () => {
+    source = Array.from({ length: 2600 }, (_, position) => ({ id: `row-${String(position).padStart(4, "0")}`, title: "Bulk", text: null }))
+    const pages: SearchPage[] = []
+    onPage = async (page) => {
+      pages.push(page)
+    }
+    expect((await rebuildAll("drops")).map(counts)).toEqual([
+      { added: 1000, updated: 0, removed: 0, rows: 1000, done: false },
+      { added: 2000, updated: 0, removed: 0, rows: 2000, done: false },
+      { added: 2600, updated: 0, removed: 3, rows: 2600, done: true },
+    ])
+    expect(pages.map(page => page.after)).toEqual([undefined, ...Array.from({ length: 13 }, (_, position) => `row-${String(position * 200 + 199).padStart(4, "0")}`)])
+    source = []
+    expect((await rebuildAll("drops")).map(counts)).toEqual([
+      { added: 0, updated: 0, removed: 2000, rows: 0, done: false },
+      { added: 0, updated: 0, removed: 2600, rows: 0, done: true },
+    ])
+    expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(0)
   })
 
   it("writes and removes one row by its key, with no scan of the tables", async () => {

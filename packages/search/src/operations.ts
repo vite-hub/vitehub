@@ -7,7 +7,7 @@ import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub
 import type { Result } from "@vite-hub/runtime"
 import type { SearchTestRow } from "./database.ts"
 import type { SearchIndexSummary } from "./runtime.ts"
-import type { SearchRebuildResult } from "./types.ts"
+import type { SearchRebuildCursor, SearchRebuildResult } from "./types.ts"
 
 const runtime = () => import("./runtime.ts")
 
@@ -29,7 +29,8 @@ function formatList(rows: SearchIndexSummary[]): string {
 }
 
 function reportRebuild(row: SearchRebuildResult): string {
-  return `Rebuilt ${row.index}: read ${row.rows} rows, added ${row.added}, updated ${row.updated}, removed ${row.removed}.`
+  const counts = `read ${row.rows} rows, added ${row.added}, updated ${row.updated}, removed ${row.removed}`
+  return row.next ? `Rebuilding ${row.index}: ${counts} so far. Call it again with \`cursor\` set to \`next\`.` : `Rebuilt ${row.index}: ${counts}.`
 }
 
 function formatTest(rows: SearchTestRow[]): string {
@@ -48,14 +49,32 @@ const list = defineSearchOperation<Record<string, never>, SearchIndexSummary[]>(
   run: async () => await unwrap((await runtime()).listSearchIndexes()),
 })
 
-const rebuild = defineSearchOperation<{ index: string }, SearchRebuildResult>({
+const count = v.pipe(v.number(), v.integer(), v.minValue(0))
+
+const rebuildCursor = v.object({
+  upTo: count,
+  mark: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  after: v.optional(v.string()),
+  removedTo: v.optional(count),
+  added: count,
+  updated: count,
+  removed: count,
+  rows: count,
+})
+
+const rebuild = defineSearchOperation<{ index: string, cursor?: SearchRebuildCursor }, SearchRebuildResult>({
   cli: { format: row => `${reportRebuild(row)}\n`, positional: ["index"] },
-  description: "Add the rows of rows() that the index does not have, replace the text that differs from rows(), and remove the rows whose id rows() no longer gives. A write during the rebuild keeps its newer text.",
-  input: v.object({ index: indexName }),
+  description: "Add the rows of rows() that the index does not have, replace the text that differs from rows(), and remove the rows whose id rows() no longer gives. A write during the rebuild keeps its newer text. One call does a part of the work: while the result has `next`, call it again with `cursor` set to `next`.",
+  input: v.object({
+    index: indexName,
+    cursor: v.optional(v.pipe(rebuildCursor, v.description("The `next` of the previous call, to continue the same rebuild."))),
+  }),
   kind: "write",
+  longRunning: true,
   mcp: { catalog: true },
   name: "search-index.rebuild",
-  run: async input => await unwrap((await runtime()).rebuildSearch(input.index)),
+  resume: true,
+  run: async input => await unwrap((await runtime()).rebuildSearch(input.index, input.cursor)),
   report: reportRebuild,
 })
 

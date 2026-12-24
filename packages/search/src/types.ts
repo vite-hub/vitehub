@@ -8,7 +8,10 @@ export interface SearchPage {
   limit: number
 }
 
-/** One row of an index: its id and the text of each field. A missing or `null` field has no text. */
+/**
+ * One row of an index: its id and the text of each field. A field that is missing or `null` has no text. `put()` and a
+ * rebuild write all the fields of the entry, so a field that is missing on an existing entry clears its old text too.
+ */
 export type SearchRow<Fields extends readonly string[] = readonly string[]> = { id: string } & { [Field in Fields[number]]?: string | null }
 
 /** The result of `defineSearch()`. */
@@ -78,7 +81,7 @@ export interface SearchIndex<Fields extends readonly string[] = readonly string[
   match: (query: string) => SearchMatch
 }
 
-/** What a rebuild changed. */
+/** What a rebuild changed. The counts include the earlier calls of the same rebuild. */
 export interface SearchRebuildResult {
   index: string
   /** Rows that the index did not have. */
@@ -88,5 +91,23 @@ export interface SearchRebuildResult {
   /** Entries whose id `rows()` no longer gives. */
   removed: number
   /** Rows that `rows()` gave. */
+  rows: number
+  /** Set while the rebuild is not complete. Give it to the next call to continue. */
+  next?: SearchRebuildCursor
+}
+
+/** Where a rebuild continues. Give it back as it is. */
+export interface SearchRebuildCursor {
+  /** The last `row` of the index when the rebuild started. The rebuild removes no entry that was written after it. */
+  upTo: number
+  /** The number of the rebuild. The ids that `rows()` gives get it, and the removal takes the entries with a lower number. */
+  mark: number
+  /** The id of the last row of `rows()` that the rebuild wrote. */
+  after?: string
+  /** Set when the rebuild has read all of `rows()`: the last `row` that the removal checked. */
+  removedTo?: number
+  added: number
+  updated: number
+  removed: number
   rows: number
 }

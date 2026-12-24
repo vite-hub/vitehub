@@ -11,19 +11,23 @@
  * `row` grows with each write: `put()` gives the entry a new `row`. A rebuild removes only entries with a `row` from
  * before it started, and replaces the text of an entry only if its `row` did not change, so it never undoes a write
  * that ran during the rebuild.
+ *
+ * `seen` is the number of the last rebuild whose `rows()` gave the id. Each rebuild takes a number higher than every
+ * `seen` of the index, sets it on each id that `rows()` gives, and then removes the entries with a lower `seen`. A
+ * write never lowers `seen`, so two rebuilds at the same time do not remove the ids of each other.
  */
-import { and, desc, eq, gt, inArray, is, lte, sql } from "drizzle-orm"
-import { bigint, customType, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
+import { and, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
+import { bigint, customType, integer as pgInteger, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { MATCH_END, MATCH_START, postgresDocument, postgresQuery, sqliteMatchExpression } from "./text.ts"
 
 import type { TextWord } from "./text.ts"
 
-import type { AnyRelations } from "drizzle-orm"
+import type { AnyRelations, SQL } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
-import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
-import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
+import type { PgColumn, PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { SQLiteAsyncDatabase, SQLiteColumn } from "drizzle-orm/sqlite-core"
 
 /** The names of the tables of Search. */
 export const searchTableNames = { entries: "vitehub_search", rows: "vitehub_search_rows" } as const
@@ -41,6 +45,7 @@ const sqliteRows = sqliteTable("vitehub_search_rows", {
   row: integer("row").primaryKey({ autoIncrement: true }),
   idx: text("idx").notNull(),
   id: text("id").notNull(),
+  seen: integer("seen").notNull().default(0),
 })
 
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" })
@@ -54,6 +59,7 @@ const postgresEntries = pgTable("vitehub_search", {
   f2: pgText("f2").notNull(),
   f3: pgText("f3").notNull(),
   doc: tsvector("doc").notNull(),
+  seen: pgInteger("seen").notNull().default(0),
 })
 
 type SqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
@@ -91,15 +97,19 @@ export interface SearchStatements {
   /** Replaces the text of the entry with this `row`. It changes nothing if a `put()` gave the entry a new `row`. */
   replace: (row: number, entry: SearchEntry) => BatchItem[]
   removeRows: (rows: readonly number[]) => BatchItem[]
+  /** Sets `seen` to `mark` on the entries of the list of ids, unless their `seen` is higher. */
+  mark: (index: string, ids: readonly string[], mark: number) => BatchItem[]
   match: (index: string, words: readonly TextWord[], alias: string) => unknown
   count: (index: string) => Promise<number>
-  /** The entries of the list of ids that the index has. */
+  /** The entries of the list of ids that the index has, in one query. */
   stored: (index: string, ids: readonly string[]) => Promise<StoredEntry[]>
   /** The best rows of the index for the words, with no access rule. */
   best: (index: string, words: readonly TextWord[], limit: number) => Promise<SearchTestRow[]>
   lastRow: () => Promise<number>
-  /** The entries of the index with `after < row <= upTo`, in `row` order. */
-  entries: (index: string, after: number, upTo: number, limit: number) => Promise<Array<{ row: number, id: string }>>
+  /** A number higher than each `seen` of the index, for a new rebuild. */
+  nextMark: (index: string) => Promise<number>
+  /** The `row` of the entries of the index with `seen < mark` and `after < row <= upTo`, in `row` order. */
+  unseen: (index: string, mark: number, after: number, upTo: number, limit: number) => Promise<number[]>
 }
 
 const chunkSize = 90
@@ -112,6 +122,14 @@ function chunks<T>(values: readonly T[]): T[][] {
 
 function field(entry: SearchEntry, position: number): string {
   return entry.fields[position] ?? ""
+}
+
+function sqliteIdIn(column: SQLiteColumn, ids: readonly string[]): SQL {
+  return sql`${column} in (select value from json_each(${JSON.stringify(ids)}))`
+}
+
+function postgresIdIn(column: PgColumn, ids: readonly string[]): SQL {
+  return sql`${column} in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`
 }
 
 const sqliteWeights = "0, 1.0, 0.4, 0.2, 0.1"
@@ -162,18 +180,19 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       insertText(index, entry, true),
     ]),
     replace: (row, entry) => [db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(eq(entries.rowid, row))],
-    removeRows: list => chunks(list).flatMap(part => [
-      db.delete(entries).where(inArray(entries.rowid, part)),
-      db.delete(rows).where(inArray(rows.row, part)),
-    ]),
+    removeRows: list => [
+      db.delete(entries).where(sql`${entries.rowid} in (select value from json_each(${JSON.stringify(list)}))`),
+      db.delete(rows).where(sql`${rows.row} in (select value from json_each(${JSON.stringify(list)}))`),
+    ],
+    mark: (index, ids, mark) => [db.update(rows).set({ seen: sql`max(${rows.seen}, ${mark})` }).where(and(eq(rows.idx, index), sqliteIdIn(rows.id, ids)))],
     match: (index, words, alias) => sqliteMatch(db, index, words, alias),
     async count(index) {
       const [row] = await db.select({ count: sql<number>`count(*)`.mapWith(Number) }).from(rows).where(eq(rows.idx, index))
       return row?.count ?? 0
     },
     async stored(index, ids) {
-      const found = await Promise.all(chunks(ids).map(part => db.select({ id: rows.id, row: rows.row, f0: entries.f0, f1: entries.f1, f2: entries.f2, f3: entries.f3 }).from(rows).innerJoin(entries, eq(entries.rowid, rows.row)).where(and(eq(rows.idx, index), inArray(rows.id, part)))))
-      return found.flat().map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
+      const found = await db.select({ id: rows.id, row: rows.row, f0: entries.f0, f1: entries.f1, f2: entries.f2, f3: entries.f3 }).from(rows).innerJoin(entries, eq(entries.rowid, rows.row)).where(and(eq(rows.idx, index), sqliteIdIn(rows.id, ids)))
+      return found.map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
       const match = sqliteMatch(db, index, words, "best")
@@ -183,8 +202,13 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       const [row] = await db.select({ row: sql<number | null>`max(${rows.row})` }).from(rows)
       return Number(row?.row ?? 0)
     },
-    async entries(index, after, upTo, limit) {
-      return await db.select({ row: rows.row, id: rows.id }).from(rows).where(and(eq(rows.idx, index), gt(rows.row, after), lte(rows.row, upTo))).orderBy(rows.row).limit(limit)
+    async nextMark(index) {
+      const [row] = await db.select({ seen: sql<number | null>`max(${rows.seen})` }).from(rows).where(eq(rows.idx, index))
+      return Number(row?.seen ?? 0) + 1
+    },
+    async unseen(index, mark, after, upTo, limit) {
+      const found = await db.select({ row: rows.row }).from(rows).where(and(eq(rows.idx, index), lt(rows.seen, mark), gt(rows.row, after), lte(rows.row, upTo))).orderBy(rows.row).limit(limit)
+      return found.map(entry => entry.row)
     },
   }
 }
@@ -223,15 +247,16 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
     remove: (index, ids) => chunks(ids).map(part => db.delete(table).where(and(eq(table.idx, index), inArray(table.id, part)))),
     addAbsent: (index, list) => chunks(list).map(part => db.insert(table).values(part.map(entry => values(index, entry))).onConflictDoNothing({ target: [table.idx, table.id] })),
     replace: (row, entry) => [db.update(table).set(text(entry)).where(eq(table.row, row))],
-    removeRows: list => chunks(list).map(part => db.delete(table).where(inArray(table.row, part))),
+    removeRows: list => [db.delete(table).where(sql`${table.row} in (select jsonb_array_elements_text(${JSON.stringify(list)}::jsonb)::bigint)`)],
+    mark: (index, ids, mark) => [db.update(table).set({ seen: sql`greatest(${table.seen}, ${mark})` }).where(and(eq(table.idx, index), postgresIdIn(table.id, ids)))],
     match: (index, words, alias) => postgresMatch(db, index, words, alias),
     async count(index) {
       const [row] = await db.select({ count: sql<number>`count(*)`.mapWith(Number) }).from(table).where(eq(table.idx, index))
       return row?.count ?? 0
     },
     async stored(index, ids) {
-      const found = await Promise.all(chunks(ids).map(part => db.select({ id: table.id, row: table.row, f0: table.f0, f1: table.f1, f2: table.f2, f3: table.f3 }).from(table).where(and(eq(table.idx, index), inArray(table.id, part)))))
-      return found.flat().map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
+      const found = await db.select({ id: table.id, row: table.row, f0: table.f0, f1: table.f1, f2: table.f2, f3: table.f3 }).from(table).where(and(eq(table.idx, index), postgresIdIn(table.id, ids)))
+      return found.map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
       const match = postgresMatch(db, index, words, "best")
@@ -241,8 +266,13 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
       const [row] = await db.select({ row: sql<number | null>`max(${table.row})` }).from(table)
       return Number(row?.row ?? 0)
     },
-    async entries(index, after, upTo, limit) {
-      return await db.select({ row: table.row, id: table.id }).from(table).where(and(eq(table.idx, index), gt(table.row, after), lte(table.row, upTo))).orderBy(table.row).limit(limit)
+    async nextMark(index) {
+      const [row] = await db.select({ seen: sql<number | null>`max(${table.seen})` }).from(table).where(eq(table.idx, index))
+      return Number(row?.seen ?? 0) + 1
+    },
+    async unseen(index, mark, after, upTo, limit) {
+      const found = await db.select({ row: table.row }).from(table).where(and(eq(table.idx, index), lt(table.seen, mark), gt(table.row, after), lte(table.row, upTo))).orderBy(table.row).limit(limit)
+      return found.map(entry => entry.row)
     },
   }
 }

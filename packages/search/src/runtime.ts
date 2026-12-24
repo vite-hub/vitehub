@@ -14,7 +14,7 @@ import { queryWords, storedText } from "./text.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { BatchItem } from "drizzle-orm/batch"
 import type { SearchDatabase, SearchEntry, SearchTestRow } from "./database.ts"
-import type { SearchDefinition, SearchFieldsOf, SearchIndex, SearchIndexName, SearchMatch, SearchRebuildResult, SearchStatement, SearchWriteOptions } from "./types.ts"
+import type { SearchDefinition, SearchFieldsOf, SearchIndex, SearchIndexName, SearchMatch, SearchRebuildCursor, SearchRebuildResult, SearchStatement, SearchWriteOptions } from "./types.ts"
 
 /** The app's Database: a Drizzle Database with `batch()`, as `useDatabase().db` returns it. */
 export type SearchBatchDatabase = SearchDatabase & { batch: (statements: readonly BatchItem[]) => Promise<unknown> }
@@ -125,6 +125,8 @@ async function withDatabase<T>(run: () => Promise<T>): Promise<Result<T>> {
 }
 
 const pageSize = 200
+const removalSize = 500
+const stepsPerCall = 5
 
 function sameText(stored: readonly string[], entry: SearchEntry): boolean {
   return stored.every((value, position) => value === (entry.fields[position] ?? ""))
@@ -146,55 +148,68 @@ async function readPage(name: string, definition: SearchDefinition, after: strin
   })
 }
 
+async function writePage(db: SearchBatchDatabase, name: string, definition: SearchDefinition, entries: readonly SearchEntry[], cursor: SearchRebuildCursor): Promise<void> {
+  const statements = searchStatements(db)
+  const ids = entries.map(entry => entry.id)
+  const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
+  const absent = entries.filter(entry => !stored.has(entry.id))
+  const writes = statements.addAbsent(name, absent)
+  cursor.added += absent.length
+  if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
+    for (const entry of await readPage(name, definition, cursor.after)) {
+      const current = stored.get(entry.id)
+      if (!current || sameText(current.fields, entry)) continue
+      writes.push(...statements.replace(current.row, entry))
+      cursor.updated++
+    }
+  }
+  writes.push(...statements.mark(name, ids, cursor.mark))
+  await db.batch(writes)
+}
+
 /**
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
  * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
  * text only if no `put()` changed the entry since it read the index, so a write during the rebuild keeps its newer text.
+ *
+ * One call reads at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
+ * Worker invocation. While work remains, the result has `next`: call `rebuildSearch(name, next)` until it has none.
  */
-export async function rebuildSearch(name: string): Promise<Result<SearchRebuildResult>> {
+export async function rebuildSearch(name: string, cursor?: SearchRebuildCursor): Promise<Result<SearchRebuildResult>> {
   const search = installed()
   const definition = search.indexes.get(name)
   if (!definition) return [searchErrors.SEARCH_INDEX_UNKNOWN({ index: name }), undefined]
   return await withDatabase(async () => {
     const db = search.useDatabase()
     const statements = searchStatements(db)
-    const upTo = await statements.lastRow()
-    const seen = new Set<string>()
-    const result: SearchRebuildResult = { index: name, added: 0, updated: 0, removed: 0, rows: 0 }
-    let after: string | undefined
-    for (;;) {
-      const entries = await readPage(name, definition, after)
-      if (!entries.length) break
-      for (const entry of entries) {
-        if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
-        seen.add(entry.id)
-      }
-      result.rows += entries.length
-      const stored = new Map((await statements.stored(name, entries.map(entry => entry.id))).map(entry => [entry.id, entry]))
-      const absent = entries.filter(entry => !stored.has(entry.id))
-      const writes = statements.addAbsent(name, absent)
-      result.added += absent.length
-      if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
-        for (const entry of await readPage(name, definition, after)) {
-          const current = stored.get(entry.id)
-          if (!current || sameText(current.fields, entry)) continue
-          writes.push(...statements.replace(current.row, entry))
-          result.updated++
+    const next: SearchRebuildCursor = cursor
+      ? { ...cursor }
+      : { upTo: await statements.lastRow(), mark: await statements.nextMark(name), added: 0, updated: 0, removed: 0, rows: 0 }
+    for (let step = 0; step < stepsPerCall; step++) {
+      if (next.removedTo === undefined) {
+        const entries = await readPage(name, definition, next.after)
+        if (!entries.length) {
+          next.removedTo = 0
+          delete next.after
+          continue
         }
+        const seen = new Set(next.after === undefined ? [] : [next.after])
+        for (const entry of entries) {
+          if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
+          seen.add(entry.id)
+        }
+        await writePage(db, name, definition, entries, next)
+        next.rows += entries.length
+        next.after = entries.at(-1)!.id
+        continue
       }
-      if (writes.length) await db.batch(writes)
-      after = entries.at(-1)!.id
-    }
-    let cursor = 0
-    for (;;) {
-      const list = await statements.entries(name, cursor, upTo, 500)
-      const stale = list.filter(entry => !seen.has(entry.id)).map(entry => entry.row)
+      const stale = await statements.unseen(name, next.mark, next.removedTo, next.upTo, removalSize)
       if (stale.length) await db.batch(statements.removeRows(stale))
-      result.removed += stale.length
-      if (list.length < 500) break
-      cursor = list.at(-1)!.row
+      next.removed += stale.length
+      if (stale.length < removalSize) return { index: name, added: next.added, updated: next.updated, removed: next.removed, rows: next.rows }
+      next.removedTo = stale.at(-1)!
     }
-    return result
+    return { index: name, added: next.added, updated: next.updated, removed: next.removed, rows: next.rows, next }
   })
 }
 
