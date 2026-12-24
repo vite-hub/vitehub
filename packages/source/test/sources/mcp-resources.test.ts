@@ -359,7 +359,11 @@ describe("mcpResources", () => {
     const source = mcpResources({ server: { transport } })
 
     const pending = source.getKeys({ rootDir: "/tmp" })
-    await expect(pending).rejects.toThrow("Server's protocol version is not supported: unsupported")
+    await expect(pending).rejects.toMatchObject({
+      constructor: Error,
+      message: "Server's protocol version is not supported: unsupported",
+      cause: { code: "SOURCE_FAILED" },
+    })
     await expect(pending).rejects.not.toHaveProperty("code")
     expect(transport.close).toHaveBeenCalledOnce()
   })

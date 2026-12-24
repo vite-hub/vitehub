@@ -29,11 +29,10 @@ import type {
 type ResourceRequest = InitializeRequest | ListResourcesRequest | ReadResourceRequest
 type ResourceNotification = InitializedNotification | CancelledNotification | ProgressNotification
 
-const supportedInitializeResult = InitializeResultSchema.superRefine(({ protocolVersion }, ctx) => {
-  if (!SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
-    ctx.addIssue({ code: "custom", path: ["protocolVersion"], message: `Server's protocol version is not supported: ${protocolVersion}` })
-  }
-})
+function unsupportedProtocolVersion(version: string) {
+  const cause = sourceError(`The MCP server must select one of these protocol versions: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}.`)
+  return new Error(`Server's protocol version is not supported: ${version}`, { cause })
+}
 
 export class McpResourceClient extends Protocol<ResourceRequest, ResourceNotification, EmptyResult> {
   private server?: InitializeResult
@@ -49,7 +48,10 @@ export class McpResourceClient extends Protocol<ResourceRequest, ResourceNotific
         capabilities: {},
         clientInfo: { name: "vitehub-source", version: "0.0.1" },
       },
-    }, supportedInitializeResult, options)
+    }, InitializeResultSchema, options)
+    if (!SUPPORTED_PROTOCOL_VERSIONS.includes(result.protocolVersion)) {
+      throw unsupportedProtocolVersion(result.protocolVersion)
+    }
     this.server = result
     transport.setProtocolVersion?.(result.protocolVersion)
     await this.notification({ method: "notifications/initialized" })
