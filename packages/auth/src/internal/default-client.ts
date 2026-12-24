@@ -2,6 +2,8 @@
  * The options of the default `authClient` of the React and Svelte entries: the app's `auth.client.ts` with its parts,
  * at the Auth route below the base path of the build.
  */
+import options, { extensions } from "#vitehub/auth/client"
+
 import { applyAuthClientExtensions } from "../client-extension.ts"
 import { resolveAuthMountPath } from "../application-path.ts"
 
@@ -12,7 +14,6 @@ export function withDefaultBasePath<Option extends BetterAuthClientOptions>(opti
   return { basePath: resolveAuthMountPath("/api/auth"), ...options } as Option
 }
 
-export async function registeredClientOptions(): Promise<BetterAuthClientOptions> {
-  const { default: options, extensions } = await import("#vitehub/auth/client")
+export function registeredClientOptions(): BetterAuthClientOptions {
   return withDefaultBasePath(applyAuthClientExtensions(options, extensions))
 }

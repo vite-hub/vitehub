@@ -7,13 +7,21 @@ import { createLazyAuthClient, loadLazyAuthClient } from "./internal/lazy-client
 import { pluginHookState, provideAuth, sessionStoreOf, userSessionSnapshot } from "./internal/session-client.ts"
 
 import type { BetterAuthClientOptions } from "better-auth"
-import type { createAuthClient as createBetterAuthClient, SvelteAuthClient } from "better-auth/svelte"
+import type { SvelteAuthClient as BetterAuthSvelteClient } from "better-auth/svelte"
 import type { AbilityRefusal } from "./abilities.ts"
 import type { AbilityChecks } from "./internal/ability-client.ts"
 import type { RegisteredAuthClientOptions } from "./internal/registered-client.ts"
-import type { AuthClientLike, ProvidedAuth, SessionStore, UserSessionSnapshot } from "./internal/session-client.ts"
+import type { AuthClientLike, ProvidedAuth, ReadableState, SessionStore, UserSessionSnapshot } from "./internal/session-client.ts"
 
-export type { SvelteAuthClient } from "better-auth/svelte"
+type LazyStores<Client> = {
+  [Key in keyof Client]: Key extends `use${string}`
+    ? Client[Key] extends () => { get: () => infer State } ? () => ReadableState<State> : Client[Key]
+    : Client[Key]
+}
+
+/** Lazy hooks expose readable stores. Load the underlying client for writable Nanostores atoms. */
+export type SvelteAuthClient<Option extends BetterAuthClientOptions> = LazyStores<BetterAuthSvelteClient<Option>>
+
 export { default as AuthPermission } from "./AuthPermission.svelte"
 export type { AuthPermissionProps } from "./AuthPermission.svelte"
 export { defineAuthClient, extendAuthClient } from "./client-extension.ts"
@@ -28,16 +36,18 @@ function provided(): ProvidedAuth | undefined {
 }
 
 function createLazySvelteClient<Option extends BetterAuthClientOptions>(resolveOptions: () => Option | undefined | Promise<Option | undefined>, knownOptions?: () => Option | undefined): SvelteAuthClient<Option> {
-  return createLazyAuthClient<SvelteAuthClient<Option>, Option>({
+  const clientProxy = createLazyAuthClient<BetterAuthSvelteClient<Option>, Option>({
     importClient: () => import("better-auth/svelte"),
     resolveOptions,
     knownOptions,
     hook: ({ client, load }, name) => name === "useSession" ? sessionStoreOf(client, provided()) : pluginHookState(client, load, name),
   })
+  // SAFETY: the proxy replaces atom hooks with readable stores and forwards the other client members.
+  return clientProxy as unknown as SvelteAuthClient<Option>
 }
 
 /**
- * Better Auth's Svelte client with the same options, types, and calls, which loads `better-auth/svelte` the first time
+ * Better Auth's Svelte client with readable stores and the same options and calls, which loads `better-auth/svelte` the first time
  * it is used. Creating one costs nothing, so an app can create it up front and only pages that sign in pay for Better
  * Auth. Calls such as `signIn.social()` wait for the load. Hooks such as `useSession()` return a store at once that is
  * pending until then. Call `useSession()` while a component is created: below `provideAuthClient()` with a `session`,
@@ -45,7 +55,9 @@ function createLazySvelteClient<Option extends BetterAuthClientOptions>(resolveO
  * can change. Use `loadAuthClient()` for anything else, such as `$store`. Without `basePath`, it uses `/api/auth`
  * below the base path of the build.
  */
-export const createAuthClient: typeof createBetterAuthClient = <Option extends BetterAuthClientOptions>(options?: Option) => createLazySvelteClient(() => withDefaultBasePath(options), () => options)
+export function createAuthClient<Option extends BetterAuthClientOptions>(options?: Option): SvelteAuthClient<Option> {
+  return createLazySvelteClient(() => withDefaultBasePath(options), () => options)
+}
 
 /** Better Auth's own Svelte client behind one that `createAuthClient()` returned, once it has loaded. */
 export async function loadAuthClient<Client extends AuthClientLike>(client: Client): Promise<Client> {
@@ -61,7 +73,7 @@ export type RegisteredAuthClient<TRegistry = ViteHub.AuthRegistry> = RegisteredA
 
 // SAFETY: `RegisteredAuthClient` has the options of the same `auth.client.ts`, from the generated registry. Its other
 // plugins change only types. Better Auth sends the same requests without them.
-export const authClient = createLazySvelteClient(registeredClientOptions) as RegisteredAuthClient
+export const authClient = createLazySvelteClient(registeredClientOptions, registeredClientOptions) as RegisteredAuthClient
 
 export interface AuthProviderOptions {
   /** The client of the components below. Without it, they use the default `authClient`. */

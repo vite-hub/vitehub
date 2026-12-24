@@ -63,7 +63,7 @@ export type RegisteredAuthClient<TRegistry = ViteHub.AuthRegistry> = RegisteredA
 
 // SAFETY: `RegisteredAuthClient` has the options of the same `auth.client.ts`, from the generated registry. Its other
 // plugins change only types. Better Auth sends the same requests without them.
-export const authClient = createLazyReactClient(registeredClientOptions) as RegisteredAuthClient
+export const authClient = createLazyReactClient(registeredClientOptions, registeredClientOptions) as RegisteredAuthClient
 
 export interface AuthProviderProps {
   /** The client of the components below. Without it, they use the default `authClient`. */

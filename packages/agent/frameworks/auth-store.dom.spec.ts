@@ -30,3 +30,22 @@ it("does not subscribe if the last consumer leaves before load completes", async
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(subscribe).not.toHaveBeenCalled()
 })
+
+it("reports current and previous values for session and plugin stores", async () => {
+  const next = pendingState(async () => undefined)
+  const atom = { subscribe(listener: (state: typeof next) => void) {
+    listener(next)
+    return () => undefined
+  } }
+  const client = { $store: { atoms: { session: atom, activeOrganization: atom } } }
+  const session = sessionStoreOf(client, undefined)
+  const plugin = pluginHookState(client, async () => client, "useActiveOrganization")
+  for (const store of [session, plugin]) {
+    const initial = store.get()
+    const changed = vi.fn()
+    const leave = store.listen(changed)
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(next, initial))
+    expect(store.value).toBe(next)
+    leave()
+  }
+})

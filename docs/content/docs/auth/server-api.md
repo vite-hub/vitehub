@@ -84,6 +84,8 @@ In React, `useUserSession()` returns plain values that follow the session. In Sv
 
 To render the session on the server, read it in the loader of the page and give it to the provider. `browserSession()` removes the session token, which the browser must not see. With a session, or `null` for a signed-out visitor, the page renders settled on the server and the browser sends no first request. Without the `session` option, the session is pending on the server and the browser reads it once.
 
+In Svelte, the lazy client's `useSession()` and plugin hooks return readable stores with `get()`, `value`, `subscribe()` and `listen()`. Listeners receive the current and previous values. Only `subscribe()` calls the listener immediately.
+
 The session initializes the browser store once per client. If a server action changes the session, call `refresh()` on the object from `useUserSession()` in React or Svelte after the action completes. A later loader result alone does not replace the live session.
 
 ::tabs

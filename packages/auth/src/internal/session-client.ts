@@ -22,10 +22,13 @@ export type AuthClientLike = Pick<AuthClient<{}>, "$fetch" | "$store" | "getSess
 }
 
 /** A store with the contract of a Svelte store, and `listen()` for React's `useSyncExternalStore()`. */
+type Listener<State> = (value: State, previous: State | undefined) => void
+
 export interface ReadableState<State> {
+  readonly value: State
   get: () => State
-  listen: (listener: () => void) => () => void
-  subscribe: (listener: (state: State) => void) => () => void
+  listen: (listener: Listener<State>) => () => void
+  subscribe: (listener: Listener<State>) => () => void
 }
 
 export interface SessionStore extends ReadableState<SessionState> {
@@ -36,11 +39,12 @@ export interface SessionStore extends ReadableState<SessionState> {
 
 function createSessionStore(client: StoreClient): SessionStore {
   const browser = "window" in globalThis
-  const listeners = new Set<() => void>()
+  const listeners = new Set<Listener<SessionState>>()
   const settled = (data: unknown): SessionState => ({ data, error: null, isPending: false, isRefetching: false, refetch })
   let state: SessionState = pendingState(refetch)
   let seeded = false
   let connected: StoreClient | undefined
+  let hydrated = false
   let stopAtom: (() => void) | undefined
   let reads = 0
   let reading: Promise<unknown> | undefined
@@ -51,8 +55,9 @@ function createSessionStore(client: StoreClient): SessionStore {
   let stopWaking: (() => void) | undefined
 
   function set(next: SessionState): void {
+    const previous = state
     state = next
-    for (const listener of [...listeners]) listener()
+    for (const listener of [...listeners]) listener(next, previous)
   }
 
   async function refetch(query?: SessionQuery): Promise<void> {
@@ -73,12 +78,13 @@ function createSessionStore(client: StoreClient): SessionStore {
     stopWaking = undefined
     stopSignal?.()
     stopSignal = undefined
-    const hydrateSession: unknown = Reflect.get(loaded, "hydrateSession")
-    if (!connected && seeded && state.data && typeof hydrateSession === "function") hydrateSession.call(loaded, state.data)
     const source = sessionAtomOf(loaded)
     if (!source) throw authClientErrorDiagnostics.AUTH_CLIENT_SESSION_MISSING()
     connected = loaded
     if (!listeners.size && !reads) return source
+    const hydrateSession: unknown = Reflect.get(loaded, "hydrateSession")
+    if (!hydrated && seeded && state.data && typeof hydrateSession === "function") hydrateSession.call(loaded, state.data)
+    hydrated = true
     atom = source
     stopAtom = source.subscribe((value, old) => {
       if (value.isRefetching && !old?.isRefetching) atomGeneration = generation
@@ -114,8 +120,8 @@ function createSessionStore(client: StoreClient): SessionStore {
     })
   }
 
-  function listen(listener: () => void): () => void {
-    const own = () => listener()
+  function listen(listener: Listener<SessionState>): () => void {
+    const own: Listener<SessionState> = (value, previous) => listener(value, previous)
     listeners.add(own)
     if (browser && listeners.size === 1 && !atom) {
       if (connected) connect(connected)
@@ -192,11 +198,12 @@ function createSessionStore(client: StoreClient): SessionStore {
     whenLoaded?.(connect)
   }
   return {
+    get value() { return state },
     get: () => state,
     listen,
     subscribe(listener) {
-      listener(state)
-      return listen(() => listener(state))
+      listener(state, undefined)
+      return listen(listener)
     },
     read,
     seed,
@@ -317,7 +324,7 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
   if (!byName) pluginAtoms.set(client, byName = new Map())
   let atom = byName.get(name)
   if (atom) return atom
-  const listeners = new Set<() => void>()
+  const listeners = new Set<Listener<unknown>>()
   let source: StoreAtom<unknown> | undefined
   let started = false
   let stop: (() => void) | undefined
@@ -327,8 +334,8 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
     return typeof refetchSource === "function" ? refetchSource(...query) : undefined
   }
   let state: unknown = pendingState(refetch)
-  const listen = (listener: () => void) => {
-    const own = () => listener()
+  const listen = (listener: Listener<unknown>) => {
+    const own: Listener<unknown> = (value, previous) => listener(value, previous)
     listeners.add(own)
     if ("window" in globalThis && !started) {
       started = true
@@ -339,8 +346,9 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
           return
         }
         stop = source?.subscribe((value) => {
+          const previous = state
           state = value
-          for (const each of [...listeners]) each()
+          for (const each of [...listeners]) each(value, previous)
         })
       }).catch(() => {
         started = false
@@ -355,11 +363,12 @@ export function pluginHookState(client: StoreClient, load: () => Promise<StoreCl
     }
   }
   atom = {
+    get value() { return state },
     get: () => state,
     listen,
     subscribe(listener) {
-      listener(state)
-      return listen(() => listener(state))
+      listener(state, undefined)
+      return listen(listener)
     },
   }
   byName.set(name, atom)
