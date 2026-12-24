@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   createMessageScrollerCore,
   startsAtEnd,
@@ -82,10 +82,12 @@ function createStore(options: { current: MessageScrollerOptions }): Store {
 
 export function useScrollerStore(options: MessageScrollerOptions): Store {
   const latest = useRef(options);
-  useEffect(() => {
-    latest.current = options;
-  });
   const [store] = useState(() => createStore(latest));
+  useLayoutEffect(() => {
+    const changed = latest.current.edgeThreshold !== options.edgeThreshold;
+    latest.current = options;
+    if (changed) store.core.refresh();
+  });
   return store;
 }
 

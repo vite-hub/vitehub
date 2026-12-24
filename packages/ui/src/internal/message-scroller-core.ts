@@ -101,6 +101,9 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
 
+  let prependAnchor: { id: string; offset: number; scrollTop: number } | undefined;
+  const offset = (item: HTMLElement, viewport: HTMLElement) => item.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+
   const refresh = () => {
     const node = view.viewport;
     if (!node) return;
@@ -111,6 +114,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const scrollToEnd: MessageScrollerCore["scrollToEnd"] = (scroll = {}) => {
     const node = view.viewport;
     if (!node) return;
+    prependAnchor = undefined;
     following = true;
     node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
     host.afterRender(refresh);
@@ -118,6 +122,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
     const item = items.get(id);
     if (!item) return;
+    prependAnchor = undefined;
     following = scroll.block === "end";
     item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
     host.afterRender(refresh);
@@ -133,6 +138,16 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let pointerScrolling = false;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const follow = () => {
+        const node = view.viewport;
+        if (prependAnchor && node) {
+          const item = items.get(prependAnchor.id);
+          if (!item || following || node.scrollTop !== prependAnchor.scrollTop) prependAnchor = undefined;
+          else {
+            const shift = offset(item, node) - prependAnchor.offset;
+            if (Math.abs(shift) > 0.5) node.scrollTop += shift;
+            prependAnchor.scrollTop = node.scrollTop;
+          }
+        }
         refresh();
         if (following) scrollToEnd({ behavior: "instant" });
       };
@@ -176,6 +191,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = false;
         },
         onScroll() {
+          if (prependAnchor && prependAnchor.scrollTop !== view.viewport?.scrollTop) prependAnchor = undefined;
           refresh();
           if (view.atEnd) following = true;
           else if (pointerScrolling) following = false;
@@ -191,6 +207,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     },
     content(options) {
       let previousFirst: string | undefined;
+      let previousOffset: number | undefined;
       let previousHeight = 0;
       let previousTop = 0;
       return {
@@ -199,6 +216,8 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         },
         measure() {
           const viewport = view.viewport;
+          const item = previousFirst && items.get(previousFirst);
+          previousOffset = viewport && item ? offset(item, viewport) : undefined;
           previousHeight = viewport?.scrollHeight ?? 0;
           previousTop = viewport?.scrollTop ?? 0;
         },
@@ -207,12 +226,19 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           const ids = options.items();
           const first = ids[0];
           if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
-            viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
-          }
+            const retained = prependAnchor && items.has(prependAnchor.id) && prependAnchor.scrollTop === previousTop ? prependAnchor : undefined;
+            const id = retained?.id ?? previousFirst;
+            const item = items.get(id);
+            const before = retained?.offset ?? previousOffset;
+            if (item && before !== undefined) viewport.scrollTop += offset(item, viewport) - before;
+            else viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
+            prependAnchor = item ? { id, offset: offset(item, viewport), scrollTop: viewport.scrollTop } : undefined;
+          } else if (first !== previousFirst) prependAnchor = undefined;
           previousFirst = first;
           refresh();
         },
         setElement(node) {
+          if (!node) prependAnchor = undefined;
           content = elementOf(node);
         },
       };
