@@ -19,6 +19,7 @@ import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
 import { captureMarked, markerAvailable, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { loadRealtime, roomsAvailable } from "./rooms.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
 import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
@@ -614,9 +615,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   async function joinRoom(reconnect = false) {
-    if (!session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
+    if (!roomsAvailable || !session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
     const join = ++joins
-    const realtime = await import("@vite-hub/realtime/client").catch(() => undefined)
+    const realtime = await loadRealtime().catch(() => undefined)
     if (!realtime || join !== joins || !host.isConnected || context?.signal.aborted) return
     room?.destroy()
     noticeRoom?.destroy()
@@ -852,21 +853,23 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
       if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
-      let cursorList: { element: HTMLElement; motion: MotionList } | undefined
-      const moveCursors = () => {
-        const element = cursorLayer.value
-        if (cursorList && cursorList.element !== element) {
-          cursorList.motion.destroy()
-          cursorList = undefined
+      if (roomsAvailable) {
+        let cursorList: { element: HTMLElement; motion: MotionList } | undefined
+        const moveCursors = () => {
+          const element = cursorLayer.value
+          if (cursorList && cursorList.element !== element) {
+            cursorList.motion.destroy()
+            cursorList = undefined
+          }
+          if (!element) return
+          if (cursorList) cursorList.motion.play()
+          else cursorList = { element, motion: createMotionList(element) }
+          cursorList.motion.measure()
         }
-        if (!element) return
-        if (cursorList) cursorList.motion.play()
-        else cursorList = { element, motion: createMotionList(element) }
-        cursorList.motion.measure()
+        onMounted(moveCursors)
+        onUpdated(moveCursors)
+        onBeforeUnmount(() => cursorList?.motion.destroy())
       }
-      onMounted(moveCursors)
-      onUpdated(moveCursors)
-      onBeforeUnmount(() => cursorList?.motion.destroy())
       watch(panelStatus, (status) => {
         state.filters.resolved = status === "resolved"
       })
@@ -892,7 +895,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
           nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions("layer") }))
-          nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
+          if (roomsAvailable) nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
           const bar = selected.value
@@ -1018,7 +1021,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   function toolbar(): VNode {
     void tick.value
     if (markerAvailable && marking.value) return markerToolbar()
-    const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
+    const people = roomsAvailable && showPresence ? others(room?.people() ?? [], me.value?.id) : []
     const avatars = people.slice(0, 5).map(({ person, tabs }) =>
       h("span", { class: "avatar", key: person.id, title: tabs > 1 ? `${person.name} · ${tabs} tabs` : person.name, style: { background: person.color } }, person.image ? h("img", { src: person.image, alt: "" }) : initials(person.name)))
     const peopleLabel = `${people.length} other ${people.length === 1 ? "person" : "people"} on this page`
@@ -1259,7 +1262,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const field = target ? fieldElementOf(target) : undefined
         if (field !== hover.value) hover.value = field
       }
-      if (!room || !target || !showPresence) return
+      if (!roomsAvailable || !room || !target || !showPresence) return
       const box = target.getBoundingClientRect()
       room.setLocal("cursor", {
         selector: selectorOf(target),

@@ -52,7 +52,7 @@ describe("built page tools and hosted bundles", () => {
     expect(tools).not.toContain("WebSocket")
     expect(tools).not.toContain("domToCanvas")
     expect(tools).not.toContain("modern-screenshot")
-    expect(tools).not.toContain("Comment on the highlighted area (Enter)")
+    expect(tools).not.toContain("connectRealtimeRoom")
     expect(tools).not.toContain("Saved as a draft. Publish it in the Console.")
   })
 })
