@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { deferred } from "./support/deferred.ts"
 
 import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
 import type { QueueJob } from "../src/types.ts"
@@ -139,14 +140,6 @@ function createFakePool(store: FakeStore) {
   }
 
   return new FakePool()
-}
-
-function deferred<T = void>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
 }
 
 function makeJob(queue = "jobs"): FakeJobRow {
