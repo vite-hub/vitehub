@@ -148,19 +148,13 @@ async function readPage(name: string, definition: SearchDefinition, after: strin
   })
 }
 
-function replacedRow(result: unknown): boolean {
-  if (Array.isArray(result)) return result.length > 0
-  if (!isRecord(result)) return false
-  return result.rowsAffected === 1 || (isRecord(result.meta) && Number(result.meta.changes) > 0)
-}
-
 async function writePage(db: SearchBatchDatabase, name: string, definition: SearchDefinition, entries: readonly SearchEntry[], cursor: SearchRebuildCursor): Promise<boolean> {
   const statements = searchStatements(db)
   const ids = entries.map(entry => entry.id)
   const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
   const absent = entries.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
-  const firstReplacement = writes.length
+  const replacementResults: number[] = []
   const replaced: SearchEntry[] = []
   if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
     const latest = await readPage(name, definition, cursor.after)
@@ -169,6 +163,7 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
       const current = stored.get(entry.id)
       if (!current || sameText(current.fields, entry)) continue
       writes.push(...statements.replace(current, entry))
+      replacementResults.push(writes.length - 1)
       replaced.push(entry)
     }
   }
@@ -177,7 +172,7 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
   cursor.added += absent.length
   if (!replaced.length) return true
   const written = new Map((await statements.stored(name, replaced.map(entry => entry.id))).map(entry => [entry.id, entry.fields]))
-  if (Array.isArray(results)) cursor.updated += results.slice(firstReplacement, firstReplacement + replaced.length).filter(replacedRow).length
+  if (Array.isArray(results)) cursor.updated += replacementResults.filter(index => results[index].length > 0).length
   return replaced.every(entry => written.has(entry.id) && sameText(written.get(entry.id)!, entry))
 }
 

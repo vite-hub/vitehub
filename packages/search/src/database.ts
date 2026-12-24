@@ -184,7 +184,10 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       db.insert(rows).values({ idx: index, id: entry.id }).onConflictDoNothing(),
       insertText(index, entry, true),
     ]),
-    replace: (stored, entry) => [db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(and(eq(entries.rowid, stored.row), ...[entries.f0, entries.f1, entries.f2, entries.f3].map((column, position) => eq(column, stored.fields[position] ?? ""))))],
+    replace: (stored, entry) => [
+      db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(and(eq(entries.rowid, stored.row), ...[entries.f0, entries.f1, entries.f2, entries.f3].map((column, position) => eq(column, stored.fields[position] ?? "")))),
+      db.select({ row: rows.row }).from(rows).where(and(eq(rows.row, stored.row), sql`changes() > 0`)),
+    ],
     removeRows: list => [
       db.delete(entries).where(sql`${entries.rowid} in (select value from json_each(${JSON.stringify(list)}))`),
       db.delete(rows).where(sql`${rows.row} in (select value from json_each(${JSON.stringify(list)}))`),

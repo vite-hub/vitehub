@@ -12,6 +12,7 @@ import { Miniflare } from "miniflare"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
 import { toMigrationSql } from "../../database/src/internal/contributed-migrations.ts"
+import { createCloudflareD1HttpDb } from "../../database/src/runtime/d1-http.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/index.ts"
 import { searchOperations } from "../src/operations.ts"
@@ -157,6 +158,22 @@ async function rebuildAll(name: string): Promise<SearchRebuildResult[]> {
 function counts(result: SearchRebuildResult) {
   return { added: result.added, updated: result.updated, removed: result.removed, rows: result.rows, done: !result.next }
 }
+
+it("counts replacements over D1 HTTP when the endpoint only returns rows", async () => {
+  const client = createClient({ url: ":memory:" })
+  for (const statement of migration("sqlite")) await client.execute(statement)
+  const db = createCloudflareD1HttpDb({ token: "test", url: "https://example.com/raw" }, {}, async (_, init) => {
+    const body = JSON.parse(String(init?.body))
+    const results = await client.batch((body.batch ?? [body]).map(({ sql, params }: { sql: string, params: string[] }) => ({ sql, args: params })))
+    return Response.json({ success: true, result: results.map(({ columns, rows }) => ({ success: true, results: { columns, rows: rows.map(row => Array.from(row)) } })) })
+  })
+  let title = "First"
+  const index = defineSearch({ fields: ["title"], rows: () => [{ id: "1", title }] })
+  installSearch({ indexes: { notes: index }, useDatabase: () => db })
+  expect((await rebuildSearch("notes"))[1]).toMatchObject({ added: 1 })
+  title = "Second"
+  expect((await rebuildSearch("notes"))[1]).toMatchObject({ updated: 1 })
+})
 
 describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgresHarness]])("search on %s", (name, createHarness) => {
   let harness: Harness
