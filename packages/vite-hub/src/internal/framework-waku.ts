@@ -66,9 +66,11 @@ export function vitehub(options: ViteHubOptions = {}): PluginOption {
       handler(config, env) {
         written = listThatHolds(own, config.plugins ?? []) ?? []
         const base = routeBase(config)
-        const externalAssets = env.command === "build" && /^(?:https?:)?\/\//i.test(config.base ?? "")
+        const route = config.define?.[routeKey]
+        const separateAssets = env.command === "build" && config.base !== undefined
+          && (route !== undefined ? route !== JSON.stringify(config.base) : /^(?:https?:)?\/\//i.test(config.base))
         return {
-          ...externalAssets ? {} : { base },
+          ...separateAssets ? {} : { base },
           ...config.define?.[routeKey] !== undefined ? { define: { [routeKey]: JSON.stringify(base) } } : {},
         }
       },

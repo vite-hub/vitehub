@@ -183,7 +183,7 @@ describe("the build half of the framework host", () => {
     }
   })
 
-  it.each(["https://cdn.example.com/assets/", "//cdn.example.com/assets/"])("keeps Waku build assets at %s", async (base) => {
+  it.each(["/static/", "./", "https://cdn.example.com/assets/", "//cdn.example.com/assets/"])("keeps Waku build assets at %s", async (base) => {
     const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
     const builder = await createBuilder({
       configFile: false, logLevel: "silent", root: await app(), nitro: { baseURL: "/docs/" },
