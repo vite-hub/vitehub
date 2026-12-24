@@ -60,7 +60,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
-import { sessionFilterGroups as buildSessionFilterGroups, sessionAgentScope } from "./console-session-filters";
+import { createSessionFilterHandler, sessionFilterGroups as buildSessionFilterGroups, sessionAgentScope } from "./console-session-filters";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
@@ -699,35 +699,11 @@ async function applySessionFilters(): Promise<void> {
   });
 }
 
-function selectCapability(capabilityId?: string): void {
-  if (selectedCapabilityId.value === capabilityId) return;
-  selectedCapabilityId.value = capabilityId;
-  void applySessionFilters();
-}
-
-function selectTriggeredBy(triggeredBy?: string): void {
-  if (selectedTriggeredBy.value === triggeredBy) return;
-  selectedTriggeredBy.value = triggeredBy;
-  void applySessionFilters();
-}
-
-function selectOrigin(origin?: string): void {
-  if (selectedOrigin.value === origin) return;
-  selectedOrigin.value = origin;
-  void applySessionFilters();
-}
-
-function updateSessionFilters(ids: string[]): void {
-  const items = sessionFilterGroups.value.flatMap((group) => group.items).filter((item) => ids.includes(item.id));
-  const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
-  const added = items.find((item) => !previous.has(item.id));
-  if (added?.kind === "capability") return selectCapability(added.value);
-  if (added?.kind === "triggeredBy") return selectTriggeredBy(added.value);
-  if (added?.kind === "origin") return selectOrigin(added.value);
-  if (selectedCapabilityId.value && !items.some((item) => item.kind === "capability")) selectCapability(undefined);
-  if (selectedTriggeredBy.value && !items.some((item) => item.kind === "triggeredBy")) selectTriggeredBy(undefined);
-  if (selectedOrigin.value && !items.some((item) => item.kind === "origin")) selectOrigin(undefined);
-}
+const updateSessionFilters = createSessionFilterHandler(
+  { capability: selectedCapabilityId, triggeredBy: selectedTriggeredBy, origin: selectedOrigin },
+  () => sessionFilterGroups.value,
+  applySessionFilters,
+);
 
 function toggleAgentList(): void {
   agentListOpen.value = !agentListOpen.value;

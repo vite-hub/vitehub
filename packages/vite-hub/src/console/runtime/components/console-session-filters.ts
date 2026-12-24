@@ -41,3 +41,26 @@ function capabilityLabel(id: string): string {
 export function sessionAgentScope(agent: string | undefined, scope: unknown) {
   return scope === "all" ? undefined : agent || undefined;
 }
+
+export function createSessionFilterHandler(
+  filters: Record<SessionFilterItem["kind"], { value: string | undefined }>,
+  groups: () => ReturnType<typeof sessionFilterGroups>,
+  apply: () => Promise<void>,
+) {
+  function select(kind: SessionFilterItem["kind"], value?: string) {
+    if (filters[kind].value === value) return;
+    filters[kind].value = value;
+    void apply();
+  }
+
+  function updateSessionFilters(ids: string[]) {
+    const items = groups().flatMap(group => group.items).filter(item => ids.includes(item.id));
+    const added = items.find(item => filters[item.kind].value !== item.value);
+    if (added) return select(added.kind, added.value);
+    for (const kind of ["capability", "triggeredBy", "origin"] as const) {
+      if (filters[kind].value && !items.some(item => item.kind === kind)) select(kind);
+    }
+  }
+
+  return updateSessionFilters;
+}

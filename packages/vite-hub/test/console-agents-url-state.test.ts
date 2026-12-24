@@ -23,7 +23,8 @@ interface AgentsState {
   inspectorOpenPaths: string[]
   inspectorSelectedPath: string | undefined
   inspectorTab: string
-  selectCapability: (id?: string) => void
+  triggeredByValues: string[]
+  updateSessionFilters: (ids: string[]) => void
   selectedCapabilityId: string | undefined
   selectedTriggeredBy: string | undefined
   selectInvocation: (invocation: { agent: string, id: string }) => Promise<void>
@@ -82,7 +83,8 @@ it("keeps the filters and the details panel when another session opens, and Back
 
 it("writes a changed filter and closes the details panel", async () => {
   const { router, state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&details=open")
-  state.selectCapability(undefined)
+  state.triggeredByValues = ["Maxi"]
+  state.updateSessionFilters(["triggeredBy:Maxi"])
   await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe("/agents/support?triggeredBy=Maxi"))
   expect(state.detailsOpen).toBe(false)
 })
