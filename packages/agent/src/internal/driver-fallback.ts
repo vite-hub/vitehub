@@ -1,3 +1,4 @@
+import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { StreamEvent } from "../messages.ts"
 import { progressEvents } from "./gateway-key-failover.ts"
@@ -41,7 +42,7 @@ export async function* failOverDriver<TDriver>(
       error = agentDiagnostics.AGENT_R0726({ message: withheld.error })
     }
     catch (failure) {
-      if (progressed || stopSignal?.aborted) {
+      if (progressed || stopSignal?.aborted || getViteHubErrorShape(failure)?.code === "AGENT_PLUGIN_PROMPT_DENIED") {
         if (withheld) yield withheld
         throw failure
       }

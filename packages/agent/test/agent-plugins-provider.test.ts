@@ -8,6 +8,7 @@ import type { HarnessEvent, Session } from "ai-harnesses"
 const harness = vi.hoisted(() => ({
   turns: [] as Array<(mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<HarnessEvent[]>>,
   prompts: [] as string[],
+  usage: [] as Array<Extract<HarnessEvent, { type: "terminal" }>["usage"]>,
 }))
 
 vi.mock("ai-harnesses", () => ({
@@ -28,7 +29,7 @@ vi.mock("ai-harnesses", () => ({
           return {
             events: (async function* () {
               yield* events
-              yield { outcome: "completed", type: "terminal" } as HarnessEvent
+              yield { outcome: "completed", type: "terminal", usage: harness.usage.shift() } as HarnessEvent
             })(),
             id: `turn-${harness.prompts.length}`,
             interrupt: async () => {},
@@ -42,7 +43,7 @@ vi.mock("ai-harnesses", () => ({
 }))
 
 import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
-import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, fallbackDriver, runAgent } from "../src/index.ts"
 import { createPluginHooks } from "../src/internal/plugin-hook-host.ts"
 import { loadPlugin } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
@@ -56,6 +57,7 @@ let plugin: HookedPlugin | undefined
 beforeEach(() => {
   harness.turns.length = 0
   harness.prompts.length = 0
+  harness.usage.length = 0
 })
 
 afterEach(async () => {
@@ -123,7 +125,9 @@ it("does not send a prompt cancelled during UserPromptSubmit", async () => {
 
 it("keeps a denied prompt from Codex and gives the reason to the caller", async () => {
   plugin = await hookedPlugin({ UserPromptSubmit: `print({ decision: "deny", reason: "No trips on Sunday." })` })
-  const [error] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Plan my trip." })
+  const driver = fallbackDriver([codexDriver(), claudeCodeDriver()])
+  const [error] = await runAgent(providerAgent(plugin.root, driver).agent, { prompt: "Plan my trip." })
+  expect(await plugin.inputs("UserPromptSubmit")).toHaveLength(1)
   expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED", message: expect.stringContaining("No trips on Sunday.") })
   expect(harness.prompts).toEqual([])
 })
@@ -145,6 +149,28 @@ it("runs PreToolUse and PostToolUse around the ViteHub tools that Codex calls an
   expect(reports[0]!.message).toContain("not for the tools of codex itself")
 })
 
+it("returns PostToolUse recovery context with an MCP error", async () => {
+  plugin = await hookedPlugin({ PostToolUse: `print({ additional_context: "Try another city." })` })
+  const seen: unknown[] = []
+  harness.turns.push(callLookupOverMcp(seen))
+  const { agent, lookup } = providerAgent(plugin.root)
+  lookup.mockRejectedValueOnce(new Error("Weather unavailable"))
+  const [error] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(seen).toEqual([expect.objectContaining({ isError: true })])
+  expect(JSON.stringify(seen)).toContain("Try another city.")
+})
+
+it("keeps SessionStart context when a replacement driver starts", async () => {
+  plugin = await hookedPlugin({ SessionStart: `print({ additional_context: "START_MARKER" })` })
+  harness.turns.push(async () => { throw new Error("Cannot start") })
+  const driver = fallbackDriver([codexDriver(), claudeCodeDriver()])
+  const [error] = await runAgent(providerAgent(plugin.root, driver).agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(await plugin.inputs("SessionStart")).toHaveLength(1)
+  expect(harness.prompts[1]).toContain("START_MARKER")
+})
+
 it("keeps a ViteHub tool call that PreToolUse denies from running", async () => {
   plugin = await hookedPlugin({ PreToolUse: `print({ decision: "deny", reason: "No weather today." })` })
   const seen: unknown[] = []
@@ -159,12 +185,17 @@ it("keeps a ViteHub tool call that PreToolUse denies from running", async () => 
 
 it("starts one more Codex turn with the reasons when Stop asks to continue", async () => {
   plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Run the tests." })` })
+  harness.usage.push(
+    { usageScope: "main_agent", usageStatus: "partial", hasSubagents: true, inputTokens: 7, outputTokens: 3 },
+    { usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 5, outputTokens: 2 },
+  )
   harness.turns.push(async () => [{ id: "first", phase: "final", text: "First.", type: "text" } as HarnessEvent])
   harness.turns.push(async () => [{ id: "second", phase: "final", text: "Tested.", type: "text" } as HarnessEvent])
   const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
   expect(error).toBeUndefined()
   expect(harness.prompts).toEqual([expect.stringContaining("Fix it."), "Run the tests."])
   expect(result?.text).toContain("Tested.")
+  expect(result?.usageRecord?.usage).toMatchObject({ inputTokens: 12, outputTokens: 5, totalTokens: 17, details: { usageStatus: "partial", hasSubagents: true } })
   expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
 })
 

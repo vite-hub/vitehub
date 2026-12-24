@@ -34,6 +34,7 @@ import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  sessionContext?: (nativePlugins?: readonly string[]) => string[]
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
   run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal, nativePlugins?: readonly string[]) => Promise<PluginHookEventRun<TEvent> | undefined>
   report: (plugin: string, report: PluginReport) => Promise<void>
@@ -122,7 +123,8 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     acceptedSteering(texts) { fallback.push(...texts) },
     fallbackPrompt: () => fallback.join("\n\n"),
     async submit(prompt) {
-      const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
+      const start = options.newSession ? await run("SessionStart", {}) : undefined
+      const started = options.newSession ? hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
       fallback.push(prompt)

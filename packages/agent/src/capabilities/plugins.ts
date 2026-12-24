@@ -150,7 +150,11 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         }
         return { ...await loadPlugin({ ...await pending, components, key }), native: native.has(key) }
       }))
-      for (const plugin of plugins) reportUnmediatedHooks(plugin, context.agentDriver)
+      const driver = context.agentDriver
+      const drivers = isRecord(driver) && Array.isArray(driver.fallbacks) ? [driver, ...driver.fallbacks] : [driver]
+      for (const plugin of plugins) {
+        for (const candidate of drivers) reportUnmediatedHooks(plugin, candidate)
+      }
       setLoadedPlugins(context.context, plugins)
       await mcp.resolve(context)
 

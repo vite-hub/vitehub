@@ -46,7 +46,7 @@ import { driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
-import { appendLatestFinalText, streamAgentOutputToEvents } from "./agent-output.ts"
+import { appendLatestFinalText, combineCallRecords, sumCallUsage, streamAgentOutputToEvents } from "./agent-output.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
@@ -68,7 +68,7 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
+import { PluginToolFailure, approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
@@ -1570,7 +1570,10 @@ async function startToolServer(
             }
           }
         }
-        return { content: [{ text: formatRuntimeDiagnosticError(toolError), type: "text" }], isError: true }
+        const text = toolError instanceof PluginToolFailure
+          ? [formatRuntimeDiagnosticError(toolError.cause), ...toolError.context].join("\n\n")
+          : formatRuntimeDiagnosticError(toolError)
+        return { content: [{ text, type: "text" }], isError: true }
       }
     })()
     activeExecutions.add(execution)
@@ -2629,7 +2632,9 @@ async function* runProvider<
       rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
     }
     const toolTitles = new Map<string, string>()
-    const usageAccumulator: ProviderInvocationUsageAccumulator = {
+    const completedUsage: AgentUsageRecord[] = []
+    let turnUsage: AgentUsageRecord | undefined
+    const newAccumulator = (): ProviderInvocationUsageAccumulator => ({
       cachedInputTokens: 0,
       cachedInputTokensComplete: true,
       calls: [],
@@ -2639,7 +2644,8 @@ async function* runProvider<
       reasoningOutputTokens: 0,
       reasoningOutputTokensComplete: true,
       observedPartition: false,
-    }
+    })
+    let usageAccumulator = newAccumulator()
     if (effectiveSignal?.aborted) abort()
     else effectiveSignal?.addEventListener("abort", abort, { once: true })
     await Promise.race([traceAgentInputAttachments({
@@ -2689,8 +2695,22 @@ async function* runProvider<
       }).map(event => event.type === "usage" && gateway?.keyLabel
         ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
         : event)
-      if (!auxiliary) for (const event of normalized) {
-        if (event.type === "usage") rememberProviderUsage(context.context, event.usageRecord)
+      if (completedUsage.some(record => record.usage) && current.value.type === "terminal" && !turnUsage && !normalized.some(event => event.type === "usage")) {
+        normalized.unshift({ type: "usage", usageRecord: { model: options.model, provider: options.provider } })
+      }
+      for (const event of normalized) {
+        if (event.type !== "usage") continue
+        turnUsage = event.usageRecord
+        if (completedUsage.length) {
+          const records = [...completedUsage, turnUsage]
+          const combined = combineCallRecords(records, sumCallUsage(records.map(record => record.usage)))!
+          if (!combined.usage) continue
+          const details = { ...combined.usage.details }
+          if (records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
+          if (records.some(record => record.usage?.details?.hasSubagents)) details.hasSubagents = true
+          event.usageRecord = { ...combined, usage: { ...combined.usage, details } }
+        }
+        if (!auxiliary) rememberProviderUsage(context.context, event.usageRecord)
       }
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
@@ -2746,6 +2766,9 @@ async function* runProvider<
       }
       if (state.caught) throw state.caught
       if (continuation) {
+        completedUsage.push(turnUsage ?? { model: options.model, provider: options.provider })
+        turnUsage = undefined
+        usageAccumulator = newAccumulator()
         state.completed = false
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
