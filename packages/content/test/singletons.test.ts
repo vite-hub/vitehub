@@ -1,36 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 import { z } from "zod"
 
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { parseDocumentFile, renderDocumentFile } from "../src/documents.ts"
 import { documents, singleton } from "../src/collections.ts"
-import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { contentConsoleSection } from "../src/vite.ts"
-import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
+import { createTempDir, rejection } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { AnyContentCollection, ContentAuthorizeContext, ContentDocument, ContentDocumentStatus, ContentFormat, ContentSingleton } from "../src/index.ts"
-
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
-async function temporaryRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-single-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  return root
-}
-
-function historyWorkspace(): Promise<string> {
-  return createHistoryWorkspace(cleanup)
-}
 
 const settingsFields = {
   title: z.string().min(1),
@@ -40,8 +21,8 @@ const settingsFields = {
 }
 
 async function setup(path = "settings.json", authorize: (context: ContentAuthorizeContext) => boolean = () => true) {
-  const workspace = await historyWorkspace()
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     collections: {
       settings: singleton({ path, fields: settingsFields }),
@@ -49,9 +30,7 @@ async function setup(path = "settings.json", authorize: (context: ContentAuthori
       posts: documents({ path: "posts/*.md", fields: { title: z.string(), author: z.object({ name: z.string(), url: z.url().optional() }).optional() } }),
     },
     authorize,
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   return { content, workspace, settings: content.collection("settings"), authors: content.collection("authors"), posts: content.collection("posts") }
 }
 
@@ -60,16 +39,6 @@ const site = {
   description: "Server primitives for any host.",
   social: ["https://github.com/vite-hub", "https://x.com/vitehub"],
   theme: { accent: "#000", dark: true },
-}
-
-async function rejection(promise: Promise<unknown>): Promise<any> {
-  try {
-    await promise
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the promise to reject.")
 }
 
 describe("document formats", () => {
@@ -280,9 +249,9 @@ describe("singletons in the Console", { timeout: 30_000 }, () => {
   })
 
   it("keeps the Content section for collections defined with singleton()", async () => {
-    const root = await temporaryRoot()
-    await mkdir(join(root, "server"), { recursive: true })
-    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { singleton } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { settings: singleton({ path: "settings.json", fields: {} }) } })\n`)
+    const root = await createTempDir("vitehub-content-single-", {
+      "server/content.ts": `import { defineContent } from "vite-hub/content"\nimport { singleton } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { settings: singleton({ path: "settings.json", fields: {} }) } })\n`,
+    })
     await expect(contentConsoleSection.entry({ projectRoot: root })).resolves.toBe(join(root, "server/content.ts"))
   })
 })

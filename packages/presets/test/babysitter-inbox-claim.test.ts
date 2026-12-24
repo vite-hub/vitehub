@@ -376,6 +376,26 @@ test('claims main repairs, then priority-labelled PRs, before reviewed heads', a
   } finally { await inbox.close() }
 })
 
+test('repository priority only advances comparable work by the configured minutes', async () => {
+  let now = Date.now()
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: ['org/app', 'org/lib', 'org/core'],
+    clock: () => now, priorityLabels: ['urgent'], repositoryPriorityMinutes: { 'Org/Lib': 5, 'org/core': 10 } })
+  try {
+    const seed = (repository: string, number: number, labels: string[] = []) => inbox.seed(repository, {
+      number, state: 'open', head: { sha: 'h' + number, ref: 'fix-' + number }, base: { ref: 'main' }, labels,
+    })
+    await seed('org/app', 1)
+    now += 11 * 60_000
+    await seed('org/app', 2)
+    await seed('org/lib', 3)
+    await seed('org/core', 4)
+    await seed('org/app', 5, ['urgent'])
+    const claims = await inbox.claim(5)
+    assert.deepEqual(claims.map(c => c.snapshot.number), [5, 1, 4, 3, 2])
+    assert.equal(inbox.isPriority(claims[2]!.snapshot.pr), false)
+  } finally { await inbox.close() }
+})
+
 test('a main repair never exhausts its no-progress budget', async () => {
   const repository = 'vite-hub/vitehub'
   const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { noProgress: 1 }, mainRepairBranchPrefix: 'repair-main-' })

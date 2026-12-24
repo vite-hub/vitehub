@@ -83,6 +83,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `noProgressBudget` | `3` | Passes on one head that can end without a push or a recorded wait. Then the PR waits for a new head or a person's comment. `false` turns it off. |
 | `dailyPassBudget` | `16` | Model passes per PR in a rolling 24 hours. Then the PR parks until its oldest pass is 24 hours old ([Limit passes per pull request](#limit-passes-per-pull-request)). `false` turns it off. |
 | `dailyPushBudget` | `false` | Repair pushes per PR in a rolling 24 hours ([Limit pushes per pull request](#limit-pushes-per-pull-request)). `false` turns it off. |
+| `repositoryPriorityMinutes` | `{}` | Give a repository a head start in whole minutes among otherwise equal PRs. Keys are case-insensitive `owner/name` pairs. All budgets still apply. |
 | `priorityLabels` | `[]` | Labels that put a PR first in the queue, after main repairs, and exempt it from `dailyPassBudget` and `dailyPushBudget`. Matched case-insensitively. |
 | `mainRepairBranchPrefix` | None | Head branch prefix of PRs that repair the base branch, such as `'repair-main-'`. These PRs go first in the queue, and `noProgressBudget` never stops them. |
 | `mainRepair` | `false` | Open a pull request that repairs the default branch when a watched workflow fails on it: `{ workflows, repositories, stuckJobMinutes }`. Needs `mainRepairBranchPrefix` ([Repair a red default branch](#repair-a-red-default-branch)). |
@@ -91,7 +92,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `minorReviewRounds` | `false` | Heads in a row whose automated review has no valid finding above P2. Then automated review settles as if `reviewPushBudget` were spent ([Stop review ping-pong](#stop-review-ping-pong)). Needs `reviewPushBudget`. |
 | `reviewConvergencePushes` | `false` | Review-driven pushes after which each pass is asked to fix a recurring class of finding at its root instead of one more case. |
 | `ignoreAssessedBotThreads` | `false` | Unresolved review threads with only bot comments stop blocking a direct merge and stop waking the PR once a pass assessed their comments. |
-| `codeReview` | `false` | Each pass reviews the commit it leaves with a read-only reviewer subagent, fixes the valid P0 and P1 findings, and keeps the review off GitHub. `{ maxRounds, instructions }` caps reviewer rounds per pass (default `3`) and replaces the built-in instructions ([In-pass code review](#in-pass-code-review)). |
+| `codeReview` | `false` | Each selected pass asks a reviewer to check the commit it leaves, fixes the valid P0 and P1 findings, and keeps the review off GitHub. `{ maxRounds, instructions }` caps reviewer rounds per pass (default `3`) and replaces the built-in instructions ([In-pass code review](#in-pass-code-review)). |
 | `install` | `true` | Host install before the model starts. `true` runs a frozen pnpm, npm, or Yarn install from the lockfile. `{ command, args }` replaces the command, `{ cache: { directory, entries } }` sets the pnpm cache, `{ concurrency }` sets parallel installs (default `2`), `{ required: true }` parks the PR on failure (default `false`), and `{ refreshes }` limits `refreshDependencies` calls per pass (default no limit). `false` skips it. See [Dependency installation](#dependency-installation). |
 | `ciRecovery` | `true` | Rerun failed GitHub Actions runs once before a model pass repairs them. |
 | `warmWorkspaces` | `false` | Keep one workspace per open PR between passes, so a pass on the head the last pass left skips the clone, copy, and install. `{ resumeThreads: true }` also continues the last pass's provider thread. `{ budgetGb, idleDays, minFreePercent, sweepMinutes }` bound the disk it uses ([Warm workspaces](#warm-workspaces)). |
@@ -362,7 +363,9 @@ Two pull requests that change the same file can both pass checks and still break
 
 Failed checks from an older base get up to two retests every six hours, when the base recovered from one of them: the check failed on one of the last 50 base commits, passes on a newer one, and none of the failed checks still fails on the base. A check that is unfinished, cancelled, or never runs on the base proves nothing, so the pull request gets a model pass instead. Neither an update nor a retest starts a model pass.
 
-The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, pull requests that close issues when `issuePriorityOwner` is set, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+
+With `repositoryPriorityMinutes: { "org/core": 10 }`, the queue counts a PR from `org/core` as ten minutes older for that last comparison. A PR from another repository that has waited eleven minutes still comes before a new one from `org/core`. This setting does not add repositories to the filter or change when a retry becomes eligible.
 
 ### Stacked pull requests
 
@@ -457,6 +460,10 @@ Review bots rarely run out of findings, but after a few rounds they are mostly e
 
 `codeReview: {}` replaces a review bot with a review inside the pass. Before the pass pushes, or for a head no earlier pass reviewed, the worker starts a reviewer subagent (`spawn_agent` in Codex, the Task tool in Claude Code). The reviewer reads the diff against the PR's base and returns a JSON verdict with P0, P1 and P2 findings. The worker checks each finding, fixes the valid P0 and P1 ones, and starts another round for the new commits only after a P0 or a large P1 fix, up to `maxRounds` rounds per pass (default `3`).
 
+Set `codeReview.repositories` to an array of owner/repo names to limit review to those repositories. Names ignore case. An empty array disables review. Omit the list to review all repositories.
+
+A native subagent can inherit the worker's write access. For separate permissions, set `codeReview.review` to an async function. The worker calls `reviewCommit` without arguments. The host calls your function with `{ cwd, base, head, instructions, signal }` for the current commit. Run the reviewer with read-only access, stop on abort and return its JSON verdict as a string. The host enforces `maxRounds` for this tool. Each call reviews the full range.
+
 The review never reaches GitHub. The pass reports it in its result as `codeReview: { head, rounds, verdict, findings }`, the host logs `babysitter.code_review.reported`, and a later pass on the same head is told the head already had its review. The reviewer follows `codeReviewInstructions`, exported from `@vite-hub/presets/babysitter` and adapted from Pullfrog's review mode; `instructions` replaces it. A review bot in `reviewChecks` keeps gating merges until you remove it.
 
 ### Limit passes per pull request
@@ -513,7 +520,7 @@ When the process temporary directory is inside the service working directory, th
 
 ### Warm workspaces
 
-By default, every pass clones the repository, copies it into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
+By default, every pass clones the repository's default branch and the PR's base branch, copies the clone into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
 
 - A pass keeps the workspace when the previous pass finished without an error, it starts on the head that pass pushed or left, and the tracked tree is clean. `node_modules` and build caches stay, and the install is skipped while `.git/vitehub-install.json` matches the dependency inputs.
 - Any other pass empties the workspace and checks the head out again. The pnpm store in `.git/vitehub-install-home` stays, so the install links instead of downloading.
