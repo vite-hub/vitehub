@@ -1653,13 +1653,16 @@ async function createAgent(
       // SAFETY: The wrapper preserves all SDK settings and the tool signatures returned by prepareCall.
       ...(prepared ? { prepareCall: prepared.preparePluginCall as never } : {}),
       instructions,
+      // SAFETY: Step logging wraps the resolved model with the SDK’s own language model middleware.
       model: agentModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
       ...(steering && !plugins ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
       // SAFETY: Repair selection above normalizes every supported repair callback to the AI SDK contract.
       repairToolCall: repairToolCall as never,
+      // SAFETY: The merged SDK settings supply a stop condition or fall back to the SDK step counter.
       stopWhen: ((settings as Record<string, unknown>).stopWhen ?? isStepCount(stepLimit ?? 20)) as never,
+      // SAFETY: Tool preparation converts schemas for the SDK and the budget and replay wrappers preserve each signature.
       ...(Object.keys(toolSet).length ? { tools: toolSet as never } : {}),
     }),
     // SAFETY: The resolved driver model and its middleware wrappers implement the AI SDK model contract.
@@ -1689,6 +1692,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         throw error
       })
       if (context.workspace && tools && "materialize_sources" in tools) {
+        // SAFETY: createAgent returns the same Agent tool set that it passes to preparePluginCalls.
         await reportWorkspaceMaterialization(tools as AgentToolSet, context.toolStepReporter)
       }
       const usageCapture = createUsageCapture(context.executionBudget)
