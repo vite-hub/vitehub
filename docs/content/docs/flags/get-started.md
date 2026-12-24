@@ -120,8 +120,9 @@ pnpm vitehub flags explain newEditor <USER_ID>
 newEditor is true from the stored rule, which names the user.
 Rule: {"value":true,"users":["<USER_ID>"]}
 Choice: -
-Role: not given, so a rule or default that reads a role sees none. Pass --role to check it.
 ```
+
+`explain` does not look up the user's role. If a rule or default reads the role, pass it with `--role admin` for an admin user.
 
 Check both visitors again, with no build and no restart:
 
@@ -130,7 +131,9 @@ curl -s -b cookies.txt http://localhost:3000/api/editor
 curl -s http://localhost:3000/api/editor
 ```
 
-The signed-in user gets `{"newEditor":true}` (and `New editor` on `/editor`). The anonymous visitor still gets `{"newEditor":false}` (and `Old editor`), because a rule with `--users` matches only signed-in users.
+The signed-in user gets `{"newEditor":true}`. The anonymous visitor still gets `{"newEditor":false}` (and `Old editor`), because a rule with `--users` matches only signed-in users.
+
+To see `New editor` on `/editor`, sign in as the same user in your browser. The browser does not share the session in `cookies.txt`.
 
 Now turn the flag off for everyone, including users who chose it:
 

@@ -51,7 +51,7 @@ Nuxt auto-imports `useFlags` and `refreshFlags` in Vue, and `useFlags` and `setF
 
 ## HTTP route
 
-`GET <base>_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT <base>_vitehub/flags/<name>` with `{ "value": true }` (or `null` to clear) stores a choice and answers `200` with the updated `{ flags, signedIn }`. Both answer `Cache-Control: private, no-store` and `Vary: cookie`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin answers `403`. A `PUT` for a flag that is not both `public` and `userChoice` answers `403` with [`FLAGS_CHOICE_REFUSED`](/docs/flags/diagnostics/flags_choice_refused) for every name, so the browser learns no flag names.
+`GET <base>_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT <base>_vitehub/flags/<name>` with `{ "value": true }` (or `{ "value": null }` to clear) stores a choice and answers `200` with the updated `{ flags, signedIn }`. Both answer `Cache-Control: private, no-store` and `Vary: cookie`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin answers `403`. A `PUT` for a flag that is not both `public` and `userChoice` answers `403` with [`FLAGS_CHOICE_REFUSED`](/docs/flags/diagnostics/flags_choice_refused) for every name, so the browser learns no flag names.
 
 ## Operations
 
@@ -60,7 +60,7 @@ Nuxt auto-imports `useFlags` and `refreshFlags` in Vue, and `useFlags` and `setF
 | `flags.list` | `vitehub flags list` | Lists the flags with their rules, and stored rules of flags that the code no longer has. |
 | `flags.set` | `vitehub flags set <flag> <value>` | Stores the rule of a flag. Each `set` replaces the whole rule, so pass every condition of `--users`, `--roles`, and `--percent` in one call. |
 | `flags.clear` | `vitehub flags clear <flag>` | Removes the stored rule. |
-| `flags.explain` | `vitehub flags explain <flag> [user] [--role]` | Shows the value for one user and where it comes from. |
+| `flags.explain` | `vitehub flags explain <flag> [user] [--role <role>]` | Shows the value for one user and where it comes from. |
 
 `vitehub flags explain` does not look up a user's role. Pass `--role` to check a rule or `default` that reads `user.role`:
 
