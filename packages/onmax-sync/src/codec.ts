@@ -138,6 +138,7 @@ function writeChain(pos: number, edits: Edit[], from: number, to: number) {
   let p = writeUint(pos, count * 2)
   const buf = p + count > scratch.length ? grow(p + count) : scratch
   for (let k = from; k < to; k++) {
+    // SAFETY: canChain checks that every edit in this range holds a single-character string.
     const code = (edits[k][3] as string).charCodeAt(0)
     if (code >= 0x80) {
       let run = ""

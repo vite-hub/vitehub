@@ -67,6 +67,7 @@ export function createPresence<State>(channel: Channel, actor: string = crypto.r
     if (state === null) {
       if (!states.delete(id)) return
     }
+    // SAFETY: Peers on this topic must agree on State. isFrame checks only the envelope.
     else states.set(id, state as State)
     changed()
   })
