@@ -56,7 +56,8 @@ Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links 
 | `@vite-hub/ui/highlight/core` | The Shiki highlighting behind Code-block with no Vue in it: `highlightCode`, and `createCodeHighlight`, where the last code you set wins | Where the lines go |
 | `@vite-hub/ui/diffs/core` | The Pierre diff and file views with no Vue in it: `createPierreDiff`, `createPierreFile`, `createPierreUnresolvedFile` and `createPierreCodeView` render into a host element and skip input with the same content | The host element and when to render |
 | `@vite-hub/ui/file-tree/core` | The Pierre file tree with no Vue in it: `createPierreFileTree` and `createFileTree` | The host element and the selected path |
-| `@vite-hub/ui/markdown/core` | What the Markdown renderers of React and Svelte share with no framework code in it: the component map, the parser plugins, KaTeX, and the lines of a code fence | The renderer and the components |
+| `@vite-hub/ui/markdown/core` | What the Markdown renderers of React and Svelte share with no framework code in it: the component map and the lines of a code fence | The renderer and the components |
+| `@vite-hub/ui/markdown/string-core` | The rest for a string of Markdown: the parser plugins, the feed that shows each parse in order, and KaTeX. It is a separate entry, so a document that is already parsed never loads the parser | The renderer and the components |
 | `@vite-hub/ui/playground` | Share links and zips for any playground, with no UI. It runs in Node too | Where the links and zips go |
 | `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Comark Vite plugin                                                              |
 | `@vite-hub/ui/styles.css` | The styles of every part | The `@vite-hub/kit` style family: `default.css`, or `default.scoped.css` next to Nuxt UI |

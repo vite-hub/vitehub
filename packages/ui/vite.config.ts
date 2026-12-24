@@ -107,6 +107,7 @@ export default defineConfig({
       "highlight/core": "src/highlight-core.ts",
       markdown: "src/markdown.ts",
       "markdown/core": "src/markdown-core.ts",
+      "markdown/string-core": "src/markdown-string-core.ts",
       editor: "src/editor.ts",
       playground: "src/playground.ts",
       "primitive-rail": "src/primitive-rail.ts",

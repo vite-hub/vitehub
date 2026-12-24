@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MarkdownDocument } from "@comark/svelte";
-  import { createMarkdownFeed, markdownParser, markdownPresetOptions } from "@vite-hub/ui/markdown/core";
   import type { MarkdownDocument as ParsedDocument, MarkdownNodeTransform, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
+  import { createMarkdownFeed, markdownParser, markdownPresetOptions } from "@vite-hub/ui/markdown/string-core";
   import { plugins as presetOf } from "comark-ui/svelte/plugins";
   import type { Component } from "svelte";
   import MarkdownMath from "./MarkdownMath.svelte";

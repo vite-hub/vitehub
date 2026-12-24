@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { rejectHtmlPlugin, resolveMarkdownComponents, type MarkdownPlugin } from "../src/internal/markdown-core.ts";
@@ -141,6 +141,18 @@ describe("markdown feed", () => {
     expect(errors).toHaveLength(1);
   });
 
+  it("drops the error of a parser that a newer one replaced after the newer one showed", async () => {
+    const documents: unknown[] = [];
+    const errors: unknown[] = [];
+    const feed = createMarkdownFeed(document => documents.push(document), error => errors.push(error));
+    feed.connect();
+    feed.feed(() => new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 20)), "old parser", false);
+    feed.feed(slowParse(1), "new parser", false);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(shown(documents)).toEqual(["new parser"]);
+    expect(errors).toEqual([]);
+  });
+
   it("makes a parser from the plugins of markdownPlugins, with none of Comark's own", async () => {
     const parse = markdownParser([], undefined, [{ name: "mark", post: (state) => { state.tree.meta.marked = true; } }]);
     const document = await parse("# Title\n\nA [link](https://example.com).", { streaming: false });
@@ -150,12 +162,26 @@ describe("markdown feed", () => {
 });
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const staticImports = (file: string) => [...readFileSync(resolve(root, file), "utf8").matchAll(/^\s*import\s[^;]*?from\s*["']([^"']+)["']/gm)].map(match => match[1] ?? "");
+const staticImports = (file: string) => [...readFileSync(resolve(root, file), "utf8").matchAll(/^\s*(?:import|export)\s[^;]*?from\s*["']([^"']+)["']/gm)].map(match => match[1] ?? "");
+
+function reachable(entry: string): string[] {
+  const seen = new Set<string>();
+  const queue = [entry];
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of staticImports(file)) {
+      if (specifier.startsWith(".")) queue.push(relative(root, resolve(root, dirname(file), specifier)));
+      else seen.add(specifier);
+    }
+  }
+  return [...seen];
+}
 
 describe("markdown loads the parser only for a string", () => {
-  it("keeps the parser plugins and KaTeX out of the core that a document reaches", () => {
-    expect(staticImports("src/internal/markdown-core.ts").filter(specifier => /plugins|katex|markdown-string/.test(specifier))).toEqual([]);
-    expect(staticImports("src/internal/markdown-string-core.ts").some(specifier => /plugins/.test(specifier))).toBe(true);
+  it("keeps the parser plugins and KaTeX out of everything that the entry of a document reaches", () => {
+    expect(reachable("src/markdown-core.ts").filter(specifier => /plugins|katex|markdown-string/.test(specifier))).toEqual([]);
+    expect(reachable("src/markdown-string-core.ts").some(specifier => /plugins/.test(specifier))).toBe(true);
   });
 
   it.each(["registry/markdown/react/markdown.tsx", "registry/markdown/svelte/Markdown.svelte"])("%s imports the string renderer only when a string comes in", (file) => {

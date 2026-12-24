@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { loadKatex, mathView } from "@vite-hub/ui/markdown/core";
-  import type { Katex } from "@vite-hub/ui/markdown/core";
+  import { loadKatex, mathView } from "@vite-hub/ui/markdown/string-core";
+  import type { Katex } from "@vite-hub/ui/markdown/string-core";
   import { onMount } from "svelte";
 
   let { content = "", class: className = "" }: { content?: string; class?: string } = $props();

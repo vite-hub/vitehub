@@ -54,8 +54,8 @@ export interface MarkdownFeed {
 /**
  * Parses each text that a stream feeds and shows every result in order, also when a newer text came in while it parsed.
  * A renderer that drops the result of a superseded text shows nothing until a stream that arrives faster than one
- * parse has stopped. A result that is older than the one already shown is dropped, which only happens when the parser
- * changes between two texts.
+ * parse has stopped. A result or an error that is older than the one already shown is dropped, which only happens when the
+ * parser changes between two texts.
  */
 export function createMarkdownFeed(apply: (document: MarkdownDocument) => void, fail: (error: unknown) => void): MarkdownFeed {
   let issued = 0;
@@ -75,7 +75,7 @@ export function createMarkdownFeed(apply: (document: MarkdownDocument) => void, 
         shown = turn;
         apply(document);
       }, (error: unknown) => {
-        if (live) fail(error);
+        if (live && turn >= shown) fail(error);
       });
     },
   };

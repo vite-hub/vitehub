@@ -1,8 +1,9 @@
 "use client";
 
 import { MarkdownDocument } from "@comark/react";
-import { createMarkdownFeed, loadKatex, markdownParser, markdownPresetOptions, mathView } from "@vite-hub/ui/markdown/core";
-import type { Katex, MarkdownDocument as ParsedDocument, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
+import type { MarkdownDocument as ParsedDocument, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
+import { createMarkdownFeed, loadKatex, markdownParser, markdownPresetOptions, mathView } from "@vite-hub/ui/markdown/string-core";
+import type { Katex } from "@vite-hub/ui/markdown/string-core";
 import { plugins as presetOf } from "comark-ui/react/plugins";
 import { Suspense, use, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
