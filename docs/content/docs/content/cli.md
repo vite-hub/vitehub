@@ -31,6 +31,8 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content trash [collection]` | List the documents deleted from the draft and not restored. |
 | `vitehub content restore <collection> [id] [--revision <id>]` | Save one document's version from an earlier revision as its draft, or without `--revision` its last version from the trash. |
 | `vitehub content purge [collection] [id] [--older-than <time>]` | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
+| `vitehub content revert <collection> <id>` | In a tenant, drop the tenant's change to a base document from the draft. |
+| `vitehub content rebase <collection> <id>` | In a tenant, merge the base changes into the tenant's change to a base document. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
 | `vitehub content schedule --at <time>` | Publish the listed drafts, exactly as listed, later. |
 | `vitehub content scheduled [collection] [id]` | List pending, overdue, and failed schedules. |
@@ -174,6 +176,18 @@ pnpm vitehub content purge --older-than 30d
 Use `restore posts hello --locale es` to restore only the Spanish version from the trash.
 
 `purge` drops the record for all locales, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
+
+## Base documents in a tenant
+
+In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the tenant selected with `--tenant` or the tenant that the request resolves to, or on the base content when it resolves none.
+
+```bash [Terminal]
+pnpm vitehub content status pages
+pnpm vitehub content rebase pages about --tenant a
+pnpm vitehub content revert pages about --tenant a
+```
+
+`status` and `list` note `base`, `override`, or `own` for each document, `hidden` for a base document the tenant hides, and `base changed` when the base changed since the tenant's change started. `delete` on a base document hides it for the tenant and asks `Delete? [y/N]` after `Hide pages/about for this tenant on the draft.` `revert` drops the tenant's change or hide, so the draft shows the base document. `rebase` merges the base changes into the tenant's change. When both changed the same field or words, it prints them, saves nothing, and exits 1; `--json` prints the `conflicts` and the `base` digest. To settle them, run `edit pages about --if-base-digest <digest>` and save the text you want. Closing the editor without a change keeps the tenant's text. Both fail if the draft changed after the read.
 
 ## Rename
 

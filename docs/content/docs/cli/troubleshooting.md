@@ -9,7 +9,7 @@ icon: i-lucide-life-buoy
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Unknown ViteHub CLI namespace` | The package plugin is missing or off. | Turn the feature on in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`. |
+| `Unknown ViteHub CLI command` | The package plugin is missing or off. | Turn the feature on in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`. |
 | `Unknown Definition kind` | No active package has that kind. | Use a kind from the printed list, or turn on the package. |
 | `Provision requires --host cloudflare\|vercel` | The host flag is misspelled, or the project host is not Cloudflare or Vercel. | Pass `--host cloudflare` or `--host vercel`. |
 | `INTERNAL_DEV_SERVER_NOT_FOUND` | A command that calls the app has no `--url`, and no dev server of this project is running. The CLI never guesses `localhost:5173`. | Start the dev server, such as with `pnpm dev`, or pass `--url` with the app URL. |

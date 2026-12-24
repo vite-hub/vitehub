@@ -489,7 +489,8 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
     if (!observation) continue
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
-    if (!partial && observation.name !== "agent.invocation.finish") continue
+    const importedError = observation.name === "agent.invocation.error" && observation.attributes?.["runtime.name"] === "import"
+    if (!partial && !importedError && observation.name !== "agent.invocation.finish") continue
     const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
     const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
     return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }

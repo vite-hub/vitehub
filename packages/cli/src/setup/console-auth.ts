@@ -231,7 +231,8 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
 const loginUsage = "vitehub login [--console <url>] [--no-open] [--json]"
 
 export const loginCommand: ViteHubCliCommand = {
-  description: `Sign in to a ViteHub Console with the device flow, and save an API key for this machine. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  description: `Sign in to a ViteHub Console and save an API key for this machine. It uses the device flow. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  group: "console",
   name: "login",
   usage: loginUsage,
   run: async (args, context) => {
@@ -265,7 +266,8 @@ export const loginCommand: ViteHubCliCommand = {
 const logoutUsage = "vitehub logout [--console <url>] [--json]"
 
 export const logoutCommand: ViteHubCliCommand = {
-  description: "Revoke the API key of `vitehub login` on the Console and remove it from this machine.",
+  description: "Revoke the API key of `vitehub login` and remove it from this machine. The Console stops accepting the key.",
+  group: "console",
   name: "logout",
   usage: logoutUsage,
   run: async (args, context) => {

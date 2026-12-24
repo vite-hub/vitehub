@@ -402,3 +402,65 @@ it("lists only the trash of the tenant in the input", async () => {
   expect(await run("purge", { collection: "posts", id: "in-a", tenant: "b" })).toMatchObject({ failure: { code: "CONTENT_NOT_IN_TRASH" }, ok: false })
   expect(await run("purge", { collection: "posts", id: "in-a", tenant: "a" })).toMatchObject({ ok: true })
 })
+
+it("reverts, rebases, and hides a base document for the tenant of the request", { timeout: 30_000 }, async () => {
+  const content = defineContent({
+    workspace: await historyWorkspace(cleanup),
+    tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+    collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  const base = content.base.collection("pages")
+  await base.save("about", { data: { title: "Base about" } })
+  await base.save("contact", { data: { title: "Base contact" } })
+  await content.base.publish()
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
+  const run = (name: string, input: object) => content.tenants.run(request, () => registry.call(`content.${name}`, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
+  const a = content.tenant("a").collection("pages")
+
+  await a.save("about", { data: { title: "About a" } })
+  await a.save("team", { data: { title: "Team of a" } })
+  await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+  await content.base.publish()
+  expect(await run("status", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { documents: [{ origin: "override", base: { changed: true } }] } })
+  expect(await run("list", { collection: "pages" })).toMatchObject({ ok: true, output: { items: [
+    { id: "about", origin: "override", baseChanged: true },
+    { id: "contact", origin: "base" },
+    { id: "team", origin: "own" },
+  ] } })
+
+  expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { collection: "pages", id: "about", digest: expect.any(String) } })
+  expect(await a.get("about", { ref: "draft" })).toMatchObject({ data: { title: "About a", summary: "New summary" } })
+
+  await a.save("about", { data: { title: "About a, again", summary: "New summary" } })
+  await base.save("about", { data: { title: "Base about, new", summary: "New summary" } })
+  expect(await run("list", { collection: "pages", ref: "published" })).toMatchObject({ ok: true, output: { items: [
+    { id: "about", origin: "base" },
+    { id: "contact", origin: "base" },
+  ] } })
+  await content.base.publish()
+  const clashing = (await base.get("about"))!.digest
+  expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { base: clashing, collection: "pages", conflicts: [{ field: "title" }], id: "about" } })
+  expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("About a, again")
+  const kept = await a.raw("about", { ref: "draft" })
+  expect(await run("save", { collection: "pages", id: "about", ifBaseDigest: clashing, text: kept!.text })).toMatchObject({ ok: true })
+  expect((await a.status("about"))?.base).toEqual({ digest: clashing, changed: false })
+
+  await content.tenant("a").publish()
+  expect(await run("revert", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { id: "about" } })
+  expect(await run("show", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { status: { state: "changed", origin: "base" } } })
+  expect(await run("show", { collection: "pages", id: "about", ref: "published" })).toMatchObject({ ok: true, output: { status: { state: "changed", origin: "override" } } })
+  expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")
+  expect(await run("revert", { collection: "pages", id: "team" })).toMatchObject({ ok: false, failure: { code: "CONTENT_OVERRIDE_BASE_MISSING", status: 404 } })
+
+  const contact = await a.raw("contact", { ref: "draft" })
+  expect(await run("remove", { collection: "pages", id: "contact", ifDigest: contact!.digest })).toMatchObject({ ok: true, output: { collection: "pages", hidden: true, id: "contact" } })
+  expect(await run("rebase", { collection: "pages", id: "contact" })).toMatchObject({ ok: false, failure: { code: "CONTENT_OVERRIDE_HIDDEN", status: 409 } })
+  const team = await a.raw("team", { ref: "draft" })
+  const removed = await run("remove", { collection: "pages", id: "team", ifDigest: team!.digest })
+  expect(removed).toMatchObject({ ok: true, output: { collection: "pages", id: "team" } })
+  expect(JSON.stringify(removed)).not.toContain("hidden")
+})

@@ -9,13 +9,14 @@ import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./d
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { contentWriteRequestBytes } from "./results.ts"
+import { rebaseOperation, revertOperation } from "./operations-overrides.ts"
 import { renameOperation } from "./operations-rename.ts"
 import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentReferences } from "./reference.ts"
 import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, defineContentOperation, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, selected, statusesOf, tenantRuntime, text, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, defineContentOperation, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, saveResult, selected, statusesOf, tenantRuntime, text, withStatus, write } from "./operation-helpers.ts"
 import { titleOf } from "./title-case.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -120,10 +121,11 @@ async function openDocument(
 
 function writeOptions(
   ctx: Parameters<typeof metadata>[0],
-  input: { ifDigest?: string | null, ifPublishedDigest?: string | null, lease?: "override", message?: string },
+  input: { ifBaseDigest?: string, ifDigest?: string | null, ifPublishedDigest?: string | null, lease?: "override", message?: string },
 ): ContentWriteOptions {
   const options: ContentWriteOptions = { metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
   if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
+  if (input.ifBaseDigest !== undefined) options.ifBaseDigest = input.ifBaseDigest
   if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
   if (input.message !== undefined) options.message = input.message
   return options
@@ -215,7 +217,7 @@ const list = defineContentOperation({
     const options: ContentListOptions = { limit: input.limit ?? 50, ref: selectedRef }
     if (input.search !== undefined) options.search = input.search
     if (input.cursor !== undefined) options.cursor = input.cursor
-    const statuses = await statusesOf(collection)
+    const statuses = await statusesOf(collection, { ref: selectedRef })
     const byId = new Map(statuses.map(status => [status.id, status]))
     const readable = await access.readable(collection.name, byId.keys())
     if (!readable.size) return { collection: collection.name, items: [], ref: selectedRef, total: 0 }
@@ -232,6 +234,8 @@ const list = defineContentOperation({
           updatedAt: item.updatedAt,
         }
         if (selectedRef === "draft" && status?.issues) entry.issues = status.issues
+        if (status?.origin) entry.origin = status.origin
+        if (status?.base?.changed) entry.baseChanged = true
         if (item.url !== undefined) entry.url = item.url
         return entry
       }),
@@ -341,7 +345,7 @@ const show = defineContentOperation({
     const { content, access, collection, id } = await openDocument(ctx, input, "show", "read-draft")
     const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
     const selectedRef = input.ref ?? "draft"
-    const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
+    const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id, { ref: selectedRef })])
     const status = state && await readableRename(state, canRead)
     if (!raw) {
       if (!input.create || selectedRef !== "draft") throw notFound(collection.name, id)
@@ -540,6 +544,7 @@ const save = defineContentOperation({
   input: v.strictObject({
     collection: text,
     id: optionalText,
+    ifBaseDigest: optionalText,
     ifDigest: v.optional(digest),
     ifPublishedDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
@@ -567,12 +572,6 @@ const save = defineContentOperation({
   report: () => "Saved the document to the draft.",
 })
 
-function saveResult(document: { collection: string, digest: string, id: string, issues?: ContentFieldIssue[] | undefined, path: string, revision: string }): ContentDevSaveResult {
-  const result: ContentDevSaveResult = { collection: document.collection, digest: document.digest, id: document.id, path: document.path, revision: document.revision }
-  if (document.issues?.length) result.issues = document.issues
-  return result
-}
-
 const remove = defineContentOperation({
   cli: { command: ["content", "delete"], positional: ["collection", "id"] },
   description: "Delete one document from the draft, pinned to the draft digest that you read. The next publish deletes it from the site. Fails while someone else holds the edit lease.",
@@ -590,10 +589,11 @@ const remove = defineContentOperation({
   run: async (input, ctx): Promise<ContentDevRemoveResult> => write(ctx, async () => {
     const { collection, id } = await openDocument(ctx, input, "remove", "write")
     await collection.remove(id, writeOptions(ctx, input))
+    if (collection.kind === "documents" && (await collection.status(id))?.hidden) return { collection: collection.name, hidden: true, id }
     return { collection: collection.name, id }
   }),
   section: "content",
-  report: () => "Deleted the document from the draft.",
+  report: output => output.hidden ? "Hidden for this tenant on the draft. The next publish hides the base document from its site." : "Deleted the document from the draft.",
 })
 
 const restore = defineContentOperation({
@@ -708,7 +708,7 @@ const publish = defineContentOperation({
         const locales = collection.kind === "documents" && !input.sourceOnly ? collection.locales ?? [undefined] : [undefined]
         const ids = input.ids === undefined ? undefined : await access.readable(collection.name, input.ids)
         const statuses = (await Promise.all(locales.map(async (locale) => {
-          if (!ids) return await statusesOf(collection, locale)
+          if (!ids) return await statusesOf(collection, locale === undefined ? {} : { locale })
           const entries = await Promise.all([...ids].map(id => collection.kind === "documents" && locale !== undefined ? collection.status(id, { locale }) : collection.status(id)))
           return entries.filter(entry => entry !== null)
         }))).flat()
@@ -986,4 +986,4 @@ const check = defineContentOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, tenants, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, trash, purge, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, tenants, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, trash, purge, revertOperation, rebaseOperation, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]
