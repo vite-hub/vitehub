@@ -150,15 +150,12 @@ async function remoteServer(context: AgentCapabilityRuntimeContext, name: string
   // SAFETY: withMcpConnection() returns an http or sse transport config with the URL of `transport`.
   const configured = (bound?.config.transport ?? transport) as Extract<McpClientConfig["transport"], { url: string }>
   const controller = new AbortController()
-  const send = pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch)
+  const send = pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch, controller.signal)
   const mcp: McpClientConfig = {
     ...bound?.config,
     transport: {
       ...configured,
-      fetch(input, init) {
-        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
-        return send(input, { ...init, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal })
-      },
+      fetch: send,
     },
   }
   return { connection: withMcpInitializationCompatibility(mcp), cancelDiscovery: () => controller.abort(), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
@@ -168,10 +165,12 @@ async function remoteServer(context: AgentCapabilityRuntimeContext, name: string
  * A fetch that adds the configured headers that a request does not already have, follows redirects on the origin of
  * `url`, and refuses a request or a redirect to another origin, so that configured headers never leave their origin.
  */
-export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch, discovery: AbortSignal): typeof globalThis.fetch {
   const origin = new URL(url).origin
   return async (input, init) => {
     const request = new Request(input, init)
+    const lifetime = request.method === "DELETE" ? AbortSignal.timeout(5000) : discovery
+    const signal = AbortSignal.any([request.signal, lifetime])
     let method = request.method
     let body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
     const outgoing = new Headers(request.headers)
@@ -181,7 +180,7 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
     let target = new URL(request.url)
     for (let redirects = 0; ; redirects++) {
       if (target.origin !== origin) throw pluginDiagnostics.AGENT_PLUGIN_MCP_ORIGIN_REFUSED({ from: origin, kind: redirects ? "redirect" : "request", to: target.origin })
-      const response = await fetch(target, { body, headers: outgoing, method, redirect: "manual", signal: request.signal })
+      const response = await fetch(target, { body, headers: outgoing, method, redirect: "manual", signal })
       const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null
       if (location === null) return response
       await response.body?.cancel()

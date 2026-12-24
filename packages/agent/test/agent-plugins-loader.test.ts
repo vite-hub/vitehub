@@ -19,6 +19,7 @@ import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
+import { pluginRemoteFetch } from "../src/internal/plugin-mcp.ts"
 import { ensurePluginData, openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
@@ -364,4 +365,23 @@ describe("an Agent run with the emulated model", () => {
     expect(result?.text).toBe("The marker is in the skill.")
     expect(JSON.stringify(await (await fetch(`${emulator.url}/_ai/calls`)).json())).toContain("APC_ALPHA_V1")
   })
+})
+
+it("bounds MCP session termination independently of cancelled discovery", async () => {
+  const url = "https://example.com/mcp"
+  const timeout = new AbortController()
+  const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal)
+  try {
+    const send = pluginRemoteFetch(url, {}, async (_input, init) => {
+      expect(init?.signal?.aborted).toBe(false)
+      timeout.abort()
+      expect(init?.signal?.aborted).toBe(true)
+      return new Response(null, { status: 204 })
+    }, AbortSignal.abort())
+    await send(url, { method: "DELETE" })
+    expect(timer).toHaveBeenCalledWith(5000)
+  }
+  finally {
+    timer.mockRestore()
+  }
 })
