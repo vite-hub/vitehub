@@ -26,10 +26,13 @@ function consoleStyles(): string {
   return rules.join("\n").replaceAll(/<\/style/gi, "<\\/style")
 }
 
-function copyElement(source: Element, copy: Document): Element {
+function copyElement(source: Element, copy: Document, display = getComputedStyle(source).display): Element {
   const element = copy.importNode(source, false)
   for (const name of element.getAttributeNames()) {
     if (name.startsWith("on") || /^(href|xlink:href|src|srcset|poster|action|formaction|value|contenteditable|autofocus)$/i.test(name)) element.removeAttribute(name)
+  }
+  if (element instanceof HTMLElement && [...source.classList].some(name => name === "hidden" || name.endsWith(":hidden"))) {
+    element.style.setProperty("display", display, "important")
   }
   if (source instanceof HTMLImageElement && source.naturalWidth) {
     if (source.currentSrc.startsWith("data:image/")) element.setAttribute("src", source.currentSrc)
@@ -51,7 +54,8 @@ function copyElement(source: Element, copy: Document): Element {
     if (child instanceof Text) element.append(child.data)
     if (!(child instanceof Element)) continue
     if (child.matches("script, style, link, meta, base, template, [data-export-omit], .vitehub-markdown-editor, iframe, object, embed, [hidden], input[type=hidden], input[type=password], noscript, animate, set")) continue
-    if (getComputedStyle(child).display !== "none") element.append(copyElement(child, copy))
+    const childDisplay = getComputedStyle(child).display
+    if (childDisplay !== "none") element.append(copyElement(child, copy, childDisplay))
   }
   return element
 }

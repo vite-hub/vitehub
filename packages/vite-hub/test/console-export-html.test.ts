@@ -13,6 +13,9 @@ it("omits unmatched searches, MCP arguments and editable or read-only drafts and
     <header data-export-omit><button aria-label="private-title">private-title</button></header>
     <p id="field-id-hint" data-export-omit>posts/private-title.json</p>
     <pre data-export-omit>private-live-body</pre>
+    <div data-export-omit>No entries start with “private-prefix”</div>
+    <span class="max-sm:hidden" style="display: inline-flex">Connected</span>
+    <span class="sm:hidden" style="display: none">private-hidden</span>
     <pre>Saved source</pre>
     <h1 data-export-omit>private-title</h1>
     <nav aria-label="Outline" data-export-omit><button>private-heading</button></nav>
@@ -53,6 +56,7 @@ it("omits unmatched searches, MCP arguments and editable or read-only drafts and
     expect(html).toContain("Published")
     expect(html).toContain("Saved source")
     const copy = new DOMParser().parseFromString(html, "text/html")
+    expect(copy.querySelector("span")?.style.getPropertyPriority("display")).toBe("important")
     const wrapper = copy.querySelector("button")!.parentElement!
     expect(wrapper.textContent).toBe("Event 101")
     expect(wrapper.style.marginTop).toBe("")

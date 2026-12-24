@@ -17,6 +17,7 @@ test("Export HTML saves a styled, offline copy of the current Console page", asy
     const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
     await page.locator(".vitehub-console").evaluate(root => {
       root.insertAdjacentHTML("beforeend", `<input type="password" value="private-password">
+        <span class="max-sm:hidden">Desktop status</span><span class="sm:hidden">private-mobile</span>
         <textarea>private-draft</textarea><span hidden>private-hidden</span>
         <a href="/?token=private-token" onclick="alert(1)">Café ✓</a>
         <script type="application/json">"private-state"</script>`)
@@ -28,7 +29,7 @@ test("Export HTML saves a styled, offline copy of the current Console page", asy
     assert.equal(download.suggestedFilename(), "vitehub-console.html")
     const path = `${await download.path()}.html`
     await download.saveAs(path)
-    assert.doesNotMatch(await readFile(path, "utf8"), /private-(password|draft|hidden|token|state)/)
+    assert.doesNotMatch(await readFile(path, "utf8"), /private-(mobile|password|draft|hidden|token|state)/)
     const offline = await browser.newPage({ offline: true, colorScheme: "light" })
     const requests = []
     offline.on("request", request => {
@@ -40,6 +41,8 @@ test("Export HTML saves a styled, offline copy of the current Console page", asy
     assert.equal(await offline.locator("script, [onclick], a[href], [role=menu]").count(), 0)
     assert.equal(await offline.getByText("Café ✓").count(), 1)
     assert.equal(await offline.locator("textarea:not([inert]), button:not([inert])").count(), 0)
+    await offline.setViewportSize({ width: 390, height: 844 })
+    assert.ok(await offline.getByText("Desktop status").isVisible())
     assert.deepEqual(requests, [])
   } finally {
     await browser.close()
