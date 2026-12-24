@@ -88,22 +88,13 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   }
 
   async function resolveSourceRevision(token: string | undefined, signal?: AbortSignal): Promise<SourceRevision> {
-    if (!configuredRef) {
-      try {
-        const ref = await client.defaultBranch(token, signal)
-        return { id: await client.resolveCommit(ref, token, signal), immutable: true, ref }
-      }
-      catch (error) {
-        if (shouldResolveMainFallback(error)) return { id: "main", immutable: false, ref: "main" }
-        throw error
-      }
-    }
-
+    const fallbackRef = configuredRef || "main"
     try {
-      return { id: await client.resolveCommit(configuredRef, token, signal), immutable: true, ref: configuredRef }
+      const ref = configuredRef || await client.defaultBranch(token, signal)
+      return { id: await client.resolveCommit(ref, token, signal), immutable: true, ref }
     }
     catch (error) {
-      if (shouldResolveMainFallback(error)) return { id: configuredRef, immutable: false, ref: configuredRef }
+      if (shouldResolveMainFallback(error)) return { id: fallbackRef, immutable: false, ref: fallbackRef }
       throw error
     }
   }
@@ -113,21 +104,21 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     return status === 403 || status === 429
   }
 
-  const resolvedRefs = new Map<string, Promise<string>>()
-  const cachedResolveRef = providerCache
-    ? defineCachedFunction(
-        async (token: string | undefined) => await resolveRef(token),
-        {
-          ...providerCache,
-          getKey: token => cacheKey("ref", token || ""),
-          name: "github-source-ref",
-        },
-      )
-    : (token: string | undefined) => dedupeProviderPromise(
-        resolvedRefs,
-        cacheKey("ref", token || ""),
-        () => resolveRef(token),
-      )
+  function createCachedLoader<TArgs extends unknown[], TResult>(
+    name: string,
+    getKey: (...args: TArgs) => string,
+    load: (...args: TArgs) => Promise<TResult>,
+  ): (...args: TArgs) => Promise<TResult> {
+    if (providerCache) return defineCachedFunction(load, { ...providerCache, getKey, name })
+    const inFlight = new Map<string, Promise<TResult>>()
+    return (...args: TArgs) => dedupeProviderPromise(inFlight, getKey(...args), () => load(...args))
+  }
+
+  const cachedResolveRef = createCachedLoader(
+    "github-source-ref",
+    (token: string | undefined) => cacheKey("ref", token || ""),
+    resolveRef,
+  )
 
   async function getRef(token: string | undefined, signal?: AbortSignal) {
     return await waitForCachedGitHubResult(() => cachedResolveRef(token), signal)
@@ -144,7 +135,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         const key = keyForRepoPath(entry.path)
         if (!key || !shouldInclude(key)) return undefined
         return {
-          content: entry.content,
+          ...entry,
           key,
           path: key,
           ref,
@@ -175,35 +166,30 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     return await loadArchiveFiles(token, ref, shouldInclude)
   }
 
-  const loadedFiles = new Map<string, Promise<GitHubFile<string>[]>>()
-  const cachedLoadFiles = providerCache
-    ? defineCachedFunction(
-        async (resolvedRef: string | undefined, token: string | undefined) => await loadFiles(token, resolvedRef),
-        {
-          ...providerCache,
-          getKey: (resolvedRef, token) => cacheKey("archive", token, "", resolvedRef),
-          name: "github-source-archive",
-        },
-      )
-    : (resolvedRef: string | undefined, token: string | undefined) => dedupeProviderPromise(
-        loadedFiles,
-        cacheKey("archive", token, "", resolvedRef),
-        () => loadFiles(token, resolvedRef),
-      )
+  const cachedLoadFiles = createCachedLoader(
+    "github-source-archive",
+    (resolvedRef: string | undefined, token: string | undefined) => cacheKey("archive-v2", token, "", resolvedRef),
+    (resolvedRef, token) => loadFiles(token, resolvedRef),
+  )
 
   function getFiles(token: string | undefined, signal?: AbortSignal, resolvedRef?: string) {
     return waitForCachedGitHubResult(() => cachedLoadFiles(resolvedRef, token), signal)
   }
 
-  async function loadFileMetadata(key: string, token: string | undefined, resolvedRef?: string): Promise<GitHubFile<string> | undefined> {
-    let normalizedKey: string
+  function resolveIncludedKey(key: string): string | undefined {
+    let normalized: string
     try {
-      normalizedKey = normalizeSafeSourcePath(key)
+      normalized = normalizeSafeSourcePath(key)
     }
     catch {
       return
     }
-    if (!normalizedKey || !keyFilter()(normalizedKey)) return
+    return normalized && keyFilter()(normalized) ? normalized : undefined
+  }
+
+  async function loadFileMetadata(key: string, token: string | undefined, resolvedRef?: string): Promise<GitHubFile<string> | undefined> {
+    const normalizedKey = resolveIncludedKey(key)
+    if (!normalizedKey) return
     const ref = resolvedRef ?? await getRef(token)
     const repoPath = repoPathForKey(normalizedKey)
     let file: Awaited<ReturnType<typeof client.metadata>>
@@ -211,7 +197,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       file = await client.metadata(repoPath, ref, token)
     }
     catch (error) {
-      if (isGitHubAccessError(error)) {
+      if (githubErrorStatus(error) === 404) {
         await validateConfiguredRef(token)
         return
       }
@@ -230,35 +216,15 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     }
   }
 
-  const loadedFileMetadata = new Map<string, Promise<GitHubFile<string> | undefined>>()
-  const cachedLoadFileMetadata = providerCache
-    ? defineCachedFunction(
-        async (key: string, resolvedRef: string | undefined, token: string | undefined) => await loadFileMetadata(key, token, resolvedRef),
-        {
-          ...providerCache,
-          getKey: (key, resolvedRef, token) => cacheKey("metadata", token, key, resolvedRef),
-          name: "github-source-metadata",
-        },
-      )
-    : (key: string, resolvedRef: string | undefined, token: string | undefined) => dedupeProviderPromise(
-        loadedFileMetadata,
-        cacheKey("metadata", token, key, resolvedRef),
-        () => loadFileMetadata(key, token, resolvedRef),
-      )
-
-  function isGitHubAccessError(error: unknown) {
-    return githubErrorStatus(error) === 404
-  }
+  const cachedLoadFileMetadata = createCachedLoader(
+    "github-source-metadata",
+    (key: string, resolvedRef: string | undefined, token: string | undefined) => cacheKey("metadata", token, key, resolvedRef),
+    (key, resolvedRef, token) => loadFileMetadata(key, token, resolvedRef),
+  )
 
   async function loadFile(key: string, token: string | undefined, signal?: AbortSignal, resolvedRef?: string): Promise<GitHubFile<string>> {
-    let normalizedKey: string
-    try {
-      normalizedKey = normalizeSafeSourcePath(key)
-    }
-    catch {
-      throw sourceError(`[vitehub] github(${JSON.stringify(options.repo)}) could not find ${JSON.stringify(key)}.`)
-    }
-    if (!normalizedKey || !keyFilter()(normalizedKey)) {
+    const normalizedKey = resolveIncludedKey(key)
+    if (!normalizedKey) {
       throw sourceError(`[vitehub] github(${JSON.stringify(options.repo)}) could not find ${JSON.stringify(key)}.`)
     }
     const ref = resolvedRef ?? await getRef(token, signal)
@@ -285,6 +251,19 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   function fetchContent(key: string, file: GitHubFile<string>) {
     if (file.content) return file.content
     throw sourceError(`[vitehub] github(${JSON.stringify(options.repo)}) did not include archive content for ${JSON.stringify(key)}.`)
+  }
+
+  function toSourceItem(key: string, file: GitHubFile<string>) {
+    return {
+      key: file.key,
+      path: file.path,
+      content: fetchContent(key, file),
+      metadata: {
+        ...(file.executable ? { gitMode: "100755" } : {}),
+        ref: file.ref,
+        sha: file.sha,
+      },
+    }
   }
 
   function cacheKey(kind: string, token: string | undefined, key = "", resolvedRef?: string) {
@@ -385,16 +364,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => file.key)
     },
     async getItems(ctx) {
-      const token = await contextAuth(ctx)
-      return (await getFiles(token, ctx.signal, ctx.revision?.id)).map(file => ({
-        key: file.key,
-        path: file.path,
-        content: fetchContent(file.key, file),
-        metadata: {
-          ref: file.ref,
-          sha: file.sha,
-        },
-      }))
+      return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => toSourceItem(file.key, file))
     },
     async getMeta(key, ctx) {
       const token = await contextAuth(ctx)
@@ -406,17 +376,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       }
     },
     async getItem(key, ctx) {
-      const token = await contextAuth(ctx)
-      const file = await getFile(key, ctx, token)
-      return {
-        key: file.key,
-        path: file.path,
-        content: fetchContent(key, file),
-        metadata: {
-          ref: file.ref,
-          sha: file.sha,
-        },
-      }
+      return toSourceItem(key, await getFile(key, ctx, await contextAuth(ctx)))
     },
   }
 }

@@ -125,6 +125,8 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/console/ui", "console ui"],
     ["vite-hub/blob", "blob"],
     ["vite-hub/blob/vue", "blob"],
+    ["vite-hub/analytics", "analytics"],
+    ["vite-hub/analytics/client", "analytics"],
     ["vite-hub/browser", "browser"],
     ["vite-hub/channels", "channels"],
     ["vite-hub/compress", "compress"],
