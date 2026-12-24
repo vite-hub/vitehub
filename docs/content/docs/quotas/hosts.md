@@ -12,10 +12,11 @@ Quotas keeps its counters and holds in the default Database of the app. It runs 
 
 | Dialect | Reserve | Commit with your writes |
 | --- | --- | --- |
-| SQLite, libSQL, D1 | One batch that removes the expired holds of the subject and inserts the hold only when each meter stays in its limit. | `db.batch()` runs your writes and the hold statements in one transaction. |
-| Postgres | Its own READ COMMITTED transaction that locks the subject with `pg_advisory_xact_lock`. It never joins a transaction of the caller. | `db.batch()` runs your writes and the hold statements in one transaction. |
+| SQLite, libSQL | One batch that frees keys of expired holds of the subject, deletes holds expired at least 24 hours ago, and inserts the hold only when each meter stays in its limit. | `db.batch()` with `hold.statements()`, or `db.transaction()` with `hold.statements({ transaction: tx })`. |
+| Cloudflare D1 | Same atomic batch as SQLite. | `db.batch()` with `hold.statements()`. D1 has no multi-statement interactive transaction. |
+| Postgres | Its own READ COMMITTED transaction that locks the subject with `pg_advisory_xact_lock`. Never joins a caller transaction. | `db.batch()` with `hold.statements()`, or `db.transaction()` with `hold.statements({ transaction: tx })`. |
 
 ## Production checks
 
-- [Apply the migration to the deployed database](/docs/database/migrations#migrate-when-you-deploy) before the app takes traffic. A missing table fails with [`QUOTAS_DATABASE_FAILED`](/docs/quotas/limits-and-errors#errors).
-- On Postgres, every instance must use the same database, so the advisory lock covers all of them.
+- On `vite dev`, `nuxt dev`, and default Node builds with local SQLite or Postgres, pending migrations apply on start. On a deployed hosted database or Cloudflare D1, [apply the migration when you deploy](/docs/database/migrations#migrate-when-you-deploy) before the app takes traffic. A missing table fails with [`QUOTAS_DATABASE_FAILED`](/docs/quotas/diagnostics/quotas_database_failed).
+- On Postgres, every instance must use the same database so the advisory lock covers all of them.
