@@ -46,11 +46,13 @@ describe("built page tools and hosted bundles", () => {
     expect(hostText).not.toMatch(/-[\w-]{8}\.js/)
 
     const tools = readFileSync(join(hostedDir, "hosted-comments/tools.js"), "utf8")
+    expect(tools).not.toContain("Comment on the highlighted area (Enter)")
     expect(tools.length).toBeLessThan(710_000)
     expect(tools).not.toMatch(/-[\w-]{8}\.js/)
     expect(tools).not.toContain("WebSocket")
     expect(tools).not.toContain("domToCanvas")
     expect(tools).not.toContain("modern-screenshot")
+    expect(tools).not.toContain("connectRealtimeRoom")
     expect(tools).not.toContain("Saved as a draft. Publish it in the Console.")
   })
 })

@@ -106,4 +106,19 @@ describe("driver edges", () => {
     await driver.consume({ ...request, cost: 2 })
     expect(await driver.peek(request)).toMatchObject([undefined, { remaining: 1 }])
   })
+
+  it("keeps sliding-window counts exact across compaction and distinct name/key splits", async () => {
+    let clock = 10_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window", limit: 100, windowMs: 1_000 })
+    for (let i = 0; i < 200; i++) {
+      clock += 10
+      const [, result] = await driver.consume(request)
+      expect(result?.allowed).toBe(true)
+    }
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 100, remaining: 0 }])
+    await driver.consume(input({ name: "a:b", key: "c", limit: 1 }))
+    const [, distinct] = await driver.consume(input({ name: "a", key: "b:c", limit: 1 }))
+    expect(distinct?.allowed).toBe(true)
+  })
 })

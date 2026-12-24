@@ -181,11 +181,13 @@ describe("@vite-hub/ui package contract", () => {
     for (const name of ["@vite-hub/web-container", "@codemirror/", "@xterm/"]) expect(root, name).not.toContain(name);
     const webContainerImporters = (readdirSync(dist, { recursive: true }) as string[])
       .filter((name) => name.endsWith(".js") && /from\s*"@vite-hub\/web-container(?:\/vue)?"/.test(read(name)));
-    expect(webContainerImporters).toEqual(["parts/workspace/runners/web-container.js"]);
+    const runnerChunk = read("parts/workspace/runners/web-container.js").match(/from "\.\.\/\.\.\/\.\.\/(web-container-[\w-]+\.js)"/)?.[1];
+    expect(runnerChunk).toBeDefined();
+    expect(webContainerImporters).toEqual([runnerChunk]);
     expect(read("parts/workspace/workspace-editor.js")).not.toMatch(/from\s*"@codemirror\//);
     expect(read("parts/workspace/workspace-terminal.js")).not.toMatch(/from\s*"@xterm\//);
     expect(read("parts/workspace/workspace-terminal.js")).toMatch(/import\("@xterm\/xterm"\)/);
-    for (const part of ["parts/workspace/runners/web-container.js", "parts/workspace/runners/render.js", "parts/workspace/workspace.js"]) {
+    for (const part of [runnerChunk!, "parts/workspace/runners/web-container.js", "parts/workspace/runners/render.js", "parts/workspace/workspace.js"]) {
       expect(read(part), part).not.toMatch(/from\s*"@(?:codemirror|xterm)\//);
     }
   });
