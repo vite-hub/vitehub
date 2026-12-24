@@ -50,6 +50,10 @@ function usesComments(project: { projectRoot: string, serverDirs?: readonly stri
   return ownerModules.commentsVite?.usesComments(project) ?? false
 }
 
+function usesFlags(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.flagsVite?.usesFlags(project) ?? false
+}
+
 function usesForms(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.formsVite?.usesForms(project) ?? false
 }
@@ -97,7 +101,7 @@ function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, pr
   const store = hasUnsetCmsStoreFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsStoreFeatures(options, store)
   if (options.database !== undefined) return options
-  return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
+  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
@@ -153,7 +157,7 @@ function applyWhen(option: unknown, when: SelectVariant): unknown {
 
 function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
   const project = projectOf(config)
-  return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
+  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
 function selectsDatabaseDefinition(config: CmsStoreConfig): boolean {

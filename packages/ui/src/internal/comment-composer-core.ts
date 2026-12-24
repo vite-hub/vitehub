@@ -13,7 +13,7 @@
  * the page has it, and `busy` to the busy state. They do nothing while the core is not connected. The functions under
  * `on` are the listeners of the root element.
  */
-import type { CommentUser } from "@vite-hub/comments/client";
+import { hasMention, type CommentUser } from "@vite-hub/comments/client";
 import type { FileUIPart } from "ai";
 import { displayName } from "../../registry/comments/person.ts";
 import { commentPasteBody, commentPasteText } from "../headless/comment-card.ts";
@@ -286,9 +286,10 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       return;
     }
     const caret = field.selectionStart;
-    const insert = `@${displayName(person)} `;
+    const name = person.username ?? displayName(person);
+    const insert = `@${name} `;
     const next = host.value().slice(0, current.start) + insert + host.value().slice(caret).replace(/^ /u, "");
-    picked.set(person.id, displayName(person));
+    picked.set(person.id, name);
     host.setValue(next);
     if (!host.mentions().includes(person.id)) host.setMentions([...host.mentions(), person.id]);
     const position = current.start + insert.length;
@@ -364,9 +365,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     }
     const mentions = host.mentions().filter((id) => {
       const name = nameOf(id);
-      if (name === undefined) return false;
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, "iu").test(payload.text);
+      return name !== undefined && hasMention(payload.text, name);
     });
     host.submit({ body: payload.text, files: sent, mentions: [...mentions] });
   }

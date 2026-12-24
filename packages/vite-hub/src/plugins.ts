@@ -32,7 +32,7 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
+import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
@@ -85,6 +85,7 @@ import { viteHubServedSkillsPlugin } from "./skills/vite.ts"
 import { viteHubDurabilityPlugin } from "./durability/vite.ts"
 import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-loop-vite.ts"
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
+import { otlpIngestVitePlugin } from "./otlp-ingest-vite.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
 import { resolveConsoleSectionIds } from "./console/runtime/sections.ts"
@@ -199,6 +200,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/email": true,
   "@vite-hub/env": true,
   "@vite-hub/forge": true,
+  "@vite-hub/flags": true,
   "@vite-hub/forms": true,
   "@vite-hub/gateways": true,
   "@vite-hub/i18n": true,
@@ -1632,7 +1634,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const configuredQueue = queueConfigObject(options.queue)
   assertQueueDriverHost(configuredQueue?.driver, plan.host)
   const observability = options.observability === true ? {} : options.observability || undefined
-  const { browserErrors, ...observabilityOptions } = observability ?? {}
+  const { browserErrors, otlp, ...observabilityOptions } = observability ?? {}
   const logs = options.logs === true ? {} : options.logs || undefined
   const telemetry = Boolean(observabilityOptions.service)
   const workflowEnabled = Boolean(options.workflow)
@@ -1746,6 +1748,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (evlogRegistered) plugins.push(observabilityVitePlugin(observabilityOptions, { agent: options.agent, hosting: plan.nitroPreset }))
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
+  if (otlp?.ingest) {
+    if (!(configuredConsole && options.agent)) throw viteHubErrorDiagnostics.VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE()
+    plugins.push(otlpIngestVitePlugin(otlp.ingest))
+  }
   const errorReport = options.errorReport !== false
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin(errorReport))
   plugins.push(resultErrorVitePlugin(errorReport))
@@ -2067,6 +2073,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     const contentOptions = { importBase: "vite-hub/content", kvImport: "vite-hub/kv" }
     plugins.push(ownerModules.contentVite.hubContent(contentOptions))
   }
+  if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
+    database: Boolean(options.database),
+    auth: Boolean(options.auth),
+    imports: flagsImports,
+  }))
   if (options.analytics) {
     plugins.push(requireOptionalOwner(ownerModules.analyticsVite, "analytics").hubAnalytics({
       ...options.analytics === true ? {} : options.analytics,
@@ -2135,7 +2146,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())
