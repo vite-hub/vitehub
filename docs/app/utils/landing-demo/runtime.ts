@@ -33,7 +33,7 @@ const landingDemoLoaders = {
   kv: () => import("./specs/kv"),
   logs: () => import("./specs/logs"),
   mcp: () => import("./specs/mcp"),
-  push: () => import("./specs/push"),
+  "web-push": () => import("./specs/web-push"),
   queue: () => import("./specs/queue"),
   "rate-limit": () => import("./specs/rate-limit"),
   realtime: () => import("./specs/realtime"),
@@ -149,7 +149,7 @@ export function demoSurfaceLabel({ title, meta }: Pick<Surface, "title" | "meta"
 
 export type HostStatus = "default" | "needs configuration" | "not supported";
 
-const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit" };
+const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit", "web-push": "webPush" };
 const hostStatus = { native: "default", explicit: "needs configuration", unsupported: "not supported" } as const;
 
 function featureOf(name: LandingDemoName): FeatureId | undefined {

@@ -64,7 +64,7 @@ Use each primitive alone, or use them together in one app.
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/browser"><img src=".github/assets/primitives/browser.svg" alt="" height="24"><br><b>Browser</b></a><br>Browser operations</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/shell"><img src=".github/assets/primitives/shell.svg" alt="" height="24"><br><b>Shell</b></a><br>Command execution</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/channels"><img src=".github/assets/primitives/channels.svg" alt="" height="24"><br><b>Channels</b></a><br>Message delivery</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/push"><img src=".github/assets/primitives/push.svg" alt="" height="24"><br><b>Push</b></a><br>Web Push notifications</td>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/web-push"><img src=".github/assets/primitives/web-push.svg" alt="" height="24"><br><b>Web Push</b></a><br>Notifications on phones and computers</td>
   </tr>
   <tr>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/email"><img src=".github/assets/primitives/email.svg" alt="" height="24"><br><b>Email</b></a><br>Transactional email</td>

@@ -41,7 +41,7 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/suppor
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
 - Background work: [Queue](/docs/queue), [Workflow](/docs/workflow), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks)
-- Messages: [Email](/docs/email), [Push](/docs/push), [Channels](/docs/channels), [Realtime](/docs/realtime)
+- Messages: [Email](/docs/email), [Web Push](/docs/web-push), [Channels](/docs/channels), [Realtime](/docs/realtime)
 - Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress)
 - Product: [Forms](/docs/forms), [Flags](/docs/flags), [Analytics](/docs/analytics)
 - Agents: [Agent](/docs/agents), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)

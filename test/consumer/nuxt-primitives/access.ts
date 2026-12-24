@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net"
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
 import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
-import { pushTables } from "../../../packages/push/src/database.ts"
+import { webPushTables } from "../../../packages/web-push/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
 
@@ -240,27 +240,27 @@ export const access: PrimitiveRow[] = [
     },
   },
   {
-    id: "push",
-    packages: ["@vite-hub/push", "@vite-hub/database"],
-    vitehub: () => ({ push: true }),
+    id: "web-push",
+    packages: ["@vite-hub/web-push", "@vite-hub/database"],
+    vitehub: () => ({ webPush: true }),
     files: {
-      "server/api/primitives/push.post.ts": `
+      "server/api/primitives/web-push.post.ts": `
         import { defineEventHandler } from "nitro/h3"
-        import { push } from "vite-hub/push"
+        import { webPush } from "vite-hub/web-push"
 
         export default defineEventHandler(async (event) => {
-          const [keyError, publicKey] = await push.publicKey()
+          const [keyError, publicKey] = await webPush.publicKey()
           if (keyError) throw keyError
-          const [error, report] = await push.send({ to: { user: "nobody" }, title: "Hello" }, { event })
+          const [error, report] = await webPush.send({ to: { user: "nobody" }, title: "Hello" }, { event })
           if (error) throw error
           return { key: publicKey.length, report }
         })
       `,
-      "server/databases/default/migrations/20261125000300_primitive_push/migration.sql": migration(pushTables),
+      "server/databases/default/migrations/20261125000300_primitive_web_push/migration.sql": migration(webPushTables),
     },
     prepare: context => setServerEnv(context, { VITEHUB_SECRET: rootSecret }),
     async probe({ fetch }) {
-      await expectJson(await fetch("/api/primitives/push", { method: "POST" }), { key: 87, report: { failed: 0, gone: 0, sent: 0 } })
+      await expectJson(await fetch("/api/primitives/web-push", { method: "POST" }), { key: 87, report: { failed: 0, gone: 0, sent: 0 } })
     },
   },
   {

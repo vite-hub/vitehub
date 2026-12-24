@@ -26,7 +26,7 @@ import i18n from "./specs/i18n";
 import kv from "./specs/kv";
 import logs from "./specs/logs";
 import mcp from "./specs/mcp";
-import push from "./specs/push";
+import webPush from "./specs/web-push";
 import queue from "./specs/queue";
 import rateLimit from "./specs/rate-limit";
 import realtime from "./specs/realtime";
@@ -68,7 +68,7 @@ export const landingDemos = {
   kv,
   logs,
   mcp,
-  push,
+  "web-push": webPush,
   queue,
   "rate-limit": rateLimit,
   realtime,

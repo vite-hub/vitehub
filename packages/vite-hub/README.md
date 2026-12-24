@@ -60,7 +60,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
-| `push` | `@vite-hub/push` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |

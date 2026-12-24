@@ -74,7 +74,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
-| Push | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| Web Push | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 <!-- support-matrix:application-features:end -->
 
 ## Deployment
@@ -181,7 +181,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `email` | Tested | Tested | Tested | Tested |
 | `flags` | Tested | Tested | Tested | Tested |
 | `forms` | Tested | Tested | Tested | Tested |
-| `push` | Tested | Tested | Tested | Tested |
+| `web-push` | Tested | Tested | Tested | Tested |
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
 | `comments` | Tested | Tested | Tested | Tested |

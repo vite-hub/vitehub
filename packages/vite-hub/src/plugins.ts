@@ -1,4 +1,4 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, pushPluginOptions, withPush } from "./storage-config.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, webPushPluginOptions, withWebPush } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
@@ -210,7 +210,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
   "@vite-hub/presets": true,
-  "@vite-hub/push": true,
+  "@vite-hub/web-push": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
   "@vite-hub/realtime": true,
@@ -696,10 +696,10 @@ export interface ViteHubOptions {
    */
   observability?: boolean | ObservabilityOptions
   /**
-   * Notifications to the browsers and native apps of a user, which `push.send()` of `vite-hub/push` sends. It keeps its
+   * Notifications to the browsers and native apps of a user, which `webPush.send()` of `vite-hub/web-push` sends. It keeps its
    * data in the default Database and enables `database` when it is unset. The browser client needs `auth`.
    */
-  push?: boolean
+  webPush?: boolean
   /**
    * Queue Definitions in `server/queues/`. On Node, `true` uses Postgres with a Postgres Default Database, else local
    * files. An object sets Queue options, such as `cache`, or selects the Node driver with `driver`.
@@ -1640,7 +1640,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["email", options.email],
     ["i18n", options.i18n],
     ["kv", options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")],
-    ["push", options.push],
+    ["webPush", options.webPush],
     ["queue", queueEnabled && plan.services.queue.supported],
     ["rateLimit", options.rateLimit],
     ["mcp", options.mcp],
@@ -2079,7 +2079,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       },
     }))
   }
-  if (options.push) plugins.push(requireOptionalOwner(ownerModules.pushVite, "push").hubPush(pushPluginOptions(options)))
+  if (options.webPush) plugins.push(requireOptionalOwner(ownerModules.webPushVite, "webPush").hubWebPush(webPushPluginOptions(options)))
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2164,7 +2164,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withPush(withAnalytics(withComments(resolved))), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withWebPush(withAnalytics(withComments(resolved))), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

@@ -425,12 +425,12 @@ export const landingPrimitives = [
     icon: "i-vitehub-channels",
   },
   {
-    id: "push",
-    name: "Push",
-    description: "Web Push notifications",
+    id: "web-push",
+    name: "Web Push",
+    description: "Notifications on phones and computers",
     text: "Notify the devices of a user",
-    to: "/docs/push",
-    icon: "i-vitehub-push",
+    to: "/docs/web-push",
+    icon: "i-vitehub-web-push",
   },
   {
     id: "email",
@@ -552,7 +552,7 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
   { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks"] },
-  { label: "Messages", ids: ["email", "push", "channels", "realtime"] },
+  { label: "Messages", ids: ["email", "web-push", "channels", "realtime"] },
   { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress"] },
   { label: "Product", ids: ["forms", "flags", "analytics"] },
   { label: "Agents", ids: ["agent", "gateways", "choices", "mcp", "ui"] },

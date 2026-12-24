@@ -1,0 +1,81 @@
+import { and, eq, is, isNull, or } from "drizzle-orm"
+import { PgAsyncDatabase } from "drizzle-orm/pg-core"
+
+import { webPushSchema } from "./database.ts"
+
+import type { AnyRelations } from "drizzle-orm"
+import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
+import type { WebPushTarget } from "./types.ts"
+
+type WebPushSchema = typeof webPushSchema
+type WebPushSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
+
+/** A Drizzle Database of a ViteHub app: SQLite (libSQL, D1) or Postgres. */
+export type WebPushDatabase = WebPushSqliteDatabase | PgAsyncDatabase<PgQueryResultHKT, AnyRelations>
+
+export type StoredSubscription = WebPushSchema["webPushSubscriptions"]["$inferSelect"]
+export type StoredKeys = Omit<WebPushSchema["webPushKeys"]["$inferSelect"], "id">
+
+const keyId = "vapid"
+
+export function isMissingWebPushTable(error: unknown): boolean {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
+    // provider-message-match: SQLite, D1 and Postgres error codes do not identify which Web Push table is missing.
+    if (/no such table:?\s*[`"']?vitehub_web_push_|relation "vitehub_web_push_\w+" does not exist/i.test(current.message)) return true
+  }
+  return false
+}
+
+export function createWebPushStore(connect: () => WebPushDatabase) {
+  async function open(): Promise<{ db: WebPushSqliteDatabase, keys: WebPushSchema["webPushKeys"], subscriptions: WebPushSchema["webPushSubscriptions"] }> {
+    const connected = connect()
+    // SAFETY: The tables of both dialects have the same columns and query builder methods, so one store serves both.
+    const schema = is(connected, PgAsyncDatabase) ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
+    // SAFETY: The Database of a dialect runs the builder calls of the tables of the same dialect.
+    return { db: connected as WebPushSqliteDatabase, keys: schema.webPushKeys, subscriptions: schema.webPushSubscriptions }
+  }
+
+  const matching = (table: WebPushSchema["webPushSubscriptions"], { device, user }: WebPushTarget) => and(
+    eq(table.user, user),
+    device === undefined ? undefined : eq(table.device, device),
+  )
+
+  return {
+    async find(target: WebPushTarget): Promise<StoredSubscription[]> {
+      const { db, subscriptions } = await open()
+      return await db.select().from(subscriptions).where(matching(subscriptions, target))
+    },
+    async has(endpoint: string, user: string, session: string): Promise<boolean> {
+      const { db, subscriptions } = await open()
+      const ownSession = or(isNull(subscriptions.session), eq(subscriptions.session, session))
+      return (await db.select({ endpoint: subscriptions.endpoint }).from(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), ownSession))).length > 0
+    },
+    async save({ endpoint, ...values }: StoredSubscription): Promise<void> {
+      const { db, subscriptions } = await open()
+      await db.insert(subscriptions).values({ endpoint, ...values }).onConflictDoUpdate({ target: subscriptions.endpoint, set: values })
+    },
+    async remove(target: WebPushTarget): Promise<void> {
+      const { db, subscriptions } = await open()
+      await db.delete(subscriptions).where(matching(subscriptions, target))
+    },
+    async removeEndpoint(endpoint: string, user: string): Promise<void> {
+      const { db, subscriptions } = await open()
+      await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user)))
+    },
+    async readKeys(): Promise<StoredKeys | undefined> {
+      const { db, keys } = await open()
+      return (await db.select({ privateKey: keys.privateKey, publicKey: keys.publicKey }).from(keys).where(eq(keys.id, keyId)))[0]
+    },
+    async addKeys(added: StoredKeys): Promise<void> {
+      const { db, keys } = await open()
+      await db.insert(keys).values({ id: keyId, ...added }).onConflictDoNothing()
+    },
+    async sealKeys(plain: string, sealed: string): Promise<void> {
+      const { db, keys } = await open()
+      await db.update(keys).set({ privateKey: sealed }).where(and(eq(keys.id, keyId), eq(keys.privateKey, plain)))
+    },
+  }
+}
+
+export type WebPushStore = ReturnType<typeof createWebPushStore>
