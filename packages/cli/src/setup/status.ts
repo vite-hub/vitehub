@@ -76,9 +76,9 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function parseOrUndefined(source: string) {
+function parseOrUndefined(source: string, typescript = true) {
   try {
-    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+    return parse(source, { plugins: typescript ? ["typescript"] : [], sourceType: "module" }).program
   }
   catch {
     return undefined
@@ -136,7 +136,7 @@ export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
 }
 
 function hasNamedExportsOnly(file: string): boolean {
-  const program = parseOrUndefined(readFileSync(file, "utf8"))
+  const program = parseOrUndefined(readFileSync(file, "utf8"), /\.(?:c|m)?ts$/i.test(file))
   if (!program) return false
   let named = false
   for (const statement of program.body) {

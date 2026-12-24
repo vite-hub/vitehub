@@ -224,6 +224,12 @@ describe("vitehub status", () => {
     expect(feature(json, "daemon").enabled).toBe(enabled)
   })
 
+  it("keeps a JavaScript Daemon with a TypeScript syntax error", async () => {
+    const root = await nuxtProject('modules: ["vite-hub/nuxt"]', { "src/poller.daemon.js": "export const loader: number = 1" })
+    const { json } = await status(root)
+    expect(feature(json, "daemon").enabled).toBe("on")
+  })
+
   it.each([
     ["site/src/poller.daemon.ts", "on"],
     ["src/poller.daemon.ts", "off"],

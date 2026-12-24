@@ -57,6 +57,12 @@ describe("discoverDaemons", () => {
 })
 
 describe("findDefinitionActivations", () => {
+  it("keeps a JavaScript Daemon with a TypeScript syntax error", async () => {
+    const file = "src/poller.daemon.js"
+    const root = await tempProject("vitehub-daemon-syntax-", { [file]: "export const loader: number = 1" })
+    expect(findDefinitionActivations(featureDiscovery("daemon"), root, ["server"])).toEqual([join(root, file)])
+  })
+
   it("reports both Daemon candidates while the build reader rejects their duplicate name", async () => {
     const root = await tempProject("vitehub-activations-", {
       "server/daemons/poller.ts": "export default {}\n",
