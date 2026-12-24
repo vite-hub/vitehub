@@ -149,7 +149,7 @@ export function normalizeOtlpSpan(span: OtlpSpan, policy: AgentTelemetryContentP
   }
 }
 
-export function otlpModelUsage(attributes: Readonly<Record<string, unknown>>) {
+export function otlpModelUsage(attributes: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const inputTokens = attributes["gen_ai.usage.input_tokens"]
   const outputTokens = attributes["gen_ai.usage.output_tokens"]
   return {

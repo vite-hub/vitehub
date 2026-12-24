@@ -20,6 +20,7 @@ export function isSimulatedChatAdapter(adapter: object): boolean {
  * when `NODE_ENV` is `production`, so a deployed app always talks to the real provider.
  */
 export function isChannelSimulated(kind: string): boolean {
+  if (import.meta.dev === false) return false
   const env = globalThis.process?.env
   return simulatedChannelKinds.has(kind) && env?.[channelSimulationEnv] === "simulate" && env.NODE_ENV !== "production"
 }
