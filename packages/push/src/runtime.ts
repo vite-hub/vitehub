@@ -4,6 +4,7 @@ import { memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-li
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { resolvePublicUrl } from "@vite-hub/runtime"
+import { isResponse } from "@vite-hub/runtime/internal/response"
 
 import { createPush, installedPush, installPush } from "./index.ts"
 import { pushTableNames } from "./table-names.ts"
@@ -39,7 +40,7 @@ export interface PushHandlerOptions {
   session: (request: Request) => Promise<{ user: string, session: string } | Response | null>
 }
 
-function reply(status: number, body?: object): Response {
+function reply(status: number, body?: Record<string, unknown>): Response {
   return new Response(body ? JSON.stringify(body) : null, { status, headers: { "cache-control": "no-store", ...body ? { "content-type": "application/json" } : {} } })
 }
 
@@ -61,7 +62,7 @@ function parseSubscription(text: string | undefined): PushSubscriptionInput | un
   return { endpoint: body.endpoint, keys: { p256dh: typeof p256dh === "string" ? p256dh : "", auth: typeof auth === "string" ? auth : "" } }
 }
 
-function answer<T>([error, data]: Result<T, PushErrorCode>, body: (data: T) => object | undefined = () => undefined): Response {
+function answer<T>([error, data]: Result<T, PushErrorCode>, body: (data: T) => Record<string, unknown> | undefined = () => undefined): Response {
   if (!error) {
     // SAFETY: A result without an error holds the data.
     const value = body(data as T)
@@ -95,7 +96,7 @@ export function createPushHandler(options: PushHandlerOptions): { fetch: (reques
       const push = installedPush()
       if (!push) return reply(503)
       const owner = await options.session(request)
-      if (owner instanceof Response) return owner
+      if (isResponse(owner)) return owner
       if (!owner) return new URL(request.url).pathname.endsWith("/status") ? reply(200, { saved: false }) : reply(401)
       if (!limit(owner.user, policy).allowed) return reply(429)
       return read ? answer(await push.publicKey(), publicKey => ({ publicKey })) : await write(request, push, owner)

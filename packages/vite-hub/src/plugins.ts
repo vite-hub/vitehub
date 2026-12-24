@@ -18,7 +18,7 @@ import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
 import { collectDeploymentEnv, collectDeploymentWriteTargets, describeDeploymentPlanOutput, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
@@ -75,6 +75,7 @@ import { consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, 
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
 import { writeDockerfile, type DockerfileBuild } from "./dockerfile.ts"
 import { resolveSystemdUnit, systemdUnitName, writeSystemdUnit, type SystemdOptions } from "./systemd.ts"
+import { applyCloudflareCompatibilityDate, applyCloudflareNodeCompatOptOut, type NitroCompatibilityDateOptions } from "./cloudflare-compatibility.ts"
 import { cloudflareCustomDomainConfig, readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertCloudflareResources } from "./cloudflare-resources.ts"
 import { addCloudflareVars, cloudflareServerEnvVars } from "./cloudflare-vars.ts"
@@ -959,31 +960,6 @@ type ResolvedBuildConfig = {
 }
 
 interface BundlerConfig { plugins?: unknown }
-
-interface NitroCompatibilityDateOptions {
-  _c12?: { layers?: ReadonlyArray<{ config?: { compatibilityDate?: unknown } | null }> }
-  _config?: { compatibilityDate?: unknown }
-  compatibilityDate: Record<string, string>
-}
-
-function applyCloudflareCompatibilityDate(options: NitroCompatibilityDateOptions): void {
-  if (options._config?.compatibilityDate !== undefined
-    || options._c12?.layers?.some(layer => layer.config?.compatibilityDate !== undefined)) return
-  const value = process.env.NITRO_COMPATIBILITY_DATE || process.env.SERVER_COMPATIBILITY_DATE || process.env.COMPATIBILITY_DATE
-  const date = value === "latest" ? new Date() : new Date(value ?? "")
-  const cloudflare = process.env.COMPATIBILITY_DATE_CLOUDFLARE && options.compatibilityDate.cloudflare
-  options.compatibilityDate = {
-    default: Number.isNaN(date.getTime()) ? defaultCloudflareCompatibilityDate : date.toISOString().slice(0, 10),
-    ...(cloudflare ? { cloudflare } : {}),
-  }
-}
-
-export function applyCloudflareNodeCompatOptOut(cloudflare: Record<string, unknown>, rootDir: string): void {
-  if (cloudflare.nodeCompat === false) return
-  const inline = isRecordOrFunction(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
-  const project = readProjectWranglerConfig(rootDir)?.compatibility_flags
-  if ([inline, project].some(flags => Array.isArray(flags) && flags.includes("no_nodejs_compat"))) cloudflare.nodeCompat = false
-}
 
 function deploymentNitroModule(
   plan: DeploymentPlan,

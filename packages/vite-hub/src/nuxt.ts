@@ -1,5 +1,6 @@
 import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, withPush } from "./storage-config.ts"
+import { applyCloudflareNodeCompatOptOut } from "./cloudflare-compatibility.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
@@ -34,7 +35,7 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { applyCloudflareNodeCompatOptOut, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"

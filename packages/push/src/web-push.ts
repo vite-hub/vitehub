@@ -50,9 +50,14 @@ async function hmac(key: Bytes, data: Bytes) {
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, data))
 }
 
+async function generateKeyPair(name: "ECDH" | "ECDSA", usages: KeyUsage[]): Promise<CryptoKeyPair> {
+  // SAFETY: Web Crypto returns a single key for symmetric algorithms only, and both names are elliptic-curve algorithms.
+  return await crypto.subtle.generateKey({ name, namedCurve: "P-256" }, true, usages) as CryptoKeyPair
+}
+
 /** A new VAPID key pair. */
 export async function generateVapidKeys() {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair
+  const pair = await generateKeyPair("ECDSA", ["sign", "verify"])
   const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey)
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))
   return { publicKey: toBase64Url(raw), privateKey: jwk.d! }
@@ -81,7 +86,7 @@ export async function vapidAuthorization(endpoint: string, vapid: VapidKeys, now
 export async function encryptPayload(subscription: Pick<PushSubscriptionKeys, "p256dh" | "auth">, payload: Bytes, fixed?: { keys: CryptoKeyPair, salt: Bytes }) {
   const uaPublic = fromBase64Url(subscription.p256dh)
   const authSecret = fromBase64Url(subscription.auth)
-  const local = fixed?.keys ?? await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]) as CryptoKeyPair
+  const local = fixed?.keys ?? await generateKeyPair("ECDH", ["deriveBits"])
   const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey))
   const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, [])
   const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, local.privateKey, 256))

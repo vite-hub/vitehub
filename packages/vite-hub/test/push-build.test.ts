@@ -57,7 +57,7 @@ it("serves the browser client of a built app under a base path, and stops when t
       method: "POST",
     })
     expect(saved.status).toBe(204)
-    const { user }: { user: { id: string } } = await signUp.json()
+    const { user } = await signUp.json() as { user: { id: string } }
     await new Promise(resolve => setTimeout(resolve, 8500))
     expect(await (await server.fetch(`/docs/send?user=${user.id}`)).json()).toEqual({ failed: 0, gone: 0, sent: 0 })
   }
