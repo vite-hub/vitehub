@@ -40,7 +40,7 @@ describe("feature catalog parity with owner resolution", () => {
     const hosting = resolveDeploymentPlan(host).nitroPreset
     const support = featureSupport("workflow", host)
     if (support.level === "explicit") {
-      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(/workflow.driver/)
+      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(host === "aws-lambda" ? /AWS Lambda cannot persist Workflow runs/ : /workflow.driver/)
       return
     }
     expect(support.level).toBe("native")

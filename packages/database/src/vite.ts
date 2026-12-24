@@ -60,6 +60,7 @@ const DB_LIBSQL_IMPORT = "#vitehub/database/libsql"
 export const DB_VITE_PLUGIN_NAME = "@vite-hub/database/vite"
 export { inspectDatabaseDefinitions, type DatabaseInspectionOptions } from "./inspect.ts"
 export { collectDatabaseContributions, describeDatabaseContribution, resolveDatabaseContributionTargets, resolveDefaultDatabase } from "./contributions.ts"
+export { resolveDefaultDialect } from "./default-dialect.ts"
 export type {
   CollectedDatabaseContribution,
   CollectedDatabaseContributions,

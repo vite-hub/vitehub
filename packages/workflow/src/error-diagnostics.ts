@@ -82,10 +82,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_C0014: withFix("Set `run` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ async run(event, step) { ... } })`."),
     WORKFLOW_C0015: withFix("Pass one object to `defineWorkflow()` with only `run`, `schema`, and `concurrency`, such as `defineWorkflow({ schema, async run(event, step) { ... } })`. `handler` is now `run(event, step)`: read the payload from `event.payload` and wrap each side effect in `step.do(name, fn)`. The file path is the Workflow name, so do not pass a name."),
     WORKFLOW_C0017: withFix("Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`."),
-    WORKFLOW_LAMBDA_REQUIRES_POSTGRES: {
-      why: "AWS Lambda cannot persist Workflow runs in a local SQLite file.",
-      fix: "Set `workflow.postgres.url` and call `startOpenWorkflowWorker()` in a long-lived process outside Lambda.",
-    },
     WORKFLOW_C0020: withFix("Set `workflow: { driver: \"openworkflow\", sqlite: { path: \".vitehub/data/workflow.sqlite\" } }` or `workflow.postgres.url`, and start the worker with `startOpenWorkflowWorker()`."),
     WORKFLOW_CONCURRENCY_BINDING_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,
@@ -115,6 +111,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ run }: { run: string }) => `[vitehub] The run ${JSON.stringify(run)} ended, so it cannot receive the event.`,
       fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",
       data: ({ run }: { run: string }): { run: string } => ({ run }),
+    },
+    WORKFLOW_LAMBDA_REQUIRES_POSTGRES: {
+      why: "AWS Lambda cannot persist Workflow runs in a local SQLite file.",
+      fix: "Set `workflow.postgres.url` and call `startOpenWorkflowWorker()` in a long-lived process outside Lambda.",
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED: {
       why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow does not select storage from DATABASE_URL alone. It falls back to a local SQLite file, so servers do not share runs.",

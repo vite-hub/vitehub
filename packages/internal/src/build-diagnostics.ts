@@ -24,7 +24,7 @@ export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
     INTERNAL_B0032: { ...dynamicError, fix: "Import `./server/index.mjs` at the top level of the project-root `main.ts`, for example with `await import(new URL(\"./server/index.mjs\", import.meta.url).href)` outside any condition." },
     INTERNAL_B0035: { ...dynamicError, fix: "Delete the provider output folder that holds the file that the message names, such as `dist/<app>` for Cloudflare, and build again." },
     INTERNAL_B0039: { ...dynamicError, fix: "Fix the build error that ViteHub showed before this one. ViteHub stops writing the provider output when another part of the build fails." },
-    INTERNAL_B0040: { ...dynamicError, fix: "Remove the custom Nitro `output.serverDir`, so that the Nitro preset of the host writes the server entry that the message names." },
+    INTERNAL_B0040: { ...dynamicError, fix: "Remove the custom Nitro `entryFileNames` output option, so that the Nitro preset of the host writes the server entry that the message names in the Nitro `output.serverDir`." },
     INTERNAL_B0043: { ...dynamicError, fix: "Delete the build output folder, such as `.output` or `.vercel/output`, and build again." },
     INTERNAL_B0046: { ...dynamicError, fix: "Install the package that the message names in the app, for example with `pnpm add <name>`, then build again." },
     INTERNAL_B0047: { ...dynamicError, fix: "Correct the `package.json` file that the message names so that it holds one JSON object, or run `pnpm install` again to restore an installed package." },
@@ -34,6 +34,10 @@ export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     INTERNAL_C0001: { ...dynamicError, fix: "Rename or remove one of the two files that the message lists. ViteHub takes the Definition name from the file path." },
     INTERNAL_C0002: { ...dynamicError, fix: "Rename or remove one of the two files that the message lists. ViteHub takes the Definition name from the file path." },
+    INTERNAL_DENO_SERVER_DIR_UNSUPPORTED: {
+      why: ({ expected, serverDir }: { expected: string, serverDir: string }) => `[vitehub] The "deno" host starts the server from ${expected}, and the Nitro \`output.serverDir\` of this build is ${serverDir}.`,
+      fix: "Remove the `output.serverDir` option from the Nitro config, so that Nitro writes the server to the `server` folder of its output folder.",
+    },
     INTERNAL_R0001: { ...dynamicError, fix: "Set `host` in `vitehub()`, or in the `vitehub` options of `nuxt.config.ts`, to `aws-lambda`, `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. Or remove `host` so that ViteHub finds the host from the environment." },
     INTERNAL_R0002: { ...dynamicError, fix: ({ fix }: { message?: unknown, fix?: string }) => fix ?? "Build for a host that provides this capability, or set the option named in the message to `false`." },
     INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT: {

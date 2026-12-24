@@ -255,7 +255,10 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       hosting: options.hosting ?? process.env.VITEHUB_HOST,
       rootDir: workspace.rootDir || rootDir,
     })
-    if (config && (isHostedWorkspaceStore(config.store) || config.store.driver === "local")) options.storeUsage?.add(config.store.driver)
+    if (config && options.storeUsage) {
+      if (isHostedWorkspaceStore(config.store)) options.storeUsage.add(config.store.driver)
+      else if (config.store.driver === "local") options.storeUsage.add("local")
+    }
     if (config && config.store.driver === "cloudflare") {
       configs.push(config)
       options.definitionOverrides?.set(definition.name, config)

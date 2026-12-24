@@ -84,6 +84,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ agent }: { agent: string }) => `Queue is off, so the Vercel build has no Agent turn queue. A turn of the Agent "${agent}" runs in the function that accepted it, and it stops when that function stops.`,
       fix: "Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share. An Agent with `runtime: false` always runs in the function that accepted it.",
     },
+    VITE_HUB_ANALYTICS_STORE_OFF: {
+      why: (p: { driver: string }) => `[vitehub] Analytics keeps its events in \`${p.driver}\`, but \`${p.driver}\` is false.`,
+      fix: (p: { driver: string }) => `Remove \`${p.driver}: false\` from \`vitehub()\`, or choose another \`analytics.driver\`.`,
+    },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
       why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
       fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
@@ -176,6 +180,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_MCP_AUTH_MISSING: {
       why: "The MCP server needs Auth, so that only signed-in MCP clients call its tools.",
       fix: "Set `auth` in `vitehub()` and add `mcpOAuth()` from `vite-hub/auth/mcp` to server/auth.ts, or set `mcp: { auth: false }` to let anyone call every tool.",
+    },
+    VITE_HUB_OTLP_INGEST_INVALID: {
+      why: ({ reason }: { reason: string }) => `[vitehub] observability.otlp.ingest is not valid: ${reason}`,
+      fix: "Set `observability.otlp.ingest` to `true`, or to an object with `path`, `token`, `authorize`, `content`, `maxBytes`, and `maxSpans`.",
+    },
+    VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE: {
+      why: "[vitehub] observability.otlp.ingest stores traces in the Console invocation journal.",
+      fix: "Set `agent` and `console` in `vitehub()`, or remove `observability.otlp.ingest`.",
     },
     VITE_HUB_PACKAGE_VERSION_UNSUPPORTED: {
       why: ({ installed }: { installed: string }) => `${installed} ViteHub packages of another release do not work with this vite-hub. The app can build and then fail at runtime, or run the code of the other release.`,

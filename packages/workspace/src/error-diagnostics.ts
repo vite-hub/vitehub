@@ -116,6 +116,10 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       })[problem],
       fix: "Pass only the flags of the command, each with its value, and at most one Workspace name, for example `vitehub pull docs --dir content`.",
     },
+    WORKSPACE_LAMBDA_LOCAL_STORE: {
+      why: "AWS Lambda cannot persist Workspace files in the local filesystem.",
+      fix: "Set `workspace.store` or the Workspace Definition's `store` to a hosted Store such as GitHub.",
+    },
     WORKSPACE_LOCK_BUSY: {
       why: "Another vitehub command is writing vitehub.lock: vitehub.lock.lock exists.",
       fix: "Wait for that command to finish and try again. If no vitehub command runs, delete `vitehub.lock.lock`.",
@@ -125,10 +129,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Fix the conflict in `vitehub.lock`, or delete the entry and pull again.",
     },
 
-    WORKSPACE_LAMBDA_LOCAL_STORE: {
-      why: "AWS Lambda cannot persist Workspace files in the local filesystem.",
-      fix: "Set `workspace.store` or the Workspace Definition's `store` to a hosted Store such as GitHub.",
-    },
     WORKSPACE_UNKNOWN_STORE_DRIVER: {
       why: ({ driver }: { driver: string }) => `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
       fix: "Set `store.driver` to \"local\", \"memory\", \"database\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",

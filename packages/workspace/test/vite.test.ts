@@ -969,7 +969,8 @@ describe("hubWorkspace", () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
     await nitroConfigHook(plugin)({ nitro: {}, root }, { command: "build", mode: "production" })
-    plugin.nitro?.setup({ options: { preset: "aws-lambda", devServer: {} } })
+    const nitro = { options: { preset: "aws-lambda", devServer: {} } }
+    plugin.nitro?.setup(nitro)
     await expect((plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, root })).rejects.toThrow(/AWS Lambda/)
   })
 
