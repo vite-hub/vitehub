@@ -42,6 +42,7 @@
     canReview,
     busy,
     pending = 0,
+    summary: suppliedSummary,
     summary = $bindable(),
     defaultSummary = "",
     reviewLabel: reviewTitle = "Your review",
@@ -79,23 +80,19 @@
   const checksId = `${titleId}-checks`;
 
   let local = $state(untrack(() => defaultSummary));
-  const owned = untrack(() => summary === undefined);
-  const text = $derived(summary ?? local);
+  const text = $derived(suppliedSummary ?? local);
   const body = $derived(text.trim());
   const needsText = $derived(!body && !pending);
 
   function change(value: string) {
-    local = value;
+    if (suppliedSummary === undefined) local = value;
     summary = value;
     onSummaryChange?.(value);
   }
 
   function send(event: PullRequestViewReviewEvent) {
     onSubmit?.({ event, body });
-    if (owned) {
-      local = "";
-      summary = "";
-    }
+    if (suppliedSummary === undefined) local = "";
   }
 
   const badge = $derived.by(() => {
