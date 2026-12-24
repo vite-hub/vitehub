@@ -36,7 +36,7 @@
     end,
     "address-leading": addressLeading,
     "address-trailing": addressTrailing,
-    children,
+    children: pageContent,
   }: SvelteProps<BrowserFrameProps, BrowserFrameEmits, BrowserFrameSlots> = $props();
   const shownViewport = $derived(viewport ?? defaultViewport);
   const shownRulers = $derived(rulers ?? defaultRulers);
@@ -99,6 +99,8 @@
   {/if}
   <DeviceFrame {breakpoints} defaultValue={{ on: true }} disabled={shownViewport !== "mobile"} rulers={shownRulers}>
     {#snippet toolbar()}{/snippet}
-    {@render children?.()}
+    {#snippet children(page)}
+      {@render pageContent?.({ ...page, viewport: shownViewport })}
+    {/snippet}
   </DeviceFrame>
 </div>

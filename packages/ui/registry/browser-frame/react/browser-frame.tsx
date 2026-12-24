@@ -6,7 +6,7 @@ import { TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ReactProps } from "../../core/react/props.ts";
-import { useModel } from "../../core/react/props.ts";
+import { renderSlot, useModel } from "../../core/react/props.ts";
 import { DeviceFrame } from "../../device-frame/react/index.ts";
 import { Tooltip } from "../../tooltip/react/index.ts";
 import type { BrowserFrameButtonProps, BrowserFrameControl, BrowserFrameEmits, BrowserFrameProps as BrowserFrameContract, BrowserFrameSlots } from "../types.ts";
@@ -115,7 +115,7 @@ export function BrowserFrame({
           )
         : null}
       <DeviceFrame breakpoints={breakpoints} defaultValue={{ on: true }} disabled={viewport !== "mobile"} rulers={rulers} toolbar={null}>
-        {children}
+        {(page) => renderSlot(children, { ...page, viewport })}
       </DeviceFrame>
     </div>
   );

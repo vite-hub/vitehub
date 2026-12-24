@@ -18,7 +18,7 @@
 <div data-slot="example-browser-frame-states">
   <div data-slot="example-free" style={box}>
     <BrowserFrame breakpoints={bands} defaultRulers defaultViewport="mobile" label="Preview" openLabel="Open" reloadLabel="Again" rulersLabel="Measure" url="free.test" viewportLabel="Screen" {start} {actions} {end} address-leading={leading} address-trailing={trailing}>
-      <p>Free</p>
+      {#snippet children({ viewport, width })}<p>Free {viewport} {width}</p>{/snippet}
     </BrowserFrame>
   </div>
   <div data-slot="example-refused" style={box}>
