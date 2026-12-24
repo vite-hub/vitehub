@@ -4,7 +4,7 @@
  * `resolvePluginSource` checks a source when the Agent is defined: a remote source must be pinned, by a full commit
  * SHA for `github()` and by `integrity` for `pluginArchive()`. `openPluginSource` then gives the loader a plugin root
  * and its filesystem. A local directory loads in place. A remote source is copied once to
- * `<dataDir>/plugins/<agent>/<key>/root@<digest>`, and a host without a filesystem keeps the files in memory.
+ * `<dataDir>/plugins/<agent>/<key>/root@<digest>` (archives use `root-v2@<digest>`), and a host without a filesystem keeps the files in memory.
  * `PLUGIN_DATA` is `<dataDir>/plugins/<agent>/<key>/data`: it does not depend on the digest, so it stays when the
  * source changes.
  *
@@ -182,7 +182,7 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const opened = { data: join(base, "data"), files: await nodePluginFileSystem(), processHost: true }
   if (source.kind === "local") return { ...opened, root: resolve(source.path) }
   const { digest, files } = await readPluginFiles(key, source)
-  const root = join(base, `root@${digest}`)
+  const root = join(base, source.kind === "archive" ? `root-v2@${digest}` : `root@${digest}`)
   await materializePluginFiles(root, files)
   return { ...opened, root }
 }

@@ -743,6 +743,15 @@ describe("Auth tables in the app Database", () => {
     expect(discoverDatabaseDefinitions(root, { contributions: { tables } }).map(definition => definition.name)).toEqual(["default"])
   })
 
+  it("adds Better Auth tables to the default Supabase Database", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+    const database = { dialect: "postgresql", driver: "supabase" } as const
+    const { tables } = await collectDatabaseContributions([hubAuth()], { database, projectRoot: root, root, rootDir: root })
+    expect(tables).toMatchObject([{ database: "default", definition: { export: "authPostgresSchema" }, dialect: "postgresql", relations: "authPostgresRelations" }])
+  })
+
   it("uses the Postgres tables for a Postgres Database", async () => {
     const root = await setupAuthDatabase("authDatabase('accounts')")
     await writeProjectFile(root, "server/databases/accounts/index.ts", "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ name: 'accounts', dialect: 'postgresql', schema: {} })\n")
