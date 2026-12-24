@@ -151,13 +151,13 @@ Read a funnel with `pnpm vitehub analytics funnel --steps pageview --steps order
 
 - With the default `database` driver, [apply your migrations to the deployed database](/docs/database/migrations#migrate-when-you-deploy) before serving traffic, or writes fail with [`ANALYTICS_TABLES_MISSING`](/docs/analytics/diagnostics/analytics_tables_missing).
 - On the first event of each UTC day, the `database` driver deletes events older than `retention` (365 days by default) and rotates the daily visitor salt.
-- To store events in KV or send them to PostHog instead, change `driver` in [Configure](/docs/analytics/configure).
+- To store events in KV or send them to Cloudflare, Plausible, PostHog, or Umami instead, change `driver` in [Configure](/docs/analytics/configure).
 
 ## Next steps
 
 ::card-group
 :::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/analytics/configure"}
-Choose Database, KV, PostHog, or your own driver, and set retention or page view options.
+Choose Database, KV, Cloudflare, Plausible, PostHog, Umami, or your own driver, and set retention or page view options.
 :::
 
 :::card{title="Server API" icon="i-lucide-code-2" to="/docs/analytics/server-api"}
@@ -169,7 +169,7 @@ Track custom browser events, see what the browser route refuses, and wire other 
 :::
 
 :::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/analytics/hosts"}
-Check country headers, waitUntil, driver capabilities, and PostHog keys.
+Check country headers, waitUntil, driver capabilities, and hosted driver setup.
 :::
 
 :::card{title="Console, Agents and dashboards" icon="i-lucide-chart-line" to="/docs/analytics/console"}

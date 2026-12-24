@@ -6,7 +6,6 @@ import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-a
 
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   isDefinitionSourceFile,
   isGitRepositoryDirectory,
@@ -17,6 +16,7 @@ import {
   resolveDefinitionScanRoots,
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
@@ -286,7 +286,7 @@ function findFolderAgentFiles(agentsDir: string): string[] {
 
 function discoverSuffixAgentWorkflowDefinitions(roots: string[]): DiscoveredWorkflowDefinition[] {
   return discoverDefinitions("agent workflow", [
-    createSuffixDefinitionSource<DiscoveredWorkflowDefinition>("agent-workflow", roots, agentSuffixPattern, normalizeSuffixAgentName, {
+    createModuleSuffixDefinitionSource<DiscoveredWorkflowDefinition>("agent-workflow", roots, agentSuffixPattern, normalizeSuffixAgentName, {
       createDefinition: ({ file, name }) => ({ handler: file, name, source: "agent-workflow" }),
     }),
   ]).flatMap((definition) => {
@@ -472,7 +472,7 @@ export function discoverWorkflowDefinitions(options:
   return mergeContributedWorkflowDefinitions(mergeDefinitions(
     "workflow",
     discoverDefinitions("workflow", [
-      createSuffixDefinitionSource<DiscoveredWorkflowDefinition>("vite-suffix", roots, workflowSuffixPattern, normalizeSuffixWorkflowName, {
+      createModuleSuffixDefinitionSource<DiscoveredWorkflowDefinition>("vite-suffix", roots, workflowSuffixPattern, normalizeSuffixWorkflowName, {
         createDefinition: ({ file, name }) => ({ handler: file, name, source: "vite-suffix" }),
       }),
     ]),

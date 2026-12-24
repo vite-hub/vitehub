@@ -65,3 +65,15 @@ it("reviews model-visible data in messages even with a separate prompt", async (
   expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
   expect(await ai.calls()).toEqual([])
 })
+
+it("reviews a request before an assistant prefill", async () => {
+  plugin = await hookedPlugin({ UserPromptSubmit: 'if (input.prompt.includes("Sunday")) print({ decision: "deny", reason: "No trips on Sunday." })' })
+  const [error] = await runAgent(hookedAgent(plugin.root).agent, {
+    messages: [
+      { id: "request", parts: [{ text: "Travel on Sunday", type: "text" }], role: "user" },
+      { id: "prefill", parts: [{ text: "The next train", type: "text" }], role: "assistant" },
+    ],
+  })
+  expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+  expect(await ai.calls()).toEqual([])
+})

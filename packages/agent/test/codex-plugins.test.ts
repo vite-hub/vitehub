@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { codexHookShim, codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
+import { driverCommand } from "../src/internal/driver-harness.ts"
 import { loadPlugin, setLoadedPlugins } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 
@@ -79,6 +80,20 @@ else if (args.includes("app-server")) {
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"))
 
 describe("codexDriver({ plugins })", () => {
+  it("uses the session command fallback when no packaged executable exists", () => {
+    expect(driverCommand({ binaryPath: undefined, commandPath: "/custom/codex" })).toBe("/custom/codex")
+    expect(driverCommand({ binaryPath: "/installed/codex", commandPath: "/custom/codex" })).toBe("/installed/codex")
+  })
+
+  posix("does not stage plugins after cancellation", async () => {
+    const home = await mkdtemp(join(scratch, "cancel-"))
+    const stage = join(home, "stage")
+    const plugins = [await load("demo", await pluginRoot("demo"))]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage, signal: AbortSignal.abort() }))
+      .rejects.toMatchObject({ name: "AbortError" })
+    expect(existsSync(stage)).toBe(false)
+  })
+
   posix("installs only the named plugin in the private Codex Home and trusts its hooks", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const binaryPath = await fakeCodex(directory)
@@ -158,7 +173,7 @@ describe("codexDriver({ plugins })", () => {
     expect(() => defineAgent({ runtime: false, driver })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_HOME_REQUIRED" }))
   })
 
-  posix.each(["--disable plugins", "-c features.plugins=false", "--disable hooks", "--config=features.hooks=false", "-c 'features={hooks=false}'"])("rejects %s before starting Codex", async (launchArgs) => {
+  posix.each(["-c 'features.hooks=false # disabled'", "--disable codex_hooks", "-c features.codex_hooks=false", "--disable plugins", "-c features.plugins=false", "--disable hooks", "--config=features.hooks=false", "-c 'features={hooks=false}'"])("rejects %s before starting Codex", async (launchArgs) => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const driver = codexDriver({ isolated: true, plugins: ["demo"], providerSettings: { binaryPath: await fakeCodex(directory), launchArgs } })
     const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
@@ -166,7 +181,7 @@ describe("codexDriver({ plugins })", () => {
     expect(existsSync(join(directory, "calls.jsonl"))).toBe(false)
   })
 
-  posix.each(["-c plugins.demo@vitehub.enabled=false", "--config='plugins.demo@vitehub={enabled=false}'", "-c 'plugins={\"demo@vitehub\"={enabled=false}}'", "-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
+  posix.each(["-c 'features.hooks=false # disabled'", "-c 'features={codex_hooks=false}'", "-c plugins.demo@vitehub.enabled=false", "--config='plugins.demo@vitehub={enabled=false}'", "-c 'plugins={\"demo@vitehub\"={enabled=false}}'", "-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
     const driver = codexDriver({ isolated: true, plugins: ["demo"], env: { VITEHUB_CODEX_LAUNCH_ARGS: launchArgs } })
     const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
     expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })

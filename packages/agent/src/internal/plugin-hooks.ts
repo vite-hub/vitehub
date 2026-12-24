@@ -18,8 +18,8 @@
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
-import type { ModelMessage } from "ai"
-import type { AgentToolExecutionContext } from "../types.ts"
+import type { ModelMessage, PrepareStepFunction, ToolSet } from "ai"
+import type { AgentToolExecutionContext, AgentToolSet } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
@@ -42,7 +42,8 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
-  acceptedSteering: (texts: string[]) => void
+  pendingContext: string[]
+  reviewedPrompt: (texts: string[]) => void
   fallbackPrompt: () => string
   submit: (prompt: string) => Promise<void>
   review: (prompt: string) => Promise<PluginPromptReview>
@@ -62,14 +63,23 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
-export function submittedPrompt(input: { prompt?: string, messages?: ModelMessage[] }) {
-  if (!input.messages) return input.prompt ?? ""
-  const lastAssistant = input.messages.findLastIndex(message => message.role === "assistant")
-  return input.messages.slice(lastAssistant + 1).flatMap(message => {
+function userTexts(messages: ModelMessage[]) {
+  return messages.flatMap(message => {
     if (message.role !== "user") return []
     if (typeof message.content === "string") return [message.content]
     return [message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")]
-  }).join("\n\n")
+  })
+}
+
+function changedUserTexts(previous: string[], current: string[]) {
+  const remaining = new Map<string, number>()
+  for (const text of previous) remaining.set(text, (remaining.get(text) ?? 0) + 1)
+  return current.filter((text) => {
+    const count = remaining.get(text) ?? 0
+    if (!count) return true
+    remaining.set(text, count - 1)
+    return false
+  })
 }
 
 export interface PluginHookTurnOptions {
@@ -88,9 +98,10 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
-  const fallback: string[] = []
+  let fallback: string[] = []
+  const pendingContext: string[] = []
   function addContext(texts: string[]) {
-    fallback.push(...texts)
+    pendingContext.push(...texts)
     options.addContext(texts)
   }
   let continuations = 0
@@ -100,13 +111,13 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     return { context: result?.additionalContext ?? [] }
   }
   return {
-    acceptedSteering(texts) { fallback.push(...texts) },
-    fallbackPrompt: () => fallback.join("\n\n"),
+    pendingContext,
+    reviewedPrompt(texts) { fallback = texts },
+    fallbackPrompt: () => [...fallback, ...pendingContext].join("\n\n"),
     async submit(prompt) {
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      fallback.push(prompt)
       addContext([...started, ...reviewed.context])
     },
     review,
@@ -149,4 +160,66 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return stopped.result.reasons
     },
   }
+}
+
+const reviewedHistory = new WeakMap<object, ModelMessage[]>()
+const reminderHistory = new WeakMap<object, { messages: ModelMessage[], tail: number }>()
+
+export function preparePluginReminder(context: object, transcript: object, hasAnswer: boolean) {
+  const history = reviewedHistory.get(context)
+  if (history) reminderHistory.set(transcript, { messages: history, tail: hasAnswer ? 2 : 1 })
+}
+
+export function pluginReminderMessages(transcript: object, messages: ModelMessage[]) {
+  const history = reminderHistory.get(transcript)
+  return history ? [...history.messages, ...messages.slice(-history.tail)] : messages
+}
+
+/** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
+  initialMessages = [], setup, pendingContext = [],
+}: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
+  const lastUser = initialMessages.findLastIndex(message => message.role === "user")
+  const history = initialMessages.slice(0, Math.max(0, lastUser))
+  const priorTexts = userTexts(history.slice(0, history.findLastIndex(message => message.role === "assistant") + 1))
+  const reviewedInput: { messages?: ModelMessage[] } = {}
+  let reviewedTexts: string[] | undefined
+  const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
+  const preparePluginCall = async (input: Record<string, unknown>) => {
+    // SAFETY: prepareCall returns the SDK call settings with its step callback and executable tools.
+    const call = (typeof prepare === "function" ? await prepare(input) ?? input : input) as {
+      messages?: ModelMessage[], prompt?: string | ModelMessage[], prepareStep?: PrepareStepFunction<ToolSet>, tools?: AgentToolSet
+    }
+    const continuation = reviewedInput.messages !== undefined
+    const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
+      const prepared = await call.prepareStep?.(step)
+      const messages = prepared?.messages ?? step.messages
+      const changed = changedUserTexts(reviewedTexts ?? priorTexts, userTexts(messages))
+      if (!reviewedTexts || changed.length) await plugins.submit(changed.join("\n\n"))
+      if (!reviewedTexts) await setup?.()
+      const steered = await steer({ ...step, messages })
+      const effective = steered?.messages ?? messages
+      pendingContext.length = 0
+      reviewedTexts = userTexts(effective)
+      plugins.reviewedPrompt(changedUserTexts(priorTexts, reviewedTexts))
+      reviewedInput.messages = effective
+      reviewedHistory.set(context, effective)
+      return { ...prepared, messages: effective }
+    }
+    const tools = call.tools
+    const replacements = Object.fromEntries(Object.entries(tools ?? {}).filter(([name, tool]) =>
+      typeof tool?.execute === "function" && tool.execute !== executors.get(name)))
+    return {
+      ...call,
+      prepareStep,
+      ...(tools ? { tools: { ...tools, ...wrap(replacements) } } : {}),
+      ...(continuation && call.messages === undefined && call.prompt === undefined ? { messages: input.messages } : {}),
+    }
+  }
+  function completeStep(response: ModelMessage[] = []) {
+    if (!reviewedInput.messages || !response.some(message => message.role === "tool")) return
+    const extra = pendingContext.map<ModelMessage>(content => ({ role: "user", content }))
+    reviewedHistory.set(context, [...reviewedInput.messages, ...response, ...extra])
+  }
+  return { preparePluginCall, reviewedInput, completeStep }
 }

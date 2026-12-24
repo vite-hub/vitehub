@@ -435,7 +435,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, omittedPeer)].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -507,7 +507,7 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, omittedPeer?: string) {
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -522,12 +522,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        !dependencyManifest.peerDependenciesMeta?.[name]?.optional || (omittedPeer !== undefined && name !== omittedPeer),
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        !packedManifest.peerDependenciesMeta?.[name]?.optional || (omittedPeer !== undefined && name !== omittedPeer),
       ),
     ]
     for (const dependency of dependencies) {
@@ -990,6 +990,14 @@ describe("published declaration diagnostics", () => {
 
     expect(fixtureSpecs).toMatchObject({ "@cloudflare/playwright": peerSpecs["@cloudflare/playwright"] })
     expect(fixtureSpecs).not.toHaveProperty("playwright-core")
+  })
+
+  it("uses the Shell tarball for Workspace in mixed Agent fixtures", async () => {
+    const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
+    const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@emulators/ai")
+    expect(dependencies.has("@vite-hub/shell")).toBe(true)
+    const withoutShell = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@vite-hub/shell")
+    expect(withoutShell.has("@vite-hub/shell")).toBe(false)
   })
 
   it("provides install specs for Agent's optional runtime peers", async () => {
