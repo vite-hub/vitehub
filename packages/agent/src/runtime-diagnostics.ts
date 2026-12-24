@@ -841,7 +841,7 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ task, triggerId }: { task?: string, triggerId?: string }) => task
         ? `[vitehub] Task "${task}" of trigger "${triggerId}" needs an Agent with a stable non-empty name. The webhook queue stores the name with the delivery.`
         : "[vitehub] A task Agent needs a stable non-empty name.",
-      fix: "Point the task `agent` at an Agent Definition with a non-empty `name`, such as `defineAgent({ name: \"reviewer\" })` or an Agent file in `server/agents/`.",
+      fix: "Point the task `agent` at an Agent Definition with a non-empty `name`, such as `defineAgent({ name: \"reviewer\" })`, or at an Agent file in `server/agents/`, which takes its file name.",
     },
     AGENT_TOOL_SCHEMA_ASYNC_VALIBOT: {
       why: "[vitehub] Async Valibot Agent tool schemas cannot be converted to JSON Schema.",

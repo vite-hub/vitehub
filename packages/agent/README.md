@@ -444,7 +444,10 @@ Capability `cli` can be a static command tree or an invocation resolver that ret
 A trigger task can use an Agent Definition or a resolver such as
 `agent: () => import('../agents/triage')`. The resolver returns the definition or
 its default-export module. ViteHub resolves it before binding task callbacks and
-stores the resolved Agent name in queued deliveries. Use a lazy import when the
+stores the resolved Agent name in queued deliveries. The name is the `name` of
+the Agent, or the discovered name of an Agent file without `name`. A task whose
+Agent has no name fails with `AGENT_TASK_AGENT_NAME_MISSING` when a delivery
+selects it. Use a lazy import when the
 target Agent lists the Channel. Keep static imports of the owning Agent out of
 the Channel and its helpers. ViteHub reports cycles through local imports at build time.
 
