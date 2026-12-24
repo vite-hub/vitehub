@@ -34,3 +34,18 @@ export const pushErrors = /*#__PURE__*/ defineErrors({
     },
   },
 })
+
+/** What the browser client throws. It is apart, so a browser does not load the server texts. */
+export const pushClientErrors = /*#__PURE__*/ defineErrors({
+  docs: "https://vitehub.dev/docs/push/diagnostics",
+  codes: {
+    PUSH_REQUEST_REFUSED: {
+      why: ({ status }: { status: number }) => `The Push route did not do what the browser asked. It answered with status ${status}.`,
+      fix: "For status 401, sign the user in first. For 429, wait a minute. For another status, read the server log.",
+    },
+    PUSH_ROUTES_MISSING: {
+      why: "The app has no Push routes.",
+      fix: "Set `push: true` and `auth: true` in `vitehub()`, then restart the server.",
+    },
+  },
+})

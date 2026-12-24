@@ -1,3 +1,7 @@
+import { isRecord } from "@vite-hub/internal/object"
+
+import { pushClientErrors } from "./errors.ts"
+
 declare const __VITEHUB_APP_BASE_URL__: string | undefined
 
 const base = `${typeof __VITEHUB_APP_BASE_URL__ === "undefined" ? "/" : __VITEHUB_APP_BASE_URL__}_vitehub/push/`
@@ -36,14 +40,21 @@ async function activeRegistration() {
 
 async function request(path: "status" | "subscription", method: "GET" | "POST" | "DELETE", body?: unknown): Promise<Response> {
   const response = await fetch(`${base}${path}`, { method, ...body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {} })
-  if (response.status === 404) throw new Error("[vitehub] The app has no Push routes. Set `push: true` and `auth: true` in `vitehub()`.")
-  if (!response.ok) throw new Error(`[vitehub] Push answered ${response.status}.`)
+  if (response.status === 404) throw pushClientErrors.PUSH_ROUTES_MISSING()
+  if (!response.ok) throw pushClientErrors.PUSH_REQUEST_REFUSED({ status: response.status })
   return response
 }
 
 async function isSaved({ endpoint }: PushSubscription): Promise<boolean> {
-  const { saved }: { saved: boolean } = await (await request("status", "POST", { endpoint })).json()
-  return saved
+  const answer: unknown = await (await request("status", "POST", { endpoint })).json()
+  return isRecord(answer) && answer.saved === true
+}
+
+async function readPublicKey(): Promise<string> {
+  const response = await request("subscription", "GET")
+  const answer: unknown = await response.json()
+  if (!isRecord(answer) || typeof answer.publicKey !== "string") throw pushClientErrors.PUSH_REQUEST_REFUSED({ status: response.status })
+  return answer.publicKey
 }
 
 function sameKey(subscription: PushSubscription, publicKey: string) {
@@ -73,7 +84,7 @@ export const push: PushClient = {
     if (blocked) return blocked
     if (Notification.permission === "default") await Notification.requestPermission()
     if (Notification.permission !== "granted") return unavailable() ?? "off"
-    const { publicKey }: { publicKey: string } = await (await request("subscription", "GET")).json()
+    const publicKey = await readPublicKey()
     const { pushManager } = await activeRegistration()
     let subscription = await pushManager.getSubscription()
     if (subscription && !(sameKey(subscription, publicKey) && await isSaved(subscription))) {

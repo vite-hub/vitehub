@@ -87,9 +87,6 @@
     "@vite-hub/database": {
       "optional": true
     },
-    "drizzle-orm": {
-      "optional": true
-    },
     "vite": {
       "optional": true
     }

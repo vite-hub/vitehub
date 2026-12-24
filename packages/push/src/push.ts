@@ -18,7 +18,7 @@ import { generateVapidKeys, isPushSubscription, maxPayloadBytes, sendWebPush } f
 
 import type { Result } from "@vite-hub/runtime"
 import type { PushDatabase, StoredKeys, StoredSubscription } from "./store.ts"
-import type { Push, PushErrorCode, PushMessage, PushOwner, PushSubscriptionInput } from "./types.ts"
+import type { Push, PushErrorCode, PushMessage, PushOwner, PushSendOptions, PushSubscriptionInput } from "./types.ts"
 
 const sealPurpose = "push:vapid"
 const plainPrivateKey = /^[\w-]{43}$/
@@ -108,7 +108,7 @@ export function createPush({ database, seal, sessions, subject, unseal }: Create
     remove: target => run("remove the subscriptions", () => store.remove(target)),
     has: (endpoint, user, session) => run("read the subscription", () => store.has(endpoint, user, session)),
     removeEndpoint: (endpoint, user) => run("remove the subscription", () => store.removeEndpoint(endpoint, user)),
-    send: (message, { event } = {}) => run("send the message", async () => {
+    send: (message, { event }: PushSendOptions = {}) => run("send the message", async () => {
       const { payload, ttlSeconds } = encodeMessage(message)
       const report = { sent: 0, gone: 0, failed: 0 }
       const rows = await live(await store.find(message.to), event)
@@ -127,7 +127,11 @@ export function createPush({ database, seal, sessions, subject, unseal }: Create
             report.gone++
             await store.removeEndpoint(row.endpoint, row.user)
           }
-          else throw new Error(`${new URL(row.endpoint).host} answered ${response.status}: ${(await response.text()).slice(0, 200)}`)
+          else {
+            const answer = (await response.text()).slice(0, 200)
+            report.failed++
+            console.error(`[vitehub] Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}: ${answer}`)
+          }
         }
         catch (error) {
           report.failed++
