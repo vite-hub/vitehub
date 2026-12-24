@@ -1,14 +1,16 @@
 import { byteRangeBounds } from "../internal/byte-range.ts"
+import { getFilesSdkPeerInstall } from "../internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { createDriver as createNativeDriver, getOptionalBucket } from "./cloudflare-native.ts"
 import { r2AccountId, r2BucketName, r2Credential, r2S3Endpoint, r2SignContext } from "./cloudflare-runtime.ts"
 import { createFilesSdkDriver } from "./files-sdk.ts"
+import { signS3Request } from "./s3-sign.ts"
 
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
 import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
-const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner"
+const s3PeerInstall = getFilesSdkPeerInstall("cloudflare")
 
 function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const bucketName = r2BucketName(options)
@@ -33,39 +35,12 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  const { accessKeyId, bucket, disposition, endpoint, headers, secretAccessKey } = r2SignContext(options, pathname, signOptions)
-  const [{ GetObjectCommand, PutObjectCommand, S3Client }, { getSignedUrl }] = await Promise.all([
-    importOptionalPeer(() => import("@aws-sdk/client-s3"), "@aws-sdk/client-s3", options.driver, s3PeerInstall),
-    importOptionalPeer(() => import("@aws-sdk/s3-request-presigner"), "@aws-sdk/s3-request-presigner", options.driver, s3PeerInstall),
-  ])
-  const client = new S3Client({
-    credentials: { accessKeyId, secretAccessKey },
-    endpoint,
-    region: "auto",
-    requestChecksumCalculation: "WHEN_REQUIRED",
-  })
-  const command = signOptions.method === "GET"
-    ? new GetObjectCommand({ Bucket: bucket, Key: pathname, ResponseContentDisposition: disposition })
-    : new PutObjectCommand({
-        Bucket: bucket,
-        ContentLength: signOptions.contentLength,
-        ContentType: signOptions.contentType,
-        IfNoneMatch: signOptions.createOnly ? "*" : undefined,
-        Key: pathname,
-      })
-  const signableHeaders = new Set<string>()
-  if (signOptions.method === "PUT") {
-    if (signOptions.contentType) signableHeaders.add("content-type")
-    if (signOptions.contentLength !== undefined) signableHeaders.add("content-length")
-  }
-  return {
-    headers,
-    method: signOptions.method,
-    url: await getSignedUrl(client, command, {
-      expiresIn: signOptions.expiresIn,
-      signableHeaders: signableHeaders.size ? signableHeaders : undefined,
-    }),
-  }
+  const { accessKeyId, bucket, endpoint, secretAccessKey } = r2SignContext(options, pathname, signOptions)
+  return await signS3Request({
+    bucket,
+    client: { credentials: { accessKeyId, secretAccessKey }, endpoint, region: "auto" },
+    driver: options.driver,
+  }, pathname, signOptions)
 }
 
 export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {

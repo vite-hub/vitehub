@@ -136,8 +136,11 @@ describe("Agent chat route Stop", () => {
     await chat.stop()
     await sending
     await settle()
+    const sentAfterStop = sent.length
+    await settle()
 
-    expect(sent.length).toBeLessThanOrEqual(2)
+    expect(sentAfterStop).toBeLessThan(stepLimit)
+    expect(sent).toHaveLength(sentAfterStop)
     expect(signals.at(-1)?.aborted).toBe(true)
     expect(model.doGenerateCalls).toHaveLength(0)
     effect.stop()
@@ -191,8 +194,11 @@ describe("Agent chat route Stop", () => {
     await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1), { interval: 5, timeout: 5000 })
     disconnect.abort()
     await settle()
+    const sentAfterStop = sent.length
+    await settle()
 
-    expect(sent.length).toBeLessThanOrEqual(2)
+    expect(sentAfterStop).toBeLessThan(stepLimit)
+    expect(sent).toHaveLength(sentAfterStop)
     expect(signals.at(-1)?.aborted).toBe(true)
   })
 })

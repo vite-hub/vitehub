@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises"
+import { isAbsolute, relative, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
 import * as v from "valibot"
 
+import { normalizeSourcePath } from "../core/path.ts"
 import { collectGlobFiles, globFilePath, resolveGlobInput } from "../sources/glob.ts"
+import { createPathMatcher } from "../sources/path.ts"
 
+import type { ViteDevServer } from "vite"
 import type { GlobInput } from "../sources/glob.ts"
 
 /** Prefix of the generated modules' ids. `\0` keeps other plugins from resolving or transforming them. */
@@ -93,6 +97,41 @@ export function findGlobCalls(program: Node): GlobCall[] {
     calls.push({ start: node.start, end: node.end, input: args.length === 1 ? globInput(args[0]) : undefined, filesModule })
   })
   return calls
+}
+
+/** In dev the files of a `glob()` stay on disk and are not modules, so reload the module with the call when one of them changes. */
+export function createDevGlobReload(root: string, watcher: ViteDevServer["watcher"]) {
+  const tracked = new Map<string, { environment: string, module: string, matches: ((file: string) => boolean)[] }>()
+  return {
+    track(environment: string, module: string, calls: GlobCall[]) {
+      const key = `${environment}\0${module}`
+      const matches: ((file: string) => boolean)[] = []
+      for (const call of calls) {
+        if (call.input === undefined) continue
+        const { cwd = ".", dot = false, ignore = [], include } = resolveGlobInput(call.input)
+        const directory = resolve(root, isAbsolute(cwd) ? cwd : normalizeSourcePath(cwd))
+        const fromRoot = relative(root, directory).replaceAll("\\", "/")
+        if (fromRoot === ".." || fromRoot.startsWith("../") || isAbsolute(fromRoot)) continue
+        watcher.add(directory)
+        const included = createPathMatcher(include, dot)
+        const ignored = createPathMatcher(["**/.git/**", "**/node_modules/**", ...[ignore].flat()])
+        matches.push((file) => {
+          const path = relative(directory, file).replaceAll("\\", "/")
+          return path !== ".." && !path.startsWith("../") && included(path) && !ignored(path)
+        })
+      }
+      if (matches.length) tracked.set(key, { environment, module, matches })
+      else tracked.delete(key)
+    },
+    reload(server: Pick<ViteDevServer, "environments">, file: string) {
+      const affected = new Set<string>()
+      for (const [key, { environment, module, matches }] of tracked) {
+        if (module === file) tracked.delete(key)
+        else if (matches.some(match => match(file))) affected.add(environment)
+      }
+      for (const environment of affected) server.environments[environment]?.hot.send({ type: "full-reload" })
+    },
+  }
 }
 
 /** The id of the module that holds what one call matches. */

@@ -2,7 +2,7 @@
 import "./app-shell.css";
 import { ChevronRight } from "@lucide/vue";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/vue/collapsible";
-import { reactive, ref, watch } from "vue";
+import { type Component, reactive, ref, watch } from "vue";
 import {
   Sidebar,
   SidebarContent,
@@ -21,14 +21,15 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "../sidebar/index.ts";
+import { hasCurrent, leavesPage } from "./core.ts";
 import type { AppShellEmits, AppShellItem, AppShellProps, AppShellSlots } from "./types.ts";
 
-const { title, heading, groups, current, link, defaultCollapsed = false } = defineProps<AppShellProps>();
+const { title, heading, groups, current, link, defaultCollapsed = false } = defineProps<AppShellProps<Component>>();
 const collapsed = defineModel<boolean | undefined>("collapsed", { default: undefined });
 defineEmits<AppShellEmits>();
 defineSlots<AppShellSlots>();
 
-const openGroups = reactive(new WeakMap<AppShellItem, boolean>());
+const openGroups = reactive(new WeakMap<AppShellItem<Component>, boolean>());
 const openMobile = ref(false);
 
 watch(() => current, () => { openMobile.value = false; });
@@ -37,11 +38,7 @@ function isCurrent(href?: string) {
   return href !== undefined && href === current;
 }
 
-function hasCurrent(item: AppShellItem) {
-  return item.children?.some((child) => isCurrent(child.href)) ?? false;
-}
-
-function setGroupOpen(item: AppShellItem, open: boolean, isMobile: boolean) {
+function setGroupOpen(item: AppShellItem<Component>, open: boolean, isMobile: boolean) {
   if (!isMobile && (collapsed.value ?? defaultCollapsed)) {
     collapsed.value = false;
     openGroups.set(item, true);
@@ -51,10 +48,7 @@ function setGroupOpen(item: AppShellItem, open: boolean, isMobile: boolean) {
 }
 
 function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMobile: () => void) {
-  if (link || href === undefined || event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const target = event.currentTarget;
-  if (target instanceof HTMLAnchorElement && (target.hasAttribute("download") || (target.target && target.target.toLowerCase() !== "_self"))) return;
-  closeMobile();
+  if (!link && leavesPage(event, href)) closeMobile();
 }
 </script>
 
@@ -75,7 +69,7 @@ function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMob
               <SidebarMenuItem v-for="item in group.items" :key="item.title">
                 <Collapsible
                   v-if="item.children"
-                  :open="openGroups.get(item) ?? hasCurrent(item)"
+                  :open="openGroups.get(item) ?? hasCurrent(item, current)"
                   @update:open="setGroupOpen(item, $event, isMobile)"
                 >
                   <template #render="{ props: part, children }">

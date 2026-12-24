@@ -4,7 +4,9 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
+import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
+import { webPushTables } from "../../../packages/web-push/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
 
@@ -173,6 +175,24 @@ export const access: PrimitiveRow[] = [
     },
   },
   {
+    id: "flags",
+    packages: ["@vite-hub/flags", "@vite-hub/database"],
+    files: {
+      "server/flags.ts": `
+        import { defineFlags } from "vite-hub/flags"
+
+        export default defineFlags({
+          newEditor: { default: true, public: true },
+          fastImport: { default: true },
+        })
+      `,
+      "server/databases/default/migrations/20261125000059_primitive_flags/migration.sql": migration(flagsTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/_vitehub/flags"), { flags: { newEditor: true }, signedIn: false })
+    },
+  },
+  {
     id: "forms",
     packages: ["@vite-hub/forms", "@vite-hub/database"],
     dependencies: { valibot: "1.5.0" },
@@ -217,6 +237,30 @@ export const access: PrimitiveRow[] = [
       if (sent.status !== 201) throw new Error(`A valid submission answered ${sent.status}: ${sentBody.slice(0, 2000)}`)
       const { id } = JSON.parse(sentBody) as { id: string }
       await expectJson(await fetch(`/api/primitives/forms?id=${id}`), { data: { email: "ada@example.com", message }, form: "primitive-contact", status: "open" })
+    },
+  },
+  {
+    id: "web-push",
+    packages: ["@vite-hub/web-push", "@vite-hub/database"],
+    vitehub: () => ({ webPush: true }),
+    files: {
+      "server/api/primitives/web-push.post.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { webPush } from "vite-hub/web-push"
+
+        export default defineEventHandler(async (event) => {
+          const [keyError, publicKey] = await webPush.publicKey()
+          if (keyError) throw keyError
+          const [error, report] = await webPush.send({ to: { user: "nobody" }, title: "Hello" }, { event })
+          if (error) throw error
+          return { key: publicKey.length, report }
+        })
+      `,
+      "server/databases/default/migrations/20261125000300_primitive_web_push/migration.sql": migration(webPushTables),
+    },
+    prepare: context => setServerEnv(context, { VITEHUB_SECRET: rootSecret }),
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/web-push", { method: "POST" }), { key: 87, report: { failed: 0, gone: 0, sent: 0 } })
     },
   },
   {
