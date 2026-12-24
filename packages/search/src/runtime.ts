@@ -148,12 +148,19 @@ async function readPage(name: string, definition: SearchDefinition, after: strin
   })
 }
 
+function replacedRow(result: unknown): boolean {
+  if (Array.isArray(result)) return result.length > 0
+  if (!isRecord(result)) return false
+  return result.rowsAffected === 1 || (isRecord(result.meta) && Number(result.meta.changes) > 0)
+}
+
 async function writePage(db: SearchBatchDatabase, name: string, definition: SearchDefinition, entries: readonly SearchEntry[], cursor: SearchRebuildCursor): Promise<boolean> {
   const statements = searchStatements(db)
   const ids = entries.map(entry => entry.id)
   const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
   const absent = entries.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
+  const firstReplacement = writes.length
   const replaced: SearchEntry[] = []
   if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
     const latest = await readPage(name, definition, cursor.after)
@@ -166,21 +173,20 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
     }
   }
   writes.push(...statements.mark(name, ids, cursor.mark))
-  await db.batch(writes)
+  const results = await db.batch(writes)
   cursor.added += absent.length
   if (!replaced.length) return true
   const written = new Map((await statements.stored(name, replaced.map(entry => entry.id))).map(entry => [entry.id, entry.fields]))
-  const landed = replaced.filter(entry => written.has(entry.id) && sameText(written.get(entry.id)!, entry))
-  cursor.updated += landed.length
-  return landed.length === replaced.length
+  if (Array.isArray(results)) cursor.updated += results.slice(firstReplacement, firstReplacement + replaced.length).filter(replacedRow).length
+  return replaced.every(entry => written.has(entry.id) && sameText(written.get(entry.id)!, entry))
 }
 
 /**
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
  * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
  * text only if no `put()` and no other rebuild changed the entry since it read the index, so a write during the rebuild
- * keeps its newer text. When another rebuild changed the entry first, it does not count the replace and reads the
- * page again.
+ * keeps its newer text. When another rebuild changed the entry first, it does not count the replace. It reads the
+ * page again if the stored text differs from the target.
  *
  * One call writes at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
  * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it replaces a text. While

@@ -251,7 +251,7 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
     ],
     remove: (index, ids) => chunks(ids).map(part => db.delete(table).where(and(eq(table.idx, index), inArray(table.id, part)))),
     addAbsent: (index, list) => chunks(list).map(part => db.insert(table).values(part.map(entry => values(index, entry))).onConflictDoNothing({ target: [table.idx, table.id] })),
-    replace: (stored, entry) => [db.update(table).set(text(entry)).where(and(eq(table.row, stored.row), ...[table.f0, table.f1, table.f2, table.f3].map((column, position) => eq(column, stored.fields[position] ?? ""))))],
+    replace: (stored, entry) => [db.update(table).set(text(entry)).where(and(eq(table.row, stored.row), ...[table.f0, table.f1, table.f2, table.f3].map((column, position) => eq(column, stored.fields[position] ?? "")))).returning({ row: table.row })],
     removeRows: list => [db.delete(table).where(sql`${table.row} in (select jsonb_array_elements_text(${JSON.stringify(list)}::jsonb)::bigint)`)],
     mark: (index, ids, mark) => [db.update(table).set({ seen: sql`greatest(${table.seen}, ${mark})` }).where(and(eq(table.idx, index), postgresIdIn(table.id, ids)))],
     match: (index, words, alias) => postgresMatch(db, index, words, alias),

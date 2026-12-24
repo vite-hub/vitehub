@@ -372,6 +372,15 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(3)
   })
 
+  it("counts a replacement only in the rebuild that wrote the same target text first", async () => {
+    source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Shared title" } : row)
+    let calls = 0
+    onPage = async () => {
+      if (++calls === 2) expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 1 })
+    }
+    expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 0 })
+  })
+
   it("keeps the current text when an earlier rebuild that runs at the same time writes before it", async () => {
     source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
     let calls = 0
