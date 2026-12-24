@@ -115,6 +115,60 @@ Delivery is at least once. A crash after the destination accepts but before the 
 
 Links in events and reports use `vitehub({ publicUrl })`. Without it, events have no `session_url`. Quota checks, app routing, and deployment revision labels stay in your app configuration.
 
+## Store traces from other tools
+
+`ingestOtlpTraces(store, payload, { content })` turns an OTLP JSON trace into Invocation records, so the Console can show runs from tools such as Claude Code, the AI SDK, or any GenAI exporter. It reads GenAI, AI SDK, and Claude Code spans, and keeps models, token counts, finish reasons, tool names, and approval decisions.
+
+Each trace becomes one run with id `otlp_<traceId>` and origin `otlp`. Sending the same trace again does not add duplicates. Prompts, tool arguments, user identity, and everything it does not recognize are dropped. `content` takes the same [categories](/docs/agents/capabilities/otlp) as the exporter. A request with more than 512 spans is rejected. Attributes past 64 per span and strings past 64 KiB are cut.
+
+### Accept traces over HTTP
+
+Set `observability.otlp.ingest` in `vitehub()` to let a tool send traces to the app. It needs `agent` and `console`.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    agent: true,
+    console: true,
+    observability: { otlp: { ingest: true } },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      console: true,
+      observability: { otlp: { ingest: true } },
+    }),
+  ],
+})
+```
+:::
+::
+
+The route is `POST /_vitehub/otlp/v1/traces`. `/v1/logs` and `/v1/metrics` answer `200 {}` and discard the body. Point the tool at the app with the JSON protocol:
+
+```sh
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://app.example.com/_vitehub/otlp
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $VITEHUB_OTLP_INGEST_TOKEN"
+```
+
+In production, the route answers `404` until the server has a token: `VITEHUB_OTLP_INGEST_TOKEN`, `ingest.token`, or an `ingest.authorize` file whose default export is `(request) => boolean`. A wrong token gets `401`. A development server needs no token and answers requests from this computer only. The Console sign-in never signs in an ingest request.
+
+A body can be 4 MiB and a gzip body can expand to 16 MiB; `maxBytes` and `maxSpans` lower them. `content` keeps content categories, as above. Protobuf gets `415` with the fix to set the JSON protocol.
+
 ## Check behavior
 
 Observability records what happened. Use [Test an Agent](/docs/agents/testing) for fixed contracts and [Evals](/docs/agents/evals) for model behavior. Set up [Invocation storage](/docs/agents/invocation-storage) when the Console or an exporter needs stored records.

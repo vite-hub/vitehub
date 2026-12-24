@@ -59,7 +59,7 @@ Each time is one run of typecheck plus tests through `heavy` on the shared machi
 
 ## CI checks that local runs miss
 
-A package check does not run these. CI runs them on every pull request, except the consumer contract, which runs on pushes to `main`. To run it in CI for a branch, use `gh workflow run ci.yml --ref <branch>`.
+A package check does not run these. CI runs them on every pull request, except the consumer contract. A pull request runs that row only when it changes a public entry or the `package.json` of a published package, and pushes to `main` run all of `vp run test:consumer`. `.github/scripts/select-ci-jobs.mjs` decides which conditional jobs a pull request needs. To run the whole suite in CI for a branch, use `gh workflow run ci.yml --ref <branch>`.
 
 | Check | Command | What it proves | Time |
 | --- | --- | --- | --- |
@@ -68,6 +68,6 @@ A package check does not run these. CI runs them on every pull request, except t
 | Lint ratchets | `corepack pnpm exec vp check --no-fmt <changed files>` | The CI lint gate. It runs `scripts/lint/comments.mjs` (`vitehub/no-comments`, `vitehub/catch-reason`) and `scripts/lint/ratchets.mjs` (`vitehub-ratchet/max-file-lines`, `no-local-guards`, `no-realm-probes`) against the baselines in `scripts/lint/`. Run it in the light lane. | 8 s for 3 files |
 | Build all packages | `corepack pnpm exec vp run --cache build` | Every package builds. The two contract rows below need this build first. | 73 s, 42 of 48 tasks cached |
 | Published exports | `corepack pnpm exec vp test --config vitest.config.ts test/public-package-exports.test.ts test/package-exports-contract.test.ts` | Each package publishes exactly its checked-in subpaths, each contract points at a built file, each optional peer is declared, and no published dist imports a private workspace package. CI runs these files and the diagnostics ratchet in `vp run test:contracts`. | 10 s (second run) |
-| Consumer contract | `corepack pnpm exec vp test --config test/consumer/vitest.config.ts test/consumer/public-package-exports.test.ts` | A packed package keeps its declarations and peers resolvable in an outside pnpm app, and each facade feature has an install spec. CI runs all of `vp run test:consumer` against packed tarballs, in shards. | 425 s |
+| Consumer contract | `corepack pnpm exec vp test --config test/consumer/vitest.config.ts test/consumer/public-package-exports.test.ts` | A packed package keeps its declarations and peers resolvable in an outside pnpm app, and each facade feature has an install spec. CI runs it against packed tarballs. | 425 s |
 
 When a ratchet fails because you removed code, lower the baseline with `node scripts/lint/update-baseline.mjs`. Do not raise a baseline with `--allow-raise` or `VITEHUB_UPDATE_DIAGNOSTICS_BASELINE=1` to make a check pass. Fix the code.
