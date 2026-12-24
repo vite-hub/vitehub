@@ -41,7 +41,7 @@ export interface StripeSessionRequest {
   params?: StripeCheckoutParams
 }
 
-const orderParams = new Set(["cancel_url", "client_reference_id", "customer_email", "line_items", "mode", "success_url"])
+const orderParams = new Set(["after_expiration", "cancel_url", "client_reference_id", "customer_email", "line_items", "mode", "success_url"])
 const metadataParams = ["metadata", "payment_intent_data[metadata]"]
 
 function reserved(key: string): boolean {
