@@ -269,7 +269,7 @@ const applicationFeatures: SupportMatrixGroup = {
     )),
     featureRow("analytics", "Page views and app events", cell(
       "package",
-      "Keeps events in the default Database of the app, in KV, or in PostHog.",
+      "Keeps events in the default Database of the app, in KV, or in Cloudflare Analytics Engine, Plausible, PostHog, or Umami.",
       "Host database",
     )),
     featureRow("auth", "Sign-in, sessions, and organizations", cell(
@@ -362,6 +362,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Checkout and the signed Stripe webhook run in the generated Nitro handler. Orders are rows in the host database.",
       "Stripe + host database",
     )),
+    featureRow("webPush", "Web Push notifications", cell(
+      "package",
+      "Keeps subscriptions and keys in the default Database of the app.",
+      "Host database",
+    ), "web-push"),
   ],
 };
 

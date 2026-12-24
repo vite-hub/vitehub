@@ -27,6 +27,7 @@ import kv from "./specs/kv";
 import logs from "./specs/logs";
 import mcp from "./specs/mcp";
 import payments from "./specs/payments";
+import webPush from "./specs/web-push";
 import queue from "./specs/queue";
 import quotas from "./specs/quotas";
 import rateLimit from "./specs/rate-limit";
@@ -71,6 +72,7 @@ export const landingDemos = {
   logs,
   mcp,
   payments,
+  "web-push": webPush,
   queue,
   quotas,
   "rate-limit": rateLimit,

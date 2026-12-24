@@ -24,7 +24,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | Package | Owns | Primary imports |
 | --- | --- | --- |
 | `@vite-hub/agent` | Agent Definitions, Invocations, Drivers, Capabilities, Evals, and Triggers | `@vite-hub/agent`, `@vite-hub/agent/capabilities`, `@vite-hub/agent/channels`, `@vite-hub/agent/eval`, `@vite-hub/agent/vite` |
-| `@vite-hub/analytics` | [Analytics](/docs/analytics): page views and app events, kept in Database or KV or sent to PostHog, and the queries that read them | `@vite-hub/analytics`, `@vite-hub/analytics/client`, `@vite-hub/analytics/drivers/*`, `@vite-hub/analytics/vite` |
+| `@vite-hub/analytics` | [Analytics](/docs/analytics): page views and app events, kept in Database or KV or sent to Cloudflare, Plausible, PostHog, or Umami, and the queries that read them | `@vite-hub/analytics`, `@vite-hub/analytics/client`, `@vite-hub/analytics/drivers/*`, `@vite-hub/analytics/vite` |
 | `@vite-hub/auth` | Auth Definitions, Better Auth server setup, generated Auth routes | `@vite-hub/auth`, `@vite-hub/auth/server`, `@vite-hub/auth/vite` |
 | `@vite-hub/blob` | Blob Stores, the default Blob Store, Blob Driver Modules, provider storage output | `@vite-hub/blob`, `@vite-hub/blob/vite`, `@vite-hub/blob/drivers/*` |
 | `@vite-hub/browser` | Browser Definitions, per-invocation sessions, controllers, drivers, live handoff, Browser Run output | `@vite-hub/browser`, `@vite-hub/browser/controllers/*`, `@vite-hub/browser/drivers/*`, `@vite-hub/browser/vite` |
@@ -54,6 +54,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/mcp` | [MCP server](/docs/mcp) for your app, tool Definitions, Standard Schema validation, and MCP OAuth integration | `@vite-hub/mcp`, `@vite-hub/mcp/vite` |
 | `@vite-hub/payments` | [Payments](/docs/payments): `definePayments()` in `server/payments.ts`, Stripe Checkout with `payments.checkout()`, a signed webhook, `onPaid` that runs once for each paid order, and orders in Database | `@vite-hub/payments`, `@vite-hub/payments/database` |
 | `@vite-hub/presets` | [Agent presets](/docs/presets): ready-made Agents such as Babysitter, the Workspace preset, and the Gmail Labeller | `@vite-hub/presets/babysitter`, `@vite-hub/presets/labeller`, `@vite-hub/presets/workspace` |
+| `@vite-hub/web-push` | [Web Push](/docs/web-push): notifications to the browsers and native apps of a user, with the subscriptions and keys in Database | `@vite-hub/web-push`, `@vite-hub/web-push/client`, `@vite-hub/web-push/vite` |
 | `@vite-hub/queue` | Queue Definitions, dispatch helpers, provider queue output | `@vite-hub/queue`, `@vite-hub/queue/vite` |
 | `@vite-hub/quotas` | [Quotas](/docs/quotas): `defineQuotas()` in `server/quotas.ts`, a limit for each user and plan, `quotas.reserve()` before the work and `commit()` in the same batch as the result, and counters in Database | `@vite-hub/quotas`, `@vite-hub/quotas/database` |
 | `@vite-hub/rate-limit` | Rate Limit declarations, runtime decisions, drivers, provider output | `@vite-hub/rate-limit`, `@vite-hub/rate-limit/runtime`, `@vite-hub/rate-limit/drivers/*`, `@vite-hub/rate-limit/vite` |

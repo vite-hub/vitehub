@@ -468,5 +468,9 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ key, where }: { key: string, suggestion: string, where: string }) => `\`${key}\` in ${where} is not a ViteHub option. ViteHub would ignore it.`,
       fix: ({ key, suggestion }: { key: string, suggestion: string, where: string }) => suggestion ? `Rename \`${key}\` to \`${suggestion}\`.` : `Remove \`${key}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
     },
+    VITE_HUB_WEB_PUSH_DATABASE_OFF: {
+      why: "Web Push keeps its subscriptions and keys in the default Database, but `database` is `false` in `vitehub()`.",
+      fix: "Remove `database: false`, or remove `webPush`.",
+    },
   },
 })

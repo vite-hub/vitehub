@@ -66,7 +66,7 @@ export interface SetupAddPlan {
 const usage = "vitehub add <feature...> [--name <definition>] [--option <key=value>]... [--dry-run] [--yes] [--no-install] [--json]"
 
 const optionChoices: Partial<Record<string, { values: readonly [string, ...string[]], requires?: FeatureId }>> = {
-  "analytics.driver": { values: ["database", "kv", "posthog"] },
+  "analytics.driver": { values: ["database", "kv", "cloudflare", "plausible", "posthog", "umami"] },
   "cache.driver": { requires: "kv", values: ["kv"] },
   "email.driver": { values: ["resend", "posthog", "log"] },
   "kv.driver": { values: ["upstash"] },

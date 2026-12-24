@@ -77,6 +77,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Search | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
 | Payments | Stripe Checkout | Stripe Checkout | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe + host database | Stripe Checkout |
+| Web Push | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 <!-- support-matrix:application-features:end -->
 
 ## Deployment
@@ -184,6 +185,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `email` | Tested | Tested | Tested | Tested |
 | `flags` | Tested | Tested | Tested | Tested |
 | `forms` | Tested | Tested | Tested | Tested |
+| `web-push` | Tested | Tested | Tested | Tested |
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
 | `comments` | Tested | Tested | Tested | Tested |

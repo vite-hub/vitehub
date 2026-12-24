@@ -54,6 +54,7 @@ export const optionalFeaturePackages = {
   "mcp": features.mcp.packages,
   "payments": features.payments.packages,
   "presets": ["@vite-hub/presets", "@vite-hub/agent"],
+  "webPush": features.webPush.packages,
   "queue": features.queue.packages,
   "rateLimit": features.rateLimit.packages,
   "realtime": features.realtime.packages,

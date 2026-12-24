@@ -12,8 +12,10 @@ Check the signatures, options, and return values of `@vite-hub/quotas`.
 
 | Import path | Exports |
 | --- | --- |
-| `vite-hub/quotas` | `defineQuotas()`, `quotas`, and the types |
+| `vite-hub/quotas` | `defineQuotas()`, `quotas`, `quotasErrors`, and the types |
 | `vite-hub/quotas/operations` | `quotasOperations` |
+
+ViteHub writes `.vitehub/quotas.d.ts` from `server/quotas.ts` and the default Database dialect. Meter names are typed in `reserve()`, `hold.commit()`, `record()`, `list()`, and `reset()`. `record()`, `list()`, and `reset()` accept only `per` meters, and `hold.statements()` matches the Database dialect (`sqlite` or `pg`). In Nuxt with server auto-imports enabled, `defineQuotas` and `quotas` are auto-imported.
 
 ## `defineQuotas()`
 
@@ -25,17 +27,19 @@ Default-export `defineQuotas()` from `server/quotas.ts`.
 | `plans` | `Record<string, Record<meter, number \| null>>` | A limit for each meter in each plan. `null` is no limit. |
 | `plan` | `(subject: string) => string \| Promise<string>` | The plan name of a subject. |
 
+An invalid definition throws [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid) at start. If `plan()` returns a name that is not in `plans`, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_PLAN_FAILED`](/docs/quotas/diagnostics/quotas_plan_failed) (`503`) with the thrown error in `error.cause`.
+
 ## Reserve
 
 `quotas.reserve(subject, amounts, options?)` keeps the amounts for the subject. It returns `[error, hold]`.
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `subject` | `string` | Usually a user id. |
+| `subject` | `string` | Non-empty string, usually a user id. An empty string or non-string returns [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid) (`400`) before `plan()` runs. |
 | `amounts` | `Record<meter, number>` | Whole numbers of 0 or more. An amount of 0 always passes. |
-| `options.key` | `string` | Only one pending hold of the subject can have this key. [Keep one hold per record](/docs/quotas/configure#keep-one-hold-per-record) |
+| `options.key` | `string` | Only one pending hold of the subject can have this key. A second pending hold with the same key returns [`QUOTAS_BUSY`](/docs/quotas/diagnostics/quotas_busy) (`409`). [Keep one hold per record](/docs/quotas/configure#keep-one-hold-per-record) |
 
-A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit. `used` is the counter of the current window plus the pending holds that were created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also removes the expired holds of the subject.
+A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit, or fails with [`QUOTAS_EXCEEDED`](/docs/quotas/diagnostics/quotas_exceeded). `used` is the counter of the current window plus pending holds created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also frees the keys of expired holds of the subject and deletes holds that expired at least 24 hours ago.
 
 ## The hold
 
@@ -43,38 +47,46 @@ A reserve passes when `used + amount <= limit` for each meter with an amount abo
 | --- | --- | --- |
 | `id`, `subject`, `amounts` | | The reserve. |
 | `createdAt`, `expiresAt` | `number` | Milliseconds since the epoch. A hold expires 15 minutes after the reserve. |
-| `statements(options?)` | `(options?: { when?: SQL, transaction?: object }) => QuotaStatement[]` | The statements that count the hold and remove it, for `db.batch()`. They have the type of the app's Database dialect. [Commit with your writes](/docs/quotas/configure#commit-with-your-writes) |
+| `statements(options?)` | `(options?: { when?: SQL, transaction?: object }) => QuotaStatement[]` | The statements that count the hold and remove it, for `db.batch()` or `db.transaction()`. They match the app's Database dialect. [Commit with your writes](/docs/quotas/configure#commit-with-your-writes) |
 | `commit(actual?)` | `(actual?: Record<meter, number>) => Promise<[error, undefined]>` | Counts the hold alone. `actual` replaces reserved amounts. |
 | `release()` | `() => Promise<void>` | Removes the hold without counting it. |
 | `[Symbol.asyncDispose]` | | `await using` releases the hold unless it was committed. After a commit it does nothing. |
 
-A commit counts in the window of the reserve, also when the hold expired. Before the hold expires, a commit counts only while the hold row exists, so the same statements in a second batch, or a commit after the user was deleted, count nothing. With `transaction`, the statements run on that transaction of the app's Database. The hold stays pending in memory, so `await using` sends one release query: after a commit it finds no row, and after a rollback it removes the hold. A commit adds only `per` meters to the counters. A stock meter counts only while the hold is pending.
+`hold.statements()` is synchronous and throws [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) (`409`) if the hold is already committed or released. `hold.commit()` returns `[error, undefined]` with [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) in the same case.
+
+A hold stops counting toward limits after 15 minutes and its key is free again. A late commit counts once in the original window while the hold row exists, even beyond 24 hours. A reserve for the same subject deletes holds that expired at least 24 hours ago. After a commit, cleanup, or user deletion removes the row, the same statements count nothing.
+
+With `transaction`, `hold.statements({ transaction: tx })` builds statements on that Drizzle transaction so you can `await` them inside `db.transaction()`. The hold stays pending in memory, so keep `await using _ = hold`: after a commit its release query finds no row, and after a rollback it removes the hold right away. See [Commit inside a transaction](/docs/quotas/configure#commit-inside-a-transaction).
+
+A commit adds only `per` meters to `vitehub_quota_usage`. A stock meter counts only while the hold is pending.
 
 ## Other functions
 
 | Function | Returns | Description |
 | --- | --- | --- |
-| `quotas.record(subject, amounts)` | `[error, undefined]` | Counts work that is already done. It never refuses. Only `per` meters. |
-| `quotas.read(subject)` | `[error, { plan, meters }]` | For each meter: `used`, `limit`, `remaining`, and `resetAt`. |
-| `quotas.list({ meter?, limit? })` | `[error, rows]` | The subjects that used the most of the `per` meters in the current window: `subject`, `meter`, `window`, `used`. |
-| `quotas.reset(subject, meter)` | `[error, undefined]` | Sets a `per` meter to 0 for the current window. |
-| `quotas.aborted(error)` | `ResultError \| undefined` | `QUOTAS_ABORTED` when the batch failed on a false `when`. |
+| `quotas.record(subject, amounts)` | `[error, undefined]` | Counts work that is already done. Never refuses on limits. Only `per` meters; refuses an empty subject with [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid). |
+| `quotas.read(subject)` | `[error, { plan, meters }]` | For each meter: `used`, `limit`, `remaining`, and `resetAt`. Refuses an empty subject with [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid) and an unknown plan with [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown). |
+| `quotas.list({ meter?, limit? })` | `[error, rows]` | Top subjects for `per` meters in the current window: `subject`, `meter`, `window`, `used`. `limit` defaults to `20`, range `1` to `500`. |
+| `quotas.reset(subject, meter)` | `[error, undefined]` | Sets a `per` meter to 0 for the current window (does not clear pending holds). Refuses an empty subject or a stock meter with [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid). |
+| `quotas.aborted(error)` | `ResultError \| undefined` | [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`) when a batch or transaction failed on a false `when`. |
+
+See [Quotas diagnostics](/docs/quotas/diagnostics) for every error code, status, and fix.
 
 ## Tables
 
 | Table | Rows |
 | --- | --- |
 | `vitehub_quota_usage` | One counter for each `subject`, `meter`, and `window`, such as `2026-12` for a month. |
-| `vitehub_quota_holds` | The pending holds. A commit or a release removes the row. |
+| `vitehub_quota_holds` | Pending holds. A commit or a release removes the row. |
 
-When the app removes the data of a user, Quotas removes the rows of that subject.
+When Auth deletes a user, Quotas removes the rows of that subject from both tables.
 
 ## Operations
 
 | Operation | CLI | Description |
 | --- | --- | --- |
-| `quotas.list` | `vitehub quotas list` | The subjects that used the most in the current window. |
-| `quotas.read` | `vitehub quotas read <subject>` | The plan and meters of a subject. |
-| `quotas.reset` | `vitehub quotas reset <subject> <meter>` | Sets a `per` meter to 0. It asks for confirmation. |
+| `quotas.list` | `vitehub quotas list [--meter <meter>] [--limit <n>]` | Top subjects in the current window. |
+| `quotas.read` | `vitehub quotas read <subject>` | Plan and meters of a subject. |
+| `quotas.reset` | `vitehub quotas reset <subject> <meter>` | Sets a `per` meter to 0. Asks for confirmation (`--yes` skips the prompt). |
 
-The same operations are MCP tools and the **Quotas** Console section.
+The app's MCP server exposes all three operations. The Console **Quotas** view shows `quotas.list`.

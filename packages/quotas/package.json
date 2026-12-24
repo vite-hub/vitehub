@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/quotas",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Plan limits for each user: reserve before the work, commit in the same Database batch as the work, and read what is left.",
   "keywords": [
     "limits",
