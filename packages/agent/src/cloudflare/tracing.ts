@@ -56,10 +56,13 @@ function textMessage(role: string, content: string) {
 
 function historyPart(part: unknown, policy: AgentTelemetryContentPolicy) {
   if (!isRuntimeRecord(part) || typeof part.type !== "string") return
-  if (part.type === "text") return { type: "text", content: part.text ?? part.content }
+  if (part.type === "text") {
+    const content = part.text ?? part.content
+    return typeof content === "string" ? { type: "text", content } : undefined
+  }
   if (!part.type.includes("tool") && !part.type.includes("approval")) return
   const selected: Record<string, unknown> = {}
-  for (const key of ["type", "toolName", "toolCallId", "id", "name", "state"]) selected[key] = part[key]
+  for (const key of ["type", "toolName", "toolCallId", "id", "name", "state"]) if (typeof part[key] === "string") selected[key] = part[key]
   if (policy.toolInputs) {
     selected.input = part.input
     selected.arguments = part.arguments
@@ -81,11 +84,30 @@ function historyPart(part: unknown, policy: AgentTelemetryContentPolicy) {
 function inputMessages(input: unknown, policy: AgentTelemetryContentPolicy) {
   if (typeof input === "string") return [textMessage("user", input)]
   if (!Array.isArray(input)) return []
-  return input.filter(isRuntimeRecord).map((message) => {
+  return input.filter(isRuntimeRecord).filter(({ role }) => {
+    if (role === "system" || role === "developer") return policy.systemInstructions
+    if (role === "tool") return policy.toolOutputs
+    return (role === "user" && policy.messageInputs) || (role === "assistant" && policy.messageOutputs)
+  }).map((message) => {
     if (typeof message.role === "string" && typeof message.content === "string") return textMessage(message.role, message.content)
     const parts = message.parts ?? message.content
     return { role: message.role, parts: Array.isArray(parts) ? parts.map(part => historyPart(part, policy)).filter(Boolean) : [] }
   })
+}
+
+function driverMessages(value: unknown, policy: AgentTelemetryContentPolicy) {
+  if (policy.messageInputs && policy.messageOutputs && policy.toolInputs && policy.toolOutputs && policy.errors && policy.systemInstructions && policy.tools) return value
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value)
+    }
+    catch {
+      return
+    }
+  }
+  if (!Array.isArray(value)) return
+  const messages = inputMessages(value, policy)
+  return messages.length ? stringValue(messages) : undefined
 }
 
 function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy) {
@@ -95,6 +117,7 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
   const shared: Record<string, string> = {}
   const outputs = new Map<string, Map<unknown, string>>()
   let input: unknown
+  let result = run.attributes?.["result.text"]
   for (const event of run.events ?? []) {
     const attributes = event.attributes ?? {}
     const config = attributes["vitehub.agent.configuration"]
@@ -108,6 +131,7 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
         })))
       }
     }
+    result ??= attributes["result.text"]
     input ??= attributes["input.messages"] ?? attributes["input.prompt"]
     const text = attributes["message.content"]
     if (typeof text !== "string") continue
@@ -123,8 +147,7 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
     outputs.set(chat.spanId, messages)
   }
   const last = chats.at(-1)
-  const result = run.attributes?.["result.text"]
-  if (policy.messageOutputs && last && !outputs.has(last.spanId) && typeof result === "string") {
+  if (policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
     outputs.set(last.spanId, new Map([[last.spanId, result]]))
   }
   for (const chat of chats) {
@@ -177,6 +200,9 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     const source = span.attributes ?? {}
     const approval = span.name.startsWith("agent.approval")
     const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.") && (selectedGenAiContent(key, policy) ?? true)))
+    for (const key of ["gen_ai.input.messages", "gen_ai.output.messages"]) {
+      if (key in attributes) attributes[key] = driverMessages(attributes[key], policy)
+    }
     const parent = keptParent(span)
     const callId = source["gen_ai.tool.call.id"]
     const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined

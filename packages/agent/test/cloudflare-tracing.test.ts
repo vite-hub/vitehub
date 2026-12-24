@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createTraceEventLog } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { toAgentStreamEvent } from "../src/agent-output.ts"
 import { traceAgentStreamEvent } from "../src/trace.ts"
 import { cloudflareTracing } from "../src/cloudflare/tracing.ts"
 import type { AgentTelemetryTracesExportContext } from "../src/types.ts"
@@ -121,6 +122,31 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(tool!, "gen_ai.tool.call.result")).toBe("3 slots")
   })
 
+  it("filters nested driver messages and drops opaque payloads", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const messages = [
+      { role: "system", content: "private rules" },
+      { role: "tool", content: "private output" },
+      { role: "assistant", parts: [{ type: "text", content: "answer" }, { type: "tool_call", arguments: "private input", error: "private error" }] },
+    ]
+    const chat = { ...chatSpan, attributes: { ...chatSpan.attributes, "gen_ai.input.messages": messages, "gen_ai.output.messages": JSON.stringify(messages) } }
+    const run = { ...runSpan, attributes: { ...runSpan.attributes, "gen_ai.input.messages": "private opaque" } }
+    await exporterOf({ content: { messages: true } })(tracesContext([run, chat], { OTLP: { ingest } }))
+    expect(JSON.stringify(sentSpans(ingest))).not.toContain("private")
+    for (const key of ["gen_ai.input.messages", "gen_ai.output.messages"]) expect(attributeValue(sentSpans(ingest)[1]!, key)).toContain("answer")
+  })
+
+  it("uses the complete final answer over partial stream deltas", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const run = {
+      ...runSpan,
+      attributes: { ...runSpan.attributes, "result.text": "complete answer" },
+      events: [{ name: "delta", time: runSpan.endTime, attributes: { "message.role": "assistant", "message.content": "answer" } }],
+    }
+    await exporterOf({ content: { messages: true } })(tracesContext([run, chatSpan], { OTLP: { ingest } }))
+    expect(attributeValue(sentSpans(ingest)[1]!, "gen_ai.output.messages")).toContain("complete answer")
+  })
+
   it("parents approvals by call id when the same tool runs twice", async () => {
     const ingest = vi.fn(async () => new Response(null))
     const traceLog = createTraceEventLog()
@@ -134,7 +160,9 @@ describe("cloudflareTracing", () => {
       await traceAgentStreamEvent(context, { id, name: "lookup", type: "tool-call" })
     }
     for (const toolCallId of ["two", "one"]) {
-      await traceAgentStreamEvent(context, { id: `approval-${toolCallId}`, name: "lookup", toolCallId, type: "approval-request" })
+      const event = toAgentStreamEvent({ approvalId: `approval-${toolCallId}`, toolCall: { toolCallId, toolName: "lookup" }, type: "tool-approval-request" })
+      expect(event).toMatchObject({ name: "lookup", toolCallId })
+      await traceAgentStreamEvent(context, event!)
     }
     await exporterOf()(tracesContext(traceEventsToOpenTelemetrySpans(traceLog.entries()), { OTLP: { ingest } }))
     const [, first, second, approveSecond, approveFirst] = sentSpans(ingest)

@@ -828,6 +828,7 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
         attributes: {
           ...toolAttributes(event),
           "tool.output": valueFromPath(event, ["toolOutput", "output"]),
+          "error.stack": error instanceof Error ? error.stack : undefined,
           "error.message": error instanceof Error ? error.message : typeof error === "string" ? error : undefined,
         },
         name: failed ? "agent.tool.error" : "agent.tool.finish",

@@ -770,8 +770,9 @@ export function toAgentStreamEvent(
   }
   if (type === "tool-approval-request") {
     const id = String(value.approvalId ?? value.id)
-    const toolCallId = String(value.toolCallId ?? id)
-    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
+    const call = isRuntimeRecord(value.toolCall) ? value.toolCall : undefined
+    const toolCallId = String(value.toolCallId ?? call?.toolCallId ?? id)
+    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? call?.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
   }
   if (type === "approval-decision") {
     const decidedAt = typeof value.decidedAt === "string" || isDateValue(value.decidedAt) ? value.decidedAt : undefined

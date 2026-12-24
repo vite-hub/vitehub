@@ -664,6 +664,50 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(events)).not.toContain('"capability.id":"unused"')
   })
 
+  it.each([true, false])("exports native tool stacks only with errors=%s", async (errors) => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const failure = new Error("lookup failed")
+    failure.stack = "private lookup stack"
+    const usage = {
+      inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+      outputTokens: { reasoning: 0, text: 1, total: 1 },
+    }
+    const agent = defineAgent({
+      capabilities: [
+        cloudflareTracing({ content: { errors } }),
+        defineCapability({
+          id: "lookup",
+          tools: { lookup: { name: "lookup", execute() { throw failure } } },
+        }),
+      ],
+      driver: {
+        model: new MockLanguageModelV3({
+          doGenerate: [
+            {
+              content: [{ input: "{}", toolCallId: "call-1", toolName: "lookup", type: "tool-call" }],
+              finishReason: { raw: "tool_use", unified: "tool-calls" },
+              usage,
+              warnings: [],
+            },
+            {
+              content: [{ text: "unavailable", type: "text" }],
+              finishReason: { raw: "end_turn", unified: "stop" },
+              usage,
+              warnings: [],
+            },
+          ],
+        }),
+      },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } } }), { prompt: "look up" })
+    await host.settle()
+    const payload = JSON.stringify(ingest.mock.calls)
+    expect(payload).toContain("execute_tool lookup")
+    expect(payload.includes("private lookup stack")).toBe(errors)
+  })
+
   it("exports chat spans with call tokens and nests a subagent under the tool span that started it", async () => {
     const { MockLanguageModelV3 } = await import("ai/test")
     const fetch = stubFetch()
