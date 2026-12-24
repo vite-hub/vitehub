@@ -46,17 +46,18 @@ const ticks = computed(() => {
 </script>
 
 <template>
-  <ConsoleSection :level="3" title="Reached the limit" :count="total">
+  <ConsoleSection :level="3" title="Refusal reports" :count="total">
+    <p class="text-sm text-muted">Each server process samples refusals separately. The same client can appear more than once.</p>
     <p v-if="isAnalyticsUnsupported(error)" class="text-sm text-muted">The Analytics driver of this app cannot show these events.</p>
-    <ConsoleState v-else-if="error" compact :error="error" title="Could not load the refused clients" :retry="load" />
+    <ConsoleState v-else-if="error" compact :error="error" title="Could not load refusal reports" :retry="load" />
     <div v-else-if="!rows" data-slot="skeleton" aria-hidden="true" class="h-28" />
-    <p v-else-if="!total" class="text-sm text-muted">No client reached this limit in the last 30 days.</p>
+    <p v-else-if="!total" class="text-sm text-muted">No refusals were reported for this limit in the last 30 days.</p>
     <LineChart
       v-else
       class="h-28"
-      label="Clients that reached the limit by day"
-      description="Each client counts once per window. Days are in UTC."
-      :series="[{ id: 'limited', label: 'Reached the limit', points, area: true, color: 'var(--ui-primary)', dashedFrom: points.length - 2 }]"
+      label="Refusal reports by day"
+      description="Days are in UTC."
+      :series="[{ id: 'limited', label: 'Refusal reports', points, area: true, color: 'var(--ui-primary)', dashedFrom: points.length - 2 }]"
       :ticks="ticks"
       :format="consoleNumber"
       :format-x="stepLabel"

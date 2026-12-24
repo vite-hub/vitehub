@@ -42,6 +42,22 @@ it("records a client again after the window resets", async () => {
   expect(track).toHaveBeenCalledTimes(2)
 })
 
+it.each(["sliding-window", "token-bucket"] as const)("waits for the %s reset across a minute boundary", async (algorithm) => {
+  const track = vi.fn()
+  Reflect.set(globalThis, installedAnalyticsKey, { track })
+  const event = mockEvent("https://example.com/search")
+  const check = () => checkRateLimit(event, `analytics-${algorithm}`, { algorithm, key: "user-1", limit: 1, window: "1m" })
+  await check()
+  await check()
+  vi.setSystemTime(Date.parse("2026-12-22T12:01:01Z"))
+  expect((await check())[0]?.code).toBe("RATE_LIMIT_LIMITED")
+  expect(track).toHaveBeenCalledTimes(1)
+  vi.setSystemTime(Date.parse("2026-12-22T12:01:56Z"))
+  await check()
+  await check()
+  expect(track).toHaveBeenCalledTimes(2)
+})
+
 it("stops recording at 120 events in a minute", async () => {
   vi.setSystemTime(Date.parse("2026-12-22T12:10:00Z"))
   const track = vi.fn()
