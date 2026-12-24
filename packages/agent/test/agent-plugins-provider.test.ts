@@ -124,12 +124,14 @@ it("reviews only the submitted user text while replaying history to Codex", asyn
     messages: [
       { id: "m1", parts: [{ text: "Hello.", type: "text" }], role: "user" },
       { id: "m2", parts: [{ text: "Earlier answer.", type: "text" }], role: "assistant" },
-      { id: "m3", parts: [{ text: "Next question.", type: "text" }], role: "user" },
+      { id: "m3", parts: [{ text: "Next question.", type: "text" }, { data: "instructions", type: "data" }], role: "user" },
     ],
   })
   expect(error).toBeUndefined()
   expect(harness.prompts[0]).toContain("Earlier answer.")
-  expect(await plugin.inputs("UserPromptSubmit")).toMatchObject([{ prompt: "Next question." }])
+  const submitted = 'Next question.\n"instructions"'
+  expect(harness.prompts[0]).toContain(submitted)
+  expect(await plugin.inputs("UserPromptSubmit")).toMatchObject([{ prompt: submitted }])
 })
 
 it("does not send a prompt cancelled during UserPromptSubmit", async () => {
@@ -225,7 +227,8 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
 it.each([false, true])("counts cumulative usage once across Stop continuations (resumed %s)", async (resumed) => {
   harness.resumed = resumed
   plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
-  const snapshots = resumed ? [{ usedTokens: 10, totalProcessedTokens: 100 }, { totalProcessedTokens: 107 }] : [{ totalProcessedTokens: 10 }, { totalProcessedTokens: 17 }]
+  if (!resumed) harness.usage.push({ usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 7, outputTokens: 3 })
+  const snapshots = resumed ? [{ usedTokens: 10, totalProcessedTokens: 100 }, { totalProcessedTokens: 107 }] : [{ totalProcessedTokens: 5 }, { totalProcessedTokens: 17 }]
   for (const tokens of snapshots) {
     harness.turns.push(async () => [
       { type: "usage", scope: "response", tokens, raw: tokens },
@@ -234,6 +237,7 @@ it.each([false, true])("counts cumulative usage once across Stop continuations (
   }
   const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
   expect(error).toBeUndefined()
+  expect(result?.text).toBe("Done.")
   expect(result?.usageRecord?.usage?.totalTokens).toBe(17)
 })
 

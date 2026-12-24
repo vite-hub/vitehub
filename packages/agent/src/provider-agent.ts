@@ -14,7 +14,7 @@ import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./in
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { installCodexPlugins } from "./internal/codex-plugins.ts"
 import { getLoadedPlugins } from "./internal/plugin-loader.ts"
-import { getPluginHooks, openPluginHookTurn, pluginHookSessionId, submittedPrompt } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
@@ -1974,6 +1974,15 @@ function providerPrompt(messages: Message[], resumed: boolean, prompt?: string, 
   return content || prompt?.trim() || undefined
 }
 
+function providerSubmittedPrompt(messages: Message[], prompt: string | undefined, replayAttachments: boolean, resumed: boolean): string {
+  const selected = resumed ? latestUserMessages(messages) : messages
+  const lastAssistant = selected.findLastIndex(message => message.role === "assistant")
+  return selected.slice(lastAssistant + 1)
+    .filter(message => message.role === "user")
+    .map(message => providerMessageContent(message, replayAttachments && selected.length > 1).trim())
+    .filter(Boolean).join("\n\n") || prompt?.trim() || ""
+}
+
 function providerMessageContent(message: Message, includeAttachments: boolean): string {
   return message.parts.flatMap((part) => {
     if (part.type === "text") return part.text
@@ -2699,6 +2708,9 @@ async function* runProvider<
         normalized.unshift({ type: "usage", usageRecord: { model: options.model, provider: options.provider } })
       }
       for (const event of normalized) {
+        if (event.type === "text-delta" && completedUsage.length) {
+          event.messageId = `continuation:${completedUsage.length}:${event.messageId ?? event.id ?? ""}`
+        }
         if (event.type !== "usage") continue
         turnUsage = event.usageRecord
         if (completedUsage.length) {
@@ -2769,8 +2781,10 @@ async function* runProvider<
         completedUsage.push(turnUsage ?? { model: options.model, provider: options.provider })
         const baseline = usageAccumulator.cumulativeBaseline
         const measured = turnUsage?.usage?.totalTokens
-        const nextBaseline = usageAccumulator.previousTotalProcessedTokens
-          ?? (baseline !== undefined && measured !== undefined ? baseline + measured : undefined)
+        const snapshot = usageAccumulator.previousTotalProcessedTokens
+        const nextBaseline = baseline !== undefined && measured !== undefined
+          ? Math.max(snapshot ?? 0, baseline + measured)
+          : snapshot
         usageAccumulator = newAccumulator(nextBaseline)
         turnUsage = undefined
         state.completed = false
@@ -3515,10 +3529,7 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
-  const promptContext = await plugins?.submit(submittedPrompt({
-    prompt: context.prompt,
-    messages: context.messages.length ? context.messages : undefined,
-  }), resumed) ?? []
+  const promptContext = await plugins?.submit(providerSubmittedPrompt(context.messages, context.prompt, replayAttachments, resumed), resumed) ?? []
   effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
