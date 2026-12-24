@@ -2,6 +2,7 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { invariantError } from "./invariant.ts"
 import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.ts"
 
+import type { ViteHubConsoleDocumentOverrideState } from "./console-document-origin.ts"
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
@@ -514,7 +515,7 @@ export interface ViteHubConsoleDocumentScheduled extends ViteHubConsoleDocumentS
   documents: ViteHubConsoleDocumentPublishExpectation[]
 }
 
-export interface ViteHubConsoleDocumentSummary {
+export interface ViteHubConsoleDocumentSummary extends ViteHubConsoleDocumentOverrideState {
   id: string
   path: string
   /** Value of the collection `titleField`, or the id. */
@@ -537,6 +538,8 @@ export interface ViteHubConsoleDocumentSummary {
   conflict?: ViteHubConsoleDocumentConflict
   /** The state of each translation, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /** Inside a tenant: the tenant hides this base document. */
+  hidden?: true
 }
 
 /** A document that changed on the published side and in the draft. */
@@ -586,7 +589,7 @@ export interface ViteHubConsoleDocumentPage {
 }
 
 /** One document as the editor opens it. */
-export interface ViteHubConsoleDocument {
+export interface ViteHubConsoleDocument extends ViteHubConsoleDocumentOverrideState {
   collection: string
   id: string
   path: string
