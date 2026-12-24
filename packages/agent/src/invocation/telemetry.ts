@@ -221,7 +221,7 @@ export function agentTelemetryUsesContent(registration: { content?: AgentTelemet
 const errorAttributeKeys = new Set(["error.message", "error.stack", "exception.stacktrace", "tool.error"])
 
 
-export function selectedGenAiContent(key: string, policy: AgentTelemetryContentPolicy) {
+export function selectedGenAiContent(key: string, policy: AgentTelemetryContentPolicy): boolean | undefined {
   switch (key) {
     case "gen_ai.input.messages":
     case "gen_ai.prompt": return policy.messageInputs
