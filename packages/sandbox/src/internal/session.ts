@@ -13,7 +13,7 @@ import type {
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 import { sandboxErrors } from "../errors.ts";
 import { writeCommandInput } from "./command-input.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { stdinUnsupported } from "./driver-capabilities.ts";
 
 export interface RuntimeProcess {

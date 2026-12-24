@@ -125,7 +125,7 @@ function copyFailed(): void {
               </li>
             </ul>
           </section>
-          <p v-if="!groups.length" class="px-2 py-8 text-center text-sm text-muted">
+          <p v-if="!groups.length" :data-export-omit="addable.length ? true : undefined" class="px-2 py-8 text-center text-sm text-muted">
             {{ addable.length ? `No primitive matches “${query.trim()}”.` : `${appName} uses every primitive that the Console shows.` }}
           </p>
         </div>

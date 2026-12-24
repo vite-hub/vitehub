@@ -1,8 +1,7 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { defineErrors, type ErrorCatalog } from "@vite-hub/runtime"
 
-const arg = (connection: string): string => /^[\w.:@/-]+$/.test(connection) ? connection : `'${connection.replaceAll("'", "'\\''")}'`
-
-const connect = (connection: string): string => `Run \`vitehub connections connect ${arg(connection)}\`.`
+const connect = (connection: string): string => `Run \`vitehub connections connect ${shellArgument(connection)}\`.`
 
 const definitionOf = (connection: string): string => {
   const separator = connection.lastIndexOf(":")
@@ -65,19 +64,19 @@ const codes = {
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
     fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
-      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${arg(connection)}\`.`
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\` to replace the key.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${shellArgument(connection)}\`.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\` to replace the key.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
   },
   CONNECTIONS_NOT_CONNECTED: {
     why: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
+      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${shellArgument(connection)}\`.`
       return `Connection "${connection}" is not connected. ${connect(connection)}`
     },
     fix: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\`.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\`.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
   },
   CONNECTIONS_OIDC_EXCHANGE_FAILED: {
@@ -275,7 +274,7 @@ const codes = {
       if (problem === "federated") return `The host signs the requests of Connection "${connection}" as ${identity}. ViteHub stores no credential for it, so there is nothing to connect, set, or revoke here. To stop the access: ${revokeAt}`
       if (problem === "instances") return `Connection "${connection}" has instances. Use ${(instances ?? []).map(instance => `"${connection}:${instance}"`).join(", ")}.`
       if (problem === "not-pending") return `Approval "${approval}" is not pending.`
-      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${arg(connection ?? "")}\`.`
+      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${shellArgument(connection ?? "")}\`.`
       if (problem === "redirect-uri") return "The redirect URI must use HTTPS or a loopback address."
       if (problem === "name") return "The Connection name is invalid."
       if (problem === "start") return "Start the connection from this application."
