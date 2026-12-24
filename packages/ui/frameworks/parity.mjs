@@ -19,6 +19,14 @@ const mobile = { height: 700, width: 390 }
 const engines = { "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
+// The ssr mode compares after hydration, which hides a port that sends raw source. For these examples the server HTML itself has to hold the rendered document.
+const serverRendered = {
+  markdown: {
+    html: '<h2 id="deploy-notes"',
+    exceptions: { svelte: "The Svelte string renderer parses in an $effect, which does not run on the server, so it sends the source until it mounts." },
+  },
+}
+
 const ported = generate()
 const named = process.argv.slice(2)
 const known = [...new Set(Object.values(ported).flat())].sort()
@@ -175,7 +183,12 @@ async function run(framework, example, mode, { ready, steps: script, viewport } 
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") {
+    const html = await (await context.request.get(url, { timeout: 120_000 })).text()
+    assert.match(html, /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+    const rendered = serverRendered[example]
+    if (rendered && !rendered.exceptions[framework]) assert.ok(html.includes(rendered.html), `${framework} sent the first server HTML of ${example} without ${rendered.html}`)
+  }
   await page.goto(url)
   await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
