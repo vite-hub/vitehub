@@ -155,9 +155,12 @@ function withApply(apply: Plugin["apply"], when: SelectVariant): NonNullable<Plu
   return (config, env) => when(config, env) && (apply === undefined || (apply instanceof Function ? apply(config, env) : apply === env.command))
 }
 
-function applyWhen(option: unknown, when: SelectVariant): unknown {
+/** Makes every plugin in `option` apply only when `when` is true for the config. */
+export function applyWhen(option: unknown, when: SelectVariant): unknown {
+  if (Array.isArray(option)) return option.map(item => applyWhen(item, when))
+  if (!option) return option
   if (!isPluginObject(option)) {
-    return Promise.resolve(option).then(resolved => Array.isArray(resolved) ? resolved.map(item => applyWhen(item, when)) : applyWhen(resolved, when))
+    return Promise.resolve(option).then(resolved => applyWhen(resolved, when))
   }
   option.apply = withApply(option.apply, when)
   return option

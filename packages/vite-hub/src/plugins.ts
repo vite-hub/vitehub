@@ -108,6 +108,7 @@ import type { KVVitePluginAPI } from "@vite-hub/kv/vite"
 import type { McpOptions } from "@vite-hub/mcp"
 import { resolveViteHubBundleDefines, type ViteAlias } from "@vite-hub/internal/build/bundle-options"
 import { cloneRecord } from "@vite-hub/internal/object"
+import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import type { DeploymentPlan, DeploymentService } from "@vite-hub/internal/deployment"
 import type { RateLimitOptions } from "@vite-hub/rate-limit"
@@ -1318,6 +1319,8 @@ function deploymentPlugins(
             const cacheStorage = resolveCacheStorage(options.cache, plan.host, options.kv ? requireOptionalOwner(ownerModules.kvVite, "kv").kvStorageDriver : undefined)
             nitro = applyCacheStorage(nitro, cacheStorage)
           }
+          if (building) nitro = { ...nitro, rollupConfig: { ...cloneRecord(nitro.rollupConfig), external: mergeNitroExternal(cloneRecord(nitro.rollupConfig).external, "cloudflare:workers") } }
+          // SAFETY: Nitro reads its options from this extra field on the mutable Vite config.
           ;(config as { nitro?: unknown }).nitro = nitro
         },
       },
