@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Limitations
 
-- Payments takes one-time payments with Stripe Checkout. It has no subscriptions, invoices, or refund call. Refund in Stripe. A `charge.refunded` event records the refunded amount, and a full refund sets the status to `refunded`.
+- Payments takes one-time payments with Stripe Checkout. It has no subscriptions, invoices, or refund call. For subscriptions, use [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth. Refund in Stripe. A `charge.refunded` event records the refunded amount, and a full refund sets the status to `refunded`.
 - One order has one amount and one currency. To change them, use a new order id.
 - ViteHub does not compare the paid amount with the order amount. A discount or an order that needs no payment still completes. Compare `paidAmount` with `amount` in `onPaid`.
 
