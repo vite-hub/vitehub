@@ -72,12 +72,13 @@ Start with [Installation](/docs/getting-started/installation) and [your first Se
 | Pinned team comments on live pages, with replies, resolution, and in-place Content edits | [Comments](/docs/comments) |
 | App translation with no message keys, collected for translators and served per locale | [i18n](/docs/i18n) |
 
-### Route AI models, tools, and logs
+### Route AI models, tools, logs, and analytics
 
 | You need | Start with |
 | --- | --- |
 | AI model routing through Vercel AI Gateway, Cloudflare AI Gateway, OpenRouter, or Ollama | [AI Gateways](/docs/gateways) |
 | App MCP server for tools, prompts, or resources in `server/mcp/`, with MCP OAuth | [MCP server](/docs/mcp) |
+| Page views and app events, counted over time, by page or source, or as a funnel | [Analytics](/docs/analytics) |
 | Structured events with Evlog, and inspection of an existing log backend | [Logs](/docs/logs) |
 
 ## Call a feature from a route

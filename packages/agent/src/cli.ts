@@ -8,6 +8,7 @@ import {
   readViteHubDevTargetOption,
   requireViteHubDevServerUrl,
 } from "@vite-hub/internal/cli"
+import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
@@ -18,6 +19,7 @@ import { agentDevLoopDiscoveryFetch, isCompatibleAgentDevServerRoot } from "./in
 import { writeAgentEvalUsage } from "./internal/agent-eval-usage.ts"
 import { runAgentInfoCli } from "./internal/agent-info-cli.ts"
 import { runAgentInvocationsCli } from "./internal/agent-invocations-cli.ts"
+import { runAgentTracesCli } from "./internal/agent-traces-cli.ts"
 import { runAgentChannelSyncCli } from "./internal/channel-sync-cli.ts"
 import { runAgentChannelHistoryCli } from "./internal/channel-history-cli.ts"
 import { conversationsExportUsage, runConversationsExportCli } from "./internal/conversations-cli.ts"
@@ -45,8 +47,10 @@ type EvaliteRunner = (options: AgentEvaliteRunnerOptions) => Promise<{ exitCode?
 type AgentEvaliteConfigWriter = (rootDir: string, options: ResolvedAgentEvalOptions) => Promise<string>
 
 interface AgentCliContext {
+  consoleRoute?: ViteHubCliContext["consoleRoute"]
   cwd: string
   env: NodeJS.ProcessEnv
+  fetch?: typeof fetch
   rootDir: string
   spawn?: unknown
   stderr: { write: (chunk: string | Uint8Array) => unknown }
@@ -1306,6 +1310,12 @@ export function createAgentCliContributor(options?: false | AgentCliContributorO
       name: "invocations",
       run: async (args, context) => await runAgentInvocationsCli(args, context),
       usage: "vitehub agent invocations <list|get|tail|export|wait-idle|cancel|undo|capabilities|workspace|delete|prune|compact> [id] [--url <url>] [--json]",
+    },
+    {
+      description: "List runs and ingested OTLP traces with one summary line each, read their spans, or import an OTLP/JSON file.",
+      name: "traces",
+      run: async (args, context) => await runAgentTracesCli(args, context),
+      usage: "vitehub agent traces <list|get|spans|import> [id|file] [--url <url>] [--json]",
     },
   ]
   if (evalFiles.length) {
