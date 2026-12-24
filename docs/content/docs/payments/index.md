@@ -18,7 +18,8 @@ icon: i-lucide-credit-card
 | --- | --- |
 | One-time Stripe Checkout payments for orders that your app owns | Payments |
 | A paid hook that runs once, even when Stripe sends an event again | Payments |
-| Subscriptions, invoices, or a customer portal | The Stripe API directly |
+| Subscriptions and their billing portal | [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth |
+| Invoices | The Stripe API |
 | Webhooks from other services | [Webhooks](/docs/webhooks) |
 
 ## Hosts
@@ -56,4 +57,6 @@ Call `payments.checkout({ order, amount, currency, name, successUrl, cancelUrl }
 Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the server. Point the Stripe webhook at `<origin>/_vitehub/payments/webhook` with the events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `charge.refunded`. On the dev server without `STRIPE_SECRET_KEY`, `checkout()` returns a local page that pays the order.
 
 `onPaid(payment)` runs after Stripe confirms the payment, until it returns. It gets the stored order, and `paidAmount` is what the payer paid. If it throws or the process stops, the webhook answers 500 or 409, and the next Stripe retry runs it again. Make it safe to repeat. `vitehub payments retry <order>` runs it again for a paid order.
+
+For subscriptions, use the `stripe()` plugin from `@better-auth/stripe` in `server/auth.ts`. Auth generates its tables.
 ::
