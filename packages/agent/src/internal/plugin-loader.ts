@@ -60,6 +60,7 @@ export interface LoadedPlugin {
   processHost: boolean
   /** Whether the provider harness loads the plugin itself, so ViteHub installs no Skills and connects no MCP server of it. */
   native?: boolean
+  publishReport?: (report: PluginReport) => Promise<void>
   reports: PluginReport[]
 }
 
