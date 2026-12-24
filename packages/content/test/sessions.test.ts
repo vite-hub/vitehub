@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { sql } from "drizzle-orm"
+import type { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgresProxy } from "drizzle-orm/pg-proxy"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { describe, expect, it } from "vitest"
@@ -15,11 +16,14 @@ import { contentSessionsSchema } from "../src/database.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentSessionTimeouts } from "../src/index.ts"
 import { markdownPage, rejection, tempDir } from "./support/temp.ts"
-import { createBlobDatabaseWorkspace, createContent, createSqliteDatabase } from "./support/workspace.ts"
+import { createBlobDatabaseWorkspace, createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 async function setup(options: { table?: boolean, lease?: boolean } = {}) {
-  const database = await createSqliteDatabase("vitehub-content-sessions-", { history: true, sessions: options.table !== false })
-  const workspace = await createBlobDatabaseWorkspace("vitehub-content-sessions-", database, "sessions")
+  let database!: ReturnType<typeof drizzle>
+  const workspace = await createHistoryWorkspace({
+    database: (db) => { database = db },
+    sessions: options.table !== false,
+  })
   const content = createContent({
     workspace,
     collections: {
