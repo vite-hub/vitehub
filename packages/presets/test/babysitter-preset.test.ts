@@ -403,7 +403,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const operationResults: unknown[] = [];
   const cwds: Array<string | undefined> = [];
   const models: Array<string | undefined> = [];
-  let operation: "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
+  let operation: "reviewCommit" | "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
   let operationArguments: Record<string, unknown> = {};
   openSession.mockImplementation(async (options: OpenFixtureOptions) => {
     const { threadId, runtimeMode, approvalPolicy } = options;
@@ -2442,8 +2442,8 @@ describe("Babysitter preset runtime", () => {
       expect(() => defineAgent({ extends: babysitter, options: { reviewConvergencePushes } })).toThrow(/reviewConvergencePushes must be a positive integer or false/);
     }
     expect(() => defineAgent({ extends: babysitter, options: { ignoreAssessedBotThreads: "yes" as unknown as boolean } })).toThrow(/ignoreAssessedBotThreads must be a boolean/);
-    for (const codeReview of [true, { maxRounds: 0 }, { maxRounds: 1.5 }, { instructions: " " }, { rounds: 2 }] as unknown as false[]) {
-      expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).toThrow(/codeReview must be false or \{ maxRounds, instructions \}/);
+    for (const codeReview of [true, { maxRounds: 0 }, { maxRounds: 1.5 }, { instructions: " " }, { rounds: 2 }, { repositories: ["*"] }, { review: true }] as unknown as false[]) {
+      expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).toThrow(/codeReview must be false or \{ maxRounds, instructions, repositories, review \}/);
     }
     for (const codeReview of [{}, { maxRounds: 2, instructions: "Review it." }]) expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).not.toThrow();
     expect(() => defineAgent({ extends: babysitter, options: { minorReviewRounds: 2, reviewConvergencePushes: 2, ignoreAssessedBotThreads: true } })).not.toThrow();
@@ -2451,6 +2451,10 @@ describe("Babysitter preset runtime", () => {
       expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget } })).toThrow(/dailyPassBudget must be a positive integer or false/);
     }
     expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget: false } })).not.toThrow();
+    for (const repositoryPriorityMinutes of [[], { app: 5 }, { "org/lib": -1 }, { "org/lib": 0.5 }, { "org/lib": "10" }]) {
+      expect(() => defineAgent({ extends: babysitter, options: { repositoryPriorityMinutes: repositoryPriorityMinutes as never } })).toThrow(/repositoryPriorityMinutes must be/);
+    }
+    expect(() => defineAgent({ extends: babysitter, options: { repositoryPriorityMinutes: { "org/lib": 10 } } })).not.toThrow();
     expect(() => defineAgent({ extends: babysitter, options: { deferWhilePending: "yes" as unknown as boolean } })).toThrow(/deferWhilePending must be a boolean/);
     expect(() => defineAgent({ extends: babysitter, options: { install: { command: "" } } })).toThrow(/install must be a boolean or \{ command, args, cache, concurrency, required, refreshes \}/);
     expect(() => defineAgent({ extends: babysitter, options: { install: { concurrency: 0 } } })).toThrow(/install must be/);
@@ -2591,6 +2595,31 @@ describe("Babysitter preset runtime", () => {
       expect(f.passes).toHaveLength(2);
       expect(f.passes[1]!.prompt).toContain(`HEAD ${head} already had its code review in an earlier pass, with verdict minor.`);
     } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("exposes the host reviewer only on selected repositories and enforces the round limit", async () => {
+    const review = vi.fn(async () => "clean");
+    for (const repositories of [[], ["other/app"], ["ACME/App"]]) {
+      const selected = repositories[0] === "ACME/App";
+      const f = await fixture(false, false, {
+        remoteSandbox: true, sandbox: true, operationCount: 2,
+        options: { codeReview: { repositories, review, maxRounds: 1 }, deferWhilePending: false },
+      });
+      if (selected) f.choose("reviewCommit");
+      try {
+        await f.reconcile();
+        const pass = f.passes[0]!;
+        expect(pass.tools.includes("reviewCommit")).toBe(selected);
+        expect(pass.prompt.includes("<code-review>")).toBe(selected);
+        expect(pass.prompt).not.toContain("spawn_agent");
+        if (selected) {
+          expect(pass.prompt).toContain("Call reviewCommit");
+          expect(review).toHaveBeenCalledWith(expect.objectContaining({ base: f.pr().base.sha, head: f.pr().head.sha, instructions: codeReviewInstructions }));
+          expect(JSON.stringify(f.operationResults[1])).toContain("round limit");
+        }
+      } finally { await f.runtime.inbox.close(); }
+    }
+    expect(review).toHaveBeenCalledOnce();
   });
 
   it("keeps read tools working after new evidence arrives mid-pass", async () => {
@@ -3027,6 +3056,29 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each(["overlap", "behind"])("holds a refresh (%s) while GitHub Actions has a long queue, and refreshes once it is shorter", async (cause) => {
+    const f = await fixture(false, false, { merge: "direct", ...cause === "behind" && { mergeableState: "behind" } });
+    const command = f.command.getMockImplementation()!;
+    let queued = 20;
+    f.command.mockImplementation(async (args, request) => {
+      if (cause === "overlap" && args.includes("repos/acme/app/pulls/12/files?per_page=100")) return { stdout: JSON.stringify({ filename: "source.ts" }), stderr: "" };
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
+      return await command(args, request);
+    });
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      await f.reconcile();
+      expect(updates()).toHaveLength(0);
+      expect(f.events).toHaveBeenCalledWith("babysitter.branch.update_deferred", expect.objectContaining({ reason: "ci-queue" }));
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt).toBeGreaterThan(Date.now() + 9 * 60_000);
+      queued = 19;
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+      try { await f.reconcile(); } finally { now.mockRestore(); }
+      expect(updates()).toHaveLength(1);
+      expect(f.passes).toHaveLength(0);
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
   it("reopens a fork PR instead of updating it when the base changed its files after its checks ran", async () => {
     const f = await fixture(false, false, { merge: "direct" });
     const command = f.command.getMockImplementation()!;
@@ -3258,6 +3310,13 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  function recoveredBase(f: Awaited<ReturnType<typeof fixture>>, name: string) {
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => args.some(arg => arg.includes("BabysitterBaseChecks"))
+      ? { stdout: JSON.stringify({ data: { repository: { object: { history: { nodes: ["SUCCESS", "FAILURE"].map(conclusion => ({ statusCheckRollup: { contexts: { nodes: [{ name, conclusion }] } } })) } } } } }), stderr: "" }
+      : await command(args, request));
+  }
+
   function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string; app?: { id: number; slug: string } }[], routes: Record<string, unknown> = {}) {
     const command = f.command.getMockImplementation()!;
     const startedAt = new Date().toISOString();
@@ -3322,6 +3381,7 @@ describe("Babysitter preset runtime", () => {
       "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
       [`repos/acme/app/compare/${testedBase}...main`]: comparison,
     });
+    recoveredBase(f, "fast checks");
     const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
     try {
       if (alreadyDeferred) {
@@ -4230,9 +4290,31 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each([
+    new Error("Codex initialize timed out"),
+    new AggregateError([new Error("Codex thread/start timed out"), new Error("close failed")]),
+    new AggregateError([new RateLimitedError("rate limited", 429, ""), new DOMException("Cleanup cancelled", "AbortError")]),
+    new AggregateError([new DOMException("Host stopped", "AbortError")]),
+    new AggregateError([new Error("close failed")], "[vitehub] Provider Agent Driver cleanup failed."),
+  ])("defers infrastructure failures without charging progress: %s", async error => {
+    const f = await fixture(false, false, { options: { providerRetries: 0 } });
+    openSession.mockImplementation(async () => { throw error });
+    try {
+      await f.reconcile();
+      const current = (await f.runtime.inbox.get("acme/app", 12))!;
+      expect(current.progressBudget?.count ?? 0).toBe(0);
+      expect(current.nextAt).toBeGreaterThan(Date.now());
+      expect(current.nextAt).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
+      if (error instanceof AggregateError && error.errors[0] instanceof RateLimitedError) {
+        expect(f.events).toHaveBeenCalledWith("babysitter.owner.deferred", expect.objectContaining({ reason: "github-rate-limit" }));
+      }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("preserves provider quota provenance through a cause without treating cancellation as quota", () => {
     const quota = agentDiagnostics.AGENT_R0726({ message: "You've hit your usage limit." });
     expect(isProviderRateLimit(new Error("Invocation failed", { cause: quota }))).toBe(true);
+    expect(isProviderRateLimit(new AggregateError([new Error("close failed"), quota]))).toBe(true);
     expect(isProviderRateLimit(Object.assign(new Error("Aborted", { cause: quota }), { name: "AbortError" }))).toBe(false);
     expect(isProviderRateLimit(new Error("usage limit", { cause: agentDiagnostics.AGENT_R0726({ message: "Invalid model." }) }))).toBe(false);
   });
@@ -5047,11 +5129,20 @@ describe("Babysitter preset runtime", () => {
   });
 
 
-  it("pushes the committed remote Sandbox HEAD while the provider and Sandbox remain active", async () => {
-    const f = await fixture(false, false, { sandbox: true, remoteSandbox: true });
+  it("pushes the committed remote Sandbox HEAD and keeps only the host checkout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-remote-"));
+    roots.push(root);
+    const workspaces = createPullRequestWorkspaces({ root, minFreePercent: 0 });
+    const f = await fixture(false, false, { sandbox: true, remoteSandbox: true, workspaces });
     f.choose("pushRepair");
     await f.reconcile();
     expect(f.push).toHaveBeenCalledOnce();
+    expect(await workspaces.sweep(async () => "open")).toMatchObject({ kept: 1, removed: [] });
+    const next = await workspaces.acquire("acme/app", 12);
+    expect(next.existed).toBe(false);
+    expect(next.previous?.ok).toBe(false);
+    await next.release();
+    await f.runtime.inbox.close();
   });
 
   it("commits uncommitted remote Sandbox edits through the protected host repair index", async () => {

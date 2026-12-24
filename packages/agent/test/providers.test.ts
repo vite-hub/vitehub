@@ -1887,6 +1887,13 @@ describe("agent Vite plugin", () => {
     ]) } })
   })
 
+  it("lets a webhook alias sit next to the framework host's pass-through, not next to an application catch-all", async () => {
+    const plugin = hubAgent({ routes: { aliases: { "/api/hook": { agent: "support", webhook: "github" } } } })
+    const resolve = (handler: string) => resolveAgentViteConfig(plugin, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers: [{ route: "/**", handler }] } }, { command: "serve", mode: "development" })
+    await expect(resolve(join(hostedAgentRoot, ".vitehub/framework/pass.ts"))).resolves.toMatchObject({ nitro: { handlers: expect.arrayContaining([expect.objectContaining({ route: "/api/hook" })]) } })
+    await expect(resolve("/app/catch-all.ts")).rejects.toThrow("webhook alias route conflicts")
+  })
+
   it.each(["webhook alias", "readiness", "inspection"] as const)("reserves the dev invocation route against %s collisions", async (kind) => {
     const route = "/_vitehub/agent/invocations/dev"
     const plugin = hubAgent(kind === "webhook alias"
@@ -19508,14 +19515,16 @@ describe("server helpers", () => {
 
   it("lets access() reject app-specific chat invokers", async () => {
     const state = await createChannelState()
-    let eventAppends = 0
+    let rejectedAppends = 0
     const failingRejectionState = new Proxy(state, {
       get(target, property, receiver) {
         if (property !== "appendToList") return Reflect.get(target, property, receiver)
         return async (...args: Parameters<typeof state.appendToList>) => {
-          if (String(args[0]).includes("transcripts:")) return await state.appendToList(...args)
-          eventAppends += 1
-          if (eventAppends > 2) throw new Error("journal unavailable")
+          const [key, event] = args
+          if (key.endsWith(":events") && typeof event === "object" && event !== null && "type" in event && event.type === "rejected") {
+            rejectedAppends += 1
+            throw new Error("journal unavailable")
+          }
           return await state.appendToList(...args)
         }
       },
@@ -19553,7 +19562,7 @@ describe("server helpers", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ ok: true })
-    expect(eventAppends).toBe(3)
+    expect(rejectedAppends).toBe(1)
     expect(run).not.toHaveBeenCalled()
     expect(adapter.postMessage).not.toHaveBeenCalled()
   })

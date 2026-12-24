@@ -1259,9 +1259,12 @@ function sortFileTree(item: AgentInspectionFileTreeItem) {
   for (const child of item.children || []) sortFileTree(child)
 }
 
-function markSourceTreeMetadata(
+function markSourceTreeMetadata<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  Name extends WorkspaceName,
+>(
   root: AgentInspectionFileTreeItem,
-  options: WorkspaceAgentOptions<AgentRuntimeConfig, WorkspaceName>,
+  options: WorkspaceAgentOptions<TRuntimeConfig, Name>,
   sourceSnapshots: ReadonlyMap<string, WorkspaceSourceMaterializationStatus> = new Map(),
 ) {
   const sources = normalizedSourcesFromOptions(options)
@@ -1314,8 +1317,11 @@ function clearReadyMaterializationHints(item: AgentInspectionFileTreeItem) {
   for (const child of item.children || []) clearReadyMaterializationHints(child)
 }
 
-async function resolveWorkspaceMetadataFiles<Name extends WorkspaceName>(
-  options: WorkspaceAgentOptions<AgentRuntimeConfig, Name>,
+async function resolveWorkspaceMetadataFiles<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  Name extends WorkspaceName,
+>(
+  options: WorkspaceAgentOptions<TRuntimeConfig, Name>,
   workspace: ReadonlyWorkspaceFacade<Name>,
 ): Promise<AgentInspectionFileTreeItem[]> {
   const sources = normalizedSourcesFromOptions(options)
@@ -2050,60 +2056,58 @@ export async function resolveAgentInspectionMetadata<
   definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   defaultsOverride: AgentInspectionMetadataResolutionOptions<TRuntimeConfig, Name> = {},
 ): Promise<AgentInspectionMetadata> {
+  return await inspectAgentMetadata(definition, defaultsOverride)
+}
+
+async function inspectAgentMetadata<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  Name extends WorkspaceName,
+>(
+  definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  options: AgentInspectionMetadataResolutionOptions<TRuntimeConfig, Name>,
+  materializeSources?: (workspace: ReadonlyWorkspaceFacade) => Promise<void>,
+): Promise<AgentInspectionMetadata> {
   const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig, Name>>
   if (!workspaceDefinition.__vitehubWorkspaceAgent || !workspaceDefinition.__vitehubWorkspaceAgentOptions) {
-    return await resolveNonWorkspaceAgentInspectionMetadata(definition, defaultsOverride)
+    return await resolveNonWorkspaceAgentInspectionMetadata(definition, options)
   }
 
+  const resolution = materializeSources ? { ...options, resolveSources: true } : options
   const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
-  const selection = await resolveMetadataCapabilitySelection(workspaceOptions, defaultsOverride)
+  const selection = await resolveMetadataCapabilitySelection(workspaceOptions, resolution)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: true,
     workspaceMode: workspaceModeFromOptions(workspaceOptions),
   })
-  const metadataWorkspace = await createInspectionMetadataWorkspace(workspaceDefinition, defaultsOverride, selection)
+  const metadataWorkspace = await createInspectionMetadataWorkspace(workspaceDefinition, resolution, selection)
   if (!metadataWorkspace) {
     return createAgentInspectionMetadata(definition)
   }
   const capabilityContext = await resolveWorkspaceMetadataCapabilityContext(
-    metadataWorkspace.options as never,
-    metadataWorkspace.workspace as never,
-    defaultsOverride,
-    selection as never,
+    metadataWorkspace.options,
+    metadataWorkspace.workspace,
+    resolution,
+    selection,
   )
   return await withMetadataCapabilityCleanup(capabilityContext, async () => {
-    const config = await resolvedConfigMetadata(
-      workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-      capabilityContext.metadataContext,
-    )
-    const instructionMetadata = defaultsOverride.resolveSources === false
-      ? await staticWorkspaceMetadataInstructions(
-          capabilityContext.options as never,
-          capabilityContext.definition,
-          capabilityContext.metadataContext.context,
-        )
-      : await resolveWorkspaceMetadataInstructions(
-          capabilityContext.options as never,
-          capabilityContext.workspace as never,
-          defaultsOverride,
-          capabilityContext.definition,
-          capabilityContext.metadataContext.context,
-        )
+    const { definition: sourceDefinition, metadataContext, options: resolvedOptions, workspace } = capabilityContext
+    if (materializeSources) await materializeSources(workspace)
+    const config = await resolvedConfigMetadata(definition, metadataContext)
+    const instructionMetadata = resolution.resolveSources === false
+      ? await staticWorkspaceMetadataInstructions(resolvedOptions, sourceDefinition, metadataContext.context)
+      : await resolveWorkspaceMetadataInstructions(resolvedOptions, workspace, options, sourceDefinition, metadataContext.context)
 
     return {
-      ...capabilityInspectionMetadataProjection(capabilityContext.options.capabilities as AgentCapabilityDefinition[]),
-      files: defaultsOverride.resolveSources === false
-        ? workspaceMetadataFiles(capabilityContext.options as never, capabilityContext.metadataContext.context)
-        : await resolveWorkspaceMetadataFiles(capabilityContext.options as never, capabilityContext.workspace as never),
-      instructions: [
-        ...instructionMetadata.instructions,
-        ...agentChannelMetadataInstructions(workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>),
-      ],
-      ...agentInspectionMetadata(workspaceDefinition as AgentDefinition<TRuntimeConfig>),
+      ...capabilityInspectionMetadataProjection(resolvedOptions.capabilities),
+      files: resolution.resolveSources === false
+        ? workspaceMetadataFiles(resolvedOptions, metadataContext.context)
+        : await resolveWorkspaceMetadataFiles(resolvedOptions, workspace),
+      instructions: [...instructionMetadata.instructions, ...agentChannelMetadataInstructions(definition)],
+      ...agentInspectionMetadata(definition),
       ...(config ? { config } : {}),
-      tools: defaultsOverride.resolveSources === false
-        ? workspaceMetadataTools(capabilityContext.options as never)
-        : await resolveWorkspaceMetadataTools(capabilityContext.options as never, capabilityContext.workspace as never),
+      tools: resolution.resolveSources === false
+        ? workspaceMetadataTools(resolvedOptions)
+        : await resolveWorkspaceMetadataTools(resolvedOptions, workspace),
       ...(instructionMetadata.warnings.length ? { warnings: instructionMetadata.warnings } : {}),
     }
   })
@@ -2116,29 +2120,7 @@ export async function materializeAgentInspectionSourceMetadata<
   definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   options: AgentInspectionSourceMaterializationOptions<TRuntimeConfig, Name> = {},
 ): Promise<AgentInspectionMetadata> {
-  const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig, Name>>
-  if (!workspaceDefinition.__vitehubWorkspaceAgent || !workspaceDefinition.__vitehubWorkspaceAgentOptions) {
-    return await resolveNonWorkspaceAgentInspectionMetadata(definition, options)
-  }
-
-  const resolution = { ...options, resolveSources: true }
-  const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
-  const selection = await resolveMetadataCapabilitySelection(workspaceOptions, resolution)
-  validateAgentCapabilityComposition(selection.capabilities, {
-    hasWorkspace: true,
-    workspaceMode: workspaceModeFromOptions(workspaceOptions),
-  })
-  const metadataWorkspace = await createInspectionMetadataWorkspace(workspaceDefinition, resolution, selection)
-  if (!metadataWorkspace) {
-    return createAgentInspectionMetadata(definition)
-  }
-  const capabilityContext = await resolveWorkspaceMetadataCapabilityContext(
-    metadataWorkspace.options as never,
-    metadataWorkspace.workspace as never,
-    resolution,
-    selection as never,
-  )
-  return await withMetadataCapabilityCleanup(capabilityContext, async () => {
+  return await inspectAgentMetadata(definition, options, async (workspace) => {
     const sources = [...new Set([
       ...(options.sources || []),
       ...(options.source ? [options.source] : []),
@@ -2147,7 +2129,7 @@ export async function materializeAgentInspectionSourceMetadata<
       ? sources.filter(source => source !== options.source)
       : []
     if (preservedSources.length) {
-      await capabilityContext.workspace.fs.materializeSources?.({ sources: preservedSources })
+      await workspace.fs.materializeSources?.({ sources: preservedSources })
     }
 
     const materializeOptions: WorkspaceMaterializeSourcesOptions = {
@@ -2155,31 +2137,7 @@ export async function materializeAgentInspectionSourceMetadata<
       ...(options.source ? { sources: [options.source] } : !preservedSources.length && sources.length ? { sources } : {}),
     }
     if (materializeOptions.path || materializeOptions.sources?.length) {
-      await capabilityContext.workspace.fs.materializeSources?.(materializeOptions)
-    }
-    const config = await resolvedConfigMetadata(
-      workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-      capabilityContext.metadataContext,
-    )
-    const instructionMetadata = await resolveWorkspaceMetadataInstructions(
-      capabilityContext.options as never,
-      capabilityContext.workspace as never,
-      options,
-      capabilityContext.definition,
-      capabilityContext.metadataContext.context,
-    )
-
-    return {
-      ...capabilityInspectionMetadataProjection(capabilityContext.options.capabilities as AgentCapabilityDefinition[]),
-      files: await resolveWorkspaceMetadataFiles(capabilityContext.options as never, capabilityContext.workspace as never),
-      instructions: [
-        ...instructionMetadata.instructions,
-        ...agentChannelMetadataInstructions(workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>),
-      ],
-      ...agentInspectionMetadata(workspaceDefinition as AgentDefinition<TRuntimeConfig>),
-      ...(config ? { config } : {}),
-      tools: await resolveWorkspaceMetadataTools(capabilityContext.options as never, capabilityContext.workspace as never),
-      ...(instructionMetadata.warnings.length ? { warnings: instructionMetadata.warnings } : {}),
+      await workspace.fs.materializeSources?.(materializeOptions)
     }
   })
 }
