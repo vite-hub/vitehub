@@ -208,6 +208,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     },
     content(options) {
       let previousFirst: string | undefined;
+      let previousOffset: number | undefined;
       let previousHeight = 0;
       let previousTop = 0;
       return {
@@ -216,6 +217,8 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         },
         measure() {
           const viewport = view.viewport;
+          const item = previousFirst && items.get(previousFirst);
+          previousOffset = viewport && item ? offset(item, viewport) : undefined;
           previousHeight = viewport?.scrollHeight ?? 0;
           previousTop = viewport?.scrollTop ?? 0;
         },
@@ -224,9 +227,12 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           const ids = options.items();
           const first = ids[0];
           if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
-            viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
-            const id = anchor && items.has(anchor.id) ? anchor.id : previousFirst;
+            const retained = anchor && items.has(anchor.id) && anchor.scrollTop === previousTop ? anchor : undefined;
+            const id = retained?.id ?? previousFirst;
             const item = items.get(id);
+            const before = retained?.offset ?? previousOffset;
+            if (item && before !== undefined) viewport.scrollTop += offset(item, viewport) - before;
+            else viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
             anchor = item ? { id, offset: offset(item, viewport), scrollTop: viewport.scrollTop } : undefined;
           } else if (first !== previousFirst) anchor = undefined;
           previousFirst = first;

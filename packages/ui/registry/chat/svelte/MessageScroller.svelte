@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import "../../core/vitehub.css";
   import "../chat.css";
   import { provideMessageScroller } from "./scroller.svelte.ts";
@@ -19,6 +20,10 @@
     edgeThreshold: () => edgeThreshold,
     manualScroll: () => manualScroll,
     previousItemPeek: () => previousItemPeek,
+  });
+  $effect(() => {
+    void edgeThreshold;
+    untrack(scroller.core.refresh);
   });
   const scope = {
     get atEnd() {

@@ -179,14 +179,16 @@ for (const [name, url] of cases) {
   })
 }
 
-test("React refreshes the end state when only the threshold changes", async () => {
-  const page = await browser.newPage()
-  const errors = await open(page, "scroller-react.html")
-  await wheelUp(page)
-  assert.equal(await atEnd(page), false)
-  await page.evaluate(() => window.scroller.setEdgeThreshold(10000))
-  await frame(page)
-  assert.equal(await atEnd(page), true)
-  assert.deepEqual(errors, [])
-  await page.close()
-})
+for (const [name, url] of cases.filter(([name]) => name !== "vue")) {
+  test(`${name}: refreshes the end state when only the threshold changes`, async () => {
+    const page = await browser.newPage()
+    const errors = await open(page, url)
+    await wheelUp(page)
+    assert.equal(await atEnd(page), false)
+    await page.evaluate(() => window.scroller.setEdgeThreshold(10000))
+    await frame(page)
+    assert.equal(await atEnd(page), true)
+    assert.deepEqual(errors, [])
+    await page.close()
+  })
+}
