@@ -183,6 +183,9 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
 | `comments` | Tested | Tested | Tested | Tested |
+| `flags` | Tested | Tested | Tested | Tested |
+| `payments` | Tested | Tested | Tested | Tested |
+| `quotas` | Tested | Tested | Tested | Tested |
 | `console` | Tested | Tested | Tested | Tested |
 | `logs` | Tested | Tested | Tested | Tested |
 | `observability` | Tested | Tested | Tested | Tested |

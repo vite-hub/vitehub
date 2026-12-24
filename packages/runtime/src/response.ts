@@ -157,10 +157,12 @@ export function toResponse(value: unknown): Response {
 
 function errorHeaders(extra: unknown): Headers {
   const headers = new Headers(jsonHeaders)
-  const entries = extra instanceof Headers ? [...extra] : extra && typeof extra === "object" ? Object.entries(extra) : []
-  for (const [name, value] of entries) {
-    if (typeof value === "string" && name.toLowerCase() !== "content-type") headers.set(name, value)
+  if (!extra || typeof extra !== "object") return headers
+  function copy(value: unknown, name: unknown) {
+    if (typeof name === "string" && typeof value === "string" && name.toLowerCase() !== "content-type") headers.set(name, value)
   }
+  if ("get" in extra && typeof extra.get === "function" && "forEach" in extra && typeof extra.forEach === "function") extra.forEach(copy)
+  else for (const [name, value] of Object.entries(extra)) copy(value, name)
   return headers
 }
 

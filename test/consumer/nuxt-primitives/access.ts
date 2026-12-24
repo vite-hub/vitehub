@@ -4,7 +4,9 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
+import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
+import { quotasTables } from "../../../packages/quotas/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
 
@@ -338,6 +340,67 @@ export const access: PrimitiveRow[] = [
       const createdBody = await created.text()
       if (!created.ok) throw new Error(`Creating a thread answered ${created.status}: ${createdBody.slice(0, 2000)}`)
       await expectJson(await fetch(`/api/primitives/comments?page=${encodeURIComponent(page)}`), { threads: [{ author: "Ada", body, status: "open" }] })
+    },
+  },
+  {
+    id: "flags",
+    packages: ["@vite-hub/flags", "@vite-hub/database"],
+    files: {
+      "server/flags.ts": `
+        import { defineFlags } from "vite-hub/flags"
+
+        export default defineFlags({ newEditor: { default: true } })
+      `,
+      "server/api/primitives/flags.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { useFlags } from "vite-hub/flags"
+
+        export default defineEventHandler(async event => ({ enabled: (await useFlags(event)).newEditor }))
+      `,
+      "server/databases/default/migrations/20261125000500_primitive_flags/migration.sql": migration(flagsTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/flags"), { enabled: true })
+    },
+  },
+  {
+    id: "payments",
+    packages: ["@vite-hub/payments", "@vite-hub/database"],
+    files: {
+      "server/payments.ts": `
+        import { definePayments, stripe } from "vite-hub/payments"
+
+        export default definePayments({ provider: stripe(), onPaid: async () => {} })
+      `,
+    },
+    async probe({ fetch }) {
+      const response = await fetch("/_vitehub/payments/webhook")
+      if (response.status !== 405 || response.headers.get("allow") !== "POST") throw new Error("The Payments webhook must accept POST only.")
+    },
+  },
+  {
+    id: "quotas",
+    packages: ["@vite-hub/quotas", "@vite-hub/database"],
+    files: {
+      "server/quotas.ts": `
+        import { defineQuotas } from "vite-hub/quotas"
+
+        export default defineQuotas({ meters: { publishes: { per: "month" } }, plans: { free: { publishes: 10 } }, plan: () => "free" })
+      `,
+      "server/api/primitives/quotas.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { quotas } from "vite-hub/quotas"
+
+        export default defineEventHandler(async () => {
+          const [error, state] = await quotas.read("reader")
+          if (error) throw error
+          return { remaining: state.meters.publishes.remaining }
+        })
+      `,
+      "server/databases/default/migrations/20261125000600_primitive_quotas/migration.sql": migration(quotasTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/quotas"), { remaining: 10 })
     },
   },
 ]

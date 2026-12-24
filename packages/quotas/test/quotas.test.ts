@@ -319,6 +319,7 @@ describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)
   it("refuses unknown meters and negative amounts", async () => {
     const { db } = await open()
     const quotas = createQuotas(definition, { db })
+    expect((await quotas.reset("user", "constructor"))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
     expect((await quotas.reserve("user", { other: 1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
     expect((await quotas.reserve("user", { publishes: -1 }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
   })

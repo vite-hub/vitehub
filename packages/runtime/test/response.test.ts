@@ -282,6 +282,8 @@ describe("toResponse with a ResultError", () => {
     const response = toResponse(diagnostic)
 
     expect(response.headers.get("retry-after")).toBe("60")
+    const foreignHeaders = runInNewContext('new Map([["Retry-After", "30"]])')
+    expect(toResponse(Object.assign(diagnostic, { headers: foreignHeaders })).headers.get("retry-after")).toBe("30")
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect(toResponse(Object.assign(new Error("secret"), { headers: { "x-secret": "1" } })).headers.get("x-secret")).toBeNull()
   })

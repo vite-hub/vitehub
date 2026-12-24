@@ -5,7 +5,7 @@
  */
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 
-import { readPublicFlags, setBrowserFlagChoice } from "./runtime.ts"
+import { type FlagsRequest, readPublicFlags, setBrowserFlagChoice } from "./runtime.ts"
 import { flagsRoute } from "./table-names.ts"
 
 const headers = { "cache-control": "private, no-store", "content-type": "application/json", "vary": "cookie" }
@@ -37,7 +37,7 @@ function flagName(request: Request): string | undefined {
 }
 
 /** The `{ fetch }` of the flags route. `session` is the request that the Auth user comes from, such as the H3 event. */
-export async function handleFlagsRequest(request: Request, session: object = request): Promise<Response> {
+export async function handleFlagsRequest(request: Request, session: FlagsRequest = request): Promise<Response> {
   const name = flagName(request)
   if (name === undefined) return json({ message: "The flag name in the path is not valid percent-encoding." }, 400)
   if (request.method === "GET" && !name) return json(await readPublicFlags(session))

@@ -15,8 +15,8 @@ async function engine(): Promise<Quotas> {
 
 async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
   const [error, value] = await result
-  if (error) throw error
-  return value as T
+  if (error !== undefined) throw error
+  return value
 }
 
 function defineQuotasOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
