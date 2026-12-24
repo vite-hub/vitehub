@@ -19,11 +19,8 @@
       "@vite-hub/source": [
         "../../packages/source/src/index.ts"
       ],
-      "@vite-hub/source/internal/ignores": [
-        "../../packages/source/src/internal/ignores.ts"
-      ],
-      "@vite-hub/source/mcp": [
-        "../../packages/source/src/mcp.ts"
+      "@vite-hub/source/*": [
+        "../../packages/source/src/*.ts"
       ],
       "@vite-hub/workflow": [
         "../../packages/workflow/src/index.ts"

@@ -140,7 +140,7 @@ export function renderContentSitemapMarkdown(options: { title: string, host: str
   const lines = [
     `# ${options.title} Sitemap`,
     "",
-    `> Markdown index of every page on ${options.host}. Links point at the raw markdown; append \`.md\` to any page URL (or set \`Accept: text/markdown\`) to get it from the page URL instead.`,
+    `> Markdown index of every page on ${options.host}. Follow the links below to read each page as Markdown.`,
     "",
   ]
   for (const [key, pages] of groups) {

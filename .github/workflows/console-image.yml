@@ -5,8 +5,9 @@ name: console image
 # test, without publishing. Forks skip it. release.yml calls this workflow on a release tag.
 
 on:
-  push:
-    branches: [main]
+  # A build per push to main took two runners each time, and the next push cancelled most of them.
+  schedule:
+    - cron: "23 */3 * * *"
   workflow_call:
   pull_request:
     branches: [main]
