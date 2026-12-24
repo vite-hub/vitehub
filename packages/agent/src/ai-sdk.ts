@@ -1693,7 +1693,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages, true).catch((error: unknown) => {
+      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, "messages" in callInput ? callInput.messages : undefined, true).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1871,7 +1871,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages).catch((error: unknown) => {
+      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, "messages" in callInput ? callInput.messages : undefined).catch((error: unknown) => {
         steering?.close()
         throw error
       })
