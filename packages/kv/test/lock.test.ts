@@ -9,7 +9,7 @@ import { fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
 import { disposeKVStores, kv } from "../src/runtime/storage.ts"
 import { fsLiteTarget, libsqlTarget, postgresTarget, redisTarget, testLibsql } from "./fixtures/driver-stores.ts"
-import { deferred } from "./fixtures/setup.ts"
+import { deferred, openFsLite } from "./fixtures/setup.ts"
 
 import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
@@ -96,7 +96,7 @@ describe("kv.lock()", () => {
   })
 
   it("stops retrying at the wait deadline when every claim fails", async () => {
-    const store = createTestStore({ store: { driver: "fs-lite", base: join(root, randomUUID()) } })
+    const store = openFsLite(join(root, randomUUID()))
     store.setIfAbsentItem = async () => false
     vi.useFakeTimers()
     try {
