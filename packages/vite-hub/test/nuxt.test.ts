@@ -48,7 +48,7 @@ import { forgetPackageChecks } from "../src/internal/optional-owners.ts"
 
 const h3RuntimeRoot = dirname(fileURLToPath(import.meta.resolve("h3/package.json")))
 const kvCacheDriver = kvStorageDriver
-const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/][^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
+const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/](?!ui(?:[\\/]|$))[^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
 
 const tmp = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-test-"))
 afterAll(async () => await rm(tmp, { force: true, recursive: true }))
@@ -963,14 +963,24 @@ describe("ViteHub Nuxt integration", () => {
   it("gives the vite-hub/ui parts their runtime, icons, and auto-imports without Nuxt UI", async () => {
     const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = await setUpNuxt({ console: false, env: false, host: "node" })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    nuxt.options.build.transpile.push("vite-hub")
     runModulesDoneHook()
+    const transpiles = (path: string) => nuxt.options.build.transpile.some(entry =>
+      typeof entry === "string" ? path.includes(entry) : entry.test(path),
+    )
+    expect(transpiles("vite-hub/nuxt")).toBe(true)
+    expect(transpiles("@vite-hub/ui")).toBe(false)
+    expect(transpiles("/app/node_modules/vite-hub/dist/nuxt.js")).toBe(true)
+    expect(transpiles("/app/node_modules/vite-hub/node_modules/@vite-hub/ui/dist/index.js")).toBe(false)
+    expect(transpiles("/app/node_modules/vite-hub/node_modules/libsql/index.js")).toBe(false)
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
-    expect(nuxt.options.build.transpile.filter(entry => entry === "@vite-hub/ui")).toEqual(["@vite-hub/ui"])
+    expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")
+    expect(nuxt.options.build.transpile.filter(entry => typeof entry === "string" && entry.endsWith("/ui/dist/runtime"))).toHaveLength(1)
     const components: Array<{ pascalName: string, filePath: string, export?: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)
     expect(components.filter(component => component.pascalName === "Chat")).toEqual([
-      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/index\.js$/) }),
+      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/parts\/components\/chat\.js$/) }),
     ])
     expect([...runIconHook()].sort()).toEqual([...viteHubUIIcons].sort())
     expect(viteHubUIIcons).toEqual(expect.arrayContaining(["lucide:arrow-left", "lucide:check", "lucide:pencil", "lucide:trash-2", "lucide:x"]))
@@ -1102,15 +1112,15 @@ describe("ViteHub Nuxt integration", () => {
 
   it.each([false, true])("bundles facade, owner, and generated imports through Nitro runtime aliases (dev: %s)", async (dev) => {
     const { nuxt, runNitroConfigHook } = createNuxt(dev)
-    const noExternals = ["existing-inline"]
+    const noExternals = ["existing-inline", "@vite-hub/ui"]
     const nitroConfig: { noExternals: unknown } = { noExternals }
 
     await viteHubNuxtModule({ host: "node", blob: true, kv: true, database: true }, nuxt)
     await runNitroConfigHook(nitroConfig)
     await runNitroConfigHook(nitroConfig)
 
-    expect(nitroConfig.noExternals).toEqual(["existing-inline", viteHubPackages, `${tmp}/vitehub-nuxt/.vitehub`, h3RuntimeRoot])
-    expect(noExternals).toEqual(["existing-inline"])
+    expect(nitroConfig.noExternals).toEqual(["existing-inline", "@vite-hub/ui", viteHubPackages, `${tmp}/vitehub-nuxt/.vitehub`, h3RuntimeRoot])
+    expect(noExternals).toEqual(["existing-inline", "@vite-hub/ui"])
   })
 
   it("bundles only ViteHub's packages when the project folder name contains vite-hub", async () => {
@@ -1129,6 +1139,8 @@ describe("ViteHub Nuxt integration", () => {
     expect(matches("/app/node_modules/vite-hub/dist/nuxt.mjs")).toBe(true)
     expect(matches("vite-hub/database")).toBe(true)
     expect(matches("@vite-hub/kv")).toBe(true)
+    expect(matches("@vite-hub/ui")).toBe(false)
+    expect(matches("/app/node_modules/@vite-hub/ui/dist/index.js")).toBe(false)
     expect(matches("/tmp/vite-hub-shop/node_modules/.pnpm/libsql@0.5.29/node_modules/libsql/index.js")).toBe(false)
     expect(matches("/app/node_modules/vite-hub/node_modules/libsql/index.js")).toBe(false)
     expect(matches("/app/node_modules/@vite-hub/database/node_modules/@libsql/client/lib-esm/node.js")).toBe(false)
@@ -1146,6 +1158,9 @@ describe("ViteHub Nuxt integration", () => {
     }
     await symlink(frameworkRoot, resolve(nodeModules, "vite-hub"), "junction")
     await symlink(authRoot, resolve(nodeModules, "@vite-hub/auth"), "junction")
+    const uiRoot = resolve(tmp, "linked-ui")
+    await mkdir(uiRoot, { recursive: true })
+    await symlink(uiRoot, resolve(nodeModules, "@vite-hub/ui"), "junction")
     await symlink(installedRoot, resolve(nodeModules, "@vite-hub/kv"), "junction")
     const nitroConfig: Record<string, unknown> = {}
     await viteHubNuxtModule({ console: false }, nuxt)

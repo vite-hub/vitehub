@@ -4,6 +4,7 @@ import { chmod, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import type { Server, Socket } from "node:net"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import type { SandboxDefinition, SandboxFile, SandboxPlan, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "@vite-hub/sandbox"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -527,8 +528,4 @@ socket.on("close", () => {
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-function shellQuote(value: string) {
-  return `'${value.replaceAll("'", `'"'"'`)}'`
 }
