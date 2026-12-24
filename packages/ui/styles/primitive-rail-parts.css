@@ -36,6 +36,31 @@
   width: 13.5rem;
 }
 
+/* A pinned rail takes its expanded width in the layout, so it covers nothing. Long labels wrap. */
+.vh-primitive-rail[data-pinned] {
+  width: 13.5rem;
+}
+
+.vh-primitive-rail[data-pinned] .vh-primitive-rail__surface {
+  width: 100%;
+}
+
+.vh-primitive-rail[data-pinned] .vh-primitive-rail__item {
+  height: auto;
+  min-height: var(--vh-primitive-rail-item);
+}
+
+.vh-primitive-rail[data-pinned] .vh-primitive-rail__icon {
+  align-self: flex-start;
+  height: var(--vh-primitive-rail-item);
+}
+
+.vh-primitive-rail[data-pinned] .vh-primitive-rail__label {
+  overflow-wrap: anywhere;
+  padding-block: 0.25rem;
+  white-space: normal;
+}
+
 .vh-primitive-rail__backdrop {
   background: var(--vh-overlay, rgb(0 0 0 / 35%));
   inset: 0;

@@ -1,6 +1,6 @@
-import { defineHandler, HTTPError } from "h3"
+import { HTTPError } from "h3"
 import { memoryAdapter } from "better-auth/adapters/memory"
-import { getStandardContext, installStandardContext } from "@vite-hub/runtime/internal/h3"
+import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { Response as UndiciResponse } from "undici"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -15,22 +15,22 @@ import {
   withAuthorization,
 } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables, serveH3, sessionDeletions, signUpRequest } from "./support/http.ts"
 
 import type { H3Event } from "h3"
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type { AuthDefinition } from "../src/index.ts"
+import type { MemoryRow } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
 const day = 24 * 60 * 60 * 1000
-
-interface MemoryRow { [key: string]: unknown }
 
 afterEach(() => {
   resetAuth()
 })
 
 function createStoredAuth(session?: { cookieCache: { enabled: boolean, maxAge: number } }) {
-  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [] }
+  const db = memoryTables()
   const definition = defineFixedAuth({
     access: { routes: ["/private"] },
     emailAndPassword: { enabled: true },
@@ -46,13 +46,9 @@ function withoutCookie(cookie: string, name: string): string {
 }
 
 async function signUp(definition: AuthDefinition): Promise<string> {
-  const response = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const response = await handleAuthRequest(definition, signUpRequest(origin))
   expect(response.status).toBe(200)
-  return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(pair => !pair?.endsWith("=")).join("; ")
+  return cookieHeader(response)
 }
 
 function ageSession(db: Record<string, MemoryRow[]>): Date {
@@ -77,21 +73,16 @@ function cookieCaches(headers: Headers): string[] {
   return headers.getSetCookie().filter(cookie => /^better-auth\.session_data=[^;]+;/.test(cookie))
 }
 
-function deletions(headers: Headers): string[] {
-  return headers.getSetCookie().filter(cookie => cookie.startsWith("better-auth.session_token=;") && /Max-Age=0/i.test(cookie))
-}
+const deletions = sessionDeletions
 
 type EventHandler = (event: H3Event & ViteHubContext) => unknown
 
 function serve(handler: EventHandler) {
-  const app = defineHandler(async (event) => {
-    installStandardContext(event)
-    return handler(event)
-  })
-  return (cookie: string, init: RequestInit = {}) => app.fetch(new Request(`${origin}/private`, {
+  const request = serveH3(handler, origin)
+  return (cookie: string, init: RequestInit = {}) => request("/private", {
     ...init,
     headers: { accept: "application/json", cookie, ...init.headers },
-  }))
+  })
 }
 
 function fetchRequest(cookie: string): Request {

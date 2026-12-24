@@ -2,6 +2,7 @@ import { diagnosticMessage, withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 import { stateDiagnostics } from "./state-diagnostics.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 import { packDiagnostics } from "./pack-diagnostics.ts"
@@ -1028,7 +1029,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0619: withFix("Pass list() search as a string, or remove it."),
     AGENT_R0620: withFix("Pass list() a search string of 256 characters or fewer."),
     AGENT_R0621: withFix("Pass list() the cursor from the last list() result, or remove it."),
-    AGENT_R0622: withFix("Pass a non-empty invocation ID string."),
     AGENT_R0623: withFix("Give defineAgentInvocations() a store with claim(), create(), get(), getSummary(), getClaimToken(), list(), release(), and update()."),
     AGENT_R0624: withFix("Correct the defineAgentInvocations() option that the message names: content and configuration take \"content\" or \"metadata\", redact and redactError take functions, enforcement takes \"best-effort\" or \"strict\", and storeTimeoutMs takes an integer from 1 to 60000."),
     AGENT_R0625: withFix("Remove the reserved trace attributes from defineAgentInvocations({ metadataContent })."),
@@ -1493,24 +1493,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R1039: {
       why: ({ value }: { value: unknown }) => `[vitehub] Agent Invocation afterSequence must be a non-negative safe integer, but it is ${typeof value === "string" ? JSON.stringify(value) : String(value)}.`,
       fix: "Pass the sequence of the last observation that you read, or 0 to read all observations. Convert a value from a query string with Number() first.",
-    },
-    AGENT_R1040: {
-      why: ({ provider, known }: { provider: unknown, known?: boolean }) => known
-        ? `[vitehub] The session file is not a provider runtime event log.`
-        : `[vitehub] Unknown session provider ${JSON.stringify(provider)}. Use a harness id such as "codex", "claude-code", "gemini", or "opencode".`,
-      fix: 'Pass a log written by a Driver with sessionLog, or a native Codex or Claude Code session file with "codex" or "claude-code".',
-    },
-    AGENT_R1041: {
-      why: "[vitehub] importAgentSession() needs agentName and runId.",
-      fix: "Pass non-empty agentName and runId strings in the import options.",
-    },
-    AGENT_R1042: {
-      why: "[vitehub] importAgentSession() replaces an earlier import, and this store cannot delete records.",
-      fix: "Use an Agent Invocation store that implements delete(), or choose a different runId for the import.",
-    },
-    AGENT_R1043: {
-      why: ({ id }: { id: string }) => `[vitehub] importAgentSession() cannot replace Invocation ${id}: it is still pending or running.`,
-      fix: "Wait for the existing Invocation to finish, or choose a different runId for the import.",
     },
     AGENT_R1044: {
       why: ({ registration }: { registration: string }) => `[vitehub] Webhook registration "${registration}" does not verify requests, and it does not opt out of verification.`,
@@ -2281,10 +2263,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,
       fix: "Use a fixed path without `:name`, `[name]`, `*`, `?`, or `#`, such as `/hooks/github`, as each key of `vitehub({ agent: { routes: { aliases } } })`.",
     },
-    AGENT_SESSION_LOG_MULTIPLE_SESSIONS: {
-      why: "[vitehub] A provider runtime event log must contain one session per file.",
-      fix: "Set sessionLog to a fresh path for each provider session. If sessions were appended to one file, import one session's meta line and events at a time.",
-    },
     AGENT_SKILL_DELIVERY_UNSUPPORTED: {
       why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,
       fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI, Antigravity or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",
@@ -2652,10 +2630,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ flag }: { flag: string }) => `${flag} requires a size such as 500MB or 3GB, a number of bytes, or a percent of the volume such as 30%.`,
       fix: "Pass `--max-size` a size such as `500MB`, a number of bytes, or a percent of the volume such as `30%`.",
     },
-    AGENT_INVOCATIONS_TABLE_PREFIX_INVALID: {
-      why: "--table-prefix must be alphanumeric.",
-      fix: "Pass `--table-prefix` with letters, digits, and underscores only, such as `vitehub_agent_`.",
-    },
     AGENT_INVOCATION_NOT_FOUND: {
       why: ({ id, location }: { id: string, location: string }) => `Agent Invocation ${id} was not found in ${location}.`,
       fix: "Pass an Invocation ID that `vitehub agent invocations list` shows for the same `--database`.",
@@ -2669,10 +2643,10 @@ type Guarded<TGuard> = TGuard extends (error: unknown) => error is infer TError 
  * Every Agent diagnostic handle. A spread does not copy the non-enumerable `is` of each registry,
  * so `is` is defined again here and checks each registry.
  */
-export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof packDiagnostics & typeof stateDiagnostics, "is"> & {
-  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof packDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
-} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...packDiagnostics, ...stateDiagnostics }, "is", {
-  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || packDiagnostics.is(error) || stateDiagnostics.is(error),
+export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof journalDiagnostics & typeof messageDiagnostics & typeof packDiagnostics & typeof stateDiagnostics, "is"> & {
+  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof journalDiagnostics.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof packDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
+} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...journalDiagnostics, ...messageDiagnostics, ...packDiagnostics, ...stateDiagnostics }, "is", {
+  value: (error: unknown) => agentDiagnosticHandles.is(error) || journalDiagnostics.is(error) || messageDiagnostics.is(error) || packDiagnostics.is(error) || stateDiagnostics.is(error),
 })
 
 /** Preserves input-error HTTP status for application TypeErrors and Agent diagnostics. */
