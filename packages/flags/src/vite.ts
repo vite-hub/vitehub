@@ -128,16 +128,6 @@ interface FlagsDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: FlagsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: (context.serverDirs ?? serverDirs)?.slice() })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Flags in a ViteHub app: `server/flags.ts` default-exports `defineFlags()`. The plugin installs the flags at server
  * start, adds the route `<base>_vitehub/flags`, adds the Flags tables to the default Database, and writes
@@ -159,7 +149,8 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         const dirs = context.serverDirs ?? serverDirs
         if (!options.database || !usesFlags({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "flagsPostgresSchema" : "flagsSchema", module: imports.database },
           dialect,
