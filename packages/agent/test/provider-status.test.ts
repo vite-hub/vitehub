@@ -53,6 +53,16 @@ describe("provider inspection", () => {
     await expect(access(settings.homePath)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("rejects custom launches that cannot guarantee access to local Claude plugins", async () => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], launch: { command: "ssh" } }, context())).rejects.toThrow("custom launch")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
+  it.each(['--model "unfinished', "value\\", "--"])("rejects Claude arguments that hide generated flags: %s", async (launchArgs) => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { launchArgs } }, context())).rejects.toThrow("Close quoted")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
   it("rejects non-string launch arguments before probing Claude", async () => {
     await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { launchArgs: ["--plugin-dir=/extra"] } }, context())).rejects.toThrow("launchArgs must be a string")
     expect(inspectProvider).not.toHaveBeenCalled()
