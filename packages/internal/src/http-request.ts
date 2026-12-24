@@ -311,7 +311,8 @@ function serializeRequestBody(body: unknown, headers: Headers): FetchBody | unde
   return JSON.stringify(body)
 }
 
-function urlWithQuery(definition: NormalizedHttpRequest): URL {
+/** The URL that a request goes to, with its `query` applied. */
+export function urlWithQuery(definition: NormalizedHttpRequest): URL {
   const url = new URL(definition.url)
   if (!definition.query) return url
   for (const [key, value] of Object.entries(definition.query)) {

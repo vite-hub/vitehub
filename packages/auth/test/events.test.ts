@@ -105,6 +105,13 @@ describe("auth event SQLite store", () => {
     await expect(store.aggregate({ from: window.to, to: window.from })).rejects.toThrow()
     expect(() => createDatabaseAuthEventStore({ db, retention: { maxRecords: 0 } })).toThrow()
   })
+  it("keeps the default of a retention limit set to undefined", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-21T10:00:00Z"))
+    const { db } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: undefined, maxRecords: 1 } })
+    await store.append(event("a")); await store.append(event("b", "2026-10-20T11:00:00.000Z"))
+    expect((await store.list()).events.map(item => item.id)).toEqual(["b"])
+  })
   it("reduces user agents to a coarse device", () => {
     expect(["Mozilla iPhone Mobile", "Mozilla iPad", "Android tablet", "Mozilla Macintosh", "Googlebot", "opaque", null].map(authEventDevice)).toEqual(["mobile", "tablet", "tablet", "desktop", "bot", "unknown", "unknown"])
   })

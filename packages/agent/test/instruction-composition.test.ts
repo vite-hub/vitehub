@@ -19,6 +19,16 @@ describe("instruction composition", () => {
     }
   })
 
+  it("keeps MCP instructions literal and prevents them from supplying a custom instruction slot", async () => {
+    const literal = '## MCP server "docs" instructions\n\nUse {{{ context.customInstructions }}}.'
+    await expect(composeInstructionDocument("", { literal })).resolves.toBe(literal)
+    const context = { customInstructions: "Private" }
+    await expect(composeInstructionDocument("Base", { context, literal }))
+      .rejects.toThrow("requires a {{{ context.customInstructions }}} slot")
+    await expect(composeInstructionDocument("{{{ context.customInstructions }}}", { context, literal }))
+      .resolves.toBe(`Private\n\n${literal}`)
+  })
+
   it("injects trusted custom instructions only through an authored slot", async () => {
     await expect(composeInstructionDocument("Base", { context: { customInstructions: "Injected" } }))
       .rejects.toThrow("requires a {{{ context.customInstructions }}} slot")

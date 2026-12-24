@@ -168,6 +168,11 @@
       "import": "./dist/analytics/database.js",
       "default": "./dist/analytics/database.js"
     },
+    "./analytics/drivers/cloudflare": {
+      "types": "./dist/analytics/drivers/cloudflare.d.ts",
+      "import": "./dist/analytics/drivers/cloudflare.js",
+      "default": "./dist/analytics/drivers/cloudflare.js"
+    },
     "./analytics/drivers/database": {
       "types": "./dist/analytics/drivers/database.d.ts",
       "import": "./dist/analytics/drivers/database.js",
@@ -183,10 +188,20 @@
       "import": "./dist/analytics/drivers/memory.js",
       "default": "./dist/analytics/drivers/memory.js"
     },
+    "./analytics/drivers/plausible": {
+      "types": "./dist/analytics/drivers/plausible.d.ts",
+      "import": "./dist/analytics/drivers/plausible.js",
+      "default": "./dist/analytics/drivers/plausible.js"
+    },
     "./analytics/drivers/posthog": {
       "types": "./dist/analytics/drivers/posthog.d.ts",
       "import": "./dist/analytics/drivers/posthog.js",
       "default": "./dist/analytics/drivers/posthog.js"
+    },
+    "./analytics/drivers/umami": {
+      "types": "./dist/analytics/drivers/umami.d.ts",
+      "import": "./dist/analytics/drivers/umami.js",
+      "default": "./dist/analytics/drivers/umami.js"
     },
     "./analytics/operations": {
       "types": "./dist/analytics/operations.d.ts",
@@ -238,10 +253,20 @@
       "import": "./dist/auth/schema.js",
       "default": "./dist/auth/schema.js"
     },
+    "./auth/react": {
+      "types": "./dist/auth/react.d.ts",
+      "import": "./dist/auth/react.js",
+      "default": "./dist/auth/react.js"
+    },
     "./auth/server": {
       "types": "./dist/auth/server.d.ts",
       "import": "./dist/auth/server.js",
       "default": "./dist/auth/server.js"
+    },
+    "./auth/svelte": {
+      "types": "./dist/auth/svelte.d.ts",
+      "import": "./dist/auth/svelte.js",
+      "default": "./dist/auth/svelte.js"
     },
     "./auth/vue": {
       "types": "./dist/auth/vue.d.ts",
@@ -807,6 +832,26 @@
       "import": "./dist/observability.js",
       "default": "./dist/observability.js"
     },
+    "./web-push": {
+      "types": "./dist/web-push.d.ts",
+      "import": "./dist/web-push.js",
+      "default": "./dist/web-push.js"
+    },
+    "./web-push/client": {
+      "types": "./dist/web-push/client.d.ts",
+      "import": "./dist/web-push/client.js",
+      "default": "./dist/web-push/client.js"
+    },
+    "./web-push/database": {
+      "types": "./dist/web-push/database.d.ts",
+      "import": "./dist/web-push/database.js",
+      "default": "./dist/web-push/database.js"
+    },
+    "./web-push/runtime": {
+      "types": "./dist/web-push/runtime.d.ts",
+      "import": "./dist/web-push/runtime.js",
+      "default": "./dist/web-push/runtime.js"
+    },
     "./queue": {
       "types": "./dist/queue.d.ts",
       "import": "./dist/queue.js",
@@ -1360,6 +1405,7 @@
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
+    "@vite-hub/web-push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
@@ -1452,6 +1498,7 @@
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
+    "@vite-hub/web-push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
@@ -1613,6 +1660,9 @@
       "optional": true
     },
     "@vite-hub/presets": {
+      "optional": true
+    },
+    "@vite-hub/web-push": {
       "optional": true
     },
     "@vite-hub/queue": {

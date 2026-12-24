@@ -625,8 +625,8 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await textarea.press("Enter");
         await page.getByText("Sent: Hello").waitFor();
 
-        assert.equal(await page.locator("[data-slot=sync-status]").count(), 5);
-        assert.equal(await page.locator("[data-slot=connection-status]").count(), 3);
+        assert.equal(await page.locator("[data-slot=sync-status]").count(), 6);
+        assert.equal(await page.locator("[data-slot=connection-status]").count(), 4);
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
         assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
         assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);

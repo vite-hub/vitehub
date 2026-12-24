@@ -1,5 +1,5 @@
 import "../../kit/src/styles/tokens.css";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import type { ComponentType } from "react";
 import { componentName } from "./entries.ts";
 import type { FrameworkEntry } from "./entries.ts";
@@ -10,15 +10,18 @@ const load = async (example: string) => (await (modules[`./.generated/react/comp
 export const entry: FrameworkEntry = {
   async render(example) {
     const { renderToString } = await import("react-dom/server");
-    return renderToString(createElement(await load(example)));
+    return renderToString(createElement(StrictMode, null, createElement(await load(example))));
   },
   async mount(example, target, hydrate) {
     const { createRoot, hydrateRoot } = await import("react-dom/client");
     const { flushSync } = await import("react-dom");
-    const element = createElement(await load(example));
-    flushSync(() => {
-      if (hydrate) hydrateRoot(target, element);
-      else createRoot(target).render(element);
+    const element = createElement(StrictMode, null, createElement(await load(example)));
+    const root = flushSync(() => {
+      if (hydrate) return hydrateRoot(target, element);
+      const created = createRoot(target);
+      created.render(element);
+      return created;
     });
+    return () => root.unmount();
   },
 };
