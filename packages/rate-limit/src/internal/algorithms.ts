@@ -27,9 +27,11 @@ export function slidingWindowRetryAt(
   limit: number,
   windowMs: number,
   fallback: number,
+  head = 0,
 ): number {
   let freed = 0
-  for (const hit of hits) {
+  for (let i = head; i < hits.length; i++) {
+    const hit = hits[i]!
     freed += hit.cost
     if (admitted - freed + cost <= limit) return hit.at + windowMs
   }
