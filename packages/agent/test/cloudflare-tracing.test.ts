@@ -129,11 +129,11 @@ describe("cloudflareTracing", () => {
       { role: "tool", content: "private output" },
       { role: "assistant", parts: [{ type: "text", content: "answer" }, { type: "tool_call", arguments: "private input", error: "private error" }] },
     ]
-    const chat = { ...chatSpan, attributes: { ...chatSpan.attributes, "gen_ai.input.messages": messages, "gen_ai.output.messages": JSON.stringify(messages) } }
+    const chat = { ...chatSpan, attributes: { ...chatSpan.attributes, "gen_ai.input.messages": messages, "gen_ai.output.messages": JSON.stringify(messages), "gen_ai.prompt": messages, "gen_ai.completion": JSON.stringify(messages) } }
     const run = { ...runSpan, attributes: { ...runSpan.attributes, "gen_ai.input.messages": "private opaque" } }
     await exporterOf({ content: { messages: true } })(tracesContext([run, chat], { OTLP: { ingest } }))
     expect(JSON.stringify(sentSpans(ingest))).not.toContain("private")
-    for (const key of ["gen_ai.input.messages", "gen_ai.output.messages"]) expect(attributeValue(sentSpans(ingest)[1]!, key)).toContain("answer")
+    for (const key of ["gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion"]) expect(attributeValue(sentSpans(ingest)[1]!, key)).toContain("answer")
   })
 
   it("uses the complete final answer over partial stream deltas", async () => {

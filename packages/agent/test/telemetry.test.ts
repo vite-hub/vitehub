@@ -155,6 +155,50 @@ describe("Agent telemetry", () => {
     }
   })
 
+  it.each([false, true])("filters nested driver messages in custom traces and live logs (live=%s)", async (live) => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const metadata = vi.fn()
+    const messagesOnly = vi.fn()
+    const messages = [
+      { role: "system", content: "private rules" },
+      { role: "assistant", parts: [
+        { type: "text", content: "visible reply" },
+        { type: "tool_call", arguments: "private input" },
+        { type: "tool-result", state: "failed", error: "private failure", output: "private output" },
+      ] },
+    ]
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "selected", telemetry: { live, content: { messages: true, toolCalls: true }, exporter } }),
+        defineCapability({ id: "metadata", telemetry: { live, exporter: metadata } }),
+        defineCapability({ id: "messages-only", telemetry: { live, content: { messages: true }, exporter: messagesOnly } }),
+      ],
+      driver: {
+        async run(context) {
+          await appendRunEvent(context, "application.content", {
+            "gen_ai.input.messages": messages,
+            "gen_ai.output.messages": JSON.stringify(messages),
+            "gen_ai.prompt": messages,
+            "gen_ai.completion": JSON.stringify(messages),
+          })
+          return "ok"
+        },
+      },
+    })
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-nested" } }), {})
+    await host.settle()
+    const payload = JSON.stringify(exporter.mock.calls.filter(([event]) => event.signal === (live ? "logs" : "traces")))
+    expect(payload).toContain("visible reply")
+    expect(payload).toContain("private input")
+    expect(payload).not.toContain("private rules")
+    expect(payload).not.toContain("private failure")
+    expect(payload).not.toContain("private output")
+    expect(JSON.stringify(metadata.mock.calls)).not.toContain("private")
+    expect(JSON.stringify(messagesOnly.mock.calls)).toContain("visible reply")
+    expect(JSON.stringify(messagesOnly.mock.calls)).not.toContain("private")
+  })
+
   it("exports the non-streaming model answer to Cloudflare", async () => {
     const host = hostRuntime()
     const ingest = vi.fn(async (_payload: unknown) => new Response(null))
