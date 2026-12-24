@@ -53,6 +53,9 @@ Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links 
 | `@vite-hub/ui/workspace` | A live app in the browser: editor, terminal, preview, boot checklist, Connect, and `Workspace` with the `webContainer()` and `render()` runners, with CodeMirror and xterm | Files, tokens, and the cross-origin isolated route |
 | `@vite-hub/ui/motion` | The motion layer: press, toggle, select, drag, and appear motion by role, the shared spring engine, and reduced motion. No Vue, so a plain TypeScript page or a shadow root can use it | Nothing: `createViteHubUI()` and the Nuxt module install it |
 | `@vite-hub/ui/motion/core` | The same layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those | Which effects the script runs |
+| `@vite-hub/ui/highlight/core` | The Shiki highlighting behind Code-block with no Vue in it: `highlightCode`, and `createCodeHighlight`, where the last code you set wins | Where the lines go |
+| `@vite-hub/ui/diffs/core` | The Pierre diff and file views with no Vue in it: `createPierreDiff`, `createPierreFile`, `createPierreUnresolvedFile` and `createPierreCodeView` render into a host element and skip input with the same content | The host element and when to render |
+| `@vite-hub/ui/file-tree/core` | The Pierre file tree with no Vue in it: `createPierreFileTree` and `createFileTree` | The host element and the selected path |
 | `@vite-hub/ui/playground` | Share links and zips for any playground, with no UI. It runs in Node too | Where the links and zips go |
 | `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Comark Vite plugin                                                              |
 | `@vite-hub/ui/styles.css` | The styles of every part | The `@vite-hub/kit` style family: `default.css`, or `default.scoped.css` next to Nuxt UI |
@@ -473,7 +476,7 @@ The `@vitehub` registry in the shadcn-vue format is built from the same files as
 The builder reads `registry/registry.json`. An item without `files` publishes every file in `registry/<item>/` to `components/vitehub/<item>/`. It derives the rest from the imports:
 
 - `../<name>` becomes the registry dependency `@vitehub/<name>`. An item can depend only on `@vitehub` items, because a stock shadcn-vue item installs Reka UI.
-- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, `@vite-hub/ui/message-parts`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
+- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Edit those two pins by hand: `pnpm add` rewrites them to `catalog:`, because the workspace sets `catalogMode: prefer`, and re-sorts the file. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, `@vite-hub/ui/message-parts`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. In a React or Svelte item that lowest range is `>=0.6.1 <1.0.0`, and an import of a `/core` entry requires `>0.17.0 <1.0.0`: the CLIs keep one range per package for all items they install together, so the ranges must have a version in common. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
 - `registry.json` carries no file content. Each `<item>.json` does.
 
 | Item | Type | What `shadcn-vue add` writes |
@@ -507,11 +510,13 @@ corepack pnpm test            # every ported example and the self-test
 corepack pnpm run typecheck   # tsc for React, svelte-check for Svelte
 ```
 
-The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
+The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason; `example` names one item or a list of them. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
 
 `frameworks/` is outside the pnpm workspace and has its own lockfile. As a workspace member, its React and Svelte packages changed the peers that pnpm resolves for other packages. The checks read the ports from `frameworks/.generated/`, in the layout that the CLI writes, so they check the code that installs.
 
 `shadcn-svelte` has no registry namespaces. A Svelte item names its dependencies as relative URLs, and a project adds an item by its URL: `shadcn-svelte add https://vitehub.dev/r/svelte/button.json`. A React project adds `"@vitehub": "https://vitehub.dev/r/react/{name}.json"` to `registries` in `components.json`, then runs `shadcn add @vitehub/button`.
+
+The code and diff ports (Code-block, Code-view, Review-diff, File-tree) use the `/core` entries above, so React and Svelte are not peers of `@vite-hub/ui`. Two things differ from Vue. In Svelte, `CodeBlockContent` cannot read its children, so `lineNumbers` numbers only the `CodeBlockLine` parts you render; `CodeBlockLine` takes one highlighted line in `tokens`. In every framework you can write `options` inline: the views compare them by content, call the latest `on*` option without rendering again, and File-tree keeps its model, with its open folders and search text. File-tree calls the latest function that answers an event or a question (`on*`, `canDrag`, `canDrop`, `canRename`, and `render` of the context menu and the header), and a new `sort` sorts the same tree again. A function that draws must stay stable: a new `render*` on a diff view renders the diff again, and a new `renderRowDecoration` on File-tree makes a new model, which closes the folders the viewer opened. In Svelte, keep large diff data in `$state.raw`.
 
 ## Verify the setup
 
