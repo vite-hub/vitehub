@@ -166,6 +166,8 @@ describe("Agent telemetry", () => {
         { type: "text", content: "visible reply" },
         { type: "tool_call", arguments: "private input" },
         { type: "tool-result", state: "failed", error: "private failure", output: "private output" },
+        { type: "tool-result", error: "private failure", output: "private output without state" },
+        { type: "tool-result", errorText: "private failure", result: "private output with errorText" },
       ] },
     ]
     const agent = defineAgent({
@@ -197,6 +199,17 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(metadata.mock.calls)).not.toContain("private")
     expect(JSON.stringify(messagesOnly.mock.calls)).toContain("visible reply")
     expect(JSON.stringify(messagesOnly.mock.calls)).not.toContain("private")
+  })
+
+  it("excludes user deltas from the streamed assistant result", async () => {
+    const { withStreamedResult } = await import("../src/invocation/stream-results.ts")
+    const source = (async function* () {
+      yield { type: "text-delta", role: "user", text: "private question" }
+      yield { type: "text-delta", role: "assistant", text: "answer" }
+    })()
+    const streamed = withStreamedResult(source, source)
+    for await (const _event of streamed.stream) {}
+    expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
   it("exports the non-streaming model answer to Cloudflare", async () => {

@@ -88,9 +88,13 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
     outputs.set(chat.spanId, messages)
   }
   const last = chats.at(-1)
-  const earlierText = chats.some(chat => chat !== last && outputs.has(chat.spanId))
-  if (!earlierText && policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
-    outputs.set(last.spanId, new Map([[last.spanId, result]]))
+  if (policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
+    const earlier = chats.slice(0, -1).flatMap(chat => Array.from(outputs.get(chat.spanId)?.values() ?? [])).join("")
+    const observed = Array.from(outputs.get(last.spanId)?.values() ?? []).join("")
+    const answer = earlier && result.startsWith(earlier) && result !== observed ? result.slice(earlier.length) : result
+    if (answer && (!observed || !earlier || answer.length > observed.length)) {
+      outputs.set(last.spanId, new Map([[last.spanId, answer]]))
+    }
   }
   for (const chat of chats) {
     const attributes = { ...shared }

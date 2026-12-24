@@ -709,7 +709,7 @@ export async function materializeAgentStructuredOutput(
       if (output && rejectedText !== undefined && streamError?.name === "AI_NoObjectGeneratedError") await validateAgentOutput(output, rejectedText)
       throw streamError ?? agentDiagnostics.AGENT_R0438({ message: event.error })
     }
-    if (event.type === "text-delta") text += event.text
+    if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") text += event.text
     if (event.type === "usage") usageRecord = event.usageRecord
   }
   return resultWithUsageRecord(text, usageRecord)

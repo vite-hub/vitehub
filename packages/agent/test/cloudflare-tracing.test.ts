@@ -152,7 +152,7 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(sent, "gen_ai.output.messages")).toBe(output)
   })
 
-  it("keeps streamed text on its own chat across a tool call", async () => {
+  it.each(["Found.", "Fo", ""])("keeps streamed text on its own chat across a tool call with final delta %j", async (delta) => {
     const ingest = vi.fn(async () => new Response(null))
     const second = { ...chatSpan, spanId: "00000000000000a5", startTime: "2026-01-01T00:00:00.800Z" }
     const run = {
@@ -160,7 +160,7 @@ describe("cloudflareTracing", () => {
       attributes: { ...runSpan.attributes, "result.text": "Checking.Found." },
       events: [
         { name: "agent.message.delta", time: chatSpan.startTime, attributes: { "message.role": "assistant", "message.content": "Checking." } },
-        { name: "agent.message.delta", time: second.startTime, attributes: { "message.role": "assistant", "message.content": "Found." } },
+        ...(delta ? [{ name: "agent.message.delta", time: second.startTime, attributes: { "message.role": "assistant", "message.content": delta } }] : []),
       ],
     }
     await exporterOf({ content: { messages: true } })(tracesContext([run, chatSpan, toolSpan, second], { OTLP: { ingest } }))

@@ -498,11 +498,12 @@ export function withStreamedResult(
         const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
           && "phase" in chunk && chunk.phase !== undefined
           && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
-        if (explicitlyPhasedTextChunk || (event?.type === "text-delta" && event.phase !== undefined)) {
+        const assistant = !(chunk && typeof chunk === "object" && "role" in chunk) || (chunk.role ?? "assistant") === "assistant"
+        if (assistant && (explicitlyPhasedTextChunk || (event?.type === "text-delta" && event.phase !== undefined))) {
           explicitTextPhaseSeen = true
           unphasedText = ""
         }
-        if (event?.type === "text-delta" && event.text) {
+        if (assistant && event?.type === "text-delta" && event.text) {
           if (event.phase === "final") {
             const next = appendLatestFinalText(finalText, finalTextId, event)
             finalText = next.text

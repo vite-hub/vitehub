@@ -21,7 +21,7 @@ function historyPart(part: unknown, policy: AgentTelemetryContentPolicy) {
     selected.arguments = part.arguments
     selected.args = part.args
   }
-  const failed = part.type.includes("error") || part.state === "output-error" || part.state === "failed"
+  const failed = part.error != null || part.errorText != null || part.type.includes("error") || part.state === "output-error" || part.state === "failed"
     || (isRuntimeRecord(part.output) && typeof part.output.type === "string" && part.output.type.startsWith("error"))
   if (policy.toolOutputs && (!failed || policy.errors)) {
     selected.output = part.output
