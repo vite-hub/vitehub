@@ -646,7 +646,7 @@ export default defineQuotas({
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Payments table, then set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `.env`. The dev server takes payments without a key."],
     packages: ["@vite-hub/payments"],
-    summary: "One-time Stripe Checkout payments, stored in a ViteHub Database, with a paid hook that runs once.",
+    summary: "One-time Stripe Checkout payments, stored in a ViteHub Database, with a paid hook that runs until it succeeds.",
     title: "Payments",
   },
   queue: {

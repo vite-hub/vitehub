@@ -124,7 +124,7 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     if (!options.local) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
     const id = `cs_local_${await sessionHash(`${row.order}:${row.checkoutAttempt}`)}`
     const returns = new URLSearchParams({ success: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancel: input.cancelUrl })
-    return { id, url: `${route}/local/${id}?${returns}`, expiresAt: now() + 86_400_000 }
+    return { id, url: new URL(`${route}/local/${id}?${returns}`, input.successUrl).href, expiresAt: now() + 86_400_000 }
   }
 
   /** The clock can be wrong and an event can be late, so only Stripe can say that a session expired. A local session has no Stripe. */
