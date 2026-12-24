@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { executionBudgetCharged, executionBudgetHandledBy, executionBudgetOverride, isExecutionBudgetHandled, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import {
   formatRuntimeDiagnosticError,

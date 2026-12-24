@@ -1,5 +1,5 @@
 import { auxiliaryUsageAggregates } from "./auxiliary-usage.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type {
   AgentRunMetadata,
   AgentUsage,

@@ -2,7 +2,7 @@ import { emulate } from "@vite-hub/gateways"
 import { aiGatewayLanguageModel } from "@vite-hub/gateways/internal"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readHostEnv } from "@vite-hub/channels/server/internal"
 
 import type { AiGatewayLanguageModelRoute } from "@vite-hub/gateways/internal"
@@ -138,8 +138,9 @@ export function withNamedToolChoice(options: LanguageModelV4CallOptions): Langua
  * the emulator calls that tool, unless a rule matches first.
  */
 export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext, url = emulatorUrl(context)): Promise<LanguageModelV4> {
-  const { languageModel } = await import("@vite-hub/gateways/ai-sdk")
-  const model = languageModel(emulate(url ? { url } : {}), modelId, { api })
+  const sdk = import.meta.dev === false ? undefined : await import("@vite-hub/gateways/ai-sdk")
+  if (!sdk) throw agentDiagnostics.AGENT_MODELS_EMULATE_IN_PRODUCTION()
+  const model = sdk.languageModel(emulate(url ? { url } : {}), modelId, { api })
   const emulated: LanguageModelV4 = {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
