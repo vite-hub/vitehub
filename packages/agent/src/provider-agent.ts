@@ -3344,6 +3344,7 @@ async function startProviderDriver<
   const settings = Object.fromEntries(Object.entries({
     ...options.providerSettings,
     binaryPath: providerLauncher || providerExecutable,
+    ...(claudePluginArgs ? { homePath: state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR } : {}),
     ...(isolatedCodexHome ? { homePath: isolatedCodexHome } : {}),
     ...(state.codexCredentialHome ? { homePath: state.codexCredentialHome.homePath } : {}),
     ...(chatgptHome ? { homePath: chatgptHome } : {}),
