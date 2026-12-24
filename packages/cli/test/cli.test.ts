@@ -1580,6 +1580,20 @@ export default function (_options, nuxt) {
     expect(stderr).toContain("Usage: vitehub provision status")
   })
 
+  it("loads the built setup commands without the optional Vite peer", async () => {
+    const entry = pathToFileURL(resolve(import.meta.dirname, "../dist/setup/index.js")).href
+    await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+      import { registerHooks } from "node:module"
+      registerHooks({
+        resolve(id, context, next) {
+          if (id === "vite") throw new Error("Vite is not installed")
+          return next(id, context)
+        },
+      })
+      await import(${JSON.stringify(entry)})
+    `])
+  })
+
   it("keeps --version off the command graph in the built CLI entry", async () => {
     const entry = resolve(import.meta.dirname, "../dist/index.js")
     const source = await readText(resolve(import.meta.dirname, "../dist"), "index.js")

@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
 const forJob = await useFlags({ user: { id: 'user_1', role: 'admin' } })
 ```
 
-Pass the request event, or `{ user }` in jobs and scripts. With an event, Flags reads the signed-in user from [Auth](/docs/auth). It returns the value of every flag, with the type of `server/flags.ts`. One request reads the Database once, also when it calls `useFlags()` many times. When the Database fails, each flag gets its default for the user. When the Auth user read fails, the request gets the values of a visitor who is not signed in. Both log one error.
+Pass the request event, or `{ user }` in jobs and scripts. With an event, Flags reads the signed-in user from [Auth](/docs/auth). It returns the value of every flag, with the type of `server/flags.ts`. One request reads the Database once, also when it calls `useFlags()` many times. When the Database fails, each flag gets its default for the user and Flags logs one error. When the Auth user read fails, the request gets the values of a visitor who is not signed in; Flags logs one error, except for a 4xx answer from Auth such as an expired session, which logs nothing.
 
 ## `setFlagChoice()`
 
@@ -43,8 +43,8 @@ Stores the signed-in user's value for a flag with `userChoice: true`, or clears 
 import { refreshFlags, setFlagChoice, useFlags } from 'vite-hub/flags/vue'
 ```
 
-- `useFlags()` returns a reactive readonly object with the values of the `public` flags. A value is `undefined` until the first read completes; on uncached Nuxt pages, the server populates it during rendering.
-- `refreshFlags()` asks the server again. Call it after sign-in or sign-out in a plain Vite app, or after a server route calls `setFlagChoice()`.
+- `useFlags()` returns a reactive readonly object with the values of the `public` flags. A value is `undefined` until the first read completes; on uncached Nuxt pages, the server populates it during rendering. When Auth fails while Nuxt renders on the server, the page renders the values of a visitor who is not signed in, and the browser reads its own values after hydration.
+- `refreshFlags()` asks the server again. Call it after sign-in or sign-out in a plain Vite app, or after a server route calls `setFlagChoice()`. When the request fails, it clears the values and throws so the previous user's values do not stay on the page; catch the error in your app.
 - `setFlagChoice(name, value)` stores the user's choice for a flag with `public: true` and `userChoice: true`, refreshes the values, and returns `[error, data]`. See [Flags diagnostics](/docs/flags/diagnostics) for every error code.
 
 Nuxt auto-imports `useFlags` and `refreshFlags` in Vue, and `useFlags` and `setFlagChoice` in server routes.
@@ -72,4 +72,4 @@ The app's MCP server exposes all four operations. The Console **Flags** view lis
 
 ## Tables
 
-Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When Auth deletes a user, Flags deletes their choices. Their id stays in stored rules. Use `vitehub flags set` to replace each affected rule or `vitehub flags clear` to remove it.
+Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When Auth deletes a user, Flags deletes their choices and removes their id from `users` in stored rules.

@@ -2,12 +2,12 @@ import picomatch from "picomatch"
 
 import { normalizeSourcePath } from "../core/path.ts"
 
-export function createPathMatcher(patterns?: string | readonly string[]): (path: string) => boolean {
+export function createPathMatcher(patterns?: string | readonly string[], dot = true): (path: string) => boolean {
   if (!patterns) return () => true
   const list = Array.isArray(patterns) ? patterns : [String(patterns)]
   const match = picomatch(
     list.map(pattern => normalizeSourcePath(pattern)),
-    { dot: true },
+    { dot },
   )
   return path => match(normalizeSourcePath(path))
 }

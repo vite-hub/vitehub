@@ -121,7 +121,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [

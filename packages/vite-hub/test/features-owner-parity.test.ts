@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { readSetupProject, setupStatus } from "@vite-hub/cli/setup"
-import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons } from "@vite-hub/internal/build/suffix-definitions"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { featureHosts, featureIds, features, featureSupport } from "@vite-hub/internal/features"
 
