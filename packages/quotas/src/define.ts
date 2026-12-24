@@ -1,4 +1,4 @@
-import { quotasDiagnostics } from "./errors.ts"
+import { quotasErrors } from "./errors.ts"
 
 import type { DefineQuotasOptions, QuotaMeter, QuotasDefinition } from "./types.ts"
 
@@ -6,7 +6,7 @@ const namePattern = /^[A-Za-z][\w]*$/
 const periods = new Set(["hour", "day", "month"])
 
 function invalid(message: string): Error {
-  return quotasDiagnostics.QUOTAS_DEFINITION_INVALID({ message: `[vitehub] defineQuotas(): ${message}` })
+  return quotasErrors.QUOTAS_DEFINITION_INVALID({ message: `[vitehub] defineQuotas(): ${message}` })
 }
 
 /**
