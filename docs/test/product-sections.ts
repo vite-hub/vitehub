@@ -1,4 +1,5 @@
 export const serverPrimitiveSections = [
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -14,6 +15,7 @@ export const serverPrimitiveSections = [
   "device",
   "email",
   "env",
+  "flags",
   "forge",
   "forms",
   "gateways",
@@ -21,6 +23,7 @@ export const serverPrimitiveSections = [
   "kv",
   "logs",
   "mcp",
+  "web-push",
   "queue",
   "rate-limit",
   "realtime",

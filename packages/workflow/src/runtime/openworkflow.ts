@@ -1,5 +1,6 @@
 import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
+import { isSupabaseTransactionPooler, supabaseSessionUrl } from "@vite-hub/internal/supabase"
 import { retryDelayMs } from "@vite-hub/runtime/grammar"
 import { readNonRetryableStepResult, runSerializedWorkflowHandler, toNonRetryableStepResult } from "./execute.ts"
 import { createWorkflowError } from "../errors.ts"
@@ -202,6 +203,12 @@ function reportFailedRuns<TBackend extends OpenWorkflowBackend>(backend: TBacken
   })
 }
 
+function withoutPreparedStatements(url: string): string {
+  const parsed = new URL(url)
+  parsed.searchParams.set("prepare", "false")
+  return parsed.toString()
+}
+
 async function createOpenWorkflowRuntime(
   options: OpenWorkflowStorageConfig,
   importer: OpenWorkflowImporter,
@@ -225,11 +232,15 @@ async function createOpenWorkflowRuntime(
     else {
       // SAFETY: The postgres storage branch selects the dynamically imported OpenWorkflowPostgresModule.
       const { BackendPostgres } = backendModule as OpenWorkflowPostgresModule
-      backend = await BackendPostgres.connect(options.url, {
-        namespaceId: options.namespaceId,
-        ...(typeof options.runMigrations === "boolean" ? { runMigrations: options.runMigrations } : {}),
-        schema: options.schema,
-      })
+      const connect = { namespaceId: options.namespaceId, schema: options.schema }
+      const pooled = isSupabaseTransactionPooler(options.url)
+      if (pooled && options.runMigrations !== false) {
+        const sessionMigrator = await BackendPostgres.connect(supabaseSessionUrl(options.url), connect)
+        await sessionMigrator.stop()
+      }
+      backend = pooled
+        ? await BackendPostgres.connect(withoutPreparedStatements(options.url), { ...connect, runMigrations: false })
+        : await BackendPostgres.connect(options.url, { ...connect, ...(typeof options.runMigrations === "boolean" ? { runMigrations: options.runMigrations } : {}) })
     }
     return { backend, client: new OpenWorkflow({ backend: reportFailedRuns(backend, definitions) }) }
   })
