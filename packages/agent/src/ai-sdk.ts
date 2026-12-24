@@ -1682,6 +1682,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         throw error
       })
       if (context.workspace && tools && "materialize_sources" in tools) {
+        // SAFETY: createAgent returns the prepared tool set, and the reporter checks that materialize_sources has an executor.
         await reportWorkspaceMaterialization(tools as AgentToolSet, context.toolStepReporter)
       }
       const usageCapture = createUsageCapture(context.executionBudget)
@@ -1802,6 +1803,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           await validateAgentOutput(context.output, generated)
         }
         catch (error) {
+          // SAFETY: repairOutput returns the repair agent generation after validating its output against the same schema.
           generated = await repairOutput({
             error: error instanceof Error ? error : agentDiagnostics.AGENT_R0013({ message: String(error) }),
             evidence: fallbackCapture?.evidence(),
