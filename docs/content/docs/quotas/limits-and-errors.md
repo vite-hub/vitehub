@@ -14,7 +14,7 @@ Check the fixed limits of Quotas and how its errors behave.
 | --- | --- |
 | Subject | Non-empty string. An empty string or non-string returns [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid) (`400`) before `plan()` runs. |
 | Hold time to live | 15 minutes. After 15 minutes the hold stops counting toward limits and its key is free again. |
-| Late commits | An expired hold's row stays for 24 more hours. A commit always needs that row: within 24 hours a late commit counts once in the reserve's window and re-running the same statements counts nothing; after 24 hours, or after user deletion, a commit counts nothing. |
+| Late commits | A late commit counts once in the original window while the hold row exists, even beyond 24 hours. A reserve for the same subject deletes holds that expired at least 24 hours ago. After a commit, cleanup, or user deletion removes the row, the same statements count nothing. |
 | Windows | UTC hour, day, and month. |
 | Amounts | Whole numbers of 0 or more. `0` always passes. |
 | `quotas.list` page (`limit`) | Default `20`, range `1` to `500`. |

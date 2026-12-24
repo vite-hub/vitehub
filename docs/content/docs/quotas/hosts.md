@@ -12,7 +12,7 @@ Quotas keeps its counters and holds in the default Database of the app. It runs 
 
 | Dialect | Reserve | Commit with your writes |
 | --- | --- | --- |
-| SQLite, libSQL | One batch that frees keys of expired holds of the subject, deletes holds expired more than 24 hours ago, and inserts the hold only when each meter stays in its limit. | `db.batch()` with `hold.statements()`, or `db.transaction()` with `hold.statements({ transaction: tx })`. |
+| SQLite, libSQL | One batch that frees keys of expired holds of the subject, deletes holds expired at least 24 hours ago, and inserts the hold only when each meter stays in its limit. | `db.batch()` with `hold.statements()`, or `db.transaction()` with `hold.statements({ transaction: tx })`. |
 | Cloudflare D1 | Same atomic batch as SQLite. | `db.batch()` with `hold.statements()`. D1 has no multi-statement interactive transaction. |
 | Postgres | Its own READ COMMITTED transaction that locks the subject with `pg_advisory_xact_lock`. Never joins a caller transaction. | `db.batch()` with `hold.statements()`, or `db.transaction()` with `hold.statements({ transaction: tx })`. |
 

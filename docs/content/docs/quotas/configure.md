@@ -49,6 +49,8 @@ export default defineDatabase({
 })
 ```
 
+Run `pnpm vitehub database generate` again and restart the dev server to apply the migration for `accounts` and `pages`.
+
 Then read the subject's plan and stock total in `server/quotas.ts`:
 
 ```ts [server/quotas.ts]

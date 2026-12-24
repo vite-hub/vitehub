@@ -39,7 +39,7 @@ An invalid definition throws [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnost
 | `amounts` | `Record<meter, number>` | Whole numbers of 0 or more. An amount of 0 always passes. |
 | `options.key` | `string` | Only one pending hold of the subject can have this key. A second pending hold with the same key returns [`QUOTAS_BUSY`](/docs/quotas/diagnostics/quotas_busy) (`409`). [Keep one hold per record](/docs/quotas/configure#keep-one-hold-per-record) |
 
-A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit, or fails with [`QUOTAS_EXCEEDED`](/docs/quotas/diagnostics/quotas_exceeded). `used` is the counter of the current window plus pending holds created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also frees the keys of expired holds of the subject and deletes holds that expired more than 24 hours ago.
+A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit, or fails with [`QUOTAS_EXCEEDED`](/docs/quotas/diagnostics/quotas_exceeded). `used` is the counter of the current window plus pending holds created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also frees the keys of expired holds of the subject and deletes holds that expired at least 24 hours ago.
 
 ## The hold
 
@@ -54,7 +54,7 @@ A reserve passes when `used + amount <= limit` for each meter with an amount abo
 
 `hold.statements()` is synchronous and throws [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) (`409`) if the hold is already committed or released. `hold.commit()` returns `[error, undefined]` with [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) in the same case.
 
-A hold stops counting toward limits after 15 minutes and its key is free again, while its row stays for 24 more hours. A commit always needs that row and counts in the reserve's window: within those 24 hours a late commit counts once and running the same statements again counts nothing; later than 24 hours after expiry, or after the user was deleted, a commit counts nothing.
+A hold stops counting toward limits after 15 minutes and its key is free again. A late commit counts once in the original window while the hold row exists, even beyond 24 hours. A reserve for the same subject deletes holds that expired at least 24 hours ago. After a commit, cleanup, or user deletion removes the row, the same statements count nothing.
 
 With `transaction`, `hold.statements({ transaction: tx })` builds statements on that Drizzle transaction so you can `await` them inside `db.transaction()`. The hold stays pending in memory, so keep `await using _ = hold`: after a commit its release query finds no row, and after a rollback it removes the hold right away. See [Commit inside a transaction](/docs/quotas/configure#commit-inside-a-transaction).
 

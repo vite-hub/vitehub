@@ -38,7 +38,7 @@ icon: i-lucide-gauge-circle
 
 ## Limits
 
-- Holds expire after 15 minutes; their rows stay for 24 more hours so a late commit counts once.
+- Holds expire after 15 minutes. A late commit counts once if the hold row still exists.
 - Windows are UTC hours, days, and months.
 - Each subject keeps one counter row per meter and window.
 
@@ -54,7 +54,7 @@ Use Quotas to limit work for each user by plan. Turn Quotas on with `vitehub add
 
 Reserve with `quotas.reserve(subject, amounts, { key })` from `vite-hub/quotas` (which also exports `quotasErrors`) before the work. `subject` must be a non-empty string (`QUOTAS_INPUT_INVALID` otherwise, checked before `plan()` runs). If `plan()` returns a name outside `plans`, `reserve()` and `read()` return `QUOTAS_PLAN_UNKNOWN` (500); if `plan()` throws, they return `QUOTAS_PLAN_FAILED` (503) with the cause. An exceeded `per` meter returns `QUOTAS_EXCEEDED` with status 429 and `Retry-After`; a stock meter returns 403. ViteHub writes `.vitehub/quotas.d.ts` so meter names are typed and `record()`, `list()`, and `reset()` accept only `per` meters.
 
-When the work writes to the Database, call `useDatabase()` from `vite-hub/database` and put `...hold.statements()` in `db.batch([...])`, or pass `{ transaction: tx }` to await them inside `db.transaction()` (keeping `await using _ = hold` so a rollback releases the hold). Use `when` to roll back the whole batch on a false SQL condition (`quotas.aborted(cause)` returns `QUOTAS_ABORTED`, 409). Calling `hold.statements()` on a settled hold throws `QUOTAS_HOLD_SETTLED` (`hold.commit()` returns it). After 15 minutes a hold stops counting toward limits and its key is free again, while its row stays for 24 more hours. A commit always needs that row: within 24 hours a late commit counts once in the reserve's window and re-running the same statements counts nothing; after 24 hours, or after user deletion, a commit counts nothing. Do not count with a read followed by a write.
+When the work writes to the Database, call `useDatabase()` from `vite-hub/database` and put `...hold.statements()` in `db.batch([...])`, or pass `{ transaction: tx }` to await them inside `db.transaction()` (keeping `await using _ = hold` so a rollback releases the hold). Use `when` to roll back the whole batch on a false SQL condition (`quotas.aborted(cause)` returns `QUOTAS_ABORTED`, 409). Calling `hold.statements()` on a settled hold throws `QUOTAS_HOLD_SETTLED` (`hold.commit()` returns it). After 15 minutes a hold stops counting toward limits and its key is free again. A late commit counts once in the original window while the hold row exists, even beyond 24 hours. A reserve for the same subject deletes holds that expired at least 24 hours ago. After a commit, cleanup, or user deletion removes the row, the same statements count nothing. Do not count with a read followed by a write.
 
 Test that the limit holds under concurrent requests, that a false `when` rolls back the batch, and that `await using` releases an uncommitted hold.
 ::
