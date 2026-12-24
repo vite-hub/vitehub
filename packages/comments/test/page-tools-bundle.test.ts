@@ -50,6 +50,7 @@ describe("built page tools and hosted bundles", () => {
     expect(tools.length).toBeLessThan(710_000)
     expect(tools).not.toMatch(/-[\w-]{8}\.js/)
     expect(tools).not.toContain("WebSocket")
+    expect(tools).not.toContain("connectRealtimeRoom")
     expect(tools).not.toContain("domToCanvas")
     expect(tools).not.toContain("modern-screenshot")
     expect(tools).not.toContain("connectRealtimeRoom")
