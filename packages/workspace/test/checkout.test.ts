@@ -162,6 +162,16 @@ describe("mergeText", () => {
     expect(mergeText("a\nb\n", "a\nnew\nb\n", "a\nB\n").conflicts).toBe(1)
   })
 
+  it("merges large insertions and writes the full text of large conflicts", () => {
+    const lines = "x\n".repeat(150_000)
+    expect(mergeText("", "", lines)).toEqual({ conflicts: 0, text: lines })
+    expect(mergeText("", lines, "")).toEqual({ conflicts: 0, text: lines })
+    expect(mergeText("", `${lines}last`, "other\n")).toEqual({
+      conflicts: 1,
+      text: `<<<<<<< local\n${lines}last\n=======\nother\n>>>>>>> remote\n`,
+    })
+  })
+
   it("merges large files without a full line table", () => {
     const base = Array.from({ length: 20_000 }, (_, index) => `line ${index}\n`).join("")
     const local = base.replace("line 10\n", "local 10\n")

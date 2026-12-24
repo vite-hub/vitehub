@@ -18,6 +18,6 @@ Pass `hostedConsoleUrl()` the `https://` origin of the app, or `http://localhost
 
 ## Source
 
-`RUNTIME_CONSOLE_PROJECT_URL_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L90). It is raised in [`src/hosted-console.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/hosted-console.ts#L64).
+`RUNTIME_CONSOLE_PROJECT_URL_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L90). It is raised in [`src/hosted-console.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/hosted-console.ts#L65).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).

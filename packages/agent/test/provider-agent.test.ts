@@ -4880,6 +4880,25 @@ cli_auth_credentials_store = "keyring"
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
   })
 
+  it("sends a PDF to Claude Code and rejects it for Codex", async () => {
+    const threadId = "thread-attachment-pdf"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const run = () => context(threadId, {
+      input: {},
+      messages: [{ parts: [{ data: new Uint8Array([1, 2]), mediaType: "application/pdf", name: "report", type: "file" }], role: "user" }],
+      prompt: undefined,
+    }) as never
+
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(run())
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ mimeType: "application/pdf", name: "report", sizeBytes: 2, type: "file" })],
+      text: "Inspect the attached file.",
+    }))
+    expect(await readdir(provider.attachmentsDirectory)).toEqual([expect.stringMatching(/\.pdf$/)])
+    runtime(threadId, [])
+    await expect(createProviderAgentAdapter({ provider: "codex" }).generate(run())).rejects.toMatchObject({ code: "AGENT_R0708" })
+  })
+
   it("does not replay historical approval and input responses on a resumed turn", async () => {
     const threadId = "thread-input-history"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "resume-input" })
@@ -6312,6 +6331,40 @@ cli_auth_credentials_store = "keyring"
       },
     })
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
+  })
+
+  it.each(["codex", "claude-code"] as const)("gives %s the inline Workspace Skills in driver.cwd without writing them there", async (provider) => {
+    const threadId = `thread-provider-cwd-inline-skills-${provider}`
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-skills-"))
+    let skillRoot = ""
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onStartSession(input) {
+        const launchArgs = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")
+        skillRoot = provider === "codex" ? input.skillRoots![0]! : join(/--add-dir "([^"]+)"/.exec(launchArgs)![1]!, ".claude/skills")
+        await expect(readFile(join(skillRoot, "check/SKILL.md"), "utf8")).resolves.toBe("# Check\n")
+        await expect(readFile(join(skillRoot, "check/scripts/check.mjs"), "utf8")).resolves.toBe("export {}\n")
+        await expect(readdir(cwd)).resolves.toEqual([])
+      },
+    })
+    const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
+    try {
+      await createProviderAgentAdapter({ cwd, provider }).generate(context(threadId, {
+        workspace: { fs: {}, materializeSources, tools: {} },
+        workspaceDefinition: {
+          name: "docs",
+          sources: {
+            "mcp.skills.docs:.agents/skills/check/SKILL.md": { content: "# Check\n", workspacePath: ".agents/skills/check/SKILL.md" },
+            "mcp.skills.docs:.agents/skills/check/scripts/check.mjs": { content: "export {}\n", workspacePath: ".agents/skills/check/scripts/check.mjs" },
+            notes: { content: "not a skill", workspacePath: "notes.md" },
+          },
+        },
+      }) as never)
+      await expect(readdir(cwd)).resolves.toEqual([])
+      await expect(access(skillRoot)).rejects.toMatchObject({ code: "ENOENT" })
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
   })
 
   it("runs in driver.cwd without a temporary root or Workspace session and keeps the directory", async () => {

@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { writeProviderEntries } from "../src/internal/vite-build.ts"
 import { checkWorkflowSource } from "../src/internal/workflow-rules.ts"
 
@@ -50,15 +51,8 @@ ${body}
 
 const file = "/app/server/workflows/billing.ts"
 
-const roots: string[] = []
-
-afterAll(async () => {
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function createProject(source: string) {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-rules-"))
-  roots.push(rootDir)
+  const rootDir = await tempRoot("vitehub-workflow-rules-", tmpdir())
   await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
   await writeFile(join(rootDir, "server", "workflows", "billing.ts"), source)
   return rootDir
@@ -73,6 +67,8 @@ describe("checkWorkflowSource", () => {
 describe("checkWorkflowSource step use", () => {
   it.each([
     ["passes step to a function", workflowWith("    return await notify(step)", "declare function notify(step: unknown): Promise<void>")],
+    ["passes step to a function in an enum initializer", workflowWith("    enum Status { Ready = Number(Boolean(step)) }")],
+    ["saves step in a constructor parameter property", workflowWith("    class Holder { constructor(public saved = step) {} }")],
     ["saves step in a variable", workflowWith("    const s = step\n    return await s.do(\"charge\", async () => 1)")],
     ["reads a method without a call", workflowWith("    const run = step.do\n    return await run(\"charge\", async () => 1)")],
     ["calls a method by a computed key", workflowWith("    return await step[\"do\"](\"charge\", async () => 1)")],
@@ -83,6 +79,16 @@ describe("checkWorkflowSource step use", () => {
   it("accepts step method calls and a property that is named step", () => {
     const source = workflowWith("    await step.sleep(\"pause\", \"1m\")\n    const row = { step: 1 }\n    return await step.do(\"charge\", async () => row.step)")
     expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+
+  it("accepts a type with a field that is named step", () => {
+    const source = workflowWith("    let failure: { step: string, detail: string } | undefined\n    return await step.do(\"charge\", async () => 1)")
+    expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+
+  it.each(["step as unknown", "step!", "step satisfies object"])("rejects `%s` saved in a variable", (expression) => {
+    const source = workflowWith(`    const saved = ${expression}\n    return saved`)
+    expect(() => checkWorkflowSource(source, file)).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED" }))
   })
 })
 
