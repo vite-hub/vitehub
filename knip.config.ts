@@ -88,6 +88,7 @@ const packageEntries = [
 
 const bundledInternal: Record<string, string[]> = {
   agent: ["@sqlite.org/sqlite-wasm", "@valibot/to-json-schema", "@vercel/nft"],
+  analytics: ["@valibot/to-json-schema"],
   blob: ["@valibot/to-json-schema"],
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema"],
@@ -156,6 +157,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
     entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
+    ignore: ["frameworks/**", "registry/*/{react,svelte}/**", "registry/core/contract.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -275,6 +277,9 @@ const config: KnipConfiguration = {
     "packages/docs/playground": {
       entry: [
         ...appEntries("packages/docs/playground"),
+        "host/app/app.vue",
+        "host/app/pages/index.vue",
+        "host/nuxt.config.ts",
         "app/components/**/*.vue",
         "app/utils/*.ts",
         "app/playground/*.ts",

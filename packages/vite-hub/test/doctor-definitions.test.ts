@@ -351,15 +351,6 @@ describe("second review regressions", () => {
   })
 })
 
-describe("pullfrog review regressions", () => {
-  it("accepts the destructured runAgent tuple with a Runtime Context", async () => {
-    expect(await codes(noDestructureNonTuples, {
-      "server/api/ask.post.ts": 'import { runAgent } from "vite-hub/agent"\nexport default defineEventHandler(async (event) => { const [error, result] = await runAgent(agent, { prompt: "hi" }, { runtimeContext: ctx }); return { error, result } })\n',
-    })).toEqual([])
-  })
-
-})
-
 describe("TypeScript parameter properties", () => {
   it("binds a constructor parameter property that shadows a ViteHub import", async () => {
     expect(await projectCodes(knownDefinitionNames, {

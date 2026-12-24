@@ -165,6 +165,11 @@
       "import": "./dist/observability/posthog.js",
       "default": "./dist/observability/posthog.js"
     },
+    "./pack": {
+      "types": "./dist/pack.d.ts",
+      "import": "./dist/pack.js",
+      "default": "./dist/pack.js"
+    },
     "./page": {
       "types": "./dist/page.d.ts",
       "import": "./dist/page.js",

@@ -162,4 +162,4 @@ On the `cloudflare` host, a string `publicUrl` (for example `publicUrl: process.
 }
 ```
 
-ViteHub leaves routing to you when `nitro.cloudflare.wrangler` or the project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` sets `route`, `routes`, or `workers_dev`. Nitro merges these keys from both places, so keep all routing in one place. Without `publicUrl`, or with a `workers.dev` origin, the Worker keeps its `workers.dev` host.
+ViteHub leaves routing to you when `nitro.cloudflare.wrangler` or the project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` sets `route`, `routes`, or `workers_dev`. Nitro merges these keys from both places, so keep all routing in one place. With `publicUrl` set, most apps need neither. Without `publicUrl`, or with a `workers.dev` origin, the Worker keeps its `workers.dev` host.

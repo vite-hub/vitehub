@@ -324,6 +324,7 @@ function createLimit(limit: number) {
 
 const postgresChannel = "vitehub_realtime"
 const maxNotifyPayload = 7_900
+const maxInlineMessageBytes = Math.floor((maxNotifyPayload - 1) / 4) * 3
 const postgresMessageRetentionSeconds = 300
 const postgresConnections = 6
 const postgresLockedSaves = 3
@@ -415,12 +416,13 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     onClose: base.onClose,
     publish: message => send(async () => {
       const encoded = encodeRealtimeBusMessage({ ...message, instance: base.instance })
-      const inline = `m${Buffer.from(encoded).toString("base64")}`
-      if (inline.length <= maxNotifyPayload) {
+      const payload = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+      if (payload.byteLength <= maxInlineMessageBytes) {
+        const inline = `m${payload.toString("base64")}`
         await sql`select pg_notify(${channel}, ${inline})`
         return
       }
-      const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${Buffer.from(encoded)}) returning id`
+      const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${payload}) returning id`
       await sql`select pg_notify(${channel}, ${`r${String(row?.id)}`})`
       if (++published % 100 === 1) {
         await sql`delete from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds})`

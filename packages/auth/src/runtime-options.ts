@@ -6,7 +6,7 @@ import { clientRequest } from "@vite-hub/internal/runtime/client-request"
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 import { resolvePublicUrl } from "@vite-hub/runtime"
-import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
+import { configuredAppOrigin, configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
@@ -34,7 +34,7 @@ import { normalizeAuthBasePath } from "./shared.ts"
 import { optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
-import { createAccessPolicyPlugin } from "./access-policy.ts"
+import { createAccessPolicyPlugin, guardApiKeySessions } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
 
@@ -131,6 +131,7 @@ function stripViteHubOptions(
     deleteAccount,
     events,
     firstUserAdmin,
+    signUpMode,
     route: _route,
     secondaryStorage,
     ...rest
@@ -173,9 +174,10 @@ function stripViteHubOptions(
   const adminClaimPlugin = adminClaim ? createAdminClaimPlugin(adminClaim, declaredPlugins) : undefined
   const firstAdminPlugin = firstUserAdmin && !admins.length && !adminClaim && !hasAdminUserIds(declaredPlugins) ? createFirstAdminPlugin(declaredPlugins) : undefined
   const lastAdminPlugin = createLastAdminPlugin(declaredPlugins)
-  const signUpModePlugin = storage.database && impersonation ? createSignUpModePlugin(admins, declaredPlugins) : undefined
+  const signUpModePlugin = storage.database && impersonation && signUpMode !== "open" ? createSignUpModePlugin(admins, declaredPlugins) : undefined
   const accountDeletion = deleteAccount ? createDeleteAccount(deleteAccount, definition === definitionForApp ? getAuthApp() : undefined) : undefined
-  const plugins = [
+  const accessPolicyPlugin = policy || membersGate ? createAccessPolicyPlugin({ policy, members: membersGate }) : undefined
+  const plugins = guardApiKeySessions([
     ...declaredPlugins,
     ...(accountDeletion ? [accountDeletion.plugin] : []),
     ...(impersonation ? [createImpersonationPlugin()] : []),
@@ -184,8 +186,8 @@ function stripViteHubOptions(
     ...(firstAdminPlugin ? [firstAdminPlugin] : []),
     ...(lastAdminPlugin ? [lastAdminPlugin] : []),
     ...(signUpModePlugin ? [signUpModePlugin] : []),
-    ...(policy || membersGate ? [createAccessPolicyPlugin({ policy, members: membersGate })] : []),
-  ]
+    ...(accessPolicyPlugin ? [accessPolicyPlugin] : []),
+  ], accessPolicyPlugin)
   const databaseHooks = impersonation ? withImpersonationExpiry(rest.databaseHooks) : rest.databaseHooks
   const eventPlugin = events ? createAuthEventsPlugin(events) : undefined
   const rateLimit = withRateLimitDefaults({ rateLimit: rest.rateLimit, secondaryStorage: storage.secondaryStorage }, authDatabaseName(database) !== undefined)
@@ -239,6 +241,48 @@ export function trustsProxyHeaders(options: unknown): boolean {
   return isPlainObject(options) && isPlainObject(options.advanced) && options.advanced.trustedProxyHeaders === true
 }
 
+function readRawProcessEnvironment() {
+  const env = globalThis.process?.env
+  return [
+    env?.VITEHUB_ADMINS,
+    env?.VITEHUB_MEMBERS,
+    env?.VITEHUB_ADMIN_CLAIM,
+    env?.VITEHUB_SECRET,
+    env?.BETTER_AUTH_SECRET,
+    env?.BETTER_AUTH_SECRETS,
+    env?.AUTH_SECRET,
+    env?.BETTER_AUTH_TRUSTED_ORIGINS,
+  ]
+}
+
+/**
+ * Canonical key for all request inputs passed to a `defineAuth(fn)` callback that opts into input caching.
+ * Uses `optionsKey` so primitive/plain values compare by value and bindings/class instances compare by identity.
+ */
+export function authRequestInputKey(input: {
+  env: Record<string, unknown>
+  event?: ViteHubContext
+  request: Pick<Request, "headers" | "url">
+  trusted?: boolean
+}): string | undefined {
+  const client = clientRequest(input.request)
+  const publicOrigins = configuredPublicOrigins()
+  const publicOrigin = configuredAppOrigin(client)
+  const clientUrlOrigin = publicOrigin ?? new URL(client.url).origin
+  const proxiedOrigin = publicOrigin ?? forwardedRequestOrigin(client)
+  if (input.trusted === undefined && proxiedOrigin !== clientUrlOrigin) return undefined
+  return optionsKey([
+    input.env,
+    authCloudflareEnv(input.event) ?? null,
+    clientUrlOrigin,
+    input.trusted ? proxiedOrigin : clientUrlOrigin,
+    publicOrigin ?? null,
+    publicOrigins,
+    isDevelopmentServer(),
+    readRawProcessEnvironment(),
+  ])
+}
+
 /**
  * Resolves one coherent option snapshot before projecting it for Better Auth or host callers. The options come from one
  * place: the static Definition object, or the object that the Definition callback returns.
@@ -256,13 +300,13 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const publicOrigin = client ? configuredAppOrigin(client) : undefined
+  const publicOrigin = configuredAppOrigin(client)
   const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
   const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
     const context: AuthRuntimeContext = {
       env,
-      ...(request ? { request } : {}),
+      ...(request && !definition.cacheByInput ? { request } : {}),
       requestOrigin: usesContext && origin ? origin : "http://localhost",
     }
     // SAFETY: The callback returns AuthRuntimeOptions and the static branch is typed as AuthRuntimeOptions by AuthDefinition.
@@ -272,7 +316,8 @@ export function resolveAuthOptions(
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
-  let resolved = resolveAt(clientUrlOrigin)
+  const direct = resolveAt(clientUrlOrigin ?? publicOrigin)
+  let resolved = direct
   if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
     resolved = forwarded.trusted ? forwarded : {
@@ -295,6 +340,7 @@ export function resolveAuthOptions(
       baseURL,
     } as AuthRuntimeOptions & Record<string, unknown>
   }
+  else if (publicOrigin && !declared.baseURL) requestRuntimeOptions = { ...requestRuntimeOptions, baseURL: publicOrigin }
   let snapshot: AuthRuntimeOptions & Record<string, unknown> | undefined
   const resolveSnapshot = () => snapshot ??= callback ? requestRuntimeOptions : { ...declared, ...requestRuntimeOptions }
   let environment: ProviderEnvironment | undefined
@@ -308,6 +354,10 @@ export function resolveAuthOptions(
       return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
     },
     get providerKey() {
+      if (callback && definition.cacheByInput && request) {
+        if (direct.trusted && !trusted) return undefined
+        return authRequestInputKey({ env, event: input.event, request, trusted })
+      }
       const snapshot = resolveSnapshot()
       const database = authDatabaseName(snapshot.database)
       const keyed = database === undefined ? snapshot : { ...snapshot, database: undefined }

@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
+import { localSqliteUrl, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
 import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
 import { quoteIdentifier } from "./migration-sql.ts"
@@ -49,8 +49,7 @@ export function resolveExportTarget(database: ResolvedDrizzleDatabaseConfig, { e
   if (cloudflare?.http && typeof cloudflare.http === "object") {
     return { kind: "d1-proxy", token: resolveConfigValue(cloudflare.http.authToken, env)?.trim() || undefined, url: resolveConfigValue(cloudflare.http.url, env)?.trim() || undefined }
   }
-  const defaultUrl = database.name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${database.name}.sqlite.db`
-  const url = resolveConfigValue(database.connection?.url, env)?.trim() || defaultUrl
+  const url = resolveConfigValue(database.connection?.url, env)?.trim() || localSqliteUrl(database.name)
   const isLibsql = /^(?:libsql:|https?:|wss?:)/i.test(url)
   if (cloudflare && (cloudflare.http || (remote && !isLibsql))) {
     return {

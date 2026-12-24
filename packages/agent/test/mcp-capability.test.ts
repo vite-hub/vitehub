@@ -1,5 +1,5 @@
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import type { Mock } from "vitest"
 import type { JSONRPCMessage, MCPClient, MCPTransport } from "@ai-sdk/mcp"
@@ -8,6 +8,7 @@ import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { defineAgent } from "../src/index.ts"
 import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { getMcpWarnings, mcp } from "../src/capabilities.ts"
+import { remoteMcpServer } from "../src/mcp.ts"
 import { isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 import { z } from "zod"
@@ -32,6 +33,25 @@ function createClient(tools: Record<string, unknown>): MockMcpClient {
     serverInfo: { name: "test", version: "1.0.0" },
     tools: vi.fn(async () => tools),
   } as MockMcpClient
+}
+
+function mockMcpModule(factory: () => Record<string, unknown>) {
+  vi.doMock("@ai-sdk/mcp", factory)
+  onTestFinished(() => {
+    vi.doUnmock("@ai-sdk/mcp")
+  })
+}
+
+function silenceWarnings() {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  onTestFinished(() => {
+    warn.mockRestore()
+  })
+  return warn
+}
+
+function resolveMcp(options: Parameters<typeof mcp>[0]) {
+  return resolveAgentCapabilities({ capabilities: [mcp(options)] }, runtime(), {})
 }
 
 async function createTools(descriptions: Record<string, string>) {
@@ -142,30 +162,28 @@ describe("mcp capability", () => {
       })
       return value
     }
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          first: async () => {
-            maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
-            await delay(80)
-            activeResolvers--
-            return client("one")
-          },
-          second: async () => {
-            maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
-            await delay(80)
-            activeResolvers--
-            return client("two")
-          },
-          third: async () => {
-            maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
-            await delay(80)
-            activeResolvers--
-            return client("three")
-          },
+    const resolved = await resolveMcp({
+      servers: {
+        first: async () => {
+          maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
+          await delay(80)
+          activeResolvers--
+          return client("one")
         },
-      })],
-    }, runtime(), {})
+        second: async () => {
+          maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
+          await delay(80)
+          activeResolvers--
+          return client("two")
+        },
+        third: async () => {
+          maximumActiveResolvers = Math.max(maximumActiveResolvers, ++activeResolvers)
+          await delay(80)
+          activeResolvers--
+          return client("three")
+        },
+      },
+    })
 
     expect(maximumActiveResolvers).toBe(3)
     expect(Object.keys(resolved.tools || {})).toEqual([
@@ -185,13 +203,11 @@ describe("mcp capability", () => {
       },
     })
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          docs: client,
-        },
-      })],
-    }, runtime(), {})
+    const resolved = await resolveMcp({
+      servers: {
+        docs: client,
+      },
+    })
 
     expect(resolved.tools).toHaveProperty("mcp_docs_read_doc")
     expect(resolved.tools?.mcp_docs_read_doc).toMatchObject({
@@ -228,19 +244,17 @@ describe("mcp capability", () => {
       type: "object",
     }
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: { productlane: client },
-        toolOverrides: {
-          productlane: {
-            threads_get: {
-              description: "Read one Productlane thread by id.",
-              inputSchema,
-            },
+    const resolved = await resolveMcp({
+      servers: { productlane: client },
+      toolOverrides: {
+        productlane: {
+          threads_get: {
+            description: "Read one Productlane thread by id.",
+            inputSchema,
           },
         },
-      })],
-    }, runtime(), {})
+      },
+    })
 
     expect(resolved.tools?.mcp_productlane_threads_get).toMatchObject({
       description: "Read one Productlane thread by id.",
@@ -328,49 +342,38 @@ describe("mcp capability", () => {
       search: { execute: vi.fn(async () => "ok") },
     })
     const createMCPClient = vi.fn(async () => createdClient)
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      const { remoteMcpServer } = await import("../src/mcp.ts")
-
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            github: remoteMcpServer({
-              url: "https://example.com/mcp",
-              headers: {
-                authorization: "Bearer secret",
-                "x-safe": "visible",
-              },
-            }),
+    const resolved = await resolveMcp({
+      servers: {
+        github: remoteMcpServer({
+          url: "https://example.com/mcp",
+          headers: {
+            authorization: "Bearer secret",
+            "x-safe": "visible",
           },
-        })],
-      }, runtime(), {})
+        }),
+      },
+    })
 
-      expect(createMCPClient).toHaveBeenCalledWith(expect.objectContaining({
-        protocolVersionDiscovery: false,
-        transport: expect.objectContaining({ type: "http", url: "https://example.com/mcp" }),
-      }))
-      expect(resolved.tools?.mcp_github_search.metadata).toMatchObject({
-        mcp: {
-          transport: {
-            headers: {
-              authorization: "[redacted]",
-              "x-safe": "visible",
-            },
-            type: "http",
-            url: "https://example.com/mcp",
+    expect(createMCPClient).toHaveBeenCalledWith(expect.objectContaining({
+      protocolVersionDiscovery: false,
+      transport: expect.objectContaining({ type: "http", url: "https://example.com/mcp" }),
+    }))
+    expect(resolved.tools?.mcp_github_search.metadata).toMatchObject({
+      mcp: {
+        transport: {
+          headers: {
+            authorization: "[redacted]",
+            "x-safe": "visible",
           },
+          type: "http",
+          url: "https://example.com/mcp",
         },
-      })
-      await resolved.close()
-      expect(createdClient.close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+      },
+    })
+    await resolved.close()
+    expect(createdClient.close).toHaveBeenCalledTimes(1)
   })
 
   it.each([false, true])("governs a static or resolved MCP transport through the native Connection client: %s", async (dynamic) => {
@@ -431,67 +434,49 @@ describe("mcp capability", () => {
   it("removes credentials from URL metadata while retaining the endpoint", async () => {
     const createdClient = createClient({ search: { execute: vi.fn() } })
     const createMCPClient = vi.fn(async () => createdClient)
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      const endpoint = "https://user:password@example.com/mcp?token=secret#private"
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: { private: { transport: { type: "http", url: endpoint } } },
-        })],
-      }, runtime(), {})
+    const endpoint = "https://user:password@example.com/mcp?token=secret#private"
+    const resolved = await resolveMcp({
+      servers: { private: { transport: { type: "http", url: endpoint } } },
+    })
 
-      expect(createMCPClient).toHaveBeenCalledWith({
-        protocolVersionDiscovery: false,
-        transport: { type: "http", url: endpoint },
-      })
-      expect(resolved.tools?.mcp_private_search.metadata).toMatchObject({
-        mcp: {
-          transport: { type: "http", url: "https://example.com/mcp" },
-        },
-      })
-      expect(JSON.stringify(resolved.tools?.mcp_private_search.metadata)).not.toContain("secret")
-      await resolved.close()
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(createMCPClient).toHaveBeenCalledWith({
+      protocolVersionDiscovery: false,
+      transport: { type: "http", url: endpoint },
+    })
+    expect(resolved.tools?.mcp_private_search.metadata).toMatchObject({
+      mcp: {
+        transport: { type: "http", url: "https://example.com/mcp" },
+      },
+    })
+    expect(JSON.stringify(resolved.tools?.mcp_private_search.metadata)).not.toContain("secret")
+    await resolved.close()
   })
 
   it("uses initialize-first compatibility unless protocol discovery is requested", async () => {
     const createMCPClient = vi.fn(async () => createClient({ search: { execute: vi.fn() } }))
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            discovery: {
-              protocolVersionDiscovery: true,
-              transport: { type: "http", url: "https://modern.example.com/mcp" },
-            },
-            legacy: { transport: { type: "http", url: "https://legacy.example.com/mcp" } },
-          },
-        })],
-      }, runtime(), {})
+    const resolved = await resolveMcp({
+      servers: {
+        discovery: {
+          protocolVersionDiscovery: true,
+          transport: { type: "http", url: "https://modern.example.com/mcp" },
+        },
+        legacy: { transport: { type: "http", url: "https://legacy.example.com/mcp" } },
+      },
+    })
 
-      expect(createMCPClient).toHaveBeenNthCalledWith(1, {
-        protocolVersionDiscovery: true,
-        transport: { type: "http", url: "https://modern.example.com/mcp" },
-      })
-      expect(createMCPClient).toHaveBeenNthCalledWith(2, {
-        protocolVersionDiscovery: false,
-        transport: { type: "http", url: "https://legacy.example.com/mcp" },
-      })
-      await resolved.close()
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(createMCPClient).toHaveBeenNthCalledWith(1, {
+      protocolVersionDiscovery: true,
+      transport: { type: "http", url: "https://modern.example.com/mcp" },
+    })
+    expect(createMCPClient).toHaveBeenNthCalledWith(2, {
+      protocolVersionDiscovery: false,
+      transport: { type: "http", url: "https://legacy.example.com/mcp" },
+    })
+    await resolved.close()
   })
 
   it.each([
@@ -501,13 +486,11 @@ describe("mcp capability", () => {
     const methods: string[] = []
     const connection: { protocolVersionDiscovery?: boolean, transport: MCPTransport } = { transport: createTransport([], methods) }
     if (protocolVersionDiscovery !== undefined) connection.protocolVersionDiscovery = protocolVersionDiscovery
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          test: connection,
-        },
-      })],
-    }, runtime(), {})
+    const resolved = await resolveMcp({
+      servers: {
+        test: connection,
+      },
+    })
 
     expect(methods[0]).toBe(firstMethod)
     await resolved.close()
@@ -515,20 +498,18 @@ describe("mcp capability", () => {
 
   it("sets replay to safe on a tool that the server lists with a read-only or idempotent hint", async () => {
     const inputSchema = { type: "object" }
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          test: {
-            transport: createTransport([
-              { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
-              { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
-              { inputSchema, name: "send" },
-              { annotations: { readOnlyHint: false }, inputSchema, name: "remove" },
-            ]),
-          },
+    const resolved = await resolveMcp({
+      servers: {
+        test: {
+          transport: createTransport([
+            { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
+            { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
+            { inputSchema, name: "send" },
+            { annotations: { readOnlyHint: false }, inputSchema, name: "remove" },
+          ]),
         },
-      })],
-    }, runtime(), {})
+      },
+    })
 
     expect(Object.fromEntries(Object.entries(resolved.tools || {}).map(([name, tool]) => [name, tool.replay]))).toStrictEqual({
       mcp_test_search: "safe",
@@ -541,27 +522,25 @@ describe("mcp capability", () => {
 
   it("lets a toolOverrides replay field win over the hints of the server", async () => {
     const inputSchema = { type: "object" }
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          test: {
-            transport: createTransport([
-              { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
-              { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
-              { inputSchema, name: "lookup" },
-              { inputSchema, name: "send" },
-            ]),
-          },
+    const resolved = await resolveMcp({
+      servers: {
+        test: {
+          transport: createTransport([
+            { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
+            { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
+            { inputSchema, name: "lookup" },
+            { inputSchema, name: "send" },
+          ]),
         },
-        toolOverrides: {
-          test: {
-            lookup: { replay: "safe" },
-            search: { replay: "never" },
-            send: { description: "Send one message." },
-          },
+      },
+      toolOverrides: {
+        test: {
+          lookup: { replay: "safe" },
+          search: { replay: "never" },
+          send: { description: "Send one message." },
         },
-      })],
-    }, runtime(), {})
+      },
+    })
 
     expect(Object.fromEntries(Object.entries(resolved.tools || {}).map(([name, tool]) => [name, tool.replay]))).toStrictEqual({
       mcp_test_search: "never",
@@ -586,193 +565,143 @@ describe("mcp capability", () => {
 
   it("resolves server factories that return clients or config objects", async () => {
     const configClient = createClient({ lookup: { execute: vi.fn() } })
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient: vi.fn(async () => configClient) }))
+    mockMcpModule(() => ({ createMCPClient: vi.fn(async () => configClient) }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      const directClient = createClient({ read: { execute: vi.fn() } })
+    const directClient = createClient({ read: { execute: vi.fn() } })
 
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            config: () => ({ transport: { type: "sse", url: "https://example.com/sse" } }),
-            direct: () => directClient,
-          },
-        })],
-      }, runtime(), {})
+    const resolved = await resolveMcp({
+      servers: {
+        config: () => ({ transport: { type: "sse", url: "https://example.com/sse" } }),
+        direct: () => directClient,
+      },
+    })
 
-      expect(Object.keys(resolved.tools || {}).sort()).toEqual(["mcp_config_lookup", "mcp_direct_read"])
-      await resolved.close()
-      expect(configClient.close).toHaveBeenCalledTimes(1)
-      expect(directClient.close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(Object.keys(resolved.tools || {}).sort()).toEqual(["mcp_config_lookup", "mcp_direct_read"])
+    await resolved.close()
+    expect(configClient.close).toHaveBeenCalledTimes(1)
+    expect(directClient.close).toHaveBeenCalledTimes(1)
   })
 
   it("skips absent servers without blocking configured servers", async () => {
     const configuredClient = createClient({ lookup: { execute: vi.fn() } })
     const createMCPClient = vi.fn(async () => configuredClient)
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
+    const resolved = await resolveMcp({
+      servers: {
+        disabled: false,
+        missing: undefined,
+        nullable: null,
+        resolverDisabled: () => false,
+        resolverNullable: () => null,
+        ready: () => ({ transport: { type: "http", url: "https://example.com/mcp" } }),
+      },
+    })
 
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            disabled: false,
-            missing: undefined,
-            nullable: null,
-            resolverDisabled: () => false,
-            resolverNullable: () => null,
-            ready: () => ({ transport: { type: "http", url: "https://example.com/mcp" } }),
-          },
-        })],
-      }, runtime(), {})
-
-      expect(Object.keys(resolved.tools || {})).toEqual(["mcp_ready_lookup"])
-      expect(createMCPClient).toHaveBeenCalledTimes(1)
-      await resolved.close()
-      expect(configuredClient.close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(Object.keys(resolved.tools || {})).toEqual(["mcp_ready_lookup"])
+    expect(createMCPClient).toHaveBeenCalledTimes(1)
+    await resolved.close()
+    expect(configuredClient.close).toHaveBeenCalledTimes(1)
   })
 
   it("connects a server with channels only for Invocations that those Channels start", async () => {
     const createMCPClient = vi.fn(async (_config: Record<string, unknown> & { transport: { url: string } }) => createClient({ search: { execute: vi.fn() } }))
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { getMcpWarnings, mcp } = await import("../src/capabilities.ts")
-      const capability = () => mcp({
-        servers: {
-          everywhere: { transport: { type: "http", url: "https://example.com/everywhere" } },
-          productlane: { channels: ["productlane"], transport: { type: "http", url: "https://example.com/productlane" } },
-          portal: () => ({ channels: ["productlane", "teams"], transport: { type: "http", url: "https://example.com/portal" } }),
-        },
-        unavailableNotice: true,
-      })
-      const toolsFor = async (run: { channelId?: string } | undefined, context?: Record<string, unknown>) => {
-        const resolved = await resolveAgentCapabilities({ capabilities: [capability()] }, { ...runtime(), ...(run ? { run: { runId: "run", ...run } } : {}) }, context ? { context } : {})
-        expect(getMcpWarnings(resolved.input)).toEqual([])
-        expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toBeUndefined()
-        await resolved.close()
-        return Object.keys(resolved.tools || {})
-      }
-
-      expect(await toolsFor({ channelId: "productlane" })).toEqual(["mcp_everywhere_search", "mcp_productlane_search", "mcp_portal_search"])
-      expect(await toolsFor(undefined, { "agent.trigger": { channelId: "teams" } })).toEqual(["mcp_everywhere_search", "mcp_portal_search"])
-      expect(await toolsFor({ channelId: "github" })).toEqual(["mcp_everywhere_search"])
-      expect(await toolsFor(undefined)).toEqual(["mcp_everywhere_search"])
-      expect(createMCPClient.mock.calls.map(([config]) => config.transport.url).filter(url => !url.endsWith("everywhere")))
-        .toEqual(["https://example.com/productlane", "https://example.com/portal", "https://example.com/portal"])
-      expect(createMCPClient.mock.calls.every(([config]) => !("channels" in config))).toBe(true)
-
-      await expect(resolveAgentCapabilities({
-        // @ts-expect-error channels must be an array of Channel names.
-        capabilities: [mcp({ servers: { invalid: { channels: "productlane", transport: { type: "http", url: "https://example.com/mcp" } } } })],
-      }, runtime(), {})).rejects.toThrow("requires channels to be an array of Channel names")
+    const capability = () => mcp({
+      servers: {
+        everywhere: { transport: { type: "http", url: "https://example.com/everywhere" } },
+        productlane: { channels: ["productlane"], transport: { type: "http", url: "https://example.com/productlane" } },
+        portal: () => ({ channels: ["productlane", "teams"], transport: { type: "http", url: "https://example.com/portal" } }),
+      },
+      unavailableNotice: true,
+    })
+    const toolsFor = async (run: { channelId?: string } | undefined, context?: Record<string, unknown>) => {
+      const resolved = await resolveAgentCapabilities({ capabilities: [capability()] }, { ...runtime(), ...(run ? { run: { runId: "run", ...run } } : {}) }, context ? { context } : {})
+      expect(getMcpWarnings(resolved.input)).toEqual([])
+      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toBeUndefined()
+      await resolved.close()
+      return Object.keys(resolved.tools || {})
     }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+
+    expect(await toolsFor({ channelId: "productlane" })).toEqual(["mcp_everywhere_search", "mcp_productlane_search", "mcp_portal_search"])
+    expect(await toolsFor(undefined, { "agent.trigger": { channelId: "teams" } })).toEqual(["mcp_everywhere_search", "mcp_portal_search"])
+    expect(await toolsFor({ channelId: "github" })).toEqual(["mcp_everywhere_search"])
+    expect(await toolsFor(undefined)).toEqual(["mcp_everywhere_search"])
+    expect(createMCPClient.mock.calls.map(([config]) => config.transport.url).filter(url => !url.endsWith("everywhere")))
+      .toEqual(["https://example.com/productlane", "https://example.com/portal", "https://example.com/portal"])
+    expect(createMCPClient.mock.calls.every(([config]) => !("channels" in config))).toBe(true)
+
+    await expect(resolveAgentCapabilities({
+      // @ts-expect-error channels must be an array of Channel names.
+      capabilities: [mcp({ servers: { invalid: { channels: "productlane", transport: { type: "http", url: "https://example.com/mcp" } } } })],
+    }, runtime(), {})).rejects.toThrow("requires channels to be an array of Channel names")
   })
 
   it("does not load the MCP runtime for direct clients with transport fields", async () => {
-    vi.doMock("@ai-sdk/mcp", () => {
+    mockMcpModule(() => {
       throw new Error("MCP runtime should not load")
     })
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      const client = Object.assign(createClient({ lookup: { execute: vi.fn() } }), {
-        transport: { type: "http", url: "https://example.com/mcp" },
-      })
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({ servers: { custom: () => client } })],
-      }, runtime(), {})
+    const client = Object.assign(createClient({ lookup: { execute: vi.fn() } }), {
+      transport: { type: "http", url: "https://example.com/mcp" },
+    })
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({ servers: { custom: () => client } })],
+    }, runtime(), {})
 
-      expect(Object.keys(resolved.tools || {})).toEqual(["mcp_custom_lookup"])
-      expect(client.tools).toHaveBeenCalledTimes(1)
-      await resolved.close()
-      expect(client.close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(Object.keys(resolved.tools || {})).toEqual(["mcp_custom_lookup"])
+    expect(client.tools).toHaveBeenCalledTimes(1)
+    await resolved.close()
+    expect(client.close).toHaveBeenCalledTimes(1)
   })
 
   it("does not load the MCP runtime when every server is absent", async () => {
-    vi.doMock("@ai-sdk/mcp", () => {
+    mockMcpModule(() => {
       throw new Error("MCP runtime should not load")
     })
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
+    const resolved = await resolveMcp({
+      servers: {
+        disabled: false,
+        missing: async () => undefined,
+      },
+    })
 
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            disabled: false,
-            missing: async () => undefined,
-          },
-        })],
-      }, runtime(), {})
-
-      expect(resolved.tools).toEqual({})
-      await expect(resolved.close()).resolves.toBeUndefined()
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(resolved.tools).toEqual({})
+    await expect(resolved.close()).resolves.toBeUndefined()
   })
 
   it("re-evaluates optional servers for every invocation", async () => {
     const configuredClient = createClient({ lookup: { execute: vi.fn() } })
     const createMCPClient = vi.fn(async () => configuredClient)
-    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+    mockMcpModule(() => ({ createMCPClient }))
 
-    try {
-      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-      const { mcp } = await import("../src/capabilities.ts")
-      let enabled = false
-      const capability = mcp({
-        servers: {
-          analytics: async () => enabled
-            ? { transport: { type: "http", url: "https://example.com/mcp" } }
-            : undefined,
-        },
-      })
+    let enabled = false
+    const capability = mcp({
+      servers: {
+        analytics: async () => enabled
+          ? { transport: { type: "http", url: "https://example.com/mcp" } }
+          : undefined,
+      },
+    })
 
-      const first = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
-      expect(first.tools).toEqual({})
-      await first.close()
+    const first = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
+    expect(first.tools).toEqual({})
+    await first.close()
 
-      enabled = true
-      const second = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
-      expect(second.tools).toHaveProperty("mcp_analytics_lookup")
-      await second.close()
+    enabled = true
+    const second = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
+    expect(second.tools).toHaveProperty("mcp_analytics_lookup")
+    await second.close()
 
-      enabled = false
-      const third = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
-      expect(third.tools).toEqual({})
-      await third.close()
+    enabled = false
+    const third = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {})
+    expect(third.tools).toEqual({})
+    await third.close()
 
-      expect(createMCPClient).toHaveBeenCalledTimes(1)
-      expect(configuredClient.close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp")
-    }
+    expect(createMCPClient).toHaveBeenCalledTimes(1)
+    expect(configuredClient.close).toHaveBeenCalledTimes(1)
   })
 
   it("keeps healthy MCP servers available when others are unavailable", async () => {
@@ -823,7 +752,7 @@ describe("mcp capability", () => {
     const unavailable = () => { throw Object.assign(new Error("fetch failed"), { statusCode: 503 }) }
     const healthy = createClient({ lookup: { execute: vi.fn() } })
 
-    const silent = await resolveAgentCapabilities({ capabilities: [mcp({ servers: { posthog: unavailable } })] }, runtime(), {})
+    const silent = await resolveMcp({ servers: { posthog: unavailable } })
     expect(silent.input.context).not.toHaveProperty("vitehub.chat.final-reply.notices")
     await silent.close()
 
@@ -865,58 +794,53 @@ describe("mcp capability", () => {
     const slow = rejecting(Object.assign(new Error("Request timed out after 5ms"), { name: "MCPClientError" }))
     const context = createAgentInvocationContextStore()
     await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    try {
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            oauth: () => { throw Object.assign(new Error("Unauthorized"), { name: "UnauthorizedError" }) },
-            crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) },
-            analytics: () => { throw Object.assign(new Error("Service unavailable"), { statusCode: 503 }) },
-            expired: () => expired,
-            search: () => slow,
-            healthy: () => createClient({ lookup: { execute: vi.fn() } }),
-          },
-          unavailableNotice: true,
-        })],
-      }, runtime(), {}, undefined, "read", { context })
+    const warn = silenceWarnings()
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: {
+          oauth: () => { throw Object.assign(new Error("Unauthorized"), { name: "UnauthorizedError" }) },
+          crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) },
+          analytics: () => { throw Object.assign(new Error("Service unavailable"), { statusCode: 503 }) },
+          expired: () => expired,
+          search: () => slow,
+          healthy: () => createClient({ lookup: { execute: vi.fn() } }),
+        },
+        unavailableNotice: true,
+      })],
+    }, runtime(), {}, undefined, "read", { context })
 
-      expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_healthy_lookup"])
-      expect(getMcpWarnings(resolved.input)).toEqual([
-        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
-        { code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm" },
-        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
-        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "discovery", server: "expired", statusCode: 401 },
-        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "discovery", server: "search" },
-      ])
-      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
-        "> ⚠️ oauth, crm, expired need to be reconnected, so I answered without their tools.",
-        "> ⚠️ analytics, search tools were temporarily unavailable. I answered with the remaining context.",
-      ])
-      const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-      const servers = (inspection?.state as { servers: Array<{ name: string, status: string }> } | undefined)?.servers ?? []
-      expect(Object.fromEntries(servers.map(server => [server.name, server.status]))).toEqual({
-        oauth: "Needs reconnecting",
-        crm: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)",
-        analytics: "Unavailable (HTTP 503)",
-        expired: "Needs reconnecting (HTTP 401)",
-        search: "Unavailable",
-        healthy: "Resolved",
-      })
-      const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
-      expect(lines).toEqual([
-        { event: "mcp.server.left_out", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
-        expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "crm" }),
-        expect.objectContaining({ kind: "availability", server: "analytics", statusCode: 503 }),
-        expect.objectContaining({ kind: "credential", phase: "discovery", server: "expired", statusCode: 401 }),
-        expect.objectContaining({ kind: "availability", server: "search" }),
-      ])
-      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret-/)
-      await resolved.close()
-    }
-    finally {
-      warn.mockRestore()
-    }
+    expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_healthy_lookup"])
+    expect(getMcpWarnings(resolved.input)).toEqual([
+      { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
+      { code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm" },
+      { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
+      { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "discovery", server: "expired", statusCode: 401 },
+      { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "discovery", server: "search" },
+    ])
+    expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
+      "> ⚠️ oauth, crm, expired need to be reconnected, so I answered without their tools.",
+      "> ⚠️ analytics, search tools were temporarily unavailable. I answered with the remaining context.",
+    ])
+    const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
+    const servers = (inspection?.state as { servers: Array<{ name: string, status: string }> } | undefined)?.servers ?? []
+    expect(Object.fromEntries(servers.map(server => [server.name, server.status]))).toEqual({
+      oauth: "Needs reconnecting",
+      crm: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)",
+      analytics: "Unavailable (HTTP 503)",
+      expired: "Needs reconnecting (HTTP 401)",
+      search: "Unavailable",
+      healthy: "Resolved",
+    })
+    const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+    expect(lines).toEqual([
+      { event: "mcp.server.left_out", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
+      expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "crm" }),
+      expect.objectContaining({ kind: "availability", server: "analytics", statusCode: 503 }),
+      expect.objectContaining({ kind: "credential", phase: "discovery", server: "expired", statusCode: 401 }),
+      expect.objectContaining({ kind: "availability", server: "search" }),
+    ])
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret-/)
+    await resolved.close()
   })
 
   it.each([
@@ -932,157 +856,129 @@ describe("mcp capability", () => {
     const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const { consoleInvocationUrl } = await import("@vite-hub/runtime/internal/console")
     vi.stubEnv("VITEHUB_PUBLIC_URL", "https://agents.example.test")
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const notices: unknown[] = []
-    try {
-      const agent = defineAgent({
-        name: "agent",
-        capabilities: [mcp({
-          servers: { crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) } },
-          unavailableNotice: true,
-        })],
-        driver: { run: ({ input }) => { notices.push(input.context?.["vitehub.chat.final-reply.notices"]); return "done" } },
-        ...(configuration ? { invocations: defineAgentInvocations({ configuration, store: createMemoryAgentInvocationStore() }) } : {}),
-      })
-      await runAgentWithContext(agent, { ...runtime(), capabilities: withConsole ? { console: {} } : {}, run: { runId: "run-1" } }, { prompt: "Hi" })
-
-      const url = consoleInvocationUrl("https://agents.example.test", "agent", await agentInvocationId("run-1", "agent"))
-      expect(notices).toEqual([[linked
-        ? `> ⚠️ Some tools were unavailable, so I answered without them. Details: ${url}`
-        : "> ⚠️ crm needs to be reconnected in the Console, so I answered without its tools."]])
-    }
-    finally {
-      warn.mockRestore()
+    onTestFinished(() => {
       vi.unstubAllEnvs()
-    }
+    })
+    silenceWarnings()
+    const notices: unknown[] = []
+    const agent = defineAgent({
+      name: "agent",
+      capabilities: [mcp({
+        servers: { crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) } },
+        unavailableNotice: true,
+      })],
+      driver: { run: ({ input }) => { notices.push(input.context?.["vitehub.chat.final-reply.notices"]); return "done" } },
+      ...(configuration ? { invocations: defineAgentInvocations({ configuration, store: createMemoryAgentInvocationStore() }) } : {}),
+    })
+    await runAgentWithContext(agent, { ...runtime(), capabilities: withConsole ? { console: {} } : {}, run: { runId: "run-1" } }, { prompt: "Hi" })
+
+    const url = consoleInvocationUrl("https://agents.example.test", "agent", await agentInvocationId("run-1", "agent"))
+    expect(notices).toEqual([[linked
+      ? `> ⚠️ Some tools were unavailable, so I answered without them. Details: ${url}`
+      : "> ⚠️ crm needs to be reconnected in the Console, so I answered without its tools."]])
   })
 
   it.each(["http", "sse"] as const)("keeps %s error bodies private and points 403 to permissions", async (type) => {
     const context = createAgentInvocationContextStore()
     await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
     const fetch = vi.fn(async () => Response.json({ api_key: "synthetic-test-secret" }, { status: 403 }))
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const warn = silenceWarnings()
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: { crm: { transport: { fetch, type, url: "https://example.com/mcp" } } },
+        unavailableNotice: true,
+      })],
+    }, runtime(), {}, undefined, "read", { context })
     try {
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: { crm: { transport: { fetch, type, url: "https://example.com/mcp" } } },
-          unavailableNotice: true,
-        })],
-      }, runtime(), {}, undefined, "read", { context })
-      try {
-        const warnings = getMcpWarnings(resolved.input)
-        expect(fetch).toHaveBeenCalled()
-        expect(JSON.stringify(warnings)).not.toContain("synthetic-test-secret")
-        expect(JSON.stringify(warn.mock.calls)).not.toContain("synthetic-test-secret")
-        expect(warnings).toEqual([{
-          kind: "permission", message: "Check the MCP server permissions or scopes.", phase: "discovery", server: "crm", statusCode: 403,
-        }])
-        expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "mcp.server.left_out", server: "crm", phase: "discovery", kind: "permission", statusCode: 403, message: "Check the MCP server permissions or scopes." })]])
-        const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-        expect(inspection?.state).toMatchObject({ servers: [{ name: "crm", status: "Access denied (HTTP 403)" }] })
-        expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
-          "> ⚠️ Access to crm was denied. Check its permissions or scopes. I answered without its tools.",
-        ])
-      }
-      finally {
-        await resolved.close()
-      }
+      const warnings = getMcpWarnings(resolved.input)
+      expect(fetch).toHaveBeenCalled()
+      expect(JSON.stringify(warnings)).not.toContain("synthetic-test-secret")
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("synthetic-test-secret")
+      expect(warnings).toEqual([{
+        kind: "permission", message: "Check the MCP server permissions or scopes.", phase: "discovery", server: "crm", statusCode: 403,
+      }])
+      expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "mcp.server.left_out", server: "crm", phase: "discovery", kind: "permission", statusCode: 403, message: "Check the MCP server permissions or scopes." })]])
+      const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
+      expect(inspection?.state).toMatchObject({ servers: [{ name: "crm", status: "Access denied (HTTP 403)" }] })
+      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
+        "> ⚠️ Access to crm was denied. Check its permissions or scopes. I answered without its tools.",
+      ])
     }
     finally {
-      warn.mockRestore()
+      await resolved.close()
     }
   })
 
   it("passes each left-out server's warning to a custom unavailable notice", async () => {
     const notice = vi.fn((servers: string[]) => `Missing: ${servers.join(", ")}`)
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    try {
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [mcp({
-          servers: {
-            crm: () => { throw Object.assign(new Error("Unauthorized"), { statusCode: 401 }) },
-            analytics: () => { throw Object.assign(new Error("Service unavailable"), { statusCode: 503 }) },
-          },
-          unavailableNotice: notice,
-        })],
-      }, runtime(), {})
-      expect(notice).toHaveBeenCalledWith(["crm", "analytics"], [
-        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm", statusCode: 401 },
-        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
-      ])
-      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual(["Missing: crm, analytics"])
-      await resolved.close()
-    }
-    finally {
-      warn.mockRestore()
-    }
+    silenceWarnings()
+    const resolved = await resolveMcp({
+      servers: {
+        crm: () => { throw Object.assign(new Error("Unauthorized"), { statusCode: 401 }) },
+        analytics: () => { throw Object.assign(new Error("Service unavailable"), { statusCode: 503 }) },
+      },
+      unavailableNotice: notice,
+    })
+    expect(notice).toHaveBeenCalledWith(["crm", "analytics"], [
+      { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm", statusCode: 401 },
+      { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
+    ])
+    expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual(["Missing: crm, analytics"])
+    await resolved.close()
   })
 
   it("does not treat resolver failures as absent configuration", async () => {
-
-    await expect(resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          broken: () => { throw new Error("credential lookup failed") },
-          optional: undefined,
-        },
-      })],
-    }, runtime(), {})).rejects.toThrow("credential lookup failed")
+    await expect(resolveMcp({
+      servers: {
+        broken: () => { throw new Error("credential lookup failed") },
+        optional: undefined,
+      },
+    })).rejects.toThrow("credential lookup failed")
   })
 
   it("contains synchronous resolver failures and closes already-resolved owned clients", async () => {
     const owned = createClient({ lookup: { execute: vi.fn() } })
     const borrowed = createClient({ search: { execute: vi.fn() } })
 
-    await expect(resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          owned: () => owned,
-          broken: () => { throw new Error("synchronous resolver failure") },
-          borrowed,
-        },
-      })],
-    }, runtime(), {})).rejects.toThrow("synchronous resolver failure")
+    await expect(resolveMcp({
+      servers: {
+        owned: () => owned,
+        broken: () => { throw new Error("synchronous resolver failure") },
+        borrowed,
+      },
+    })).rejects.toThrow("synchronous resolver failure")
 
     expect(owned.close).toHaveBeenCalledTimes(1)
     expect(borrowed.close).not.toHaveBeenCalled()
   })
 
   it("does not treat malformed configured servers as absent configuration", async () => {
-
-    await expect(resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          broken: (() => ({ url: "https://example.com/mcp" })) as never,
-          optional: null,
-        },
-      })],
-    }, runtime(), {})).rejects.toThrow("entries must resolve to an MCP client or MCP client config")
+    await expect(resolveMcp({
+      servers: {
+        broken: (() => ({ url: "https://example.com/mcp" })) as never,
+        optional: null,
+      },
+    })).rejects.toThrow("entries must resolve to an MCP client or MCP client config")
   })
 
   it("reports malformed Connection transport discriminators", async () => {
-
-    await expect(resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          broken: (() => ({ connection: "executor", transport: null })) as never,
-        },
-      })],
-    }, runtime(), {})).rejects.toThrow(/requires an http or sse transport config/)
+    await expect(resolveMcp({
+      servers: {
+        broken: (() => ({ connection: "executor", transport: null })) as never,
+      },
+    })).rejects.toThrow(/requires an http or sse transport config/)
   })
 
   it("throws on duplicate normalized tool names and closes initialized clients", async () => {
     const first = createClient({ "a_b": { execute: vi.fn() } })
     const second = createClient({ "a-b": { execute: vi.fn() } })
 
-    await expect(resolveAgentCapabilities({
-      capabilities: [mcp({
-        servers: {
-          "same!": () => first,
-          "same_": () => second,
-        },
-      })],
-    }, runtime(), {})).rejects.toThrow("Duplicate MCP tool name")
+    await expect(resolveMcp({
+      servers: {
+        "same!": () => first,
+        "same_": () => second,
+      },
+    })).rejects.toThrow("Duplicate MCP tool name")
 
     expect(first.close).toHaveBeenCalledTimes(1)
     expect(second.close).toHaveBeenCalledTimes(1)
@@ -1142,14 +1038,12 @@ describe("mcp capability", () => {
     const tools = await createTools({ search: "Search docs." })
     const client = createClient(tools)
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        integrity: {
-          docs: await fingerprintTools(tools),
-        },
-        servers: { docs: () => client },
-      })],
-    }, runtime(), {})
+    const resolved = await resolveMcp({
+      integrity: {
+        docs: await fingerprintTools(tools),
+      },
+      servers: { docs: () => client },
+    })
 
     expect(resolved.tools).toHaveProperty("mcp_docs_search")
     await resolved.close()
@@ -1162,14 +1056,12 @@ describe("mcp capability", () => {
 
     let error: unknown
     try {
-      await resolveAgentCapabilities({
-        capabilities: [mcp({
-          integrity: {
-            docs: await fingerprintTools(approved),
-          },
-          servers: { docs: () => client },
-        })],
-      }, runtime(), {})
+      await resolveMcp({
+        integrity: {
+          docs: await fingerprintTools(approved),
+        },
+        servers: { docs: () => client },
+      })
     }
     catch (value) {
       error = value
@@ -1187,14 +1079,12 @@ describe("mcp capability", () => {
     const approved = await createTools({ removed: "Old tool.", search: "Search docs." })
     const client = createClient(await createTools({ search: "Search docs." }))
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        integrity: {
-          docs: await fingerprintTools(approved),
-        },
-        servers: { docs: client },
-      })],
-    }, runtime(), {})
+    const resolved = await resolveMcp({
+      integrity: {
+        docs: await fingerprintTools(approved),
+      },
+      servers: { docs: client },
+    })
 
     expect(Object.keys(resolved.tools || {})).toEqual(["mcp_docs_search"])
     await resolved.close()
@@ -1225,15 +1115,13 @@ describe("mcp capability", () => {
     const docsTools = await createTools({ search: "Search docs." })
     const inheritedNameClient = createClient({ lookup: { execute: vi.fn() } })
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [mcp({
-        integrity: { docs: await fingerprintTools(docsTools) },
-        servers: {
-          constructor: () => inheritedNameClient,
-          docs: () => createClient(docsTools),
-        },
-      })],
-    }, runtime(), {})
+    const resolved = await resolveMcp({
+      integrity: { docs: await fingerprintTools(docsTools) },
+      servers: {
+        constructor: () => inheritedNameClient,
+        docs: () => createClient(docsTools),
+      },
+    })
 
     expect(resolved.tools).toHaveProperty("mcp_constructor_lookup")
     await resolved.close()

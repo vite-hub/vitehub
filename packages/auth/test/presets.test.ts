@@ -7,6 +7,7 @@ import { resolveAuthOptions } from "../src/runtime-options.ts"
 import { statelessUserId } from "../src/stateless-user-id.ts"
 import { createAuth, createAuthForRequest, getAuthForDefinition, handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { memoryStorage, socialOAuth } from "./support/http.ts"
 
 const secret = "stateless-preset-test-secret-0123456789abcdef"
 const origin = "https://app.example.com"
@@ -77,31 +78,13 @@ describe("stateless() conflicts", () => {
     const callback = defineAuth(() => ({ database: adapter as never, preset: stateless() }))
     expect(() => resolveAuthOptions(callback).providerOptions).toThrow(expect.objectContaining({ code: "AUTH_C0044" }))
 
-    const secondaryStorage = { get: async () => null, set: async () => {}, delete: async () => {}, getAndDelete: async () => null, increment: async () => 1 }
-    const storage = defineAuth(() => ({ preset: stateless(), secondaryStorage }))
+    const storage = defineAuth(() => ({ preset: stateless(), secondaryStorage: memoryStorage().storage }))
     expect(() => resolveAuthOptions(storage).providerOptions).toThrow(expect.objectContaining({ code: "AUTH_C0045" }))
 
     const password = defineAuth(() => ({ preset: stateless(), emailAndPassword: { enabled: true } }))
     expect(() => resolveAuthOptions(password).providerOptions).toThrow(expect.objectContaining({ code: "AUTH_C0046" }))
   })
 })
-
-function cookieJar() {
-  const cookies = new Map<string, string>()
-  return {
-    header: () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-    names: () => [...cookies.keys()],
-    store(response: Response) {
-      for (const cookie of response.headers.getSetCookie()) {
-        const [pair = "", ...attributes] = cookie.split(";")
-        const index = pair.indexOf("=")
-        const name = pair.slice(0, index).trim()
-        if (attributes.some(attribute => /^\s*max-age=0\s*$/i.test(attribute))) cookies.delete(name)
-        else cookies.set(name, pair.slice(index + 1))
-      }
-    },
-  }
-}
 
 const providerAccount = { email: "octo@example.com", id: "42" }
 
@@ -121,24 +104,15 @@ function mockProviders() {
 }
 
 async function signInWith(handle: (request: Request) => Promise<Response>, provider: "discord" | "github") {
-  const jar = cookieJar()
-  const signIn = await handle(new Request(`${origin}/api/auth/sign-in/social`, {
-    body: JSON.stringify({ callbackURL: "/app", provider }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
-  expect(signIn.status).toBe(200)
-  jar.store(signIn)
-  const state = new URL((await signIn.json() as { url: string }).url).searchParams.get("state")
-  expect(state).toBeTruthy()
-
-  const callback = await handle(new Request(`${origin}/api/auth/callback/${provider}?code=provider-code&state=${state}`, {
-    headers: { cookie: jar.header() },
-  }))
-  expect(callback.status).toBe(302)
-  expect(callback.headers.get("location")).toBe("/app")
-  jar.store(callback)
-  return jar
+  const result = await socialOAuth(handle, origin, { callbackURL: "/app", provider })
+  expect(result.start.status).toBe(200)
+  expect(result.authorizeURL.searchParams.get("state")).toBeTruthy()
+  expect(result.callback.status).toBe(302)
+  expect(result.callback.headers.get("location")).toBe("/app")
+  return {
+    header: () => result.cookie,
+    names: () => result.cookie.split("; ").filter(Boolean).map(pair => pair.slice(0, pair.indexOf("="))),
+  }
 }
 
 describe("stateless() sessions without a database", () => {
@@ -160,7 +134,7 @@ describe("stateless() sessions without a database", () => {
 
   const handle = (request: Request) => handleAuthRequest(definition, request)
 
-  async function readUserId(jar: ReturnType<typeof cookieJar>): Promise<string | undefined> {
+  async function readUserId(jar: Awaited<ReturnType<typeof signInWith>>): Promise<string | undefined> {
     resetAuth()
     const session = await createAuthForRequest(definition, new Request(origin)).api.getSession({ headers: new Headers({ cookie: jar.header() }) })
     return session?.user.id
@@ -255,17 +229,7 @@ describe("stateless() sessions without a database", () => {
     expect(validated).toEqual(["create-user:octo@example.com"])
 
     providerAccount.email = "blocked@example.com"
-    const signIn = await handleAuthRequest(withHooks, new Request(`${origin}/api/auth/sign-in/social`, {
-      body: JSON.stringify({ callbackURL: "/app", provider: "github" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
-    const blocked = cookieJar()
-    blocked.store(signIn)
-    const state = new URL((await signIn.json() as { url: string }).url).searchParams.get("state")
-    const callback = await handleAuthRequest(withHooks, new Request(`${origin}/api/auth/callback/github?code=provider-code&state=${state}`, {
-      headers: { cookie: blocked.header() },
-    }))
+    const { callback } = await socialOAuth(request => handleAuthRequest(withHooks, request), origin, { callbackURL: "/app" })
     expect(callback.headers.get("location")).toContain("error=blocked")
   })
 })

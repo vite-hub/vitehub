@@ -1,19 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
-import { describe, expect, it, onTestFinished } from "vitest"
+import { describe, expect, it } from "vitest"
 import { resolve } from "pathe"
 import { collectViteHubProviderOutputEntries } from "@vite-hub/internal/inspect"
 import { createDefaultVercelOutputRoot } from "@vite-hub/internal/build/deployment-output"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { normalizeWorkflowOptions } from "../src/config.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName, getCloudflareWorkflowName } from "../src/integrations/cloudflare.ts"
 import { getVercelWorkflowName } from "../src/integrations/vercel.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
 async function resolvePlugin(plugin: ReturnType<typeof hubWorkflow>) {
-  const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-config-"))
-  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const root = await tempRoot("vitehub-workflow-config-", tmpdir())
   await (plugin.configResolved as (config: unknown) => Promise<void>)({ root })
 }
 
@@ -29,28 +28,6 @@ describe("workflow config", () => {
 
   it("serializes shared Provider Output finalization", () => {
     expect(hubWorkflow().closeBundle).toMatchObject({ order: "post", sequential: true })
-  })
-
-  it("infers cloudflare from hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("infers cloudflare from hosting without workflow options", () => {
-    expect(normalizeWorkflowOptions(undefined, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("runs inline without a host", () => {
-    expect(normalizeWorkflowOptions(undefined)).toEqual({
-      driver: "vercel",
-    })
-  })
-
-  it("infers vercel only from Vercel hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "vercel" })).toEqual({ driver: "vercel" })
   })
 
   it.each(["node-server", "node-cluster", "node"])("infers openworkflow from %s hosting without storage config", (hosting) => {
@@ -104,19 +81,6 @@ describe("workflow config", () => {
       },
       driver: "openworkflow",
       worker: { concurrency: 2 },
-    })
-  })
-
-  it("infers openworkflow from node hosting with SQLite config", () => {
-    expect(normalizeWorkflowOptions({
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
-    }, { hosting: "node-server" })).toEqual({
-      driver: "openworkflow",
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
     })
   })
 

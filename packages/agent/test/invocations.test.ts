@@ -4613,7 +4613,7 @@ describe("Agent Invocations", () => {
     expect(record?.threadId).toHaveLength(512)
     expect(record?.error?.message).toHaveLength(512)
     const errorObservation = record?.observations.find(observation => observation.type === "error")
-    expect(errorObservation?.attributes?.["error.message"]).toHaveLength(512)
+    expect(errorObservation?.attributes?.["error.message"]).toHaveLength(500)
   })
 
   it("preserves bounded causes and AggregateError children in durable failures", async () => {

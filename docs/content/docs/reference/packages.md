@@ -46,6 +46,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
@@ -108,6 +109,6 @@ This install is smaller. For a Blob and Queue app with Nitro, H3, and Vite, usin
 
 ## Model and coding providers
 
-Install a provider package only when you use it. Model Drivers need `ai` and the credentials in [Agent Drivers](/docs/agents/agent-drivers). The built-in coding Drivers use `@openai/codex@0.169.0` or `@anthropic-ai/claude-agent-sdk@0.3.321`. ViteHub bundles their runtime, so pnpm settings do not change.
+Install a provider package only when you use it. Model Drivers need `ai` and the credentials in [Agent Drivers](/docs/agents/agent-drivers). The built-in coding Drivers use `@openai/codex@0.169.0` or `@anthropic-ai/claude-agent-sdk@0.3.326`. ViteHub bundles their runtime, so pnpm settings do not change.
 
 A Node.js build copies native coding-provider packages for the OS, CPU, and Linux libc of the build machine. Build on the same type of machine that you deploy to.
