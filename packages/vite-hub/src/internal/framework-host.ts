@@ -186,7 +186,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
     root: () => resolved?.root ?? process.cwd(),
     pluginsBeside: () => beside,
     async buildServer(input) {
-      if (!resolved) throw new Error("[vite-hub] The framework build did not resolve a Vite config before it called the ViteHub adapter.")
+      if (!resolved) throw viteHubErrorDiagnostics.VITE_HUB_FRAMEWORK_BUILD_NO_CONFIG()
       releasePrerenderEnv(resolved.root)
       writeBothPageFiles(input.publicDir)
       const own = await flattenPlugins(input.plugins ?? [])

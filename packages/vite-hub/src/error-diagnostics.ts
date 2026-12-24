@@ -165,6 +165,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Another build of a framework that owns its server, such as SvelteKit or Astro, is running in this process and has not reached its second phase. The framework prerenders in plain Node, and ViteHub passes the store options of the app to that prerender in `process.env`. Two builds would share them, and the second would prerender with the options of the first.",
       fix: "Build one app at a time in a process: wait for the first build to end, or run each build in its own process. If the first build failed in the middle of its prerender, start a new process.",
     },
+    VITE_HUB_FRAMEWORK_BUILD_NO_CONFIG: {
+      why: "The server build of a framework that owns its server, such as SvelteKit or Astro, started before the framework resolved its Vite config. ViteHub reads the project root and the user plugins from that config, so it has nothing to build from.",
+      fix: "Call the ViteHub adapter from the framework's own build, as the framework's adapter hook does, and not from your own script before the framework build has run. If the framework build does call it, update the framework to a version that resolves its Vite config first.",
+    },
+    VITE_HUB_FRAMEWORK_DEV_NO_ENVIRONMENT: {
+      why: ({ name, id }: { name: string, id: string }) => `Nitro asked the Vite environment "${name}" to import ${id}, but the dev server has no environment of that name and no earlier runner import to hand the request to.`,
+      fix: ({ name }: { name: string }) => `Check that the Vite config of the framework keeps an environment named "${name}" in dev, and that no other plugin replaces the Vite environments of the dev server. Restart the dev server after the change.`,
+    },
     VITE_HUB_FRAMEWORK_DEV_ONE_SERVER: {
       why: ({ root, other }: { root: string, other: string }) => `A dev server of another app (${other}) already runs ViteHub for a framework that owns its server in this process, and ${root} asks for a second one. Nitro keeps the module instances of its dev environments by name in one global of the process, so the second server would answer with the code of the first.`,
       fix: "Run each app in its own process, or close the first dev server before you start the second one. A restart of the same app, such as a config edit, works.",

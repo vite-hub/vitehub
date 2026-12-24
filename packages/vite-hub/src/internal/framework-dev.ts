@@ -85,7 +85,7 @@ function shareRunnerImport(): void {
     const load: unknown = runner && typeof runner === "object" ? Reflect.get(runner, "import") : undefined
     if (typeof load === "function") return Reflect.apply(load, runner, [id])
     if (typeof lastSet === "function") return Reflect.apply(lastSet, globalThis, [name, id])
-    throw new Error(`[vite-hub] No Vite environment "${name}" can import ${id}.`)
+    throw viteHubErrorDiagnostics.VITE_HUB_FRAMEWORK_DEV_NO_ENVIRONMENT({ name, id })
   }
   Object.defineProperty(globalThis, runnerImportKey, {
     configurable: true,

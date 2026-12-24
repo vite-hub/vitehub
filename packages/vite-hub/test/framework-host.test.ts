@@ -247,6 +247,6 @@ describe("the build half of the framework host", () => {
   })
 
   it("stops when the adapter runs before Vite resolved a config", async () => {
-    await expect(frameworkHost(options).buildServer({ entry: "entry.js", publicDir: "." })).rejects.toThrow("did not resolve a Vite config")
+    await expect(frameworkHost(options).buildServer({ entry: "entry.js", publicDir: "." })).rejects.toMatchObject({ code: "VITE_HUB_FRAMEWORK_BUILD_NO_CONFIG" })
   })
 })
