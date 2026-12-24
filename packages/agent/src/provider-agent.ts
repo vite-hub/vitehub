@@ -3019,11 +3019,11 @@ async function startProviderDriver<
   })
   if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
   let claudePluginArgs: string | undefined
-  if (options.provider === "claude-code" && options.plugins?.length && !auxiliary) {
+  if (options.provider === "claude-code" && options.plugins?.length) {
     if (!temporaryRoot) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
     if (providerEnvironmentOverrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
     const loaded = getLoadedPlugins(context.context)
-    const plugins = options.plugins.map((key) => {
+    const plugins = auxiliary ? [] : options.plugins.map((key) => {
       const plugin = loaded.find(candidate => candidate.key === key)
       if (!plugin) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNKNOWN({ driver: "claudeCodeDriver", plugin: key })
       return plugin

@@ -55,12 +55,12 @@ beforeAll(async () => {
   await write(join(root, "bin/fail.mjs"), "process.exit(3)")
   await write(join(root, "bin/deny.mjs"), "process.stdin.resume();process.stdin.on(\"end\",()=>process.stdout.write(JSON.stringify({decision:\"deny\",reason:\"No pushes.\"})))")
   await write(join(root, "bin/allow.mjs"), "process.stdin.resume();process.stdin.on(\"end\",()=>process.stdout.write(JSON.stringify({decision:\"allow\"})))")
-  await write(join(root, "bin/server.mjs"), "process.stdout.write(JSON.stringify({cwd:process.cwd(),root:process.env.PLUGIN_ROOT,token:process.env.TOKEN,secret:process.env.SECRET??null,argv:process.argv.slice(2)}))")
+  await write(join(root, "bin/server.mjs"), "process.stdout.write(JSON.stringify({cwd:process.cwd(),root:process.env.PLUGIN_ROOT,home:process.env.HOME,token:process.env.TOKEN,secret:process.env.SECRET??null,argv:process.argv.slice(2)}))")
   await symlink(outside, join(root, "bin/escape.mjs"))
   await write(join(root, "mcp.json"), JSON.stringify({
     $schema: schema("mcp"),
     mcpServers: {
-      local: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/bin/server.mjs", "${PLUGIN_DATA}/db"], env: { TOKEN: "t" }, cwd: "./bin" },
+      local: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/bin/server.mjs", "${PLUGIN_DATA}/db"], env: { HOME: root, TOKEN: "t" }, cwd: "./bin" },
       remote: { type: "streamable-http", url: "https://example.com/mcp", headers: { "X-Team": "core" } },
       escaped: { type: "stdio", command: "./bin/escape.mjs" },
     },
@@ -121,9 +121,9 @@ describe("stageClaudePlugins()", () => {
     expect(mcpServers.local).toMatchObject({ type: "stdio", command: process.execPath })
     expect(plugin.reports).toContainEqual(expect.objectContaining({ code: "mcp.server-invalid", path: ["mcpServers", "escaped"] }))
 
-    const run = spawnSync(mcpServers.local.command, mcpServers.local.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", SECRET: "leak" } })
+    const run = spawnSync(mcpServers.local.command, mcpServers.local.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: scratch, SECRET: "leak" } })
     expect(run.status).toBe(0)
-    expect(JSON.parse(run.stdout)).toEqual({ cwd: join(root, "bin"), root, token: "t", secret: null, argv: [join(plugin.data, "db")] })
+    expect(JSON.parse(run.stdout)).toEqual({ cwd: join(root, "bin"), root, home: root, token: "t", secret: null, argv: [join(plugin.data, "db")] })
   })
 
   it("generates native hook groups with a matcher only for tool events", () => {
