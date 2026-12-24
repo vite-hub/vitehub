@@ -887,7 +887,7 @@ describe("Agent telemetry", () => {
           yield { id: "lookup-1", input: { query: "tool secret" }, name: "lookup", type: "tool-call" }
           yield { id: "lookup-1", name: "lookup", output: "tool answer", type: "tool-result" }
           yield { id: "lookup-2", input: { query: "failing" }, name: "lookup", type: "tool-call" }
-          yield { error: `${"e".repeat(600)}\n    at secretFrame (/srv/app.ts:1:1)`, id: "lookup-2", name: "lookup", type: "tool-result" }
+          yield { error: `${"e".repeat(600)}\n    at secretFrame (/srv/app.ts:1:1)`, id: "lookup-2", name: "lookup", output: "private failure output", type: "tool-result" }
           yield { type: "finish" }
         })(),
       },
@@ -906,6 +906,8 @@ describe("Agent telemetry", () => {
     expect(exported(exporters.messages!)).not.toContain("tool secret")
     expect(exported(exporters.toolCalls!)).toContain("tool secret")
     expect(exported(exporters.toolCalls!)).toContain("tool answer")
+    expect(exported(exporters.toolCalls!)).not.toContain("private failure output")
+    expect(exported(everything)).toContain("private failure output")
     expect(exported(exporters.toolCalls!)).not.toContain("user prompt")
     expect(exported(exporters.tools!)).toContain("Find private account records.")
     expect(exported(exporters.messages!)).not.toContain("Find private account records.")

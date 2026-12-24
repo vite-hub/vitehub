@@ -222,6 +222,10 @@ export function agentTelemetryUsesContent(registration: { content?: AgentTelemet
 const errorAttributeKeys = new Set(["error.message", "error.stack", "exception.stacktrace", "tool.error"])
 
 
+export function selectedToolOutput(policy: AgentTelemetryContentPolicy, attributes: Record<string, unknown> | undefined, failed: boolean): boolean {
+  return policy.toolOutputs && (policy.errors || (!failed && attributes?.["tool.error"] == null && attributes?.["error.message"] == null))
+}
+
 export function selectedGenAiContent(key: string, policy: AgentTelemetryContentPolicy): boolean | undefined {
   switch (key) {
     case "gen_ai.input.messages":
@@ -362,9 +366,11 @@ function withAgentTelemetryContentAttributes(
   safe: Record<string, unknown> | undefined,
   full: Record<string, unknown> | undefined,
   policy: AgentTelemetryContentPolicy,
+  failed: boolean,
 ): Record<string, unknown> {
   const { "content.omitted": _omitted, ...safeAttributes } = safe || {}
   const allowedEntries = Object.entries(full || {}).flatMap(([key, value]) => {
+    if ((key === "tool.output" || key === "gen_ai.tool.call.result") && !selectedToolOutput(policy, full, failed)) return []
     if (key === "message.content" && full?.["message.role"] !== undefined) {
       const contentClass = agentTelemetryMessageContentClass({ role: full?.["message.role"] })
       return contentClass !== undefined && policy[contentClass] ? [[key, value] as const] : []
@@ -394,10 +400,10 @@ function withAgentTelemetryContent(
     if (!full) return span
     return {
       ...span,
-      attributes: withAgentTelemetryContentAttributes(span.attributes, full.attributes, policy),
+      attributes: withAgentTelemetryContentAttributes(span.attributes, full.attributes, policy, full.status.code === "ERROR"),
       events: span.events?.map((event, eventIndex) => ({
         ...event,
-        attributes: withAgentTelemetryContentAttributes(event.attributes, full.events?.[eventIndex]?.attributes, policy),
+        attributes: withAgentTelemetryContentAttributes(event.attributes, full.events?.[eventIndex]?.attributes, policy, event.name === "agent.tool.error"),
       })),
     }
   })
@@ -412,7 +418,7 @@ function withAgentTelemetryLogContent(
   const policy = agentTelemetryContentPolicy(options)
   return metadata.map((record, index) => ({
     ...record,
-    attributes: withAgentTelemetryContentAttributes(record.attributes, content[index]?.attributes, policy),
+    attributes: withAgentTelemetryContentAttributes(record.attributes, content[index]?.attributes, policy, record.eventName === "agent.tool.error"),
   }))
 }
 

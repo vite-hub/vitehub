@@ -152,6 +152,35 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(sent, "gen_ai.output.messages")).toBe(output)
   })
 
+  it("keeps streamed text on its own chat across a tool call", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const second = { ...chatSpan, spanId: "00000000000000a5", startTime: "2026-01-01T00:00:00.800Z" }
+    const run = {
+      ...runSpan,
+      attributes: { ...runSpan.attributes, "result.text": "Checking.Found." },
+      events: [
+        { name: "agent.message.delta", time: chatSpan.startTime, attributes: { "message.role": "assistant", "message.content": "Checking." } },
+        { name: "agent.message.delta", time: second.startTime, attributes: { "message.role": "assistant", "message.content": "Found." } },
+      ],
+    }
+    await exporterOf({ content: { messages: true } })(tracesContext([run, chatSpan, toolSpan, second], { OTLP: { ingest } }))
+    const spans = sentSpans(ingest)
+    expect(attributeValue(spans[1]!, "gen_ai.output.messages")).toContain("Checking.")
+    expect(attributeValue(spans[3]!, "gen_ai.output.messages")).toContain("Found.")
+    expect(attributeValue(spans[3]!, "gen_ai.output.messages")).not.toContain("Checking.")
+  })
+
+  it.each([false, true])("requires error selection for failed tool outputs (errors=%s)", async (errors) => {
+    const ingest = vi.fn(async () => new Response(null))
+    const failed = {
+      ...toolSpan,
+      attributes: { ...toolSpan.attributes, "tool.output": "private output", "gen_ai.tool.call.result": "private driver output" },
+      status: { code: "ERROR" as const },
+    }
+    await exporterOf({ content: { toolCalls: true, errors } })(tracesContext([runSpan, failed], { OTLP: { ingest } }))
+    expect(attributeValue(sentSpans(ingest)[1]!, "gen_ai.tool.call.result")).toBe(errors ? "private output" : undefined)
+  })
+
   it("uses the complete final answer over partial stream deltas", async () => {
     const ingest = vi.fn(async () => new Response(null))
     const run = {

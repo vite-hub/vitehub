@@ -5,7 +5,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { driverMessageKeys, driverMessages, inputMessages, textMessage } from "../invocation/telemetry-messages.ts"
-import { agentTelemetryContentPolicy, selectedGenAiContent, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
+import { agentTelemetryContentPolicy, selectedGenAiContent, selectedToolOutput, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import { otlpTracesRequest } from "../telemetry.ts"
 import type { AgentCapabilityDefinition, AgentTelemetryContentOptions } from "../types.ts"
 
@@ -88,7 +88,8 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
     outputs.set(chat.spanId, messages)
   }
   const last = chats.at(-1)
-  if (policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
+  const earlierText = chats.some(chat => chat !== last && outputs.has(chat.spanId))
+  if (!earlierText && policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
     outputs.set(last.spanId, new Map([[last.spanId, result]]))
   }
   for (const chat of chats) {
@@ -154,7 +155,10 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     }
     attributes["gen_ai.operation.name"] = operation
     if (policy.toolInputs && source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
-    if (policy.toolOutputs && source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
+    if (!selectedToolOutput(policy, source, span.status.code === "ERROR" || span.events?.some(event => event.name === "agent.tool.error") === true)) {
+      delete attributes["gen_ai.tool.call.result"]
+    }
+    else if (source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
     if (operation !== "execute_tool") {
       attributes["gen_ai.agent.name"] = identity.agentName
       attributes["gen_ai.agent.id"] = identity.agentId
