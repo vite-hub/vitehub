@@ -56,7 +56,7 @@ export async function startCheckout(request: Request, userId?: string) {
 - `checkout.session.expired` and `checkout.session.async_payment_failed` mark the order `failed` only while it is `open` with that session. A late event does not change a paid order. A paid event that comes after the failed event of the same session still runs `onPaid`. A new checkout clears the old session, so its events do not change the new attempt.
 - When the clock says a session expired, `checkout()` asks Stripe first. `complete` returns `PAYMENTS_PROCESSING` and keeps the session, `expired` opens a new session, and `open` keeps the session. A processing bank payment keeps its session until `async_payment_failed`.
 - `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe. The charge carries the order id and the creation time of its row in metadata, so a refund that comes before the paid event still finds the order. After a full refund, the paid event does not run `onPaid`. After a partial one, `onPaid` runs and gets `refundedAmount`. A refund of a charge that ViteHub did not open answers `200` and changes nothing.
-- Deleting an Auth user clears `user`, `email`, and `lastError` on their orders. The rows stay for accounting, and no later event or retry stores an email or `lastError` on them again.
+- Deleting an Auth user clears `user`, `email`, and `lastError` on their orders. The rows stay for accounting. Later events and retries cannot restore the email or save `onPaid` error messages, but a currency mismatch can still set `lastError`.
 
 ## Local driver and webhook testing
 

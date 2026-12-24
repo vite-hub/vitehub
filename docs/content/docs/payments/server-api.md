@@ -47,7 +47,7 @@ export default defineEventHandler(async (event) => {
 | `currency` | A three-letter ISO 4217 code, such as `eur`. |
 | `name` | The line that the payer sees. |
 | `email` | Optional. Stripe fills it in for the payer. |
-| `user` | Optional. The Auth user id. When Auth deletes that user, ViteHub clears `user`, `email`, and `lastError` on their orders and blocks later events or retries from storing them again, while keeping the rows for accounting. |
+| `user` | Optional. The Auth user id. When Auth deletes that user, ViteHub clears `user`, `email`, and `lastError` on their orders and keeps the rows for accounting. Later events and retries cannot restore the email or save `onPaid` error messages, but a currency mismatch can still set `lastError`. |
 | `successUrl`, `cancelUrl` | Absolute URLs. `{CHECKOUT_SESSION_ID}` becomes the session id. |
 | `stripe` | Optional. Extra [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
 
