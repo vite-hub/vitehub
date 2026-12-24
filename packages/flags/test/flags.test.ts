@@ -88,6 +88,16 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     }
   })
 
+  it("says in flags.explain when the role of the user was not given", async () => {
+    await install()
+    await setFlagRule("newEditor", { value: true, roles: ["admin"] })
+    const explain = flagsOperations.find(operation => operation.name === "flags.explain")!
+    const print = async (input: object) => explain.cli?.format?.(await explain.run(input, {} as never)) ?? ""
+    expect(await print({ flag: "newEditor", user: "grace" })).toContain("Role: not given")
+    expect(await print({ flag: "newEditor", user: "grace", role: "admin" })).not.toContain("Role:")
+    expect(await print({ flag: "newEditor" })).not.toContain("Role:")
+  })
+
   it("excludes the bucket at the exact rollout boundary", async () => {
     await install()
     const user = { id: "user_6658" }
