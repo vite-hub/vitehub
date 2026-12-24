@@ -164,7 +164,7 @@ interface GeneratedSourceArtifactsSnapshot {
 }
 
 function isEnoent(error: unknown): boolean {
-  return error instanceof Error && Reflect.get(error, "code") === "ENOENT"
+  return isRecord(error) && error.code === "ENOENT"
 }
 
 function copyNitroConfig(value: unknown): NitroGeneratedConfig {
