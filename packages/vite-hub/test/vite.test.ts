@@ -1739,7 +1739,7 @@ describe("vitehub", () => {
     for (const [callback] of nitro.hooks.afterEach.mock.calls) callback({ name: "build:before" })
   }
 
-  it("uses the relocated Wrangler config for D1 migrations and deployment", async () => {
+  it.each([true, false])("checks the final Wrangler config for D1 migrations (deployConfig: %s)", async deployConfig => {
     const { installMigrateOnDeploy } = await import("../../database/src/internal/migrate-on-deploy.ts")
     const { resolveDBViteConfig } = await import("../../database/src/config.ts")
     const root = await tempRoot("vitehub-d1-layout-")
@@ -1747,6 +1747,13 @@ describe("vitehub", () => {
     const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
     const update = installMigrateOnDeploy(nitro, () => ({ bindings: ["DB"], config }))
     update()
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.cloudflare = { deployConfig }
+    })
+    if (!deployConfig) {
+      expect(() => runBuildBefore(nitro)).toThrow(/D1 migrations need the generated Wrangler config/)
+      return
+    }
     runBuildBefore(nitro)
     update()
 

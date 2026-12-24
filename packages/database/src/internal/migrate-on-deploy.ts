@@ -14,7 +14,7 @@ export interface MigrateOnDeployNitro {
     hook(name: "build:before", callback: () => void): void
     hook(name: "compiled", callback: () => Promise<void>): void
   }
-  options: { commands?: Record<string, unknown>, dev?: boolean, output: { dir?: string, serverDir: string }, preset?: string }
+  options: { cloudflare?: { deployConfig?: boolean, wrangler?: unknown }, commands?: Record<string, unknown>, dev?: boolean, output: { dir?: string, serverDir: string }, preset?: string }
 }
 
 export interface MigrateOnDeployTarget {
@@ -108,6 +108,9 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     }
     if (!bindings.length) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED({ problem: "The build wrote no D1 migrations into the server output. Set the Cloudflare preset in the Nitro config." })
+    }
+    if (nitro.options.cloudflare?.deployConfig === false) {
+      throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED({ problem: "D1 migrations need the generated Wrangler config. Enable cloudflare.deployConfig or disable database.migrateOnDeploy." })
     }
     written = withD1MigrationsBeforeDeploy(deploy, [...new Set(bindings)], wranglerConfigArgument(output.dir, output.serverDir))
     commands.deploy = written
