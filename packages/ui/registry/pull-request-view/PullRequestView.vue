@@ -10,7 +10,7 @@ import { Button } from "../button/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
 import { Textarea } from "../textarea/index.ts";
-import { checkState, checksSummary as summarizeChecks, mergeLabel, pullNumber, pullRepo, pullState, reviewLabel as reviewText } from "./core.ts";
+import { checkState, checksSummary as summarizeChecks, mergeLabel, pullNumber, pullRepo, pullState, reviewerKey, reviewLabel as reviewText } from "./core.ts";
 import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewSlots } from "./types.ts";
 import type { PullRequestViewStateKey } from "./core.ts";
 
@@ -204,7 +204,7 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
             <dt><Users aria-hidden="true" />Reviewers</dt>
             <dd>
               <ul>
-                <li v-for="reviewer in pull.reviewers" :key="reviewer.actor.login" data-slot="pull-request-view-reviewer" :data-review="reviewer.state">
+                <li v-for="reviewer in pull.reviewers" :key="reviewerKey(reviewer)" data-slot="pull-request-view-reviewer" :data-review="reviewer.state">
                   <Avatar size="xs" :src="reviewer.actor.avatarUrl" :fallback="initials(reviewer.actor.name ?? reviewer.actor.login)" aria-hidden="true" />
                   <span data-slot="pull-request-view-reviewer-name">{{ reviewer.actor.name ?? reviewer.actor.login }}</span>
                   <span v-if="reviewText(reviewer.state)" data-slot="pull-request-view-reviewer-state">{{ reviewText(reviewer.state) }}</span>

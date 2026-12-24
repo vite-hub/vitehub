@@ -22,7 +22,7 @@ export const full: PullRequestViewThread = {
   updatedAt: "2026-12-18T09:00:00Z",
   branches: { head: { ref: "fix/month-range" }, base: { ref: "main" } },
   labels: [{ name: "bug", colour: "d73a4a", description: "Something is broken" }, { name: "calendar" }],
-  reviewers: [{ actor: mira, state: "approved" }, { actor: { login: "platform" }, state: "pending", isTeam: true }],
+  reviewers: [{ actor: { ...mira, login: "platform" }, state: "approved" }, { actor: { login: "platform" }, state: "pending", isTeam: true }],
   checks: { state: "failure", total: 8, failed: 1 },
   stats: { additions: 12, deletions: 3, changedFileCount: 1 },
 };

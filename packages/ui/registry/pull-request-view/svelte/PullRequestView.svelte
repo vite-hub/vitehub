@@ -29,7 +29,7 @@
   import { RelativeTime } from "../../relative-time/svelte/index.ts";
   import { Skeleton } from "../../skeleton/svelte/index.ts";
   import { Textarea } from "../../textarea/svelte/index.ts";
-  import { checkState, checksSummary, mergeLabel, pullNumber, pullRepo, pullState, reviewLabel } from "../core.ts";
+  import { checkState, checksSummary, mergeLabel, pullNumber, pullRepo, pullState, reviewerKey, reviewLabel } from "../core.ts";
   import type { PullRequestViewStateKey } from "../core.ts";
   import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewSlots } from "../types.ts";
 
@@ -242,7 +242,7 @@
               <dt><Users aria-hidden="true" />Reviewers</dt>
               <dd>
                 <ul>
-                  {#each pull.reviewers as reviewer (reviewer.actor.login)}
+                  {#each pull.reviewers as reviewer (reviewerKey(reviewer))}
                     <li data-slot="pull-request-view-reviewer" data-review={reviewer.state}>
                       <Avatar size="xs" src={reviewer.actor.avatarUrl} fallback={initials(reviewer.actor.name ?? reviewer.actor.login)} aria-hidden="true" />
                       <span data-slot="pull-request-view-reviewer-name">{reviewer.actor.name ?? reviewer.actor.login}</span>

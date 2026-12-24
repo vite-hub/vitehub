@@ -14,7 +14,7 @@ import { Button } from "../../button/react/index.ts";
 import { RelativeTime } from "../../relative-time/react/index.ts";
 import { Skeleton } from "../../skeleton/react/index.ts";
 import { Textarea } from "../../textarea/react/index.ts";
-import { checkState, checksSummary, mergeLabel, pullNumber, pullRepo, pullState, reviewLabel } from "../core.ts";
+import { checkState, checksSummary, mergeLabel, pullNumber, pullRepo, pullState, reviewerKey, reviewLabel } from "../core.ts";
 import type { PullRequestViewStateKey } from "../core.ts";
 import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewProps as PullRequestViewContract, PullRequestViewReviewEvent, PullRequestViewSlots } from "../types.ts";
 
@@ -209,7 +209,7 @@ export function PullRequestView({
                       <dd>
                         <ul>
                           {pull.reviewers.map((reviewer) => (
-                            <li key={reviewer.actor.login} data-slot="pull-request-view-reviewer" data-review={reviewer.state}>
+                            <li key={reviewerKey(reviewer)} data-slot="pull-request-view-reviewer" data-review={reviewer.state}>
                               <Avatar size="xs" src={reviewer.actor.avatarUrl} fallback={initials(reviewer.actor.name ?? reviewer.actor.login)} aria-hidden="true" />
                               <span data-slot="pull-request-view-reviewer-name">{reviewer.actor.name ?? reviewer.actor.login}</span>
                               {reviewLabel(reviewer.state) ? <span data-slot="pull-request-view-reviewer-state">{reviewLabel(reviewer.state)}</span> : null}

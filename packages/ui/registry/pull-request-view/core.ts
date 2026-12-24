@@ -1,5 +1,5 @@
 import type { BadgeTone } from "../badge/types.ts";
-import type { PullRequestViewCheck, PullRequestViewCheckState, PullRequestViewChecksSummary, PullRequestViewMergeState, PullRequestViewReviewState, PullRequestViewThread } from "./types.ts";
+import type { PullRequestViewCheck, PullRequestViewCheckState, PullRequestViewChecksSummary, PullRequestViewMergeState, PullRequestViewReviewer, PullRequestViewReviewState, PullRequestViewThread } from "./types.ts";
 
 export type PullRequestViewStateKey = "draft" | "open" | "merged" | "closed";
 
@@ -43,6 +43,7 @@ export function checkState(state: string): { key: PullRequestViewCheckState; lab
   return has(checkLabels, state) ? { key: state, label: checkLabels[state] } : { key: "unknown", label: checkLabels.unknown };
 }
 
+export const reviewerKey = (reviewer: PullRequestViewReviewer) => `${reviewer.isTeam ? "team" : "user"}:${reviewer.actor.login}`;
 export const reviewLabel = (state: string) => (has(reviewLabels, state) ? reviewLabels[state] : "");
 export const mergeLabel = (state: string) => (has(mergeLabels, state) ? mergeLabels[state] : undefined);
 
