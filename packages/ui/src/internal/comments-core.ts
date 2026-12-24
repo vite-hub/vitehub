@@ -514,7 +514,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
 
   let deepLinked = false;
   function applyDeepLink(): void {
-    if (deepLinked || view.status !== "ready") return;
+    if (!live || deepLinked || view.status !== "ready") return;
     deepLinked = true;
     const location = options.location?.() ?? window.location;
     const n = Number(new URLSearchParams(location.search).get(param));
@@ -526,6 +526,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     open(thread, { scroll: true });
   }
   function locationChanged(): void {
+    if (!live) return;
     deepLinked = false;
     applyDeepLink();
   }
@@ -654,6 +655,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     },
     ready: applyDeepLink,
     query() {
+      if (!live) return;
       client.query = pageQuery();
       cancelDraft();
       view.openId = null;
@@ -662,7 +664,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
       client.refresh().catch(() => undefined);
     },
     opened(thread) {
-      if (thread && thread.id !== view.openId) view.openId = thread.id;
+      if (live && thread && thread.id !== view.openId) view.openId = thread.id;
     },
   };
 

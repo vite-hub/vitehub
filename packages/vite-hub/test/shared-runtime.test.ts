@@ -5,11 +5,11 @@ import { join, resolve } from "node:path"
 
 import { findViteHubNitroDevEnvironment } from "@vite-hub/internal/dev-endpoint"
 import { isPlainObject } from "@vite-hub/internal/object"
-import { createBuilder, createServer } from "vite"
+import { createBuilder, createServer, isRunnableDevEnvironment, type Plugin } from "vite"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { vitehub } from "../src/index.ts"
-import { isSharedRuntimeImport } from "../src/internal/shared-runtime.ts"
+import { frameworkPluginName, isSharedRuntimeImport } from "../src/internal/shared-runtime.ts"
 import viteHubNuxt from "../src/nuxt.ts"
 import { createNuxt } from "./support/nuxt-nitro-build.ts"
 import { tempDir, tempNuxtFixture } from "./support/slice-b/temp-dir.ts"
@@ -53,6 +53,8 @@ async function pluginNames(option: unknown): Promise<string[]> {
   if (Array.isArray(resolved)) return (await Promise.all(resolved.map(pluginNames))).flat()
   return isPlainObject(resolved) && typeof resolved.name === "string" ? [resolved.name] : []
 }
+
+const frameworkPlugin: Plugin = { name: frameworkPluginName, enforce: "pre", config: () => ({ nitro: { devServer: { runner: "self" } } }) }
 
 const page = (tag: string) => new Request(`http://localhost:5173/page?tag=${tag}`, { headers: { accept: "text/html" } })
 
@@ -99,6 +101,28 @@ describe("ViteHub imports in a framework server environment", () => {
     const handler = join(root, "server/queues/ping.ts")
     await writeFile(handler, (await readFile(handler, "utf8")).replace("payload.tag", '"edited:" + payload.tag'))
     await expect.poll(async () => (await environment.dispatchFetch(page("second"))).json(), { interval: 500, timeout: 30_000 }).toEqual({ delivered: "edited:second" })
+  })
+
+  it.each([
+    { mode: "without", instances: "its own", plugins: [], outcome: "QUEUE_DEFINITION_NOT_FOUND" },
+    { mode: "with", instances: "Nitro", plugins: [frameworkPlugin], outcome: { delivered: "page" } },
+  ])("uses $instances module instances in a runnable environment $mode the framework plugin", { timeout: 120_000 }, async ({ plugins, outcome }) => {
+    const root = await appWithFrameworkQueueSender()
+    const server = await createServer({
+      appType: "custom", root, configFile: false, logLevel: "silent",
+      environments: { framework: {} },
+      plugins: [...plugins, vitehub(options)],
+      server: { middlewareMode: true, hmr: false, ws: false },
+    })
+    onTestFinished(() => server.close())
+    const nitro = findViteHubNitroDevEnvironment(server)
+    const framework = server.environments.framework
+    if (!nitro || !framework || !isRunnableDevEnvironment(framework)) throw new Error("Expected a Nitro and a runnable framework environment.")
+    await nitro.dispatchFetch(page("runner"))
+
+    const entry = await framework.runner.import(join(root, "app/entry-server.ts"))
+    const delivery = entry.default.fetch(page("page")).then((response: Response) => response.json(), (error: { code?: string }) => error.code)
+    expect(await delivery).toEqual(outcome)
   })
 
   it.each([

@@ -47,6 +47,8 @@ describe("built page tools and hosted bundles", () => {
 
     const tools = readFileSync(join(hostedDir, "hosted-comments/tools.js"), "utf8")
     expect(tools).not.toContain("Comment on the highlighted area (Enter)")
+    expect(tools).not.toContain("highlight.webp")
+    expect(tools).not.toContain("Edit text (E)")
     expect(tools.length).toBeLessThan(710_000)
     expect(tools).not.toMatch(/-[\w-]{8}\.js/)
     expect(tools).not.toContain("WebSocket")
