@@ -34,6 +34,8 @@ import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, C
 import type { CommentsApiError, CommentsSession, PageThreads } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
 
+declare const __VITEHUB_HOSTED_COMMENTS__: boolean
+
 interface Cursor {
   selector: string
   x: number
@@ -616,6 +618,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   async function joinRoom(reconnect = false) {
     if (!roomsAvailable || !session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
+    if (typeof __VITEHUB_HOSTED_COMMENTS__ !== "undefined" && __VITEHUB_HOSTED_COMMENTS__) return
     const join = ++joins
     const realtime = await loadRealtime().catch(() => undefined)
     if (!realtime || join !== joins || !host.isConnected || context?.signal.aborted) return

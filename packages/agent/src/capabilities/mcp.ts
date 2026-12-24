@@ -63,7 +63,8 @@ function serverAppliesToChannel(context: Pick<AgentCapabilityRuntimeContext, "co
 
 const connectionConfigSchema = v.looseObject({ connection: v.string(), transport: v.optional(v.looseObject({})) })
 
-async function withMcpConnection(context: AgentCapabilityContext, server: string, config: McpClientConfig | McpConnectionServerConfig): Promise<{ binding: McpToolServerConnection, config: McpClientConfig } | null> {
+/** Send the requests of a server config through its Connection, which adds the credential and checks access. */
+export async function withMcpConnection(context: AgentCapabilityContext, server: string, config: McpClientConfig | McpConnectionServerConfig): Promise<{ binding: McpToolServerConnection, config: McpClientConfig } | null> {
   const name = v.safeParse(connectionNameSchema, config.connection)
   if (!name.success) {
     throw agentDiagnostics.AGENT_R0083({ message: `[vitehub] mcp({ servers }) server "${server}" requires a non-empty connection name.` })

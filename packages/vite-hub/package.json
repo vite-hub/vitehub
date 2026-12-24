@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -672,6 +672,31 @@
       "import": "./dist/forge.js",
       "default": "./dist/forge.js"
     },
+    "./flags": {
+      "types": "./dist/flags.d.ts",
+      "import": "./dist/flags.js",
+      "default": "./dist/flags.js"
+    },
+    "./flags/database": {
+      "types": "./dist/flags/database.d.ts",
+      "import": "./dist/flags/database.js",
+      "default": "./dist/flags/database.js"
+    },
+    "./flags/operations": {
+      "types": "./dist/flags/operations.d.ts",
+      "import": "./dist/flags/operations.js",
+      "default": "./dist/flags/operations.js"
+    },
+    "./flags/runtime": {
+      "types": "./dist/flags/runtime.d.ts",
+      "import": "./dist/flags/runtime.js",
+      "default": "./dist/flags/runtime.js"
+    },
+    "./flags/vue": {
+      "types": "./dist/flags/vue.d.ts",
+      "import": "./dist/flags/vue.js",
+      "default": "./dist/flags/vue.js"
+    },
     "./forms": {
       "types": "./dist/forms.d.ts",
       "import": "./dist/forms.js",
@@ -1313,6 +1338,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1350,7 +1376,7 @@
     "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
-    "is-mcp-ok": "https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f",
+    "is-mcp-ok": "catalog:runtime",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",
@@ -1407,6 +1433,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1545,6 +1572,9 @@
       "optional": true
     },
     "@vite-hub/email": {
+      "optional": true
+    },
+    "@vite-hub/flags": {
       "optional": true
     },
     "@vite-hub/forge": {
