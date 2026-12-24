@@ -1,6 +1,6 @@
 # @vite-hub/payments
 
-`@vite-hub/payments` takes one-time payments with Stripe Checkout, stores each order in your ViteHub Database, and runs `onPaid` until it returns (skipping repeat events once it succeeds). For subscriptions, use the `stripe()` plugin from `@better-auth/stripe` in Auth. See the [Payments docs](https://vitehub.dev/docs/payments) for ViteHub app setup and guides.
+`@vite-hub/payments` takes one-time payments with Stripe Checkout, stores each order in your ViteHub Database, and runs `onPaid` until it returns (skipping repeat events after it succeeds). For subscriptions, use the `stripe()` plugin from `@better-auth/stripe` in Auth. See the [Payments docs](https://vitehub.dev/docs/payments) for ViteHub app setup and guides.
 
 ## Exports
 
@@ -32,7 +32,7 @@ Open a Checkout Session from a route. Pass a unique `order` id (1 to 200 charact
 ```ts [buy.ts]
 import { payments } from "@vite-hub/payments"
 
-export async function startCheckout(request: Request, userId?: string) {
+export async function startCheckout(userId?: string) {
   const [error, checkout] = await payments.checkout({
     order: `order-${crypto.randomUUID()}`,
     amount: 1990,
@@ -43,7 +43,7 @@ export async function startCheckout(request: Request, userId?: string) {
     cancelUrl: "https://example.com/cart",
   })
   if (error) return Response.json({ error: error.message }, { status: error.status ?? 500 })
-  return Response.redirect(new URL(checkout.url, request.url), 303)
+  return Response.redirect(checkout.url, 303)
 }
 ```
 
@@ -52,7 +52,7 @@ export async function startCheckout(request: Request, userId?: string) {
 - `checkout()` writes the `open` row before calling Stripe and sends an `Idempotency-Key` made from a digest of the order, the attempt, and a digest of the request body. A call with other parameters after a lost response gets a new session instead of a Stripe `400`. A second call for an open order reuses its session. A paid order returns `PAYMENTS_ALREADY_PAID`.
 - Stripe sends events to `POST <base>_vitehub/payments/webhook`. The route checks the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET` and finds the order by its Checkout Session id. An event for an unknown session answers `200`.
 - `checkout.session.completed` and `checkout.session.async_payment_succeeded` mark the order `paid` when the payment status is `paid` or `no_payment_required`. The row keeps the amount that Stripe took, so a discount or a free order completes. A paid session in another currency answers `200`, skips `onPaid`, and holds the order `open` with no checkout URL and the reason in `lastError`.
-- Then `onPaid` runs. While it runs, the row is claimed for 5 minutes, and the same event answers `409` so Stripe sends it again later. When `onPaid` returns, the order is `fulfilled`. When it throws or the process stops, the next delivery after the claim ends runs it again with a higher `attempts`. An `onPaid` that runs longer than 5 minutes can run two times at the same moment. Stripe retries an event for up to 3 days in live mode; after that, `vitehub payments retry <order>` runs `onPaid` for an unheld `paid` order, returns a `fulfilled` order unchanged, and returns `PAYMENTS_RETRY_REFUSED` with the reason for an `open`, `failed`, `refunded`, or held order.
+- Then `onPaid` runs. While it runs, the row is claimed for 5 minutes, and the same event answers `409` so Stripe sends it again later. When `onPaid` returns, the order is `fulfilled`. When `onPaid` throws, the claim ends at once and the next delivery runs it again with a higher `attempts`. Only when the process stops inside `onPaid` does the next delivery wait until the 5-minute claim ends. An `onPaid` that runs longer than 5 minutes can run two times at the same moment. Stripe retries an event for up to 3 days in live mode; after that, `vitehub payments retry <order>` runs `onPaid` for an unheld `paid` order, returns a `fulfilled` order unchanged, and returns `PAYMENTS_RETRY_REFUSED` with the reason for an `open`, `failed`, `refunded`, or held order.
 - `checkout.session.expired` and `checkout.session.async_payment_failed` mark the order `failed` only while it is `open` with that session. A late event does not change a paid order. A paid event that comes after the failed event of the same session still runs `onPaid`. A new checkout clears the old session, so its events do not change the new attempt.
 - When the clock says a session expired, `checkout()` asks Stripe first. `complete` returns `PAYMENTS_PROCESSING` and keeps the session, `expired` opens a new session, and `open` keeps the session. A processing bank payment keeps its session until `async_payment_failed`.
 - `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe. The charge carries the order id and the creation time of its row in metadata, so a refund that comes before the paid event still finds the order. After a full refund, the paid event does not run `onPaid`. After a partial one, `onPaid` runs and gets `refundedAmount`. A refund of a charge that ViteHub did not open answers `200` and changes nothing.
@@ -60,4 +60,4 @@ export async function startCheckout(request: Request, userId?: string) {
 
 ## Local driver and webhook testing
 
-A development server without `STRIPE_SECRET_KEY` serves a local pay page instead of Stripe. Its **Pay** button calls the same completion code as the webhook route, with no signed event, so `onPaid` runs as in production. To test real Stripe webhooks locally, set a test `STRIPE_SECRET_KEY` (`sk_test_…`), run `stripe listen --forward-to localhost:3000/_vitehub/payments/webhook`, and put the printed signing secret in `STRIPE_WEBHOOK_SECRET`. A built app never has the local page: without a key, `checkout()` returns `PAYMENTS_NOT_CONFIGURED`.
+A development server without `STRIPE_SECRET_KEY` serves a local pay page instead of Stripe, returning an absolute `checkout.url` on the origin of `successUrl`. Its **Pay** button calls the same completion code as the webhook route, with no signed event, so `onPaid` runs as in production. To test real Stripe webhooks locally, set a test `STRIPE_SECRET_KEY` (`sk_test_…`), run `stripe listen --forward-to localhost:3000/_vitehub/payments/webhook`, and put the printed signing secret in `STRIPE_WEBHOOK_SECRET`. A built app never has the local page: without a key, `checkout()` returns `PAYMENTS_NOT_CONFIGURED`.

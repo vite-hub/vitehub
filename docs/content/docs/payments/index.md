@@ -3,7 +3,7 @@ title: Payments
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Take one-time payments with Stripe Checkout, keep each order in your Database, and deliver paid orders with retries.
+description: Take one-time payments with Stripe Checkout, keep each order in your Database, and run your paid hook until it succeeds.
 navigation.order: 1
 icon: i-lucide-credit-card
 ---
@@ -17,7 +17,7 @@ icon: i-lucide-credit-card
 | You need | Use |
 | --- | --- |
 | One-time Stripe Checkout payments for orders that your app owns | Payments |
-| A paid hook that retries on failure and skips repeats after it returns | Payments |
+| A paid hook that runs until it succeeds and skips repeats after it returns | Payments |
 | Subscriptions and their billing portal | [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth |
 | Invoices | The Stripe API |
 | Webhooks from other services | [Webhooks](/docs/webhooks) |
@@ -40,7 +40,7 @@ Payments runs on every host with a ViteHub [Database](/docs/database). Read [Pay
 ## Limits
 
 - One-time payments only. Use [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth for subscriptions, and refund in Stripe.
-- `onPaid` can run again after a crash or error. Make fulfilment safe to run twice, [keyed by the order](/docs/payments/configure#onpaid).
+- `onPaid` runs at least once: it can run again after a crash, error, or 5-minute timeout. Make fulfilment safe to run twice, [keyed by the order](/docs/payments/configure#onpaid).
 
 See [Limits and errors](/docs/payments/limits-and-errors).
 

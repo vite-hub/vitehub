@@ -28,7 +28,7 @@ icon: i-lucide-circle-alert
 In live mode, Stripe retries a webhook for up to 3 days. In a sandbox, it retries 3 more times over a few hours. After that:
 
 - If `onPaid` failed each time, the order stays `paid`. `vitehub payments list --status paid` shows it. Fix the cause, then run `vitehub payments retry <order>` to run `onPaid` again. `payments.retry` returns a `fulfilled` order unchanged and returns [`PAYMENTS_RETRY_REFUSED`](/docs/payments/diagnostics/payments_retry_refused) with the reason when the order is `open`, `failed`, `refunded`, or held by another run.
-- If your endpoint was down and no paid event arrived, the order stays `open`. Resend its `checkout.session.completed` event from the Stripe Dashboard.
+- If your endpoint was down and no paid event arrived, the order stays `open`. Resend its `checkout.session.completed` event from the Stripe Dashboard, or `checkout.session.async_payment_succeeded` for a bank payment that settled later.
 
 ## Long `onPaid` runs
 

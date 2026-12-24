@@ -107,7 +107,7 @@ export default defineAuth(({ env }) => ({
 | `name` | The line that the payer saw. |
 | `attempts` | `1` on the first run, then `2`, `3`, and so on. |
 
-ViteHub marks the order `fulfilled` when `onPaid` returns, and ignores repeated Stripe events after that. When `onPaid` throws, the webhook answers `500` and Stripe sends the event again later. When the process crashes inside `onPaid`, ViteHub holds the order for 5 minutes, then the next Stripe retry runs `onPaid` again. An `onPaid` that runs longer than 5 minutes can also overlap the next retry. See [Long `onPaid` runs](/docs/payments/limits-and-errors#long-onpaid-runs).
+ViteHub marks the order `fulfilled` when `onPaid` returns, and ignores repeated Stripe events after that. When `onPaid` throws, ViteHub releases the claim right away, the webhook answers `500`, and the next Stripe retry or `payments retry` runs `onPaid` again. Only when the process crashes inside `onPaid` does ViteHub hold the order for 5 minutes before the next retry can run it again. An `onPaid` that runs longer than 5 minutes can also overlap the next retry. See [Long `onPaid` runs](/docs/payments/limits-and-errors#long-onpaid-runs).
 
 Because a crash or timeout can run `onPaid` a second time, write fulfilment that is safe to run twice, keyed by `payment.order`:
 
@@ -173,4 +173,4 @@ export default defineEventHandler(async () => {
 })
 ```
 
-ViteHub always sets `mode`, `line_items`, `client_reference_id`, `success_url`, `cancel_url`, and `customer_email`. Your values for these fields do not apply, including nested or bracket forms such as `line_items[1]`. ViteHub also sets the `vitehub_order` and `vitehub_created_at` keys of `metadata` and `payment_intent_data[metadata]` so refunds find their order. You cannot change or clear these keys. Other `metadata` and `payment_intent_data` keys pass through to Stripe.
+ViteHub always sets `mode`, `line_items`, `client_reference_id`, `success_url`, `cancel_url`, and `customer_email`, and drops `after_expiration` (Stripe's session recovery creates a new session id that ViteHub does not track). Your values for these fields do not apply, including nested or bracket forms such as `line_items[1]` or `after_expiration[recovery]`. ViteHub also sets the `vitehub_order` and `vitehub_created_at` keys of `metadata` and `payment_intent_data[metadata]` so refunds find their order. You cannot change or clear these keys. Other `metadata` and `payment_intent_data` keys pass through to Stripe.
