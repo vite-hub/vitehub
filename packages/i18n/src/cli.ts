@@ -194,7 +194,8 @@ export function createI18nCliContributor(resolveConfig: I18nConfigResolver, work
           const refused: { message: string, problem: string }[] = []
           for (const entry of Object.values(catalog)) {
             if (!entry.message || !entry.translation) continue
-            const entryFlags = (entry.extra as { flags?: unknown } | undefined)?.flags
+            const extra: unknown = entry.extra
+            const entryFlags = extra && typeof extra === "object" && "flags" in extra ? extra.flags : undefined
             if (Array.isArray(entryFlags) && entryFlags.includes("fuzzy")) {
               fuzzy++
               continue

@@ -429,11 +429,9 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           const active = new Set(this.getModuleIds())
           inventory.sources = mergeMessages([inventory.sources, ...[...nitroMessages].filter(([id]) => active.has(id)).map(([, messages]) => messages)])
         }
-        const values: Record<string, string> = {
-          [clientIdsMarker]: JSON.stringify(inventory.clientIds),
-          [sourcesMarker]: JSON.stringify(inventory.sources),
-        }
-        return replaceChunk(code, new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"), match => values[match[2]!]!)
+        const clientIds = JSON.stringify(inventory.clientIds)
+        const sources = JSON.stringify(inventory.sources)
+        return replaceChunk(code, new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"), match => match[2] === clientIdsMarker ? clientIds : sources)
       }
       if (!this.environment || !code.includes("__VITEHUB_I18N_CATALOG_")) return
       const sources = manifest.environments[this.environment.name] ?? {}
