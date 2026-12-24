@@ -52,7 +52,7 @@ export const pullNumber = (pull: PullRequestViewThread) => pull.ref.displayNumbe
 
 const count = (total: number) => `${total} ${total === 1 ? "check" : "checks"}`;
 
-export function checksSummary(pull: PullRequestViewThread | undefined, checks: readonly PullRequestViewCheck[] | undefined): (PullRequestViewChecksSummary & { label: string }) | undefined {
+export function checksSummary(pull: PullRequestViewThread | undefined, checks: readonly PullRequestViewCheck[] | undefined): (Omit<PullRequestViewChecksSummary, "state"> & { state: PullRequestViewCheckState; label: string }) | undefined {
   const list = checks ?? [];
   const failed = list.filter(check => check.state === "failure").length;
   const fromList: PullRequestViewChecksSummary | undefined = list.length
@@ -61,6 +61,12 @@ export function checksSummary(pull: PullRequestViewThread | undefined, checks: r
   const summary = pull?.checks ?? fromList;
   if (!summary) return undefined;
   const state = summary.state === "failure" || summary.state === "pending" || summary.state === "success" ? summary.state : "unknown";
+  if (!pull?.checks && state === "success") {
+    const skipped = list.filter(check => check.state === "neutral").length;
+    const passed = list.length - skipped;
+    if (!passed) return { ...summary, state: "neutral", label: `${count(skipped)} skipped` };
+    if (skipped) return { ...summary, state, label: `${count(passed)} passed, ${count(skipped)} skipped` };
+  }
   const label = {
     failure: summary.failed && summary.total ? `${summary.failed} of ${count(summary.total)} failed` : "Checks failed",
     pending: "Checks are running",

@@ -173,6 +173,8 @@ export default named([
       assert.equal(await label("closed"), "Checks failed")
       assert.equal(await label("both"), "Checks are running")
       assert.equal(await label("unknown"), "Checks have no state yet")
+      assert.equal(await label("skipped-list"), "1 check skipped")
+      assert.equal(await label("mixed-list"), "1 check passed, 1 check skipped")
       assert.equal(await label("unknown-list"), "Checks have no state yet")
       assert.equal(await label("hostile-list"), "Checks have no state yet")
       assert.equal(await page.getAttribute(`[data-slot="example-merged"] [data-slot="pull-request-view-checks"]`, "data-checks"), "success")

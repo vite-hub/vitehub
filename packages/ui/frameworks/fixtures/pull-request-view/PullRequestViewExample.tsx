@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PullRequestView } from "../../.generated/react/components/vitehub/pull-request-view/index.ts";
-import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown, unknownChecks } from "./data.ts";
+import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, mixedChecks, skippedChecks, unknown, unknownChecks } from "./data.ts";
 
 export function PullRequestViewExample() {
   const [log, setLog] = useState<string[]>([]);
@@ -31,6 +31,8 @@ export function PullRequestViewExample() {
       <div data-slot="example-merged"><PullRequestView pull={merged} /></div>
       <div data-slot="example-closed"><PullRequestView pull={closed} mergeState="conflicts" /></div>
       <div data-slot="example-both"><PullRequestView pull={both} checks={checks.slice(4, 6)} maxChecks={2} mergeState="behind" /></div>
+      <div data-slot="example-skipped-list"><PullRequestView pull={draft} checks={skippedChecks} /></div>
+      <div data-slot="example-mixed-list"><PullRequestView pull={draft} checks={mixedChecks} /></div>
       <div data-slot="example-unknown-list"><PullRequestView pull={draft} checks={unknownChecks} /></div>
       <div data-slot="example-hostile-list"><PullRequestView pull={draft} checks={hostileChecks} /></div>
       <div data-slot="example-unknown"><PullRequestView pull={unknown} /></div>

@@ -11,6 +11,8 @@ export const checks: PullRequestViewCheck[] = [
   ...[1, 2, 3, 4].map((index): PullRequestViewCheck => ({ name: `test ${index}`, state: "success" })),
 ];
 
+export const skippedChecks: PullRequestViewCheck[] = [{ name: "docs", state: "neutral" }];
+export const mixedChecks: PullRequestViewCheck[] = [...skippedChecks, { name: "lint", state: "success" }];
 export const unknownChecks: PullRequestViewCheck[] = [{ name: "lint", state: "unknown" }];
 
 export const full: PullRequestViewThread = {
