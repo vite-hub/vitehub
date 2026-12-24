@@ -6,6 +6,16 @@ const record = { agentName: "support", completedAt: "2026-12-19T10:02:05.000Z", 
 const entry = (name: string, sequence: number, timestamp: string, attributes: Record<string, unknown>) => ({ attributes, name, sequence, timestamp, type: "run" as const })
 
 describe("agent trace spans", () => {
+  it("prefers recorded tool timing and leaves missing durations unknown", () => {
+    const spans = agentTraceSpans([
+      entry("agent.tool.start", 1, record.createdAt, { "step.id": "a" }),
+      entry("agent.tool.finish", 2, record.completedAt, { "step.id": "a", "tool.durationMs": 12 }),
+      entry("agent.tool.error", 3, record.completedAt, { "step.id": "b", "tool.durationMs": 34 }),
+      entry("agent.tool.finish", 4, record.completedAt, { "step.id": "c" }),
+    ])
+    expect(spans.map(span => span.durationMs)).toEqual([12, 34, undefined])
+  })
+
   it("links native children to the root and preserves their outcomes", () => {
     const events = [
       entry("agent.invocation.start", 1, record.createdAt, {}),

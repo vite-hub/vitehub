@@ -78,7 +78,8 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
     const childId = child ? text(attributes["agent.invocation.child.id"]) ?? text(attributes["agent.invocation.child.run.id"]) : undefined
     const identity = childId ?? text(attributes["otlp.span.id"]) ?? text(attributes["step.id"]) ?? text(attributes["model.call.id"]) ?? text(attributes["approval.id"]) ?? prefix
     const key = `${prefix}:${identity}`
-    const span: AgentTraceSpan = spans.get(key) ?? { id: identity, kind, name: prefix, startedAt: observation.timestamp, status: "running" }
+    const previous = spans.get(key)
+    const span: AgentTraceSpan = previous ?? { id: identity, kind, name: prefix, startedAt: observation.timestamp, status: "running" }
     spans.set(key, span)
     const model = text(attributes["gen_ai.request.model"]) ?? text(attributes["gen_ai.response.model"])
     const tool = text(attributes["gen_ai.tool.name"]) ?? text(attributes["tool.name"])
@@ -94,8 +95,9 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
     }
     const outcome = child ? attributes["agent.invocation.child.status"] : undefined
     span.status = suffix === "error" || outcome === "failed" ? "error" : suffix === "cancelled" || outcome === "cancelled" ? "cancelled" : "ok"
-    const duration = (child ? count(attributes["agent.invocation.child.durationMs"]) : undefined) ?? (Date.parse(observation.timestamp) - Date.parse(span.startedAt))
-    if (Number.isFinite(duration) && duration >= 0) span.durationMs = duration
+    const recorded = child ? count(attributes["agent.invocation.child.durationMs"]) : kind === "tool" ? count(attributes["tool.durationMs"]) : undefined
+    const duration = recorded ?? (previous ? Date.parse(observation.timestamp) - Date.parse(span.startedAt) : undefined)
+    if (duration !== undefined && Number.isFinite(duration) && duration >= 0) span.durationMs = duration
     const inputTokens = count(attributes["gen_ai.usage.input_tokens"])
     const outputTokens = count(attributes["gen_ai.usage.output_tokens"])
     if (inputTokens !== undefined) span.inputTokens = inputTokens

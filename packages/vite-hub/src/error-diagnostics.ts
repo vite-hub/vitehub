@@ -428,6 +428,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Vite server of vite-hub/test did not start in 60 seconds.",
       fix: ({ directory }: { directory: string }) => `Delete ${directory} and run the tests again. To see the server error, run one test file with \`node --import vite-hub/test/register --test-isolation=none <file>\`.`,
     },
+    VITE_HUB_TRACE_IMPORT_DISABLED: {
+      why: "The Agent Invocation journal is disabled. The Console cannot store imported traces.",
+      fix: "Remove `agent.invocations: false` or configure an Agent Invocation journal before importing traces.",
+    },
     VITE_HUB_TRACE_IMPORT_REJECTED: {
       why: ({ reason }: { reason: string }) => `[vitehub] The trace import was rejected: ${reason}`,
       fix: "Pass a file with one OTLP/JSON `resourceSpans` payload per line, such as the output of an OpenTelemetry file exporter. Each payload can hold at most 512 spans.",

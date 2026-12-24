@@ -86,9 +86,10 @@ describe("ingestOtlpTraces", () => {
     const child = span({ name: "chat", parent: root, spanId: "00000000000000a2" })
     expect(await ingestOtlpTraces(store, payload([child]))).toMatchObject({ addedRuns: 1, addedSpans: 1 })
     const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
-    expect(await ingestOtlpTraces(store, payload([child, parent]))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
+    expect(await ingestOtlpTraces(store, payload([child, parent], { "service.name": "root-service" }))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
     const run = await readRun(store, `otlp_${traceId}`)
     expect(run.status).toBe("failed")
+    expect(run.agentName).toBe("root-service")
     expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(4500)
   })
 

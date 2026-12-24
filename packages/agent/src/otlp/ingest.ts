@@ -47,7 +47,7 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
     ...attributes,
     "agent.invocation.id": runId,
     "agent.run.id": runId,
-    ...(root ? {} : { "step.id": span.spanId }),
+    ...(root ? { "gen_ai.agent.name": otlpAgentName(span) } : { "step.id": span.spanId }),
   }
   const observation = (event: Pick<TraceEvent, "name" | "type">, timestamp: string, identity: string, extra: Record<string, unknown> = {}) => ({
     attributes: { ...common, ...extra, [AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]: `otlp:${span.spanId}:${identity}` },

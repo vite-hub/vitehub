@@ -121,6 +121,13 @@ describe("traces operations", () => {
     expect((await call("traces.spans", { id: "otlp_missing" })).status).toBe(404)
   })
 
+  it("keeps the disabled journal empty when a trace import is attempted", async () => {
+    installConsoleInvocations("/project")
+    const response = await call("traces.import", { payload: JSON.parse(capture[0]!) })
+    expect(response.status).toBe(409)
+    expect((await result("traces.list")).value.traces).toEqual([])
+  })
+
   it("rejects a payload that is not OTLP traces, and accepts one above the default body limit", async () => {
     expect((await call("traces.import", { payload: { resourceSpans: "nope" } })).status).toBe(400)
     const payload = JSON.parse(capture[0]!)
