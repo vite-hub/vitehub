@@ -71,7 +71,7 @@ export function PullRequestView({
   const body = text.trim();
   const needsText = !body && !pending;
   const change = (value: string) => {
-    setText(value);
+    if (summary === undefined) setText(value);
     onSummaryChange?.(value);
   };
   const send = (event: PullRequestViewReviewEvent) => {
