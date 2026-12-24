@@ -191,10 +191,12 @@ async function waitForEndpoint(profile: string, child: ChildProcess, timeout: nu
   let timer: ReturnType<typeof setTimeout> | undefined
   const spawnError = new Promise<never>((_resolve, reject) => { rejectSpawn = reject })
   const onError = (error: Error) => rejectSpawn(error)
+  const controller = new AbortController()
   child.once("error", onError)
   try {
     const timedOut = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
+        controller.abort()
         reject(browserProviderError("local", "start Chromium"))
       }, timeout)
     })
@@ -206,13 +208,9 @@ async function waitForEndpoint(profile: string, child: ChildProcess, timeout: nu
           throw browserProviderError("local", "start Chromium", { cause: exitError(child, startupOutput.text()) })
         }
         try {
-          const activePort = await readFile(join(profile, "DevToolsActivePort"), "utf8")
-          const [portText, path] = activePort.split(/\r?\n/)
-          const port = Number(portText)
-          if (!Number.isInteger(port) || port < 1 || port > 65535) {
-            throw browserErrorDiagnostics.BROWSER_R0005({ message: "Chromium reported an invalid debugging port." })
-          }
-          if (path && /^\/devtools\/browser\/[a-zA-Z0-9-]+$/.test(path)) return `ws://127.0.0.1:${port}${path}`
+          const active = await readFile(join(profile, "DevToolsActivePort"), { encoding: "utf8", signal: controller.signal })
+          const match = /^(\d+)\r?\n(\/devtools\/browser\/[a-f0-9-]{36})$/i.exec(active.trim())
+          if (match && Number(match[1]) >= 1 && Number(match[1]) <= 65535) return `ws://127.0.0.1:${match[1]}${match[2]}`
         }
         catch (error) {
           lastError = error
@@ -223,6 +221,7 @@ async function waitForEndpoint(profile: string, child: ChildProcess, timeout: nu
     })()])
   }
   finally {
+    controller.abort()
     if (timer) clearTimeout(timer)
     child.off("error", onError)
     startupOutput.stop()

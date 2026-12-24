@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { agentChannelOperations } from "../../agent/src/operations.ts"
 import { blobOperations } from "../../blob/src/operations.ts"
+import { analyticsOperations } from "../../analytics/src/operations.ts"
 import { bundleOperations } from "../../bundle/src/operations.ts"
 import { commentsOperations } from "../../comments/src/operations.ts"
 import { contentOperations } from "../../content/src/operations.ts"
@@ -24,6 +25,7 @@ import { servedSkillsOperations } from "../src/skills/operations.ts"
 import { taskOperations } from "../src/task/operations.ts"
 
 const contributedOperations = {
+  analyticsOperations,
   agentChannelOperations, blobOperations, bundleOperations, cacheOperations, commentsOperations, contentOperations,
   emailOperations, envOperations, formsOperations, kvOperations, queueOperations, rateLimitOperations, scheduleOperations,
   servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,

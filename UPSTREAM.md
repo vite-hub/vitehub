@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### vite-doctor
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/vite-doctor@0.9.4.patch` | `VITEHUB_GENERATED` | [vite-doctor](https://github.com/words-with-agents/vite-doctor) | Doctor recognizes unwritten plugins under `.vitehub/nuxt-build/nitro` after `nuxt prepare`. |
+
 ### Vite+
 
 | File | Symbol | Upstream | Remove when |
