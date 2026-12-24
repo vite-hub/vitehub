@@ -5,6 +5,7 @@ import {
   onBeforeUnmount,
   onMounted,
   provide,
+  proxyRefs,
   reactive,
   ref,
   shallowRef,
@@ -17,21 +18,12 @@ import {
   type ShallowRef,
 } from "vue";
 import {
-  appCommentsBase,
-  commentsApiCan,
-  commentsGuestUser,
-  createAnchor,
   createCommentsClient,
-  createCommentsRestRequest,
-  onCommentsGuestSaved,
   readCommentsGuest,
-  resolveAnchor,
-  type AnchorPoint,
   type AnchorPosition,
   type AnchorTarget,
   type CommentAnchor,
   type CommentDelivery,
-  type CommentMessage,
   type CommentsClient,
   type CommentsOutboxEntry,
   type CommentsClientStatus,
@@ -42,57 +34,28 @@ import {
   type CreateAnchorOptions,
 } from "@vite-hub/comments/client";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
-import { createCommentVisibility, type CommentVisibility } from "./comment-visibility.ts";
-import { hasDirtyComposer, shakeDirtyComposers } from "../internal/comment-outside.ts";
-import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
+import type { CommentVisibility } from "./comment-visibility.ts";
+import { useSelectedComment } from "../internal/comment-selection.ts";
 import { commentsKey, injectComments } from "../internal/comments-context.ts";
+import {
+  commentsSessionUser,
+  commentThreadKeys,
+  countComments,
+  createCommentsCore,
+  leavingCommentIds,
+  listedComments,
+  markedCommentIds,
+  pageComments,
+  shownCommentIds,
+  type CommentCan,
+  type CommentDraft,
+  type CommentFilterState,
+  type CommentListQuery,
+  type CommentMarksQuery,
+  type CommentScope,
+} from "../internal/comments-core.ts";
 
-/**
- * Each switch shows one kind of thread. Resolved threads stay hidden until `resolved` is on. A resolved thread with a
- * reply since it was resolved also counts as open, so the reply is seen.
- */
-export interface CommentFilterState {
-  open: boolean;
-  resolved: boolean;
-  /** Only threads that the signed-in user started. */
-  mine: boolean;
-}
-
-/** `page` lists the threads of this page. `site` lists the threads of every page. */
-export type CommentScope = "page" | "site";
-
-/** A comment that is being written. It becomes a thread when it is sent. */
-export interface CommentDraft {
-  anchor: CommentAnchor;
-  /** Where the click landed in client coordinates. The pin sits here until its element is measured. */
-  point: AnchorPoint;
-  body: string;
-  mentions: string[];
-  /** Attachment keys, such as Blob keys, that the comment sends. */
-  attachments: string[];
-  /** Files that the composer starts with, such as a screenshot. They upload with the comment, as picked files do. */
-  files?: File[];
-  busy: boolean;
-  error: string | undefined;
-}
-
-/** What the signed-in user may do to a thread. `edit` and `delete` name a message; deleting the first one deletes the thread. */
-export type CommentThreadAction = "reply" | "resolve" | "edit" | "delete";
-
-/** Whether the signed-in user may do `action`. The parts show only the controls that it allows. The server still decides. */
-export type CommentCan = (action: CommentThreadAction, target: { thread: CommentThread; message?: CommentMessage }) => boolean;
-
-/**
- * The permissions that the parts assume without a `can` option: a signed-in user may reply to and resolve any thread,
- * and edit and delete their own messages. Nobody may do anything without a user.
- */
-export function defaultCommentCan(user: CommentUser | undefined): CommentCan {
-  return (action, { message }) => {
-    if (!user) return false;
-    if (action === "edit" || action === "delete") return message?.author.id === user.id;
-    return true;
-  };
-}
+export { defaultCommentCan, draftPositionKey, type CommentCan, type CommentDraft, type CommentFilterState, type CommentScope, type CommentThreadAction } from "../internal/comments-core.ts";
 
 export interface UseCommentsOptions {
   /**
@@ -238,63 +201,18 @@ export interface CommentsState {
   start: () => () => void;
 }
 
-export const draftPositionKey = "draft";
-
-const uiSelector = "[data-comments-ui]";
-const draftComposerSelector = "[data-draft] [data-slot='comment-composer']";
-
-function defaultIgnore(element: Element): boolean {
-  for (let node: Element | null = element; node; ) {
-    if (node.closest(uiSelector)) return true;
-    const root = node.getRootNode();
-    node = root instanceof ShadowRoot ? root.host : null;
-  }
-  return false;
-}
-
-const elementsOf = (event: Event): Element[] => event.composedPath().filter((node): node is Element => node instanceof Element);
-
-function sameSubject(a: CommentSubject, b: CommentSubject): boolean {
-  return a.kind === b.kind && a.id === b.id;
-}
-
-function samePosition(a: AnchorPosition | undefined, b: AnchorPosition | undefined): boolean {
-  if (!a || !b) return a === b;
-  if (a.detached || b.detached) return a.detached === b.detached;
-  return a.element === b.element && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.clipped === b.clipped;
-}
-
-const editableSelector = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='combobox'], [role='searchbox']";
-const isEditable = (path: readonly Element[]): boolean => path.some(element => element.matches(editableSelector));
-
-const someFiles = (files: Blob[] | Promise<Blob[]> | undefined): files is Blob[] | Promise<Blob[]> => files !== undefined && (!Array.isArray(files) || files.length > 0);
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : "The comment could not be sent. Try again.";
-}
-
 /** The comment state of one page. The styled parts, `CommentLayer` and the others, are built on it. */
 export function useComments(options: UseCommentsOptions): CommentsState {
   const client = options.client ?? createCommentsClient();
   const serverUser = shallowRef<CommentUser>();
   const savedGuest = shallowRef(options.client ? undefined : readCommentsGuest());
   const pageCan = shallowRef<CommentsPageCan>();
-  const sessionUser = computed(() => serverUser.value ?? (savedGuest.value ? commentsGuestUser(savedGuest.value) : undefined));
-  const param = options.param ?? "comment";
-  const hotkey = options.hotkey === undefined ? "c" : options.hotkey === false ? false : options.hotkey.toLowerCase();
-  const ignore = options.ignore ?? defaultIgnore;
   const subject = computed(() => toValue(options.subject));
+  const sessionUser = computed(() => commentsSessionUser(serverUser.value, savedGuest.value));
   const user = computed(() => toValue(options.user) ?? client.user ?? sessionUser.value);
   const active = ref(false);
   const scopeValue = ref<CommentScope>("page");
-  const scope = computed({
-    get: () => scopeValue.value,
-    set: (value: CommentScope) => {
-      if (value === scopeValue.value) return;
-      if (hasText()) return block();
-      scopeValue.value = value;
-    },
-  });
+  const scope = computed({ get: () => scopeValue.value, set: (value: CommentScope) => core.setScope(value) });
   const filters = reactive<CommentFilterState>({ open: true, resolved: false, mine: false });
   const status = ref<CommentsClientStatus>(client.status);
   const threads = shallowRef<readonly CommentThread[]>(client.threads);
@@ -304,386 +222,10 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   const openId = ref<string | null>(null);
   const retained = shallowRef<ReadonlyMap<symbol, string>>(new Map());
   const retainedIds = computed(() => new Set(retained.value.values()));
-  const retainMark = (id: string): (() => void) => {
-    const key = Symbol();
-    retained.value = new Map(retained.value).set(key, id);
-    return () => {
-      const next = new Map(retained.value);
-      next.delete(key);
-      retained.value = next;
-    };
-  };
   const hoverId = ref<string | null>(null);
   const listOpen = ref(false);
   const blocked = ref(0);
-
-  const isOpen = (thread: CommentThread): boolean => thread.status === "open";
-  const passes = (thread: CommentThread): boolean => {
-    const shown = (filters.open && isOpen(thread)) || (filters.resolved && thread.status === "resolved");
-    if (!shown) return false;
-    return !filters.mine || thread.author.id === user.value?.id;
-  };
-  const onPage = (thread: CommentThread): boolean => sameSubject(thread.subject, subject.value);
-  const pageThreads = computed(() => threads.value.filter(thread => onPage(thread) && passes(thread)));
-  const listed = computed(() =>
-    threads.value.filter(thread => (scope.value === "site" || onPage(thread)) && passes(thread)),
-  );
-  const scoped = computed(() => threads.value.filter(thread => scope.value === "site" || onPage(thread)));
-  const openThreads = computed(() => scoped.value.filter(isOpen));
-  const counts = computed(() => ({
-    open: openThreads.value.length,
-    resolved: scoped.value.filter(thread => thread.status === "resolved").length,
-  }));
-  const opened = useSelectedComment(threads, openId);
-  watch(opened, thread => {
-    if (thread && thread.id !== openId.value) openId.value = thread.id;
-  }, { flush: "sync" });
-
   const visibility = isRef(options.visibility) ? options.visibility : ref<CommentVisibility>(options.visibility ?? "all");
-  const seen = createCommentVisibility({ visibility: visibility.value, flashMs: options.flashMs });
-  const seenChanges = ref(0);
-  seen.subscribe(() => seenChanges.value++);
-  watch(visibility, value => seen.set(value), { flush: "sync" });
-  const threadKeys = computed(() => new Map(threads.value.map(thread => [thread.id, commentThreadKey(thread)])));
-  const markKey = (id: string) => threadKeys.value.get(id) ?? id;
-  watch(openId, id => seen.open(id === null ? null : markKey(id)), { flush: "sync" });
-  watch(hoverId, id => seen.hover(id === null ? null : markKey(id)), { flush: "sync" });
-  const marked = computed(() => {
-    void seenChanges.value;
-    const ids = new Set(pageThreads.value.map(thread => thread.id));
-    if (opened.value && onPage(opened.value)) ids.add(opened.value.id);
-    for (const thread of threads.value) {
-      const temporary = visibility.value === "hidden" && (seen.isShown(markKey(thread.id)) || seen.leaving.includes(markKey(thread.id)));
-      if (onPage(thread) && (retainedIds.value.has(thread.id) || temporary)) ids.add(thread.id);
-    }
-    return ids;
-  });
-  const shown = computed<ReadonlySet<string>>(() => {
-    void seenChanges.value;
-    if (visibility.value === "all") return marked.value;
-    return new Set([...marked.value].filter(id => seen.isShown(markKey(id)) || retainedIds.value.has(id)));
-  });
-  const leaving = computed<ReadonlySet<string>>(() => {
-    void seenChanges.value;
-    if (!seen.leaving.length) return new Set<string>();
-    return new Set([...marked.value].filter(id => seen.leaving.includes(markKey(id)) && !retainedIds.value.has(id)));
-  });
-  const flash = (id: string): void => seen.flash(markKey(id));
-
-  const root = (): ParentNode => toValue(options.root) ?? document;
-  const uiRoot = (): ParentNode => toValue(options.uiRoot) ?? document;
-
-  function measure(): void {
-    const next = new Map<string, AnchorPosition>();
-    for (const thread of threads.value.filter(thread => marked.value.has(thread.id))) next.set(thread.id, resolveAnchor(thread.anchor, root()));
-    if (draft.value) next.set(draftPositionKey, resolveAnchor(draft.value.anchor, root()));
-    const previous = positions.value;
-    const same = next.size === previous.size && [...next].every(([key, position]) => samePosition(position, previous.get(key)));
-    if (!same) positions.value = next;
-  }
-
-  const hasText = (): boolean => (draft.value?.body.trim().length ?? 0) > 0 || hasDirtyComposer(uiRoot(), draft.value ? undefined : draftComposerSelector);
-  const block = (escape = false): void => {
-    blocked.value++;
-    shakeDirtyComposers(uiRoot(), escape);
-  };
-
-  function enter(): void {
-    if (active.value || !close()) return;
-    active.value = true;
-    const selection = typeof window === "undefined" ? undefined : window.getSelection();
-    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
-      const container = selection.getRangeAt(0).commonAncestorContainer;
-      const element = container instanceof Element ? container : container.parentElement;
-      if (element?.isConnected && !ignore(element)) {
-        const rect = selection.getRangeAt(0).getBoundingClientRect();
-        try {
-          startDraft(selection, { point: { x: rect.left, y: rect.top } });
-          selection.removeAllRanges();
-        } catch {
-          // Ignore unanchorable text selections when starting a draft.
-        }
-      }
-    }
-  }
-  function cancelDraft(): void {
-    draft.value = null;
-  }
-  function close(): boolean {
-    if (hasText()) {
-      block();
-      return false;
-    }
-    openId.value = null;
-    hoverId.value = null;
-    return true;
-  }
-  function exit(escape = false): void {
-    if (hasText()) return block(escape);
-    cancelDraft();
-    close();
-    active.value = false;
-  }
-  function toggle(): void {
-    if (active.value) exit();
-    else enter();
-  }
-
-  function startDraft(target: AnchorTarget, { files, ...anchorOptions }: CreateAnchorOptions & { files?: File[] } = {}): void {
-    if (hasText()) return block();
-    close();
-    const anchor = createAnchor(target, { root: root(), ignore, ...anchorOptions });
-    let point = anchorOptions.point ?? { x: 0, y: 0 };
-    if (target === "page") {
-      point = { x: Math.max(16, window.innerWidth / 2 - 180), y: 96 };
-    } else if ("nodeType" in target) {
-      const box = target.getBoundingClientRect();
-      point = anchorOptions.point ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-    } else if (!("rangeCount" in target) && !("startContainer" in target)) {
-      point = target;
-    }
-    draft.value = { anchor, point, body: "", mentions: [], attachments: [], ...(files?.length ? { files } : {}), busy: false, error: undefined };
-    measure();
-  }
-
-  async function send(sendOptions: { files?: Blob[] | Promise<Blob[]> } = {}): Promise<CommentThread | undefined> {
-    const current = draft.value;
-    const body = current?.body.trim() ?? "";
-    const files = sendOptions.files;
-    const hasFiles = someFiles(files);
-    if (!current || current.busy || (!body && current.attachments.length === 0 && !hasFiles)) return undefined;
-    const submittedBody = current.body;
-    const mentions = [...current.mentions];
-    const attachments = [...current.attachments];
-    const input = {
-      subject: subject.value,
-      anchor: toRaw(current.anchor),
-      body,
-      mentions,
-      ...(attachments.length > 0 ? { attachments } : {}),
-      ...(hasFiles ? { files } : {}),
-    };
-    current.error = undefined;
-    if (client.outbox) {
-      draft.value = null;
-      try {
-        const thread = await client.create(input);
-        flash(thread.id);
-        if (!client.outbox.online && !draft.value && !openId.value) open(thread);
-        return thread;
-      } catch (error) {
-        current.error = describeError(error);
-        if (!draft.value) draft.value = current;
-        return undefined;
-      }
-    }
-    current.busy = true;
-    try {
-      const thread = await client.create(input);
-      current.busy = false;
-      flash(thread.id);
-      if (draft.value === current && current.body === submittedBody && current.mentions.length === mentions.length && current.mentions.every((id, index) => id === mentions[index])) draft.value = null;
-      return thread;
-    } catch (error) {
-      current.busy = false;
-      current.error = describeError(error);
-      return undefined;
-    }
-  }
-
-  let revealTimer: ReturnType<typeof setTimeout> | undefined;
-  function reveal(id: string): void {
-    clearTimeout(revealTimer);
-    let attempts = 0;
-    const tick = (): void => {
-      measure();
-      const position = positions.value.get(id);
-      if (position && !position.detached) {
-        position.element?.scrollIntoView?.({ block: "center" });
-        measure();
-      } else if (++attempts < 20) {
-        revealTimer = setTimeout(tick, 150);
-      }
-    };
-    tick();
-  }
-
-  function open(thread: CommentThread | string, openOptions: { scroll?: boolean } = {}): void {
-    const id = typeof thread === "string" ? thread : thread.id;
-    if (hasText()) return block();
-    cancelDraft();
-    openId.value = id;
-    hoverId.value = null;
-    const found = threads.value.find(entry => entry.id === id);
-    if (found && onPage(found)) {
-      if (openOptions.scroll) reveal(id);
-      else measure();
-    }
-  }
-
-  function link(thread: CommentThread): string {
-    const location = options.location?.() ?? window.location;
-    const base = options.subjectUrl?.(thread.subject) ?? (thread.subject.kind === "page" ? thread.subject.id : location.href);
-    const url = new URL(base, location.origin);
-    url.searchParams.set(param, String(thread.n));
-    const pathname = url.pathname.startsWith("//") ? `/%2F${url.pathname.slice(2)}` : url.pathname;
-    return `${pathname}${url.search}${url.hash}`;
-  }
-
-  let deepLinked = false;
-  function applyDeepLink(): void {
-    if (deepLinked || status.value !== "ready") return;
-    deepLinked = true;
-    const location = options.location?.() ?? window.location;
-    const n = Number(new URLSearchParams(location.search).get(param));
-    if (!Number.isInteger(n) || n < 1) return;
-    const thread = threads.value.find(entry => entry.n === n && onPage(entry));
-    if (!thread) return;
-    if (thread.status === "resolved") filters.resolved = true;
-    filters.mine = false;
-    open(thread, { scroll: true });
-  }
-
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing || event.repeat) return;
-    const path = elementsOf(event);
-    const origin = path[0];
-    if (event.key === "Escape") {
-      if (path.some(element => element.matches("[data-slot='comment-composer']"))) return;
-      if (active.value || draft.value || openId.value) exit(true);
-      return;
-    }
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isEditable(path)) return;
-    if (event.key === "Enter" && active.value && origin && !path.some(ignore) && origin !== document.body && origin !== document.documentElement) {
-      event.preventDefault();
-      try {
-        startDraft(origin);
-      } catch {
-        // Ignore unanchorable keyboard targets when starting a draft.
-      }
-      return;
-    }
-    if (hotkey === false || event.key.toLowerCase() !== hotkey) return;
-    event.preventDefault();
-    toggle();
-  }
-
-  function start(): () => void {
-    const stops: Array<() => void> = [];
-    client.query = scope.value === "page" ? { subject: subject.value } : {};
-    stops.push(client.onChange(() => {
-      status.value = client.status;
-      threads.value = client.threads;
-      outboxEntries.value = client.outbox?.entries ?? [];
-    }));
-    status.value = client.status;
-    threads.value = client.threads;
-    stops.push(client.start());
-    if (!options.client) {
-      const request = createCommentsRestRequest({ base: appCommentsBase(), guest: readCommentsGuest });
-      stops.push(watch([() => subject.value.kind, () => subject.value.id], ([kind, id], _, onCleanup) => {
-        pageCan.value = undefined;
-        const controller = new AbortController();
-        onCleanup(() => controller.abort());
-        const query = new URLSearchParams({ subjectKind: kind, subjectId: id });
-        request<{ user: CommentUser | null; can?: CommentsPageCan }>(`/session?${query}`, { signal: controller.signal })
-          .then(({ data }) => {
-            if (controller.signal.aborted) return;
-            serverUser.value = data.user ?? undefined;
-            pageCan.value = data.can;
-          }, () => {});
-      }, { immediate: true }));
-      stops.push(onCommentsGuestSaved((guest) => {
-        savedGuest.value = guest;
-      }));
-    }
-    document.addEventListener("keydown", onKeydown);
-    stops.push(() => document.removeEventListener("keydown", onKeydown));
-
-    let frame = 0;
-    const schedule = (): void => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        measure();
-      });
-    };
-    window.addEventListener("scroll", schedule, { capture: true, passive: true });
-    window.addEventListener("resize", schedule);
-    window.addEventListener("load", schedule, { capture: true });
-    document.fonts?.addEventListener("loadingdone", schedule);
-    const onPopstate = (): void => {
-      deepLinked = false;
-      applyDeepLink();
-    };
-    window.addEventListener("popstate", onPopstate);
-    stops.push(watch(() => options.location?.().search, onPopstate));
-    const observer = new MutationObserver(records => {
-      if (records.every(record => record.target instanceof Element && defaultIgnore(record.target))) return;
-      schedule();
-    });
-    const observeOptions = {
-      attributes: true,
-      characterData: true,
-      childList: true,
-      subtree: true,
-    };
-    stops.push(watch(root, value => {
-      observer.disconnect();
-      observer.observe(document.documentElement, observeOptions);
-      if (value !== document) observer.observe(value, observeOptions);
-      schedule();
-    }, { immediate: true, flush: "post" }));
-    const resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
-    const watched = new Set<Element>();
-    const follow = (): void => {
-      const now = new Set<Element>();
-      for (const position of positions.value.values()) if (!position.detached && position.element) now.add(position.element);
-      for (const element of watched) {
-        if (!now.has(element)) {
-          resizes?.unobserve(element);
-          watched.delete(element);
-        }
-      }
-      for (const element of now) {
-        if (!watched.has(element)) {
-          resizes?.observe(element);
-          watched.add(element);
-        }
-      }
-    };
-    stops.push(() => {
-      window.removeEventListener("scroll", schedule, { capture: true });
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("load", schedule, { capture: true });
-      window.removeEventListener("popstate", onPopstate);
-      document.fonts?.removeEventListener("loadingdone", schedule);
-      observer.disconnect();
-      resizes?.disconnect();
-      clearTimeout(revealTimer);
-      if (frame) cancelAnimationFrame(frame);
-      seen.stop();
-    });
-
-    stops.push(watch(positions, follow, { flush: "post" }));
-    stops.push(watch(
-      [marked, () => draft.value?.anchor, openId],
-      () => measure(),
-      { flush: "post" },
-    ));
-    stops.push(watch(() => status.value === "ready", ready => ready && applyDeepLink(), { immediate: true }));
-    stops.push(watch(() => `${subject.value.kind}\u0000${subject.value.id}\u0000${scope.value}`, () => {
-      client.query = scope.value === "page" ? { subject: subject.value } : {};
-      cancelDraft();
-      openId.value = null;
-      hoverId.value = null;
-      deepLinked = false;
-      client.refresh().catch(() => undefined);
-    }));
-    return () => {
-      for (const stop of stops.splice(0)) stop();
-    };
-  }
 
   const found = shallowRef<ReadonlyMap<string, CommentUser>>(new Map());
   const people = computed(() => {
@@ -703,48 +245,103 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     add(user.value);
     return [...known.values()];
   });
-  async function users(query: string, threadId?: string): Promise<CommentUser[]> {
-    const result = await client.users({ query, ...(threadId ? { threadId } : { subject: subject.value }) });
-    if (result.some(person => found.value.get(person.id) !== person)) {
-      const next = new Map(found.value);
-      for (const person of result) next.set(person.id, person);
-      found.value = next;
-    }
-    return result;
-  }
 
-  const apiCan: CommentCan = (action, target) => commentsApiCan(user.value, pageCan.value, action, target);
-  const can: CommentCan = (action, target) => user.value !== undefined && (options.can ?? (options.client ? defaultCommentCan(user.value) : apiCan))(action, target);
-
-  const outbox: CommentsOutboxState = {
-    enabled: client.outbox !== undefined,
-    queued: computed(() => outboxEntries.value.filter(entry => entry.status !== "failed")),
-    failures: computed(() => outboxEntries.value.filter(entry => entry.status === "failed")),
-    delivery(threadId, messageId) {
-      const thread = threads.value.find(item => item.id === threadId);
-      return messageId === undefined ? thread?.delivery : thread?.messages.find(item => item.id === messageId)?.delivery;
+  const query: CommentListQuery = {
+    filters,
+    get scope() {
+      return scope.value;
     },
-    retry: async id => client.outbox?.retry(id),
-    dismiss: async id => (await client.outbox?.dismiss(id)) ?? false,
-    edit: async (id, body, mentions) => (await client.outbox?.edit(id, body, mentions)) ?? false,
+    get subject() {
+      return subject.value;
+    },
+    get userId() {
+      return user.value?.id;
+    },
   };
+  const pageThreads = computed(() => pageComments(threads.value, query));
+  const listed = computed(() => listedComments(threads.value, query));
+  const tally = computed(() => countComments(threads.value, query));
+  const opened = useSelectedComment(threads, openId);
+  const threadKeys = computed(() => commentThreadKeys(threads.value));
+  const markKey = (id: string) => threadKeys.value.get(id) ?? id;
+
+  const core = createCommentsCore({
+    client,
+    session: !options.client,
+    view: proxyRefs({ active, scope: scopeValue, filters, status, threads, outboxEntries, positions, draft, openId, hoverId, blocked, retained, found, serverUser, savedGuest, pageCan }),
+    options,
+    visibility: visibility.value,
+    subject: () => subject.value,
+    user: () => user.value,
+    marked: () => marked.value,
+    keyOf: markKey,
+    root: () => toValue(options.root),
+    uiRoot: () => toValue(options.uiRoot),
+    plain: toRaw,
+  });
+  const { seen } = core;
+  const seenChanges = ref(0);
+  seen.subscribe(() => seenChanges.value++);
+  watch(opened, core.sync.opened, { flush: "sync" });
+  watch(visibility, value => seen.set(value), { flush: "sync" });
+  watch(openId, id => seen.open(id === null ? null : markKey(id)), { flush: "sync" });
+  watch(hoverId, id => seen.hover(id === null ? null : markKey(id)), { flush: "sync" });
+  const marks: CommentMarksQuery = {
+    keyOf: markKey,
+    seen,
+    get retained() {
+      return retainedIds.value;
+    },
+    get visibility() {
+      return visibility.value;
+    },
+  };
+  const marked = computed(() => {
+    void seenChanges.value;
+    return markedCommentIds(threads.value, { subject: subject.value, pageThreads: pageThreads.value, opened: opened.value }, marks);
+  });
+  const shown = computed<ReadonlySet<string>>(() => {
+    void seenChanges.value;
+    return shownCommentIds(() => marked.value, marks);
+  });
+  const leaving = computed<ReadonlySet<string>>(() => {
+    void seenChanges.value;
+    return leavingCommentIds(() => marked.value, marks);
+  });
+
+  function start(): () => void {
+    const stops = [core.connect()];
+    if (!options.client) stops.push(watch([() => subject.value.kind, () => subject.value.id], (_now, _before, onCleanup) => onCleanup(core.sync.session()), { immediate: true }));
+    stops.push(watch(() => options.location?.().search, core.sync.location));
+    stops.push(watch(() => toValue(options.root) ?? document, core.sync.root, { immediate: true, flush: "post" }));
+    stops.push(watch(positions, core.sync.positions, { flush: "post" }));
+    stops.push(watch([marked, () => draft.value?.anchor, openId], () => core.actions.measure(), { flush: "post" }));
+    stops.push(watch(() => status.value === "ready", core.sync.ready, { immediate: true }));
+    stops.push(watch(() => `${subject.value.kind}\u0000${subject.value.id}\u0000${scope.value}`, core.sync.query));
+    return () => {
+      for (const stop of stops.splice(0)) stop();
+    };
+  }
 
   const state: CommentsState = {
     client,
     subject,
     user,
-    can,
     people,
     active,
     scope,
     filters,
     status,
     threads,
-    outbox,
+    outbox: {
+      ...core.outbox,
+      queued: computed(() => outboxEntries.value.filter(entry => entry.status !== "failed")),
+      failures: computed(() => outboxEntries.value.filter(entry => entry.status === "failed")),
+    },
     pageThreads,
     listed,
-    openThreads,
-    counts,
+    openThreads: computed(() => tally.value.openThreads),
+    counts: computed(() => tally.value.counts),
     positions,
     draft,
     openId,
@@ -755,41 +352,8 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     visibility,
     shown,
     leaving,
-    retainMark,
     isShown: id => shown.value.has(id),
-    flash,
-    enter,
-    exit,
-    toggle,
-    startDraft,
-    cancelDraft,
-    send,
-    open,
-    close,
-    create: async ({ anchor = { kind: "page" }, attachments, body, files, mentions }) => {
-      const thread = await client.create({ subject: subject.value, anchor, body, mentions, ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
-      flash(thread.id);
-      return thread;
-    },
-    reply: async (threadId, body, mentions, attachments, files) => {
-      const thread = await client.reply({ threadId, body, mentions, ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
-      flash(threadId);
-      return thread;
-    },
-    edit: (threadId, messageId, body, mentions) => client.edit({ threadId, messageId, body, mentions }),
-    remove: async (threadId, messageId) => {
-      const next = await client.delete({ threadId, messageId });
-      if (!next && openId.value === threadId) {
-        openId.value = null;
-        hoverId.value = null;
-      }
-      return next;
-    },
-    resolve: threadId => client.resolve({ threadId }),
-    reopen: threadId => client.reopen({ threadId }),
-    users,
-    link,
-    measure,
+    ...core.actions,
     start,
   };
 

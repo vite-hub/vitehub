@@ -2,6 +2,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDelay } from "@vite-hub/runtime/duration"
 import { withRetryable } from "@vite-hub/runtime"
 
+import { posthogCapabilities } from "./capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
 import { customEmailCapabilities, unresolvedEmailCapabilities } from "./driver-capabilities.ts"
@@ -53,14 +54,16 @@ function missingEnvDetail(error: EmailProviderError): string | undefined {
 
 const optionFlags = ["idempotencyKey", "metadata", "delay", "tags"] as const
 
-function recipientCount(message: EmailMessage): number {
-  return [message.to, message.cc, message.bcc].reduce((count, list) => count + (list === undefined ? 0 : Array.isArray(list) ? list.length : 1), 0)
+function listLength(list: EmailMessage["cc"]): number {
+  return list === undefined ? 0 : Array.isArray(list) ? list.length : 1
 }
 
 function unsupportedOption(message: EmailMessage, capabilities: EmailCapabilities): keyof EmailCapabilities | undefined {
   const option = optionFlags.find(flag => message[flag] !== undefined && !capabilities[flag])
   if (option) return option
-  return !capabilities.multipleRecipients && recipientCount(message) > 1 ? "multipleRecipients" : undefined
+  if (capabilities.multipleRecipients) return undefined
+  const copies = capabilities === posthogCapabilities ? 0 : listLength(message.cc) + listLength(message.bcc)
+  return listLength(message.to) + copies > 1 ? "multipleRecipients" : undefined
 }
 
 export function sendError(error: unknown, driver: string): EmailError {

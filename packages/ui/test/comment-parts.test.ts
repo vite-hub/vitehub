@@ -599,6 +599,14 @@ describe("composer attachments", () => {
     expect(chips.map((chip) => chip.get("[data-slot=attachment-title]").text())).toEqual(["notes.txt"]);
   });
 
+  it("removes the selected occurrence of a repeated picture", async () => {
+    const wrapper = mountComposer({ files: [shot, notes, shot] });
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-image-stack-toggle]").trigger("click");
+    await wrapper.findAll("button[aria-label='Remove shot.png']")[1]!.trigger("click");
+    expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[shot, notes]]);
+  });
+
   it("removes a picture from the stack", async () => {
     const wrapper = mountComposer({ files: [shot, notes] });
     await flushPromises();

@@ -1,9 +1,7 @@
-import type { MarkdownProps } from "@comark/vue";
+import type { ComarkPlugin } from "comark";
 import { foldName, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
 import type MarkdownIt from "markdown-it";
 import { displayName } from "../../registry/comments/person.ts";
-
-type ComarkPlugin = NonNullable<MarkdownProps["plugins"]>[number];
 
 /** The tag of a mention chip in a rendered message. */
 export const mentionTag = "comment-mention";
