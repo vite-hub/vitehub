@@ -17,7 +17,7 @@ export function contentNotFound(collection: string, id: string): ViteHubError {
   const error = new ViteHubError("CONTENT_NOT_FOUND", `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} does not exist.`, {
     details: { collection, id },
   })
-  return withStatus(error, 404, `List the ids of the collection with \`vitehub content status ${collection}\`. A deleted document is in \`trash()\` of the collection until you restore it with \`restore(id)\`.`)
+  return withStatus(error, 404, `List the ids of the collection with \`vitehub content status ${collection}\`. On stores with trash, check \`trash()\` and use \`restore(id)\`. On GitHub, find a revision in \`revisions()\` and use \`restore(id, revision)\`.`)
 }
 
 export function conflictRef(error: unknown): unknown {

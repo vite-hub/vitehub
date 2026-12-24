@@ -144,7 +144,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0060: {
-      fix: "Fix the file that the message names so it parses. Run `vitehub content check` to list every file that does not parse.",
+      fix: "Fix the file that the message names so it parses. Run `vitehub content check` to check for more parse errors.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0061: {
