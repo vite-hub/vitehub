@@ -220,8 +220,9 @@ function differences(expected, actual) {
 const scripts = Object.fromEntries(await Promise.all(examples.map(async example => [example, await stepsOf(example)])))
 const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
 const used = new Set()
+const covers = (item, example) => !item.example || [item.example].flat().includes(example)
 const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
-  const entry = allowed.find(item => item.field === "logs" && item.example === example && item.framework === framework && log.includes(item.match))
+  const entry = allowed.find(item => item.field === "logs" && covers(item, example) && item.framework === framework && log.includes(item.match))
   if (entry) used.add(entry)
   return !entry
 })
@@ -236,7 +237,7 @@ for (const example of examples) {
       const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode, script)))
       const failures = []
       const leftover = (framework, match) => {
-        const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "unmount" && item.match === match)
+        const entry = allowed.find(item => covers(item, example) && item.framework === framework && item.field === "unmount" && item.match === match)
         if (entry) used.add(entry)
         return entry
       }
@@ -248,7 +249,7 @@ for (const example of examples) {
           if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
           const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
           if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
-          const entries = field => allowed.filter(item => (!item.example || item.example === example) && item.framework === framework && item.field === field)
+          const entries = field => allowed.filter(item => covers(item, example) && item.framework === framework && item.field === field)
           const moved = (step, field, line, wanted) => {
             if (wanted === undefined || line === wanted) return line
             const entry = entries(field).find(item => item.port !== undefined && (!item.step || item.step === step) && wanted.replace(item.reference, item.port) === line)
@@ -265,6 +266,7 @@ for (const example of examples) {
             ...step,
             accessibility: step.accessibility.map((line, row) => moved(step.step, "accessibility", line, expected.steps[index].accessibility[row])),
             focus: moved(step.step, "focus", step.focus, expected.steps[index].focus),
+            resources: step.resources.map((line, row) => line !== expected.steps[index].resources[row] && accepted("resources", step.step, line) ? expected.steps[index].resources[row] : line),
             styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
               const base = expected.steps[index]?.styles[part]
               if (!base) return [part, values]

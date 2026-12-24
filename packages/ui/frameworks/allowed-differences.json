@@ -35,24 +35,72 @@
   },
   {
     "framework": "vue",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "relative-time",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 1",
-    "example": "progress",
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it. It is not a listener of the Progress component."
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
     "framework": "react",
     "field": "unmount",
     "match": "media query listeners: 1",
-    "example": "progress",
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it. It is not a listener of the Progress component."
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
     "framework": "svelte",
     "field": "unmount",
     "match": "media query listeners: 1",
-    "example": "progress",
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it. It is not a listener of the Progress component."
+    "example": [
+      "code-block",
+      "copy-button",
+      "drop-field",
+      "hold-to-delete",
+      "inline-edit",
+      "motion",
+      "progress",
+      "sync-status"
+    ],
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -65,27 +113,6 @@
     "field": "tree",
     "match": "option selected",
     "reason": "Svelte writes the selected attribute on the option that matches a select's value; Vue sets only the select's value property. The attribute marks the option a form reset goes back to. The chosen option is the same: the check compares the select's live value on its own line."
-  },
-  {
-    "framework": "vue",
-    "field": "logs",
-    "match": "The trigger has no accessible name",
-    "example": "relative-time",
-    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
-  },
-  {
-    "framework": "react",
-    "field": "logs",
-    "match": "The trigger has no accessible name",
-    "example": "relative-time",
-    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
-  },
-  {
-    "framework": "svelte",
-    "field": "logs",
-    "match": "The trigger has no accessible name",
-    "example": "relative-time",
-    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "svelte",
@@ -117,5 +144,12 @@
     "reference": " type=\"text\" value=\"alpha\">",
     "port": " type=\"text\" value=\"beta\">",
     "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "motion",
+    "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
   }
 ]
