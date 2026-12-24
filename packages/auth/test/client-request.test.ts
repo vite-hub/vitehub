@@ -7,6 +7,7 @@ import { defineAuth } from "../src/definition.ts"
 import { handleAuthRequest, requireAuth, requireAuthorization, resetAuth } from "../src/internal/server.ts"
 import { resolveAuthOptions } from "../src/runtime-options.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
 
 import type { AuthDefinition } from "../src/types.ts"
 
@@ -19,13 +20,9 @@ afterEach(() => {
 })
 
 async function signUp(definition: AuthDefinition, url: string, headers: Record<string, string>): Promise<string> {
-  const response = await handleAuthRequest(definition, new Request(`${url}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin: site, ...headers },
-    method: "POST",
-  }))
+  const response = await handleAuthRequest(definition, signUpRequest(url, {}, { origin: site, ...headers }))
   expect(response.status).toBe(200)
-  const cookie = response.headers.getSetCookie().map(value => value.split(";", 1)[0]!).join("; ")
+  const cookie = cookieHeader(response)
   expect(cookie).toContain("__Secure-better-auth.session_token=")
   return cookie
 }
@@ -40,7 +37,7 @@ async function serve(client: Request, handle: () => Promise<void>): Promise<void
 }
 
 type Database = ReturnType<typeof memoryAdapter>
-const memory = () => memoryAdapter({ account: [], session: [], user: [], verification: [] })
+const memory = () => memoryAdapter(memoryTables())
 const options = (database: Database) => ({ database, emailAndPassword: { enabled: true }, secret })
 
 describe("server Auth helpers in a request that the server serves in process", () => {

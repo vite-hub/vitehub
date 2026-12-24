@@ -599,6 +599,37 @@ it.each([false, true])("scans past repeated authors for mention suggestions (hid
   })
 })
 
+it("suggests the right agent by username even when two names match", async () => {
+  const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
+  const people = [agent, { id: "person", name: "Reviewer", username: "review" }]
+  setup(defineComments({ authorize: () => true, people: { byIds: () => [], search: () => people } }))
+  expect(await call("comments.users", { query: "review-2" })).toEqual({ ok: true, output: [agent] })
+})
+
+it("binds a username to its recipient on create, reply, list and edit across renames", async () => {
+  const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
+  const person = { id: "person", name: "Reviewer", username: "review" }
+  const users = [agent, person]
+  const onMention = vi.fn()
+  setup(defineComments({ authorize: () => true, onMention, people: { byIds: ids => users.filter(user => ids.includes(user.id)), search: () => users } }))
+  for (const body of ["@review-2", "@Reviewer", "text@review"]) {
+    expect(await call("comments.create", { ...input, body, mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  }
+  const thread = await create(member, { ...input, body: "Hi @review!", mentions: [person.id] })
+  const message = thread.messages[0]!
+  expect(message).toMatchObject({ mentions: ["person"], mentionNames: { person: "review" } })
+  expect(await call("comments.reply", { threadId: thread.id, body: "@review-2", mentions: [agent.id] })).toMatchObject({ ok: true })
+  expect(await call("comments.list", { mentions: true }, agent)).toMatchObject({ ok: true, output: [{ messages: [{ id: message.id }, { mentionNames: { session: "review-2" } }] }] })
+  person.username = "renamed"
+  agent.username = "review"
+  expect(await call("comments.reply", { threadId: thread.id, body: "@review", mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  const edit = { threadId: thread.id, messageId: message.id, body: "Hi @review! Thanks.", mentions: [person.id] }
+  expect(await call("comments.edit", edit)).toMatchObject({ ok: true, output: { messages: [{ mentions: ["person"], mentionNames: { person: "review" } }, {}] } })
+  expect(await call("comments.edit", { ...edit, mentions: [person.id, agent.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  await Promise.all(pending)
+  expect(onMention).toHaveBeenCalledTimes(2)
+})
+
 it("uses Auth user fields to authorize mentions and keeps suggestions public", async () => {
   const ben = { id: "ben", name: "Ben", role: "member", email: "ben@example.com" }
   const guest = { id: "guest", name: "Guest", role: "guest", email: "guest@example.com" }

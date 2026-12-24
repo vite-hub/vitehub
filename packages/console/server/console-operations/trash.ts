@@ -1,7 +1,7 @@
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { listArchivedTeams, purgeConsoleTeam, restoreConsoleTeam } from "../../src/teams.ts"
 import { canManageProjects, projectNotFound } from "../utils/console.ts"
-import { ConsoleOperationProblem, problemOf } from "./context.ts"
+import { ConsoleOperationProblem, consoleOperationTeams, problemOf } from "./context.ts"
 import { assertPerson, database, forbidden, unwrap } from "./teams.ts"
 
 import type { ConsoleTrashItem } from "@vite-hub/internal/console-operations"
@@ -36,9 +36,9 @@ async function archivedTeam(identity: ConsoleOperationIdentity, id: string, role
 }
 
 export const trashHandlers: ConsoleOperationGroup<"trash"> = {
-  "trash.list": async (_input, { identity, member }) => {
-    const caller = await member()
-    const apps = canManageProjects(caller) ? (await caller.projects.archived()).map(project => appItem(project, caller.team)) : []
+  "trash.list": async (input, { identity, member }) => {
+    const caller = input.team || (await consoleOperationTeams(identity)).length ? await member() : undefined
+    const apps = caller && canManageProjects(caller) ? (await caller.projects.archived()).map(project => appItem(project, caller.team)) : []
     const person = "key" in identity ? (identity.key.accountWide ? identity.key.user.id : undefined) : identity.user.id
     const teams = person ? (await listArchivedTeams(database(), person)).filter(team => manages(team, ["owner", "admin"])).map(teamItem) : []
     return { items: [...apps, ...teams].sort((a, b) => b.archivedAt - a.archivedAt) }

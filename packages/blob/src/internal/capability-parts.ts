@@ -32,10 +32,8 @@ export function filesSdkCapabilities(driver: string, conditional: boolean, signN
     signCreateOnly: filesSdkSignedPut,
     signMaxSize: filesSdkSignedPut,
   }
-  if (signNote) return defineDriverCapabilities(driver, {
-    ...flags, createOnly: false, ifMatch: false, signGet: false, signPut: false,
-  }, { ...reasons, createOnly: noConditionalWrite, ifMatch: noConditionalWrite, signGet: signNote, signPut: signNote })
+  if (signNote) return defineDriverCapabilities(driver, { ...flags, createOnly: true, ifMatch: true, signGet: false, signPut: false }, { ...reasons, signGet: signNote, signPut: signNote })
   return conditional
-    ? defineDriverCapabilities(driver, { ...flags, createOnly: true, ifMatch: true, signGet: true, signPut: true }, { ...reasons, createOnly: awsOnlyConditionalWrite, ifMatch: awsOnlyConditionalWrite })
+    ? defineDriverCapabilities(driver, { ...flags, createOnly: true, ifMatch: true, signGet: true, signPut: true }, driver === "s3" ? { ...reasons, createOnly: awsOnlyConditionalWrite, ifMatch: awsOnlyConditionalWrite } : reasons)
     : defineDriverCapabilities(driver, { ...flags, createOnly: false, ifMatch: false, signGet: true, signPut: true }, { ...reasons, createOnly: noConditionalWrite, ifMatch: noConditionalWrite })
 }
