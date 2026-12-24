@@ -165,7 +165,7 @@ The rule checks Vue components and, in Nuxt, files in `app/components`, `app/com
 - every `vite-hub` or `@vite-hub/*` path with a `server` segment, for example `vite-hub/env/server` and `vite-hub/agent/server/github`
 - package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/os`, `workflow`, `workspace`, and `workspace/runtime`
 
-Each name follows `vite-hub/` or `@vite-hub/`. Browser entries such as `vite-hub/agent/vue`, `vite-hub/blob/vue`, `vite-hub/blob/client`, and `vite-hub/realtime/vue` are allowed.
+Each name follows `vite-hub/` or `@vite-hub/`. Browser entries such as `vite-hub/agent/vue`, `vite-hub/agent/react`, `vite-hub/agent/svelte`, `vite-hub/blob/vue`, `vite-hub/blob/client`, and `vite-hub/realtime/vue` are allowed.
 
 ```vue [app/components/Issues.vue]
 <!-- Invalid -->

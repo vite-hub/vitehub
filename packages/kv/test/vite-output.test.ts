@@ -347,6 +347,38 @@ describe("KV Vite output", () => {
     `)
   })
 
+  it("stores the h3 form body and query from a Cloudflare build", async () => {
+    const rootDir = await createConsumerRoot()
+    const workersModule = await buildWithWorkersModule(rootDir, `
+      export const values = new Map()
+      export const env = { KV: {
+        get: async (key) => values.get(key) ?? null,
+        put: async (key, value) => { values.set(key, value) },
+        delete: async (key) => { values.delete(key) },
+        list: async () => ({ keys: [], list_complete: true }),
+      } }
+    `)
+
+    await runWithWorkersModule(rootDir, workersModule, `
+      const { H3Event, getQuery, readBody } = await import(${JSON.stringify(import.meta.resolve("h3"))})
+      const { values } = await import('cloudflare:workers')
+      const { kv } = await import('./dist/worker.js')
+      const event = new H3Event(new Request('http://app.test/notes?tag=a&tag=b&page=2', {
+        body: 'title=Hello&done=on',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        method: 'POST',
+      }))
+      const body = await readBody(event)
+      assert.deepEqual(await kv.set('note', body), [undefined, undefined])
+      assert.deepEqual(await kv.setMany([{ key: 'query', value: getQuery(event) }, { key: 'nested', value: { body } }]), [undefined, undefined])
+      assert.equal(values.get('note'), '{"title":"Hello","done":"on"}')
+      assert.equal(values.get('query'), '{"tag":["a","b"],"page":"2"}')
+      assert.equal(values.get('nested'), '{"body":{"title":"Hello","done":"on"}}')
+      const [error] = await kv.set('note', new Map())
+      assert.equal(error?.code, 'KV_INVALID_VALUE')
+    `)
+  })
+
   it("bundles selected runtime config into server output", async () => {
     const rootDir = await createConsumerRoot()
     await appendFile(join(rootDir, "src", "worker.ts"), [

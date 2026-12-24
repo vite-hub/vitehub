@@ -16,6 +16,7 @@ import { generatedModules } from "../src/internal/generated-modules.ts"
 describe("Console section contributions", () => {
   it("registers the owner sections with valid ids that do not replace built-in sections", () => {
     expect([...consoleContributedSections.keys()]).toEqual([
+      "analytics",
       "auth",
       "content",
       "comments",

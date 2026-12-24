@@ -37,12 +37,15 @@ it("keeps the AI emulator out of a build with agent.models.emulate", async () =>
       minify: false,
       outDir,
       ssr: entry,
-      rolldownOptions: { external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
+      rolldownOptions: { external: id => id !== "ai" && id !== "@vite-hub/gateways" && !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
   const files = await readdir(outDir, { recursive: true })
   const output = (await Promise.all(files.filter(file => /\.m?js$/.test(file)).map(file => readFile(join(outDir, file), "utf8")))).join("\n")
   expect(output).toContain("defineAgent")
+  expect(output).toContain("ai.generateText")
+  expect(output).not.toContain("ai.embedMany")
+  expect(output).not.toContain("AI_NoImageGeneratedError")
   expect(output).not.toMatch(/(?:from|import)\s*\(?\s*["'](?:emulate|@emulators\/[^"']+)["']/)
   expect(output).not.toContain("model-emulation-dev")
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
