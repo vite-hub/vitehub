@@ -58,7 +58,7 @@ export async function hookedPlugin(bodies: HookBodies): Promise<HookedPlugin> {
   }
 }
 
-export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execute" | "pluginProfile"> = {}) {
+export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execute" | "pluginProfile"> = {}, stepLimit?: number) {
   const lookup = vi.fn(tool.execute ?? (async ({ city }: { city: string }) => ({ celsius: 20, city })))
   let input: AgentRunInput = {}
   const agent = defineAgent({
@@ -71,7 +71,7 @@ export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execu
         tools: () => ({ lookup: { description: "Look up the weather of a city.", execute: lookup, inputSchema: z.object({ city: z.string() }), pluginProfile: tool.pluginProfile } }),
       }),
     ],
-    driver: { instructions: "Answer briefly.", model: "openai/gpt-5.1" },
+    driver: { execution: { stepLimit }, instructions: "Answer briefly.", model: "openai/gpt-5.1" },
     runtime: false,
   })
   return { agent, lookup, reports: () => getPluginReports(input) }

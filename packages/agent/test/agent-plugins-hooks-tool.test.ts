@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { runAgent } from "../src/index.ts"
+import { runAgent, streamAgent } from "../src/index.ts"
 import { emulateModels } from "../src/test/emulate-models.ts"
 import { fail, hookedAgent, hookedPlugin } from "./support/plugin-hooks.ts"
 
@@ -14,6 +14,7 @@ let plugin: HookedPlugin | undefined
 beforeAll(async () => {
   ai = await emulateModels({
     rules: [
+      { id: "fallback", match: { textContains: "Workspace tool results:" }, reply: [{ type: "text", text: "Summarized." }] },
       { id: "call", match: { hasToolResult: false }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "Paris" } }] },
       { id: "answer", match: { hasToolResult: true }, reply: [{ type: "text", text: "Answered." }] },
     ],
@@ -97,4 +98,30 @@ it("runs PostToolUse for a call whose operation failed", async () => {
   const [error] = await runAgent(agent, { prompt: "Weather in Paris?" })
   expect(error).toBeUndefined()
   expect(await plugin.inputs("PostToolUse")).toEqual([expect.objectContaining({ tool_result: { error: "No such city." } })])
+})
+
+it.each(["generate", "stream"])("uses reviewed input and hook context for the last-step fallback in %s", async (mode) => {
+  plugin = await hookedPlugin({
+    SessionStart: 'print({ additional_context: "SESSION_CONTEXT" })',
+    UserPromptSubmit: 'print({ additional_context: "PROMPT_CONTEXT" })',
+    PostToolUse: 'print({ additional_context: "TOOL_CONTEXT" })',
+  })
+  const { agent } = hookedAgent(plugin.root, {}, 1)
+  const input = {
+    messages: [{ id: "weather", parts: [{ text: "Weather in Paris?", type: "text" as const }], role: "user" as const }],
+    prompt: "UNREVIEWED_PROMPT",
+  }
+  if (mode === "stream") {
+    const [error, response] = await streamAgent(agent, input, { output: "ui-message-stream" })
+    expect(error).toBeUndefined()
+    await response?.text()
+  }
+  else {
+    const [error] = await runAgent(agent, input)
+    expect(error).toBeUndefined()
+  }
+  const fallback = JSON.stringify((await ai.calls()).find(call => call.matched?.id === "fallback"))
+  expect(fallback).toContain("Weather in Paris?")
+  expect(fallback).not.toContain("UNREVIEWED_PROMPT")
+  for (const marker of ["SESSION_CONTEXT", "PROMPT_CONTEXT", "TOOL_CONTEXT"]) expect(fallback).toContain(marker)
 })

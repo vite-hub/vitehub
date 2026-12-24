@@ -542,9 +542,10 @@ async function synthesizeWorkspaceFallback(
   result: { steps?: Array<{ content?: Array<{ type: string, output?: unknown }> }> },
   maxToolResults: number,
   usageCapture?: ReturnType<typeof createUsageCapture>,
+  fallbackPrompt?: () => string,
 ) {
   const evidence = collectToolResults(result, maxToolResults)
-  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture)
+  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture, fallbackPrompt)
 }
 
 async function synthesizeWorkspaceFallbackFromEvidence(
@@ -552,6 +553,7 @@ async function synthesizeWorkspaceFallbackFromEvidence(
   context: AgentAdapterRunContext,
   evidence: string[],
   usageCapture?: ReturnType<typeof createUsageCapture>,
+  fallbackPrompt?: () => string,
 ) {
   if (evidence.length === 0 || context.input.abortSignal?.aborted) return undefined
 
@@ -577,7 +579,7 @@ async function synthesizeWorkspaceFallbackFromEvidence(
         }
       : {}),
     prompt: [
-      `User message:\n${getPromptText(context)}`,
+      `User message:\n${fallbackPrompt?.() ?? getPromptText(context)}`,
       `Workspace tool results:\n${evidence.join("\n\n---\n\n")}`,
     ].join("\n\n"),
   })
@@ -711,6 +713,7 @@ function withWorkspaceFallbackFullStream(
   context: AgentAdapterRunContext,
   maxToolResults: number,
   capturedEvidence?: () => string[],
+  fallbackPrompt?: () => string,
 ): AsyncIterable<unknown> {
   return (async function* () {
     let text = ""
@@ -754,7 +757,7 @@ function withWorkspaceFallbackFullStream(
       return
     }
 
-    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence)
+    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, undefined, fallbackPrompt)
     if (synthesized) {
       yield* workspaceFallbackTextEvents(synthesized.text)
       yield workspaceFallbackFinishEvent(finishEvent)
@@ -770,18 +773,19 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
   context: AgentAdapterRunContext,
   fallback: Required<AiSdkWorkspaceFallbackOptions>,
   capturedEvidence?: () => string[],
+  fallbackPrompt?: () => string,
 ): T | AsyncIterable<unknown> {
   if (!fallback.enabled) return result
   const stream = result.stream
   const fullStream = result.fullStream
   if (stream || fullStream) {
     const wrappedStream = stream
-      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence)
+      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
       : undefined
     const wrappedFullStream = fullStream
       ? fullStream === stream && wrappedStream
         ? wrappedStream
-        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence)
+        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
       : undefined
     return cloneStreamTextResult(result as object, {
       ...(wrappedStream ? { stream: wrappedStream } : {}),
@@ -789,7 +793,7 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
     }) as T
   }
   if (isAsyncIterable(result)) {
-    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence)
+    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
   }
   return result
 }
@@ -1296,7 +1300,10 @@ function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginH
   const hooks = getPluginHooks(context.context)
   if (!invocationId && !hooks) return {}
   let plugins: PluginHookTurn | undefined
-  const steering = openModelSteering(invocationId, { review: hooks && (text => plugins!.review(text)) })
+  const steering = openModelSteering(invocationId, {
+    acceptedSteering: texts => plugins?.acceptedSteering(texts),
+    review: hooks && (text => plugins!.review(text)),
+  })
   plugins = hooks && openPluginHookTurn(hooks, {
     addContext: steering.inject,
     cwd: context.workspace ? "/workspace" : process.cwd(),
@@ -1792,7 +1799,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
           : undefined
         if (synthesized) return await validatedSynthesizedOutput(synthesized)
         const repairedOutput = failure && repairOutput
@@ -1805,8 +1812,8 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture)
-          ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
+        const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
@@ -1887,7 +1894,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }) as StreamTextResult<ToolSet, never, never>
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
-      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence)
+      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
     },
   })
 }

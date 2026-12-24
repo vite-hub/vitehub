@@ -41,6 +41,8 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
+  acceptedSteering: (texts: string[]) => void
+  fallbackPrompt: () => string
   submit: (prompt: string) => Promise<void>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
@@ -75,6 +77,11 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
+  const fallback: string[] = []
+  function addContext(texts: string[]) {
+    fallback.push(...texts)
+    options.addContext(texts)
+  }
   let continuations = 0
   const review = async (prompt: string): Promise<PluginPromptReview> => {
     const result = (await run("UserPromptSubmit", { prompt }))?.result
@@ -82,11 +89,14 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     return { context: result?.additionalContext ?? [] }
   }
   return {
+    acceptedSteering(texts) { fallback.push(...texts) },
+    fallbackPrompt: () => fallback.join("\n\n"),
     async submit(prompt) {
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      options.addContext([...started, ...reviewed.context])
+      fallback.push(prompt)
+      addContext([...started, ...reviewed.context])
     },
     review,
     async beforeTool(call) {
@@ -109,7 +119,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         tool_result: "output" in call ? call.output ?? null : { error: call.error instanceof Error ? call.error.message : String(call.error) },
         tool_use_id: call.id,
       }))?.result
-      options.addContext(result ?? [])
+      addContext(result ?? [])
     },
     async stop() {
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
@@ -124,7 +134,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         return
       }
       continuations++
-      options.addContext(stopped.result.reasons)
+      addContext(stopped.result.reasons)
       return stopped.result.reasons
     },
   }
