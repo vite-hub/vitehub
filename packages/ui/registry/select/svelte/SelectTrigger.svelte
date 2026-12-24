@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown } from "@lucide/svelte";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { SelectTrigger as SelectTriggerPart } from "@ui-sdk/svelte/select";
   import type { ComponentProps } from "svelte";
   import type { NoEmits } from "../../core/contract.ts";

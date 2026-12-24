@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Plus } from "@lucide/svelte";
+  import Plus from "@lucide/svelte/icons/plus";
   import { ComboboxCreate as ComboboxCreatePart } from "@ui-sdk/svelte/combobox";
   import type { ComponentProps } from "svelte";
   import type { SvelteProps } from "../../core/svelte/props.ts";
