@@ -1,5 +1,6 @@
 import { characterEntitiesLegacy } from "character-entities-legacy"
-import { parseMarkdown } from "comark"
+import { parseMarkdown } from "comark/core"
+import security from "comark/plugins/security"
 import { markdownTemplateErrorDiagnostics } from "./error-diagnostics.ts"
 
 const legacyHtmlReferences = new Set(characterEntitiesLegacy)
@@ -33,7 +34,7 @@ export async function safeLinkDestination(value: string, path: string, options: 
     throw markdownTemplateErrorDiagnostics.MARKDOWN_TEMPLATE_R0012({ message: `[vitehub] Markdown template link binding "{{ ${path} }}" must resolve to a safe destination.` })
   }
 
-  const tree = await parseMarkdown(`[link](<${encoded}>)`)
+  const tree = await parseMarkdown(`[link](<${encoded}>)`, { plugins: [security()] })
   const paragraph = tree.nodes[0]
   const link = Array.isArray(paragraph) && paragraph[0] === "p" ? paragraph[2] : undefined
   if (!link || !Array.isArray(link) || link[0] !== "a" || link[1].href !== encoded) {

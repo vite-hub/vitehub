@@ -2,7 +2,7 @@ import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handle
 import { asUnknownBoundary } from "../src/internal/runtime-type.ts"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
@@ -28,6 +28,19 @@ async function createTempRoot(prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix))
   onTestFinished(() => rm(root, { force: true, recursive: true }))
   return root
+}
+
+async function writeFileAt(root: string, path: string, content: string) {
+  const file = join(root, path)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, content, "utf8")
+}
+
+function discoverServerAgents(root: string) {
+  return discoverAgentDefinitions({
+    mode: "server-agents",
+    scanDirs: [join(root, "server")],
+  })
 }
 
 async function serverAgentRoot(prefix: string, agentName = "support") {
@@ -56,11 +69,9 @@ it("escapes glob syntax in Agent Eval roots", () => {
 
 it("discovers executable Agent Eval files without treating fixture directories as evals", async () => {
   const root = await createTempRoot("vitehub-agent-evals-")
-  await mkdir(join(root, "evals"), { recursive: true })
-  await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-  await writeFile(join(root, "evals", "cases.json"), "[]\n", "utf8")
-  await writeFile(join(root, "evals", "reference.xlsx"), "fixture", "utf8")
-  await writeFile(join(root, "server", "agents", "support", "EVAL.TS"), "export default defineEval({})", "utf8")
+  await writeFileAt(root, "evals/cases.json", "[]\n")
+  await writeFileAt(root, "evals/reference.xlsx", "fixture")
+  await writeFileAt(root, "server/agents/support/EVAL.TS", "export default defineEval({})")
 
   expect(discoverAgentEvalFiles([root])).toEqual([])
 
@@ -198,6 +209,25 @@ async function invokeDevLoop(handlers: readonly Connect.NextHandleFunction[], ro
   })
 }
 
+function textRunEvents(agent: string, trigger: string, text: unknown) {
+  return [
+    expect.objectContaining({ agent, trigger, type: "start" }),
+    { text, type: "text-delta" },
+    { type: "finish" },
+    { type: "done" },
+  ]
+}
+
+async function invokeCliDevLoop(
+  handlers: readonly Connect.NextHandleFunction[],
+  root: string,
+  name: string,
+  argv: string[],
+  body: Record<string, unknown> = {},
+) {
+  return await invokeDevLoop(handlers, root, { agent: "chat", cli: { argv, name }, ...body })
+}
+
 describe("open Channel authority", () => {
   const agent = (options: string) => `import { defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ ${options} })\n`
 
@@ -256,10 +286,8 @@ describe("open Channel authority", () => {
 describe("agent discovery", () => {
   it("discovers Vite suffix agents without scanning server files", async () => {
     const root = await createTempRoot("vitehub-agent-vite-")
-    await mkdir(join(root, "src"), { recursive: true })
-    await mkdir(join(root, "server"), { recursive: true })
-    await writeFile(join(root, "src", "triager.agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "ignored.agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "src/triager.agent.ts", "export default {}")
+    await writeFileAt(root, "server/ignored.agent.ts", "export default {}")
 
     expect(discoverAgentDefinitions({ rootDir: root })).toEqual([
       expect.objectContaining({
@@ -271,7 +299,7 @@ describe("agent discovery", () => {
 
   it("normalizes file-derived Agent identities", async () => {
     const root = await createTempRoot("vitehub-agent-normalized-name-")
-    await writeFile(join(root, "review .agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "review .agent.ts", "export default {}")
 
     expect(discoverAgentDefinitions({ rootDir: root })).toEqual([
       expect.objectContaining({ name: "review", source: "vite-suffix" }),
@@ -283,7 +311,7 @@ describe("agent discovery", () => {
     const segments = Array.from({ length: 6 }, (_, index) => `${index}-${"a".repeat(90)}`)
     const directory = join(root, "server", "agents", ...segments)
     await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "index.ts"), "export default {}", "utf8")
+    await writeFileAt(directory, "index.ts", "export default {}")
 
     expect(() => discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] }))
       .toThrow("[vitehub] Agent names cannot exceed 512 characters.")
@@ -291,15 +319,10 @@ describe("agent discovery", () => {
 
   it("discovers server agent files and colocated workspace configs", async () => {
     const root = await createTempRoot("vitehub-agent-server-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "docs"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "docs", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support.ts", "export default {}")
+    await writeFileAt(root, "server/agents/docs/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
@@ -309,11 +332,9 @@ describe("agent discovery", () => {
     const root = await createTempRoot("vitehub-agent-flat-source-root-")
     const layer = await createTempRoot("vitehub-agent-flat-source-root-layer-")
     const serverDir = join(root, "src", "backend")
-    await mkdir(join(serverDir, "agents", "support"), { recursive: true })
-    await mkdir(join(layer, "server", "agents"), { recursive: true })
-    await writeFile(join(serverDir, "agents", "assistant.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(serverDir, "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(layer, "server", "agents", "triage.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(serverDir, "agents/assistant.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(serverDir, "agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(layer, "server/agents/triage.ts", "export default defineAgent({ driver: { model } })")
 
     const options = {
       mode: "server-agents" as const,
@@ -329,85 +350,60 @@ describe("agent discovery", () => {
 
   it("does not discover folder Agents from nested Git worktrees", async () => {
     const root = await createTempRoot("vitehub-agent-nested-worktree-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "unrelated-worktree"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "unrelated-worktree", ".git"), "gitdir: /tmp/unrelated.git\n", "utf8")
-    await writeFile(join(root, "server", "agents", "unrelated-worktree", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/unrelated-worktree/.git", "gitdir: /tmp/unrelated.git\n")
+    await writeFileAt(root, "server/agents/unrelated-worktree/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
   })
 
   it("discovers a flat Agent named agent", async () => {
     const root = await createTempRoot("vitehub-agent-flat-agent-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "agent", source: "server-agents" }),
     ])
   })
 
   it("discovers config files as flat Agents", async () => {
     const root = await createTempRoot("vitehub-agent-config-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "config.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/config.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support/config", source: "server-agents" }),
     ])
   })
 
   it("does not discover TypeScript files inside Agent Skill trees", async () => {
     const root = await createTempRoot("vitehub-agent-server-skills-")
-    await mkdir(join(root, "server", "agents", "review", "skills", "helper", "scripts"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "scripts", "run.ts"), "export {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/skills/helper/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/skills/helper/scripts/run.ts", "export {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
   })
 
   it("allows a top-level folder Agent named skills", async () => {
     const root = await createTempRoot("vitehub-agent-server-skills-name-")
-    await mkdir(join(root, "server", "agents", "skills"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "skills", "agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/skills/agent.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "skills", source: "server-agents" }),
     ])
   })
 
   it("discovers an Agent in a folder named home", async () => {
     const root = await createTempRoot("vitehub-agent-server-home-")
-    await mkdir(join(root, "server", "agents", "review", "home", "tools"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "home", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "home", "tools", "index.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/home/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/home/tools/index.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
       expect.objectContaining({ name: "review/home", source: "server-agents" }),
     ])
@@ -415,35 +411,26 @@ describe("agent discovery", () => {
 
   it("ignores eval definitions during server agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-server-eval-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "agent.eval.ts"), "export default defineEval({})", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "eval.ts"), "export default defineEval({})", "utf8")
-    await writeFile(join(root, "server", "agents", "support.eval.ts"), "export default defineEval({})", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/support/agent.eval.ts", "export default defineEval({})")
+    await writeFileAt(root, "server/agents/support/eval.ts", "export default defineEval({})")
+    await writeFileAt(root, "server/agents/support.eval.ts", "export default defineEval({})")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agent-workspace", workspace: "support" }),
     ])
   })
 
   it("ignores helper files inside folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-server-helpers-")
-    await mkdir(join(root, "server", "agents", "chat", "workspace"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "access.ts"), "export const access = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "audience.test.ts"), "export const test = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "prompts.ts"), "export default { system: 'help' }", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "workspace", "config.ts"), "export const sources = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/chat/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/chat/access.ts", "export const access = {}")
+    await writeFileAt(root, "server/agents/chat/audience.test.ts", "export const test = {}")
+    await writeFileAt(root, "server/agents/chat/prompts.ts", "export default { system: 'help' }")
+    await writeFileAt(root, "server/agents/chat/workspace/config.ts", "export const sources = {}")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "chat", source: "server-agent-workspace", workspace: "chat" }),
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
@@ -451,40 +438,28 @@ describe("agent discovery", () => {
 
   it("uses folder identity for colocated workspace agents", async () => {
     const root = await createTempRoot("vitehub-agent-workspace-name-")
-    await mkdir(join(root, "server", "agents", "docs"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "docs", "agent.ts"), "export default defineAgent({ workspace: {}, name: 'context', driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/docs/agent.ts", "export default defineAgent({ workspace: {}, name: 'context', driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
     ])
   })
 
   it("discovers nested agents named workspace when no parent agent owns the source root", async () => {
     const root = await createTempRoot("vitehub-agent-nested-workspace-")
-    await mkdir(join(root, "server", "agents", "team", "workspace"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "workspace", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/workspace/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "team/workspace", source: "server-agent-workspace", workspace: "team/workspace" }),
     ])
   })
 
   it("discovers nested agents named workspace below plain folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-plain-parent-workspace-")
-    await mkdir(join(root, "server", "agents", "team", "workspace"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ driver: { run: () => 'ok' } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "workspace", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ driver: { run: () => 'ok' } })")
+    await writeFileAt(root, "server/agents/team/workspace/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "team", source: "server-agents", workspace: undefined }),
       expect.objectContaining({ name: "team/workspace", source: "server-agent-workspace", workspace: "team/workspace" }),
     ])
@@ -492,15 +467,11 @@ describe("agent discovery", () => {
 
   it("discovers nested file Agents below folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-nested-file-agent-")
-    await mkdir(join(root, "server", "agents", "team"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "access.ts"), "export const access = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/access.ts", "export const access = {}")
+    await writeFileAt(root, "server/agents/team/review.ts", "export default defineAgent({ driver: { model } })")
 
-    const definitions = discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })
+    const definitions = discoverServerAgents(root)
 
     expect(definitions).toHaveLength(2)
     expect(definitions).toEqual(expect.arrayContaining([
@@ -511,15 +482,11 @@ describe("agent discovery", () => {
 
   it("discovers nested re-exported file Agents below folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-nested-reexport-agent-")
-    await mkdir(join(root, "server", "agents", "team"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "prompts.ts"), "export default { system: 'help' }", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review.ts"), "export { default } from './review-agent'", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/prompts.ts", "export default { system: 'help' }")
+    await writeFileAt(root, "server/agents/team/review.ts", "export { default } from './review-agent'")
 
-    const definitions = discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })
+    const definitions = discoverServerAgents(root)
 
     expect(definitions).toHaveLength(2)
     expect(definitions).toEqual(expect.arrayContaining([
@@ -530,65 +497,46 @@ describe("agent discovery", () => {
 
   it("throws on duplicate server agent names", async () => {
     const root = await serverAgentRoot("vitehub-agent-duplicate-")
-    await writeFile(join(root, "server", "agents", "support.js"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/support.js", "export default {}")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 
   it("throws when a folder Agent also has an index definition", async () => {
     const root = await createTempRoot("vitehub-agent-folder-index-duplicate-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/support/index.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 
   it("keeps skill scripts out of index-based Agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-index-skills-")
-    await mkdir(join(root, "server", "agents", "review", "skills", "helper", "scripts"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "scripts", "run.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/index.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/review/skills/helper/scripts/run.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
   })
 
   it("keeps helper indexes out of folder Agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-helper-index-")
-    await mkdir(join(root, "server", "agents", "support", "lib"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "lib", "index.ts"), "export * from './helper'", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/support/lib/index.ts", "export * from './helper'")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
   })
 
   it("throws when a nested folder Agent also has an index definition", async () => {
     const root = await createTempRoot("vitehub-agent-nested-folder-index-duplicate-")
-    await mkdir(join(root, "server", "agents", "team", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/review/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/review/index.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 })
 
@@ -619,10 +567,7 @@ describe("agent chat capability discovery", () => {
       "export const legacy = defineAgent({ capabilities: [chat({ concurrency: 'queue', events: ['directMessage'] })] })",
     ].join("\n"), "utf8")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
@@ -646,12 +591,7 @@ describe("agent chat capability discovery", () => {
     })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "hello from stream", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "hello from stream"))
     expect(abortSignal).toBeInstanceOf(AbortSignal)
   }, 15_000)
 
@@ -664,22 +604,18 @@ describe("agent chat capability discovery", () => {
     const agent = defineAgent({ driver: { run: () => "unused" } })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    try {
-      const response = await invokeDevLoop(handlers, root, {
-        trigger: "toString",
-        messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-      })
-      const events = streamEvents(response)
+    onTestFinished(() => { resolveTriggerInvocation.mockRestore() })
+    const response = await invokeDevLoop(handlers, root, {
+      trigger: "toString",
+      messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
+    })
+    const events = streamEvents(response)
 
-      expect(events).toEqual([
-        { code: "INTERNAL", error: "Agent Invocation Stream failed.", type: "error" },
-        { type: "done" },
-      ])
-      expect(resolveTriggerInvocation).not.toHaveBeenCalled()
-    }
-    finally {
-      resolveTriggerInvocation.mockRestore()
-    }
+    expect(events).toEqual([
+      { code: "INTERNAL", error: "Agent Invocation Stream failed.", type: "error" },
+      { type: "done" },
+    ])
+    expect(resolveTriggerInvocation).not.toHaveBeenCalled()
   })
 
   it("passes prior chat history to second-turn Agent Dev Loop invocations", async () => {
@@ -714,12 +650,7 @@ describe("agent chat capability discovery", () => {
     })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "user:remember blue | assistant:blue is remembered | user:what did I ask you to remember?", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "user:remember blue | assistant:blue is remembered | user:what did I ask you to remember?"))
   }, 10_000)
 
   it("runs invocation-resolved Capability CLI commands through the Vite endpoint", async () => {
@@ -752,13 +683,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["items", "list", "--json"],
-        name: "inventory",
-      },
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["items", "list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -836,49 +761,39 @@ describe("agent chat capability discovery", () => {
       status: 200,
     }))
 
-    try {
-      const agent = defineAgent({
-        capabilities: [
-          openapi({
-            cli: { name: "portal" },
-            operations: ["listCustomers"],
-            spec: {
-              paths: {
-                "/customers": {
-                  get: {
-                    operationId: "listCustomers",
-                    summary: "List customers.",
-                  },
+    onTestFinished(() => { request.mockRestore() })
+    const agent = defineAgent({
+      capabilities: [
+        openapi({
+          cli: { name: "portal" },
+          operations: ["listCustomers"],
+          spec: {
+            paths: {
+              "/customers": {
+                get: {
+                  operationId: "listCustomers",
+                  summary: "List customers.",
                 },
               },
-              servers: [{ url: "https://portal.example.com/runtime" }],
             },
-          }),
-        ],
-        driver: { model: {} as never },
-      })
-      const { handlers } = await startDevLoop(root, { default: agent })
+            servers: [{ url: "https://portal.example.com/runtime" }],
+          },
+        }),
+      ],
+      driver: { model: {} as never },
+    })
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-      const response = await invokeDevLoop(handlers, root, {
-        agent: "chat",
-        cli: {
-          argv: ["list-customers", "--json"],
-          name: "portal",
-        },
-      })
+    const response = await invokeCliDevLoop(handlers, root, "portal", ["list-customers", "--json"])
 
-      expect(response.statusCode).toBe(200)
-      expect(JSON.parse(response.body)).toMatchObject({
-        cli: "portal",
-        command: "portal list-customers --json",
-        exitCode: 0,
-        json: { customers: ["acme"] },
-      })
-      expect(request.mock.calls[0]?.[0]).toBe("https://portal.example.com/runtime/customers")
-    }
-    finally {
-      request.mockRestore()
-    }
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toMatchObject({
+      cli: "portal",
+      command: "portal list-customers --json",
+      exitCode: 0,
+      json: { customers: ["acme"] },
+    })
+    expect(request.mock.calls[0]?.[0]).toBe("https://portal.example.com/runtime/customers")
   })
 
   it("previews Channel Delivery Effects for Capability CLI dev runs", async () => {
@@ -913,12 +828,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"], {
       run: { channelId: "github", origin: "dev", runId: "dev-run" },
     })
 
@@ -962,14 +872,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["whoami", "--json"],
-        name: "inventory",
-      },
-      invokerProfileId: "support-technical",
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["whoami", "--json"], { invokerProfileId: "support-technical" })
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1003,13 +906,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1048,13 +945,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1089,13 +980,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["list"],
-        name: "inventory",
-      },
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list"])
 
     expect(response.statusCode).toBe(409)
     expect(JSON.parse(response.body)).toEqual({ reason: "blocked" })
@@ -1122,14 +1007,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["slow"],
-        name: "inventory",
-      },
-      timeout: 1,
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["slow"], { timeout: 1 })
 
     expect(response.statusCode).toBe(504)
     expect(response.body).toBe("Agent Invocation Stream timed out after 1ms.")
@@ -1158,14 +1036,7 @@ describe("agent chat capability discovery", () => {
     })
     const { handlers } = await startDevLoop(root, { default: agent })
 
-    const response = await invokeDevLoop(handlers, root, {
-      agent: "chat",
-      cli: {
-        argv: ["nested"],
-        name: "inventory",
-      },
-      timeout: 60_000,
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["nested"], { timeout: 60_000 })
 
     expect(response.statusCode).not.toBe(504)
     expect(response.body).not.toContain("Agent Invocation Stream timed out")
@@ -1235,12 +1106,7 @@ describe("agent chat capability discovery", () => {
     }, agentInvocationStreamRoute, { ...headers, ...await devLoopTokenHeaders(root) })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "payload technical dev:github:onmax /summary", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "payload technical dev:github:onmax /summary"))
   })
 
   it("does not require Telegram webhook secrets for Agent Dev Loop chat invocations", async () => {
@@ -1263,12 +1129,7 @@ describe("agent chat capability discovery", () => {
     })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "nuxt", trigger: "chat.message", type: "start" }),
-      { text: "nuxt difference between useFetch and lazy use fetch?", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("nuxt", "chat.message", "nuxt difference between useFetch and lazy use fetch?"))
   })
 
   it("passes Agent Dev Loop payload and prompt into explicit channel trigger invocations", async () => {
@@ -1314,12 +1175,7 @@ describe("agent chat capability discovery", () => {
       "review.context": { number: 42 },
       prompt: "/review",
     })])
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "review", trigger: "github.webhook", type: "start" }),
-      { text: "context 42 /review", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("review", "github.webhook", "context 42 /review"))
   })
 
   it("treats inherited Standard Schema markers as plain Dev Loop trigger inputs", async () => {
@@ -1499,18 +1355,12 @@ describe("agent chat capability discovery", () => {
     })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "review", trigger: "github.webhook", type: "start" }),
-      { text: expect.stringContaining("context quiverdk/portal#709 /review Work on PR #709 in quiverdk/portal."), type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("review", "github.webhook", expect.stringContaining("context quiverdk/portal#709 /review Work on PR #709 in quiverdk/portal.")))
   })
 
   it("accepts declared workspace agent names as dev loop aliases", async () => {
     const root = await createTempRoot("vitehub-agent-invocation-stream-alias-")
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
 
     const headers = {
       "content-type": "application/json",
@@ -1554,9 +1404,8 @@ describe("agent chat capability discovery", () => {
 
   it("prefers exact dev loop agent names over aliases", async () => {
     const root = await createTempRoot("vitehub-agent-invocation-stream-exact-name-")
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "summary.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/summary.ts", "export default {}")
 
     const headers = {
       "content-type": "application/json",
@@ -1879,12 +1728,7 @@ describe("agent chat capability discovery", () => {
     })
     const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "hello from response", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "hello from response"))
     expect(finish).toHaveBeenCalledTimes(1)
   })
 

@@ -1,6 +1,7 @@
 import { resendCapabilities } from "../capabilities.ts";
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import {
+  addressList,
   addresses,
   applyUnsubscribe,
   bytesToBase64,
@@ -10,7 +11,16 @@ import {
   validateAddresses,
   validateAttachments,
 } from "./shared.ts";
-import { isString, parseRecord, requestText, validateIdempotencyKey } from "./http.ts";
+import {
+  httpStatusErrorCode,
+  isString,
+  ownOption,
+  parseRecord,
+  readHttpEndpoint,
+  requestText,
+  validateHttpFetch,
+  validateIdempotencyKey,
+} from "./http.ts";
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
 import { parseDelay } from "@vite-hub/runtime/duration";
 
@@ -23,7 +33,6 @@ import type {
   EmailDriverResult,
   EmailMessage,
   EmailProviderError,
-  EmailProviderErrorCode,
 } from "../types.ts";
 
 export interface ResendEmailDriverOptions {
@@ -35,6 +44,12 @@ export interface ResendEmailDriverOptions {
 const BATCH_SIZE = 100;
 const provider = { driver: "resend", label: "Resend" };
 
+function invalidPayloadError(cause: unknown): EmailProviderError {
+  return isEmailProviderError(cause)
+    ? cause
+    : emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", { cause });
+}
+
 function responseError(
   response: Response,
   idempotencyKey: string | undefined,
@@ -43,16 +58,7 @@ function responseError(
 ) {
   const name = response.status === 429 && isRecord(cause) ? cause.name : undefined;
   const quota = name === "daily_quota_exceeded" ? "daily" : name === "monthly_quota_exceeded" ? "monthly" : undefined;
-  const code: EmailProviderErrorCode =
-    response.status === 401 || response.status === 403
-      ? "AUTH"
-      : response.status === 408
-        ? "TIMEOUT"
-        : response.status === 429
-          ? "RATE_LIMIT"
-          : response.status >= 500
-            ? "NETWORK"
-            : "PROVIDER";
+  const code = httpStatusErrorCode(response.status);
   return emailProviderError(
     "resend",
     code,
@@ -85,132 +91,85 @@ function payload(message: EmailMessage): Record<string, unknown> {
   validateAddresses("resend", message);
   const from = addresses(message.from)[0];
   if (!from) throw emailProviderError("resend", "INVALID_OPTIONS", "from is required.");
-  const to = addresses(message.to);
-  if (to.length === 0)
-    throw emailProviderError(
-      "resend",
-      "INVALID_OPTIONS",
-      "to must contain at least one recipient.",
-    );
+  const to = addressList(message.to);
+  if (!to?.length) throw emailProviderError("resend", "INVALID_OPTIONS", "to must contain at least one recipient.");
+  const bcc = addressList(message.bcc);
+  const cc = addressList(message.cc);
+  const replyTo = addressList(message.replyTo);
   return {
     ...(message.attachments?.length ? { attachments: message.attachments.map(attachment) } : {}),
-    ...(message.bcc && addresses(message.bcc).length > 0
-      ? { bcc: addresses(message.bcc).map(formatAddress) }
-      : {}),
-    ...(message.cc && addresses(message.cc).length > 0
-      ? { cc: addresses(message.cc).map(formatAddress) }
-      : {}),
+    ...(bcc?.length ? { bcc } : {}),
+    ...(cc?.length ? { cc } : {}),
     from: formatAddress(from),
     ...(message.headers || message.metadata
       ? {
           headers: {
             ...message.headers,
             ...Object.fromEntries(
-              Object.entries(message.metadata ?? {}).map(([key, value]) => [
-                `X-Metadata-${key}`,
-                value,
-              ]),
+              Object.entries(message.metadata ?? {}).map(([key, value]) => [`X-Metadata-${key}`, value]),
             ),
           },
         }
       : {}),
     ...(message.html !== undefined ? { html: message.html } : {}),
-    ...(message.replyTo && addresses(message.replyTo).length > 0
-      ? { reply_to: addresses(message.replyTo).map(formatAddress) }
-      : {}),
+    ...(replyTo?.length ? { reply_to: replyTo } : {}),
     ...(message.delay !== undefined
       ? { scheduled_at: new Date(Date.now() + parseDelay(message.delay, { option: "delay" })).toISOString() }
       : {}),
     subject: message.subject,
     ...(message.tags ? { tags: message.tags } : {}),
     ...(message.text !== undefined ? { text: message.text } : {}),
-    to: to.map(formatAddress),
+    to,
   };
 }
 
 export { resendCapabilities as capabilities } from "../capabilities.ts"
 
 export default function resendEmailDriver(options: ResendEmailDriverOptions): EmailDriver {
-  const record = options !== null && typeof options === "object" ? options : undefined;
-  const apiKey = record && Object.hasOwn(record, "apiKey") ? record.apiKey : undefined;
+  const apiKey = ownOption(options, "apiKey");
   requiredOption("resend", apiKey, "apiKey");
-  if (!isString(apiKey))
-    throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must be a string.");
-  if (!apiKey.startsWith("re_"))
-    throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must start with 're_'.");
-  if (/[^\u0021-\u007E]/.test(apiKey))
-    throw emailProviderError(
-      "resend",
-      "NOT_CONFIGURED",
-      "apiKey contains an invalid HTTP header character.",
-    );
-  const configuredFetch = record && Object.hasOwn(record, "fetch") ? record.fetch : undefined;
-  const request = configuredFetch ?? globalThis.fetch;
-  if (typeof request !== "function")
-    throw emailProviderError("resend", "NOT_CONFIGURED", "fetch is unavailable.");
-  let url: URL;
-  try {
-    const configuredEndpoint = record && Object.hasOwn(record, "endpoint") ? record.endpoint : undefined;
-    url = new URL(configuredEndpoint ?? "https://api.resend.com");
-  } catch (cause) {
-    throw emailProviderError(
-      "resend",
-      "NOT_CONFIGURED",
-      "endpoint must be a valid HTTP or HTTPS URL.",
-      { cause },
-    );
+  if (!isString(apiKey)) throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must be a string.");
+  if (!apiKey.startsWith("re_")) throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must start with 're_'.");
+  if (/[^\u0021-\u007E]/.test(apiKey)) {
+    throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey contains an invalid HTTP header character.");
   }
-  if (
-    (url.protocol !== "http:" && url.protocol !== "https:") ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw emailProviderError("resend", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL.");
-  const endpoint = url.href.replace(/\/+$/, "");
+  const request = validateHttpFetch("resend", ownOption(options, "fetch"));
+  const endpoint = readHttpEndpoint("resend", ownOption(options, "endpoint"), "https://api.resend.com", "endpoint must be a valid HTTP or HTTPS URL.");
   async function send(message: EmailMessage, context: EmailDriverContext): Promise<EmailDriverResult> {
-      let body: string;
-      let idempotencyKey: string | undefined;
-      try {
-        message = applyUnsubscribe(message, "resend");
-        validateAttachments("resend", message);
-        idempotencyKey = validateIdempotencyKey("resend", message.idempotencyKey, 256);
-        if (idempotencyKey !== undefined && message.delay !== undefined)
-          throw emailProviderError("resend", "INVALID_OPTIONS", "Resend rejects a reused idempotencyKey when the send time changes, and delay sets a new send time on each call. Send with idempotencyKey or with delay, not both.");
-        body = JSON.stringify(payload(message));
-      } catch (cause) {
-        if (isEmailProviderError(cause)) return [cause, undefined];
-        return [emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", {
-          cause,
-        }), undefined];
-      }
-      const retryable = idempotencyKey !== undefined;
-      const [failure, reply] = await requestText(provider, {
-        fetch: request,
-        init: {
-          body,
-          headers: {
-            authorization: `Bearer ${apiKey}`,
-            "content-type": "application/json",
-            ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
-          },
-          method: "POST",
+    let body: string;
+    let idempotencyKey: string | undefined;
+    try {
+      message = applyUnsubscribe(message, "resend");
+      validateAttachments("resend", message);
+      idempotencyKey = validateIdempotencyKey("resend", message.idempotencyKey, 256);
+      if (idempotencyKey !== undefined && message.delay !== undefined)
+        throw emailProviderError("resend", "INVALID_OPTIONS", "Resend rejects a reused idempotencyKey when the send time changes, and delay sets a new send time on each call. Send with idempotencyKey or with delay, not both.");
+      body = JSON.stringify(payload(message));
+    } catch (cause) {
+      return [invalidPayloadError(cause), undefined];
+    }
+    const [failure, reply] = await requestText(provider, {
+      fetch: request,
+      init: {
+        body,
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+          ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         },
-        retryable,
-        signal: context.signal,
-        unreadable: (response, cause) => responseError(response, idempotencyKey, cause),
-        url: `${endpoint}/emails`,
-      });
-      if (failure) return [failure, undefined];
-      const { response } = reply;
-      const responseBody = parseRecord(reply.text);
-      if (!response.ok) {
-        return [responseError(response, idempotencyKey, responseBody, responseBody.message), undefined];
-      }
-      return isString(responseBody.id) && responseBody.id.trim() !== ""
-        ? [undefined, { at: new Date(), driver: "resend", id: responseBody.id, provider: responseBody }]
-        : [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined];
+        method: "POST",
+      },
+      retryable: idempotencyKey !== undefined,
+      signal: context.signal,
+      unreadable: (response, cause) => responseError(response, idempotencyKey, cause),
+      url: `${endpoint}/emails`,
+    });
+    if (failure) return [failure, undefined];
+    const responseBody = parseRecord(reply.text);
+    if (!reply.response.ok) return [responseError(reply.response, idempotencyKey, responseBody, responseBody.message), undefined];
+    return isString(responseBody.id) && responseBody.id.trim() !== ""
+      ? [undefined, { at: new Date(), driver: "resend", id: responseBody.id, provider: responseBody }]
+      : [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined];
   }
 
   async function postBatch(
@@ -268,10 +227,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         validateAttachments("resend", message);
         eligible.push({ index, payload: payload(message) });
       } catch (cause) {
-        const error = isEmailProviderError(cause)
-          ? cause
-          : emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", { cause });
-        settle(index, [error, undefined]);
+        settle(index, [invalidPayloadError(cause), undefined]);
       }
     }
     for (let start = 0; start < eligible.length; start += BATCH_SIZE) {

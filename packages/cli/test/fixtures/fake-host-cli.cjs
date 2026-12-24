@@ -162,7 +162,9 @@ function vercel() {
       process.exit(1)
     }
     if (!(state.vercelProjects ?? []).includes(argv[2])) {
-      process.stderr.write(`Error: There is no project for "${argv[2]}"\n`)
+      // `vercelAgent` answers as Vercel CLI 69.7.0 does when AI_AGENT or CLAUDECODE is set: JSON on stdout.
+      if (state.vercelAgent) process.stdout.write(`\n${JSON.stringify({ status: "error", reason: "project_not_found", message: `There is no project for "${argv[2]}"`, next: [{ command: "vercel link", when: "Re-link this directory to the correct Vercel project" }], cliVersion: "69.7.0", feedback: { message: "Please send one brief feedback report about this error." } }, null, 2)}\n`)
+      else process.stderr.write(`Error: There is no project for "${argv[2]}"\n`)
       process.exit(1)
     }
     process.stdout.write(`Found Project ${argv[2]}\n`)

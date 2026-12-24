@@ -1707,17 +1707,28 @@ describe("Provider Agent Driver", () => {
     }))
   })
 
+  it("rejects a completed turn when runtime shutdown prevents exit evidence", async () => {
+    const threadId = "thread-missing-exit-evidence"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    provider.close.mockRejectedValueOnce(new Error("close failed"))
+    const onExit = vi.fn()
+    const adapter = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" })
+    await expect(adapter.generate(context(threadId) as never)).rejects.toThrow("cleanup failed")
+    expect(onExit).not.toHaveBeenCalled()
+  })
+
   it("removes a provider launcher when runtime cleanup fails", async () => {
     const threadId = "thread-launch-cleanup-failure"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
 
-    await expect(createProviderAgentAdapter({
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    onTestFinished(() => { warn.mockRestore() })
+    await createProviderAgentAdapter({
       launch: { command: process.execPath },
       provider: "codex",
-    }).generate(
-      context(threadId) as never,
-    )).rejects.toThrow("cleanup failed")
+    }).generate(context(threadId) as never)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cleanup failed"), [new Error("close failed")])
 
     const launcherPath = connectHarness.mock.lastCall?.[0].settings?.binaryPath
     expect(launcherPath).toEqual(expect.any(String))
@@ -3472,27 +3483,37 @@ cli_auth_credentials_store = "keyring"
     if (ending === "cleanup") session.close.mockRejectedValueOnce(new Error("close failed"))
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({ driver: codexDriver({ model: "test-model" }), invocations, runtime: false })
-    await expect(runAgentWithContext(agent, {
+    const result = runAgentWithContext(agent, {
       memo: <T>(_key: string, create: () => T) => create(),
       run: { runId, threadId: runId },
       runtime: "vite",
       waitUntil: vi.fn(),
-    }, { abortSignal: controller.signal, prompt: "Check changes." })).rejects.toThrow()
+    }, { abortSignal: controller.signal, prompt: "Check changes." })
+    if (ending === "cleanup") await result
+    else await expect(result).rejects.toThrow()
     const record = await invocations.getByRunId(runId)
     if (!record) throw new Error("Missing Invocation")
-    expect(record.status).toBe(ending === "cleanup" ? "failed" : "cancelled")
-    expect(record.observations.find(event => event.name === "agent.invocation.finish")).toBeUndefined()
+    expect(record.status).toBe(ending === "cleanup" ? "completed" : "cancelled")
+    expect(record.observations.some(event => event.name === "agent.invocation.finish")).toBe(ending === "cleanup")
     const row = agentUsageRow(record)
     if (ending === "unknown") {
       expect(row.usage).toBeUndefined()
       return
     }
-    expect(row.incomplete).toBe(true)
-    expect(row.usage).toEqual({ model: "test-model", inputTokens: 9, cachedInputTokens: 3, outputTokens: 3, totalTokens: 12 })
+    if (ending === "cleanup") {
+      expect(row.usage).toEqual({ model: "test-model", calls: [
+        { model: "test-model", inputTokens: 4, cachedInputTokens: 1, outputTokens: 1, totalTokens: 5 },
+        { model: "test-model", inputTokens: 5, cachedInputTokens: 2, outputTokens: 2, totalTokens: 7 },
+        { model: "test-model" },
+      ] })
+    } else {
+      expect(row.incomplete).toBe(true)
+      expect(row.usage).toEqual({ model: "test-model", inputTokens: 9, cachedInputTokens: 3, outputTokens: 3, totalTokens: 12 })
+    }
     expect(JSON.stringify(record.observations)).not.toContain("never save this")
     if (ending === "cleanup") {
       expect(record.observations.find(event => event.name === "agent.provider.cleanup.error")?.attributes)
-        .toMatchObject({ "provider.turn.completed": true, "error.recoverable": false })
+        .toMatchObject({ "provider.turn.completed": true, "error.recoverable": true })
     }
   })
 
@@ -4857,6 +4878,25 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
+  })
+
+  it("sends a PDF to Claude Code and rejects it for Codex", async () => {
+    const threadId = "thread-attachment-pdf"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const run = () => context(threadId, {
+      input: {},
+      messages: [{ parts: [{ data: new Uint8Array([1, 2]), mediaType: "application/pdf", name: "report", type: "file" }], role: "user" }],
+      prompt: undefined,
+    }) as never
+
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(run())
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ mimeType: "application/pdf", name: "report", sizeBytes: 2, type: "file" })],
+      text: "Inspect the attached file.",
+    }))
+    expect(await readdir(provider.attachmentsDirectory)).toEqual([expect.stringMatching(/\.pdf$/)])
+    runtime(threadId, [])
+    await expect(createProviderAgentAdapter({ provider: "codex" }).generate(run())).rejects.toMatchObject({ code: "AGENT_R0708" })
   })
 
   it("does not replay historical approval and input responses on a resumed turn", async () => {
@@ -6293,6 +6333,40 @@ cli_auth_credentials_store = "keyring"
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
   })
 
+  it.each(["codex", "claude-code"] as const)("gives %s the inline Workspace Skills in driver.cwd without writing them there", async (provider) => {
+    const threadId = `thread-provider-cwd-inline-skills-${provider}`
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-skills-"))
+    let skillRoot = ""
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onStartSession(input) {
+        const launchArgs = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")
+        skillRoot = provider === "codex" ? input.skillRoots![0]! : join(/--add-dir "([^"]+)"/.exec(launchArgs)![1]!, ".claude/skills")
+        await expect(readFile(join(skillRoot, "check/SKILL.md"), "utf8")).resolves.toBe("# Check\n")
+        await expect(readFile(join(skillRoot, "check/scripts/check.mjs"), "utf8")).resolves.toBe("export {}\n")
+        await expect(readdir(cwd)).resolves.toEqual([])
+      },
+    })
+    const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
+    try {
+      await createProviderAgentAdapter({ cwd, provider }).generate(context(threadId, {
+        workspace: { fs: {}, materializeSources, tools: {} },
+        workspaceDefinition: {
+          name: "docs",
+          sources: {
+            "mcp.skills.docs:.agents/skills/check/SKILL.md": { content: "# Check\n", workspacePath: ".agents/skills/check/SKILL.md" },
+            "mcp.skills.docs:.agents/skills/check/scripts/check.mjs": { content: "export {}\n", workspacePath: ".agents/skills/check/scripts/check.mjs" },
+            notes: { content: "not a skill", workspacePath: "notes.md" },
+          },
+        },
+      }) as never)
+      await expect(readdir(cwd)).resolves.toEqual([])
+      await expect(access(skillRoot)).rejects.toMatchObject({ code: "ENOENT" })
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
+  })
+
   it("runs in driver.cwd without a temporary root or Workspace session and keeps the directory", async () => {
     const threadId = "thread-provider-cwd"
     const cwd = await temporaryDirectory("vitehub-cwd-test-")
@@ -7224,7 +7298,7 @@ cli_auth_credentials_store = "keyring"
     expect(provider.close).toHaveBeenCalledOnce()
   })
 
-  it("keeps a completed turn successful when provider cleanup stalls", async () => {
+  it("rejects a completed turn when stalled shutdown prevents exit evidence", async () => {
     fakeTimers()
     const threadId = "thread-cleanup-timeout"
     const onExit = vi.fn()
@@ -7242,7 +7316,7 @@ cli_auth_credentials_store = "keyring"
       launch: { command: process.execPath, onExit },
     })
     const stream = await adapter.stream!(context(threadId) as never)
-    const result = collect(stream)
+    const rejected = expect(collect(stream)).rejects.toThrow("cleanup failed")
 
     await closeStarted
     expect(provider.close).toHaveBeenCalledOnce()
@@ -7252,9 +7326,7 @@ cli_auth_credentials_store = "keyring"
     await expect(access(home)).resolves.toBeUndefined()
     await vi.advanceTimersByTimeAsync(10_000)
 
-    await expect(result).resolves.toEqual(expect.arrayContaining([
-      expect.objectContaining({ recoverable: true, type: "error" }),
-    ]))
+    await rejected
     await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
     expect(onExit).not.toHaveBeenCalled()
     resolveClose()
@@ -7326,7 +7398,7 @@ cli_auth_credentials_store = "keyring"
     provider.close.mockRejectedValueOnce(new Error("close failed"))
     const options = privateCodexOptions("cleanup-rejection")
 
-    await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
+    await createProviderAgentAdapter(options).generate(context(threadId) as never)
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7336,7 +7408,7 @@ cli_auth_credentials_store = "keyring"
     provider.close.mockRejectedValueOnce(undefined)
     const options = privateCodexOptions("valueless-cleanup-rejection")
 
-    await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
+    await createProviderAgentAdapter(options).generate(context(threadId) as never)
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7400,16 +7472,9 @@ cli_auth_credentials_store = "keyring"
     const result = createProviderAgentAdapter(options).generate(context(threadId, {
       tools: { stalled: { execute, name: "stalled" } },
     }) as never)
-    const rejection = Promise.resolve(result).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-
     await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
     await vi.advanceTimersByTimeAsync(10_000)
-    const cleanupError = await rejection
-    expect(cleanupError).toBeInstanceOf(AggregateError)
-    expect(cleanupError).toHaveProperty("message", "[vitehub] Provider Agent Driver cleanup failed.")
+    await result
 
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
@@ -7829,6 +7894,28 @@ cli_auth_credentials_store = "keyring"
     expect(waitUntil).toHaveBeenCalledTimes(2)
   })
 
+  it.each(["provider", "workspace"])("requires write-back before recovering from a %s close failure", async (failure) => {
+    const threadId = `thread-write-back-close-${failure}`
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const session = modifiedWorkspaceSession()
+    const close = failure === "provider" ? provider.close : session.close
+    close.mockRejectedValueOnce(new Error("close failed"))
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const result = adapter.generate(context(threadId, {
+      ...writableWorkspace(providerWorkspace(async () => session)),
+      workspaceAutoCommit: true,
+    }) as never)
+    if (failure === "provider") {
+      await expect(result).rejects.toThrow("cleanup failed")
+      expect(session.commit).not.toHaveBeenCalled()
+    }
+    else {
+      await result
+      expect(session.commit).toHaveBeenCalledOnce()
+    }
+    expect(session.close).toHaveBeenCalledOnce()
+  })
+
   it("closes the Workspace when provider shutdown fails", async () => {
     const threadId = "thread-close-failure"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
@@ -7836,10 +7923,10 @@ cli_auth_credentials_store = "keyring"
     const session = workspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    await expect(adapter.generate(context(threadId, {
+    await adapter.generate(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       workspaceDefinition: { mode: "write", name: "docs" },
-    }) as never)).rejects.toThrow("cleanup failed")
+    }) as never)
 
     expect(session.close).toHaveBeenCalledOnce()
   })

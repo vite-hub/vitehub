@@ -5,7 +5,8 @@
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
-import type { AgentInvocationSummary } from "./invocations.ts"
+import { invocationUsage } from "./usage.ts"
+import type { AgentInvocationRecord, AgentInvocationSummary } from "./invocations.ts"
 
 export type AgentTraceSpanKind = "agent" | "approval" | "chat" | "other" | "tool"
 
@@ -38,6 +39,7 @@ export interface AgentTraceSummary {
 const kindByPrefix: Record<string, AgentTraceSpanKind> = {
   "agent.approval": "approval",
   "agent.invocation": "agent",
+  "agent.invocation.child": "agent",
   "agent.model.call": "chat",
   "agent.step": "other",
   "agent.subagent": "agent",
@@ -72,13 +74,16 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
     const kind = Object.hasOwn(kindByPrefix, prefix) ? kindByPrefix[prefix] : undefined
     if (!kind || !(startSuffixes.has(suffix) || endSuffixes.has(suffix))) continue
     const attributes = observation.attributes ?? {}
-    const identity = text(attributes["otlp.span.id"]) ?? text(attributes["step.id"]) ?? text(attributes["model.call.id"]) ?? prefix
+    const child = prefix === "agent.invocation.child"
+    const childId = child ? text(attributes["agent.invocation.child.id"]) ?? text(attributes["agent.invocation.child.run.id"]) : undefined
+    const identity = childId ?? text(attributes["otlp.span.id"]) ?? text(attributes["step.id"]) ?? text(attributes["model.call.id"]) ?? text(attributes["approval.id"]) ?? prefix
     const key = `${prefix}:${identity}`
-    const span: AgentTraceSpan = spans.get(key) ?? { id: identity, kind, name: prefix, startedAt: observation.timestamp, status: "running" }
+    const previous = spans.get(key)
+    const span: AgentTraceSpan = previous ?? { id: identity, kind, name: prefix, startedAt: observation.timestamp, status: "running" }
     spans.set(key, span)
     const model = text(attributes["gen_ai.request.model"]) ?? text(attributes["gen_ai.response.model"])
     const tool = text(attributes["gen_ai.tool.name"]) ?? text(attributes["tool.name"])
-    const parentId = text(attributes["otlp.span.parent_id"])
+    const parentId = child ? "agent.invocation" : text(attributes["otlp.span.parent_id"])
     if (model) span.model = model
     if (tool) span.tool = tool
     if (parentId) span.parentId = parentId
@@ -88,9 +93,12 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
       span.startedAt = observation.timestamp
       continue
     }
-    span.status = suffix === "error" || suffix === "cancelled" ? suffix : "ok"
-    const duration = Date.parse(observation.timestamp) - Date.parse(span.startedAt)
-    if (Number.isFinite(duration) && duration >= 0) span.durationMs = duration
+    const outcome = child ? attributes["agent.invocation.child.status"] : undefined
+    const toolFailed = kind === "tool" && (span.status === "error" || text(attributes["tool.error"]) !== undefined)
+    span.status = toolFailed || suffix === "error" || outcome === "failed" ? "error" : suffix === "cancelled" || outcome === "cancelled" ? "cancelled" : "ok"
+    const recorded = child ? count(attributes["agent.invocation.child.durationMs"]) : kind === "tool" ? count(attributes["tool.durationMs"]) : undefined
+    const duration = recorded ?? (previous ? Date.parse(observation.timestamp) - Date.parse(span.startedAt) : undefined)
+    if (duration !== undefined && Number.isFinite(duration) && duration >= 0) span.durationMs = duration
     const inputTokens = count(attributes["gen_ai.usage.input_tokens"])
     const outputTokens = count(attributes["gen_ai.usage.output_tokens"])
     if (inputTokens !== undefined) span.inputTokens = inputTokens
@@ -118,15 +126,17 @@ function formatDuration(milliseconds: number): string {
 
 /** Sums the spans of an Invocation into counts and one line. The same record and spans always give the same line. */
 export function agentTraceSummary(
-  record: Pick<AgentInvocationSummary, "agentName" | "completedAt" | "createdAt" | "startedAt" | "status" | "updatedAt">,
+  record: Pick<AgentInvocationSummary, "agentName" | "cancelledAt" | "completedAt" | "createdAt" | "failedAt" | "startedAt" | "status" | "updatedAt"> & Partial<Pick<AgentInvocationRecord, "id" | "observations">>,
   spans: readonly AgentTraceSpan[],
 ): AgentTraceSummary {
   const chats = spans.filter(span => span.kind === "chat")
-  const tokens = chats.reduce((total, span) => total + (span.inputTokens ?? 0) + (span.outputTokens ?? 0), 0)
+  const usage = record.observations ? invocationUsage({ ...record, id: record.id ?? "" }) : undefined
+  const tokens = usage?.totalTokens ?? chats.reduce((total, span) => total + (span.inputTokens ?? 0) + (span.outputTokens ?? 0), 0)
   const errors = spans.filter(span => span.status === "error").length
   const toolCalls = spans.filter(span => span.kind === "tool").length
   const done = record.status === "completed" || record.status === "failed" || record.status === "cancelled"
-  const duration = Date.parse(record.completedAt ?? record.updatedAt) - Date.parse(record.startedAt ?? record.createdAt)
+  const terminal = record.status === "failed" ? record.failedAt : record.status === "cancelled" ? record.cancelledAt : record.completedAt
+  const duration = Date.parse(terminal ?? record.completedAt ?? record.updatedAt) - Date.parse(record.startedAt ?? record.createdAt)
   const durationMs = done && Number.isFinite(duration) && duration >= 0 ? duration : undefined
   const verb = durationMs === undefined ? "is running" : `ran ${formatDuration(durationMs)}`
   const line = `${record.agentName ?? "run"} ${verb}, ${plural(chats.length, "model call")}, ${plural(toolCalls, "tool call")}, ${formatTokens(tokens)} token${tokens === 1 ? "" : "s"}, ${plural(errors, "error")}`

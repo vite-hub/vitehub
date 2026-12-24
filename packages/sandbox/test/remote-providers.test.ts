@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
+import { deferred } from "./support/fs.ts";
+import {
+  cloudflareNamespace,
+  cloudflareStub,
+  openCloudflareSession,
+  openVercelSession,
+  vercelCommand,
+  vercelInstance,
+} from "./support/providers.ts";
 import { tempRoot } from "./support/temp-root.ts";
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
@@ -17,12 +25,12 @@ describe("remote Sandbox providers", () => {
     const cleanup = vi.fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error("provider cleanup failed"))
       .mockResolvedValue(undefined);
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    const stub = cloudflareStub();
     stub.destroy = cleanup;
     const instance = vercelInstance();
     instance.stop = cleanup;
     const runtime = provider === "cloudflare"
-      ? createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) })
+      ? createCloudflareRuntime({ getSandbox: () => stub, namespace: cloudflareNamespace(stub) })
       : createVercelRuntime({ create: async () => instance });
     const sandbox = await resolveSandbox({ runtime }, {});
     const session = await sandbox.open();
@@ -37,7 +45,7 @@ describe("remote Sandbox providers", () => {
   });
 
   it("runs Vercel commands without a login shell, so a profile keeps the PATH", async () => {
-    const home = await tempRoot("vitehub-vercel-profile-", tmpdir());
+    const home = await tempRoot("vitehub-vercel-profile-");
     await writeFile(join(home, ".profile"), "export PATH=/from/profile\n");
     const instance = vercelInstance();
     instance.runCommand = async (options) => {
@@ -45,8 +53,7 @@ describe("remote Sandbox providers", () => {
       const stdout = await new Promise<string>((resolve, reject) => execFile(options.cmd, options.args ?? [], { env: { ...options.env, HOME: home } }, (error, out) => error ? reject(error) : resolve(out)));
       return vercelCommand(stdout);
     };
-    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
-    onTestFinished(() => session.close());
+    const session = await openVercelSession(instance);
     await expect(session.exec("printenv", ["PATH"], { env: { PATH: process.env.PATH! } })).resolves.toMatchObject({ stdout: `${process.env.PATH}\n` });
   });
 
@@ -54,8 +61,7 @@ describe("remote Sandbox providers", () => {
     const spawned: Array<{ stdin?: boolean }> = [];
     const written: string[] = [];
     let stdinClosed = 0;
-    let finish!: () => void;
-    const finished = new Promise<void>(resolve => finish = resolve);
+    const finished = deferred();
     const instance = vercelInstance();
     instance.runCommand = async (options) => {
       if (options.args?.[1] !== "provider") return vercelCommand("");
@@ -65,16 +71,15 @@ describe("remote Sandbox providers", () => {
         async closeStdin() { stdinClosed++; },
         async *logs() {
           yield { data: "ready\n", stream: "stdout" as const };
-          await finished;
+          await finished.promise;
           yield { data: "done\n", stream: "stderr" as const };
         },
-        async stdout() { await finished; return "ready\n"; },
-        async wait() { await finished; return { exitCode: 0 }; },
+        async stdout() { await finished.promise; return "ready\n"; },
+        async wait() { await finished.promise; return { exitCode: 0 }; },
         async writeStdin(data) { written.push(new TextDecoder().decode(data)); },
       };
     };
-    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
-    onTestFinished(() => session.close());
+    const session = await openVercelSession(instance);
     const child = await session.spawn!("provider", [], { stdin: true });
     const stdout = child.stdout.getReader();
     const firstChunk = await Promise.race([
@@ -89,7 +94,7 @@ describe("remote Sandbox providers", () => {
     expect(written).toEqual(["request\n"]);
     expect(stdinClosed).toBe(1);
 
-    finish();
+    finished.resolve();
     await expect(new Response(child.stderr).text()).resolves.toBe("done\n");
     await expect(child.wait()).resolves.toEqual({ code: 0 });
 
@@ -115,8 +120,7 @@ describe("remote Sandbox providers", () => {
       async wait() { return { exitCode: 3 }; },
       [operation]: closed,
     });
-    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
-    onTestFinished(() => session.close());
+    const session = await openVercelSession(instance);
     await expect(session.exec("provider", [], { stdin: "input" })).resolves.toMatchObject({ code: 3, stdout, stderr });
     expect(closed).toHaveBeenCalledOnce();
   });
@@ -131,8 +135,7 @@ describe("remote Sandbox providers", () => {
       kill,
       async writeStdin() { throw failure; },
     });
-    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
-    onTestFinished(() => session.close());
+    const session = await openVercelSession(instance);
     await expect(session.exec("provider", [], { stdin: "input" })).rejects.toBe(failure);
     expect(kill).toHaveBeenCalledWith("SIGKILL");
     expect(stop).not.toHaveBeenCalled();
@@ -141,7 +144,7 @@ describe("remote Sandbox providers", () => {
 
   it.each(["stderr", "stdout"] as const)("bounds unread Vercel %s without blocking the other channel", async (unread) => {
     const consumed = unread === "stderr" ? "stdout" : "stderr";
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       async *logs() {
         for (let index = 0; index < 128; index++) {
@@ -150,32 +153,27 @@ describe("remote Sandbox providers", () => {
         yield { data: "still live\n", stream: consumed };
       },
     });
-    onTestFinished(() => session.close());
     await expect(new Response(child[consumed]).text()).resolves.toBe("still live\n");
     await expect(child[unread].getReader().read()).rejects.toThrow(`${unread} exceeded the 1048576-byte output buffer limit`);
   });
 
   it("bounds Vercel output when a reader stops keeping up", async () => {
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => resume = resolve);
-    const { child, session } = await spawnVercelCommand({
+    const resumed = deferred();
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       async *logs() {
         yield { data: "first\n", stream: "stderr" as const };
-        await resumed;
+        await resumed.promise;
         for (let index = 0; index < 128; index++) {
           yield { data: "x".repeat(64 * 1024), stream: "stderr" as const };
         }
         yield { data: "still live\n", stream: "stdout" as const };
       },
     });
-    onTestFinished(async () => {
-      resume();
-      await session.close();
-    });
+    onTestFinished(() => resumed.resolve());
     const reader = child.stderr.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("first\n");
-    resume();
+    resumed.resolve();
     await expect(new Response(child.stdout).text()).resolves.toBe("still live\n");
     await expect(reader.read()).rejects.toThrow("stderr exceeded the 1048576-byte output buffer limit");
   });
@@ -184,13 +182,12 @@ describe("remote Sandbox providers", () => {
     { label: "multi-megabyte", data: "x".repeat(4 * 1024 * 1024) },
     { label: "multibyte", data: "é".repeat(768 * 1024) },
   ])("bounds encoding allocations for oversized $label Vercel log entries", async ({ data }) => {
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => resume = resolve);
+    const resumed = deferred();
     const prefix = "queued\n";
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       async *logs() {
-        await resumed;
+        await resumed.promise;
         yield { data: prefix, stream: "stderr" as const };
         yield { data, stream: "stderr" as const };
         yield { data: "still live\n", stream: "stdout" as const };
@@ -198,12 +195,11 @@ describe("remote Sandbox providers", () => {
     });
     const encode = vi.spyOn(TextEncoder.prototype, "encode");
     const encodeInto = vi.spyOn(TextEncoder.prototype, "encodeInto");
-    onTestFinished(async () => {
+    onTestFinished(() => {
       encode.mockRestore();
       encodeInto.mockRestore();
-      await session.close();
     });
-    resume();
+    resumed.resolve();
     await expect(new Response(child.stdout).text()).resolves.toBe("still live\n");
     await expect(child.stderr.getReader().read()).rejects.toMatchObject({ code: "SANDBOX_R0159" });
     const capacity = 1024 * 1024 - prefix.length;
@@ -216,49 +212,40 @@ describe("remote Sandbox providers", () => {
   });
 
   it.each(["stderr", "stdout"] as const)("keeps Vercel %s live after cancelling its sibling", async (consumed) => {
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => resume = resolve);
+    const resumed = deferred();
     const cancelled = consumed === "stderr" ? "stdout" : "stderr";
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       async *logs() {
-        await resumed;
+        await resumed.promise;
         yield { data: "ignored\n", stream: cancelled };
         yield { data: "still live\n", stream: consumed };
       },
     });
-    onTestFinished(async () => {
-      resume();
-      await session.close();
-    });
+    onTestFinished(() => resumed.resolve());
     await child[cancelled].cancel();
-    resume();
+    resumed.resolve();
     await expect(new Response(child[consumed]).text()).resolves.toBe("still live\n");
   });
 
   it("closes the Vercel log iterator when both channels are cancelled during a pending read", async () => {
     let signal: AbortSignal | undefined;
-    let resume!: () => void;
+    const resumed = deferred();
     const closed = vi.fn();
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       async *logs(options?: { signal?: AbortSignal }) {
         signal = options?.signal;
         try {
-          await new Promise<void>((resolve) => {
-            resume = resolve;
-            signal?.addEventListener("abort", () => resolve(), { once: true });
-          });
+          signal?.addEventListener("abort", () => resumed.resolve(), { once: true });
+          await resumed.promise;
           yield { data: "late output", stream: "stdout" as const };
         } finally {
           closed();
         }
       },
     });
-    onTestFinished(async () => {
-      resume();
-      await session.close();
-    });
+    onTestFinished(() => resumed.resolve());
     await child.stdout.cancel();
     expect(closed).not.toHaveBeenCalled();
     await child.stderr.cancel();
@@ -270,7 +257,7 @@ describe("remote Sandbox providers", () => {
     ["ignores", new DOMException("Log transport aborted", "AbortError"), undefined],
     ["reports", new Error("log transport close failed"), "log transport close failed"],
   ] as const)("%s a Vercel log iterator close failure when both channels are cancelled", async (_label, failure, message) => {
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       logs(options?: { signal?: AbortSignal }) {
         return {
@@ -283,7 +270,6 @@ describe("remote Sandbox providers", () => {
         };
       },
     });
-    onTestFinished(() => session.close());
     await child.stdout.cancel();
     if (message) await expect(child.stderr.cancel()).rejects.toThrow(message);
     else await expect(child.stderr.cancel()).resolves.toBeUndefined();
@@ -292,7 +278,7 @@ describe("remote Sandbox providers", () => {
   it.each([false, true])("reports Vercel log close failures without masking read failures (read failed: %s)", async (readFailed) => {
     const readError = new Error("log transport read failed");
     const closeError = new Error("log transport close failed");
-    const { child, session } = await spawnVercelCommand({
+    const { child } = await spawnVercelCommand({
       ...vercelCommand(""),
       logs() {
         return {
@@ -306,7 +292,6 @@ describe("remote Sandbox providers", () => {
         };
       },
     });
-    onTestFinished(() => session.close());
     await Promise.all([child.stdout, child.stderr].map((stream) => readFailed
       ? expect(stream.getReader().read()).rejects.toMatchObject({
           name: "AggregateError", errors: [readError, closeError],
@@ -321,11 +306,9 @@ describe("remote Sandbox providers", () => {
     }));
     const instance = vercelInstance();
     instance.runCommand = async options => vercelCommand(options.args?.[1]?.startsWith("find ") ? output : "");
-    const runtime = provider === "cloudflare"
-      ? createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) })
-      : createVercelRuntime({ create: async () => instance });
-    const session = await (await resolveSandbox({ runtime }, {})).open();
-    onTestFinished(() => session.close());
+    const session = provider === "cloudflare"
+      ? await openCloudflareSession(stub)
+      : await openVercelSession(instance);
     await expect(session.fs.list("/workspace")).resolves.toEqual([
       { path: "/workspace/nested", size: undefined, type: "directory" },
       { path: "/workspace/with\ttab", size: 7, type: "file" },
@@ -333,9 +316,9 @@ describe("remote Sandbox providers", () => {
   });
 
   it("resolves a selected Cloudflare runtime through the public Sandbox root", async () => {
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    const stub = cloudflareStub();
     const sandbox = await resolveSandbox({
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
+      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: cloudflareNamespace(stub) },
     }, {}, { requires: ["node", "npm"] });
 
     expect(sandbox.plan.requirements).toEqual([
@@ -357,7 +340,7 @@ describe("remote Sandbox providers", () => {
     const sandbox = await resolveSandbox({
       env: { ACCESS_TOKEN: "remote-secret" },
       requires: [{ command: "node", args: ["--version"], timeout: 5_000 }],
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
+      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: cloudflareNamespace(stub) },
     }, {});
 
     expect(sandbox.plan.requirements).toEqual([
@@ -377,7 +360,7 @@ describe("remote Sandbox providers", () => {
     stub.cancelExec = async () => finish();
     const sandbox = await resolveSandbox({
       requires: [{ command: "node", timeout: 20 }],
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
+      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: cloudflareNamespace(stub) },
     }, {});
 
     await expect(sandbox.open()).rejects.toThrow("timed out after 20ms");
@@ -387,7 +370,7 @@ describe("remote Sandbox providers", () => {
     const stub = cloudflareStub(async () => await new Promise<never>(() => {}));
     const sandbox = await resolveSandbox({
       requires: ["node"],
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
+      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: cloudflareNamespace(stub) },
     }, {});
     const controller = new AbortController();
     const reason = new Error("cancel requirement setup");
@@ -399,8 +382,7 @@ describe("remote Sandbox providers", () => {
   });
 
   it("streams Cloudflare spawn output until the process exits", async () => {
-    let finish!: () => void;
-    const exited = new Promise<void>(resolve => finish = resolve);
+    const exited = deferred();
     let emit!: (event: Record<string, unknown>) => void;
     let end!: () => void;
     const logs = new ReadableStream<Uint8Array>({
@@ -410,15 +392,14 @@ describe("remote Sandbox providers", () => {
         end = () => controller.close();
       },
     });
-    const stub: CloudflareSandboxStub = {
-      ...cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true })),
+    const stub = cloudflareStub(undefined, {
       async startProcess() {
         return {
           async getLogs() { return { stderr: "", stdout: "first\n" }; },
           id: "process-1",
           async kill() {},
           async waitForExit() {
-            await exited;
+            await exited.promise;
             return { exitCode: 3 };
           },
         };
@@ -427,11 +408,8 @@ describe("remote Sandbox providers", () => {
         expect(processId).toBe("process-1");
         return logs;
       },
-    };
-    const sandbox = await resolveSandbox({
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
-    }, {});
-    const session = await sandbox.open();
+    });
+    const session = await openCloudflareSession(stub);
     const process = await session.spawn!("long-running");
     const stdout = new Response(process.stdout).text();
     const stderr = new Response(process.stderr).text();
@@ -443,20 +421,18 @@ describe("remote Sandbox providers", () => {
     emit({ data: "warning\n", type: "stderr" });
     emit({ exitCode: 3, type: "exit" });
     end();
-    finish();
+    exited.resolve();
 
     await expect(stdout).resolves.toBe("first\nsecond\n");
     await expect(stderr).resolves.toBe("warning\n");
     await expect(process.wait()).resolves.toEqual({ code: 3 });
-    await session.close();
   });
 
   it.each(["stderr", "stdout"] as const)("bounds unread Cloudflare %s without blocking the other channel", async (unread) => {
     const consumed = unread === "stderr" ? "stdout" : "stderr";
     const encoder = new TextEncoder();
     const event = (value: Record<string, unknown>) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
-    const stub: CloudflareSandboxStub = {
-      ...cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true })),
+    const stub = cloudflareStub(undefined, {
       async startProcess() {
         return {
           async getLogs() { return { stderr: "", stdout: "" }; },
@@ -479,12 +455,8 @@ describe("remote Sandbox providers", () => {
           },
         });
       },
-    };
-    const sandbox = await resolveSandbox({
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
-    }, {});
-    const session = await sandbox.open();
-    onTestFinished(() => session.close());
+    });
+    const session = await openCloudflareSession(stub);
     const process = await session.spawn!("noisy");
     await expect(new Response(process[consumed]).text()).resolves.toBe("still live\n");
     await expect(process[unread].getReader().read()).rejects.toMatchObject({ code: "SANDBOX_R0159" });
@@ -494,34 +466,34 @@ describe("remote Sandbox providers", () => {
     const stdout = "x".repeat(1024 * 1024 + 1);
     const stderr = "y".repeat(1024 * 1024 + 1);
     const written: number[] = [];
-    let finish!: () => void;
-    const exited = new Promise<void>(resolve => finish = resolve);
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    stub.startProcess = async (_command, options) => {
-      expect(options?.stdin).toBe(true);
-      return {
-        async getLogs() { return { stderr, stdout }; },
-        id: "process-1",
-        async kill() { finish(); },
-        stdin: new WritableStream({
-          write(chunk: Uint8Array) { written.push(...chunk); },
-          close: finish,
-        }),
-        async waitForExit() { await exited; return { exitCode: 4 }; },
-      };
-    };
-    stub.streamProcessLogs = async () => new Response(`data: ${JSON.stringify({ type: "stdout", data: stdout })}\n\n`).body!;
-    const session = await (await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {})).open();
-    onTestFinished(() => session.close());
+    const exited = deferred();
+    const stub = cloudflareStub(undefined, {
+      async startProcess(_command, options) {
+        expect(options?.stdin).toBe(true);
+        return {
+          async getLogs() { return { stderr, stdout }; },
+          id: "process-1",
+          async kill() { exited.resolve(); },
+          stdin: new WritableStream({
+            write(chunk: Uint8Array) { written.push(...chunk); },
+            close: () => exited.resolve(),
+          }),
+          async waitForExit() { await exited.promise; return { exitCode: 4 }; },
+        };
+      },
+      async streamProcessLogs() {
+        return new Response(`data: ${JSON.stringify({ type: "stdout", data: stdout })}\n\n`).body!;
+      },
+    });
+    const session = await openCloudflareSession(stub);
     await expect(session.exec("provider", [], { stdin: Uint8Array.of(0, 255) })).resolves.toMatchObject({ code: 4, stdout, stderr });
     expect(written).toEqual([0, 255]);
   });
 
   it("enforces Cloudflare's default exec deadline with stdin", async () => {
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    let finish!: () => void;
-    const exited = new Promise<void>(resolve => finish = resolve);
-    const kill = vi.fn(async () => finish());
+    const stub = cloudflareStub();
+    const exited = deferred();
+    const kill = vi.fn(async () => exited.resolve());
     const deadline = new AbortController();
     const start = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
     stub.startProcess = async () => ({
@@ -529,13 +501,12 @@ describe("remote Sandbox providers", () => {
       id: "process-1",
       kill,
       stdin: new WritableStream(),
-      async waitForExit() { await exited; return { exitCode: 0 }; },
+      async waitForExit() { await exited.promise; return { exitCode: 0 }; },
     });
-    const session = await (await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {})).open();
-    onTestFinished(async () => {
-      finish();
+    const session = await openCloudflareSession(stub);
+    onTestFinished(() => {
+      exited.resolve();
       start.mockRestore();
-      await session.close();
     });
     const result = session.exec("provider", [], { stdin: "input" });
     await new Promise(resolve => setImmediate(resolve));
@@ -547,41 +518,35 @@ describe("remote Sandbox providers", () => {
 
   it("reads Cloudflare spawn logs after exit when the stub cannot stream them", async () => {
     let output = "first\n";
-    let finish!: () => void;
-    const exited = new Promise<void>(resolve => finish = resolve);
-    const stub: CloudflareSandboxStub = {
-      ...cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true })),
+    const exited = deferred();
+    const stub = cloudflareStub(undefined, {
       async startProcess() {
         return {
           async getLogs() { return { stderr: "", stdout: output }; },
           id: "process-1",
           async kill() {},
           async waitForExit() {
-            await exited;
+            await exited.promise;
             return { exitCode: 0 };
           },
         };
       },
-    };
-    const sandbox = await resolveSandbox({
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
-    }, {});
-    const session = await sandbox.open();
+    });
+    const session = await openCloudflareSession(stub);
     const process = await session.spawn!("long-running");
     const stdout = new Response(process.stdout).text();
 
     await new Promise(resolve => setTimeout(resolve, 10));
     output += "second\n";
-    finish();
+    exited.resolve();
 
     await expect(stdout).resolves.toBe("first\nsecond\n");
-    await session.close();
   });
 
   it("normalizes authority from tagged remote runtimes", async () => {
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    const stub = cloudflareStub();
     const cloudflare = await resolveSandbox({
-      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: namespace(stub) },
+      runtime: { getSandbox: () => stub, kind: "cloudflare", namespace: cloudflareNamespace(stub) },
     }, {});
     const vercel = await resolveSandbox({
       runtime: { create: async () => vercelInstance(), kind: "vercel" },
@@ -599,9 +564,8 @@ describe("remote Sandbox providers", () => {
 
   it("retries a safe Cloudflare request when the host marks the failure retryable", async () => {
     vi.useFakeTimers();
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const stub = cloudflareStub();
+    const session = await openCloudflareSession(stub);
     let writes = 0;
     stub.writeFile = async () => {
       writes++;
@@ -613,7 +577,6 @@ describe("remote Sandbox providers", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(result).resolves.toBeUndefined();
     expect(writes).toBe(2);
-    await session.close();
   });
 
   it.each([
@@ -621,9 +584,8 @@ describe("remote Sandbox providers", () => {
     { flags: { retryable: false }, name: "a non-retryable failure" },
   ])("does not retry a safe Cloudflare request after $name", async ({ flags }) => {
     vi.useFakeTimers();
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const stub = cloudflareStub();
+    const session = await openCloudflareSession(stub);
     let writes = 0;
     stub.writeFile = async () => {
       writes++;
@@ -635,14 +597,12 @@ describe("remote Sandbox providers", () => {
     await vi.runAllTimersAsync();
     await rejection;
     expect(writes).toBe(1);
-    await session.close();
   });
 
   it.each(["exec", "writeFile"] as const)("does not retry Cloudflare %s when a cold-start error is explicitly non-retryable", async (operation) => {
     vi.useFakeTimers();
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const stub = cloudflareStub();
+    const session = await openCloudflareSession(stub);
     const failure = hostError("The container is starting. Please retry in a moment.", { retryable: false });
     const request = vi.fn(async () => { throw failure; });
     stub[operation] = request;
@@ -654,14 +614,12 @@ describe("remote Sandbox providers", () => {
     await vi.runAllTimersAsync();
     await rejection;
     expect(request).toHaveBeenCalledTimes(1);
-    await session.close();
   });
 
   it.each(["exists", "list"] as const)("retries the safe Cloudflare %s fallback after a lost connection", async (query) => {
     vi.useFakeTimers();
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const stub = cloudflareStub();
+    const session = await openCloudflareSession(stub);
     const request = vi.fn<CloudflareSandboxStub["exec"]>()
       .mockRejectedValueOnce(hostError("Network connection lost.", { retryable: true }))
       .mockResolvedValue({ exitCode: 0, stderr: "", stdout: "f\t4\t/workspace/output\0", success: true });
@@ -673,7 +631,6 @@ describe("remote Sandbox providers", () => {
     await Promise.all([result, vi.advanceTimersByTimeAsync(1_000)]);
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[0]![0]).toMatch(query === "exists" ? /^test -e / : /^find /);
-    await session.close();
   });
 
   it("retries a Cloudflare command that failed before the Container was ready", async () => {
@@ -684,14 +641,12 @@ describe("remote Sandbox providers", () => {
       if (calls === 1) throw new Error("The container is starting. Please retry in a moment.");
       return { exitCode: 0, stderr: "", stdout: "ready", success: true };
     });
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const session = await openCloudflareSession(stub);
 
     const result = session.exec("probe");
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(result).resolves.toMatchObject({ code: 0, stdout: "ready" });
     expect(calls).toBe(2);
-    await session.close();
   });
 
   it("never retries a Cloudflare command and exposes the host retryable flag", async () => {
@@ -702,15 +657,13 @@ describe("remote Sandbox providers", () => {
       calls++;
       throw lost;
     });
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const session = await openCloudflareSession(stub);
 
     const result = session.exec("probe");
     const rejection = expect(result).rejects.toMatchObject({ cause: lost, retryable: true });
     await vi.runAllTimersAsync();
     await rejection;
     expect(calls).toBe(1);
-    await session.close();
   });
 
   it("bounds Cloudflare operations with a deadline", async () => {
@@ -720,15 +673,13 @@ describe("remote Sandbox providers", () => {
       calls++;
       return await new Promise<never>(() => {});
     });
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const session = await openCloudflareSession(stub);
 
     const result = session.exec("probe");
     const rejection = expect(result).rejects.toThrow("exec timed out after 180000ms");
     await vi.runAllTimersAsync();
     await rejection;
     expect(calls).toBe(1);
-    await session.close();
   });
 
   it("honors caller Cloudflare execution timeouts beyond the transport default", async () => {
@@ -739,8 +690,7 @@ describe("remote Sandbox providers", () => {
       await new Promise(resolve => setTimeout(resolve, 200_000));
       return { exitCode: 0, stderr: "", stdout: "complete", success: true };
     });
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const session = await openCloudflareSession(stub);
     const settled = vi.fn();
 
     const result = session.exec("long-analysis", [], { timeout: 600_000 });
@@ -751,22 +701,20 @@ describe("remote Sandbox providers", () => {
 
     await expect(result).resolves.toMatchObject({ code: 0, stdout: "complete" });
     expect(receivedTimeout).toBe(600_000);
-    await session.close();
   });
 
   it("cancels only the aborted Cloudflare command, not the Sandbox", async () => {
     const execIds: Array<string | undefined> = [];
-    let finish!: () => void;
+    const finished = deferred();
     const stub = cloudflareStub(async (_command, options) => {
       execIds.push(options?.id);
-      await new Promise<void>(resolve => finish = resolve);
+      await finished.promise;
       return { exitCode: 137, stderr: "", stdout: "", success: false };
     });
     const destroy = vi.fn(async () => {});
     stub.destroy = destroy;
-    stub.cancelExec = vi.fn(async () => finish());
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    stub.cancelExec = vi.fn(async () => finished.resolve());
+    const session = await openCloudflareSession(stub);
     const controller = new AbortController();
 
     const result = session.exec("probe", [], { signal: controller.signal });
@@ -783,7 +731,7 @@ describe("remote Sandbox providers", () => {
   });
 
   it("rejects Cloudflare file reads when cancellation aborts an in-flight request", async () => {
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    const stub = cloudflareStub();
     const destroy = vi.fn(async () => {});
     stub.destroy = destroy;
     let reads = 0;
@@ -792,8 +740,7 @@ describe("remote Sandbox providers", () => {
       if (reads === 1) return await new Promise<never>(() => {});
       return { content: btoa("still open"), success: true };
     };
-    const sandbox = await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {});
-    const session = await sandbox.open();
+    const session = await openCloudflareSession(stub);
     const controller = new AbortController();
     const reason = new Error("cancel read");
 
@@ -803,7 +750,6 @@ describe("remote Sandbox providers", () => {
     await expect(result).rejects.toBe(reason);
     await expect(session.fs.readFile("/workspace/output")).resolves.toEqual(new TextEncoder().encode("still open"));
     expect(destroy).not.toHaveBeenCalled();
-    await session.close();
   });
 
   it("kills a Vercel process when its spawn signal aborts and forwards kill signals", async () => {
@@ -817,7 +763,7 @@ describe("remote Sandbox providers", () => {
     };
     const instance = vercelInstance();
     instance.runCommand = async options => options.args?.[1] === "provider" ? command : vercelCommand("");
-    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
+    const session = await openVercelSession(instance);
     const controller = new AbortController();
     const reason = new Error("cancel spawn");
 
@@ -955,9 +901,9 @@ describe("remote Sandbox providers", () => {
   });
 
   it("keeps Cloudflare network authority explicit when the namespace policy is opaque", async () => {
-    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    const stub = cloudflareStub();
     const sandbox = await resolveSandbox({
-      runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }),
+      runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: cloudflareNamespace(stub) }),
     }, {});
 
     expect(sandbox.plan.executionAuthority).toMatchObject({
@@ -969,12 +915,8 @@ describe("remote Sandbox providers", () => {
   });
 
   it("does not advertise undeclared Vercel ports", async () => {
-    const instance = vercelInstance();
-    const sandbox = await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {});
-    const session = await sandbox.open();
-
+    const session = await openVercelSession();
     expect(session.ports).toBeUndefined();
-    await session.close();
   });
 
   it("distinguishes missing Vercel files from filesystem failures", async () => {
@@ -993,8 +935,7 @@ describe("remote Sandbox providers", () => {
       async stat() { throw missing; },
       async writeFile() {},
     };
-    const sandbox = await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {});
-    const session = await sandbox.open();
+    const session = await openVercelSession(instance);
 
     await expect(session.fs.exists("/workspace/missing.txt")).resolves.toBe(false);
     await expect(session.fs.readFile("/workspace/missing.txt")).resolves.toBeNull();
@@ -1008,7 +949,6 @@ describe("remote Sandbox providers", () => {
     const accessCalls = access.mock.calls.length;
     await expect(session.fs.readFile("/workspace/private.txt")).rejects.toBe(deniedRead);
     expect(access).toHaveBeenCalledTimes(accessCalls);
-    await session.close();
   });
 
   it("recognizes cross-realm missing Vercel files", async () => {
@@ -1024,12 +964,10 @@ describe("remote Sandbox providers", () => {
       async stat() { throw missing; },
       async writeFile() {},
     };
-    const sandbox = await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {});
-    const session = await sandbox.open();
+    const session = await openVercelSession(instance);
 
     await expect(session.fs.exists("/workspace/missing.txt")).resolves.toBe(false);
     await expect(session.fs.readFile("/workspace/missing.txt")).resolves.toBeNull();
-    await session.close();
   });
 });
 
@@ -1037,57 +975,9 @@ function hostError(message: string, flags: { overloaded?: boolean; retryable?: b
   return Object.assign(new Error(message), flags);
 }
 
-function namespace(stub: CloudflareSandboxStub) {
-  return { get: () => stub, idFromName: (name: string) => name };
-}
-
-function cloudflareStub(exec: CloudflareSandboxStub["exec"]): CloudflareSandboxStub {
-  return {
-    async cancelExec() {},
-    async destroy() {},
-    async exec(command, options) {
-      if (command.startsWith("rm -rf -- "))
-        return { exitCode: 0, stderr: "", stdout: "", success: true };
-      if (command.startsWith("test -e "))
-        return { exitCode: 1, stderr: "", stdout: "", success: false };
-      return await exec(command, options);
-    },
-    async mkdir() { return { success: true }; },
-    async readFile() { return { content: "", success: false }; },
-    async writeFile() { return { success: true }; },
-  };
-}
-
 async function spawnVercelCommand(command: VercelSandboxCommand) {
   const instance = vercelInstance();
   instance.runCommand = async options => options.args?.[1] === "provider" ? command : vercelCommand("");
-  const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
+  const session = await openVercelSession(instance);
   return { child: await session.spawn!("provider"), session };
-}
-
-function vercelCommand(stdout: string): VercelSandboxCommand {
-  return {
-    async closeStdin() {},
-    async kill() {},
-    async *logs() {
-      if (stdout) yield { data: stdout, stream: "stdout" as const };
-    },
-    async stderr() { return ""; },
-    async stdout() { return stdout; },
-    async wait() { return { exitCode: 0 }; },
-    async writeStdin() {},
-  };
-}
-
-function vercelInstance(): VercelSandboxInstance {
-  return {
-    domain: port => `https://sandbox-${port}.example.com`,
-    async mkDir() {},
-    async readFileToBuffer() { return null; },
-    async runCommand() {
-      return vercelCommand("");
-    },
-    async stop() {},
-    async writeFiles() {},
-  };
 }

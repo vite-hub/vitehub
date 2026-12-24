@@ -6,9 +6,7 @@ import { createDriver as createR2Driver } from "../src/drivers/cloudflare-native
 import { createBundledVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
-import type { Result } from "@vite-hub/runtime"
-
-import type { BlobErrorCode } from "../src/types.ts"
+import { ok } from "./support/storage.ts"
 
 const vercel = vi.hoisted(() => {
   const objects = new Map<string, { access?: unknown, body: Uint8Array<ArrayBuffer>, contentType?: string, etag: string, uploadedAt: Date }>()
@@ -77,11 +75,6 @@ const vercel = vi.hoisted(() => {
 })
 
 vi.mock("@vercel/blob", async importOriginal => ({ ...await importOriginal<typeof import("@vercel/blob")>(), ...vercel.module }))
-
-function ok<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
-  expect(result[0]).toBeUndefined()
-  return result[1] as TResult
-}
 
 function photo(width: number, height: number) {
   return sharp({ create: { background: { alpha: 1, b: 40, g: 120, r: 200 }, channels: 3, height, width } }).jpeg().toBuffer()

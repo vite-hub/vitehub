@@ -192,3 +192,22 @@ describe("GitHub inbox change detection", () => {
     expect(openPullRequestFingerprint(node(7, { reviewThreads: { nodes: [], pageInfo: { hasNextPage: true } } }))).not.toBe(openPullRequestFingerprint(node(7)))
   })
 })
+
+it("claims issue closers after priority labels, preferring other authors and dropping removed links", async () => {
+  const inbox = openInbox({ repositories: [repository], issuePriorityOwner: "Owner", priorityLabels: ["urgent"] })
+  for (const number of [1, 2, 3, 4, 5]) {
+    await inbox.seed(repository, pr(number, { labels: number === 5 ? ["urgent"] : [] }))
+  }
+  const scan = async (now: number, linked: number[]) => {
+    const nodes = [1, 2, 3, 4, 5].map(number => node(number, {
+      author: { login: number === 3 ? "owner" : "dev" },
+      closingIssuesReferences: { totalCount: linked.includes(number) ? 1 : 0 },
+    }))
+    const graphql = vi.fn(async (_query: string) => ({ data: { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } }))
+    await detectChangedPullRequests(inbox, () => graphql, [repository], now)
+    expect(graphql.mock.calls[0]?.[0]).toContain("closingIssuesReferences")
+  }
+  await scan(100_000, [2, 3, 4])
+  await scan(161_000, [3, 4])
+  expect((await inbox.claim(5)).map(claim => claim.snapshot.number)).toEqual([5, 4, 3, 1, 2])
+})

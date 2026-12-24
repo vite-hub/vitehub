@@ -216,6 +216,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `defineContent({ authorize })` to `\"console\"` or a function that gets `{ user, action }` and returns true to allow.",
       why: () => "[vitehub] defineContent({ authorize }) must be \"console\" or a function.",
     },
+    CONTENT_BASE_REVISION_UNKNOWN: {
+      fix: "Use a revision returned by the tenant's head() or list().",
+      why: () => "[vitehub] The base revision is missing from published Content history.",
+    },
     CONTENT_CACHE_KEY_UNKNOWN: {
       why: ({ key }: { key: string }) => `Unknown content cache key ${JSON.stringify(key)}.`,
       fix: "Pass `content.cache` a key that starts with the name of a Content source and a colon, such as `default:<path>`.",
@@ -347,6 +351,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_OVERRIDES_TENANTS_REQUIRED: {
       fix: "Add `tenants` to `defineContent()`, or remove `tenants: \"override\"` from the collection.",
       why: ({ name }: { name: string }) => `[vitehub] Content collection ${JSON.stringify(name)} has tenants: "override", but defineContent() has no tenants to override it.`,
+    },
+    CONTENT_OVERRIDE_BASE_MISSING: {
+      fix: "Revert or rebase only a document that the published base content has. A document that only the tenant has is its own: remove it or save it instead.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] The published base content has no document ${JSON.stringify(`${collection}/${id}`)} to revert or rebase to.`,
+    },
+    CONTENT_OVERRIDE_HIDDEN: {
+      fix: "Revert the document to show the base document again, then edit it.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] This tenant hides the base document ${JSON.stringify(`${collection}/${id}`)}, so it has no override to rebase.`,
     },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
@@ -539,8 +551,8 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
     },
     CONTENT_TENANT_MISMATCH: {
-      fix: "Open the preview or the link again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links.",
-      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant or link of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
+      fix: "Open the preview, the link, or the live document again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links, and has its own live rooms.",
+      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant, link, or live room of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
     },
     CONTENT_TENANT_REQUIRED: {
       fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",

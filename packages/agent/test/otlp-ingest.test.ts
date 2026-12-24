@@ -72,7 +72,7 @@ describe("ingestOtlpTraces", () => {
     expect(chats.some(item => typeof item.attributes?.["gen_ai.usage.input_tokens"] === "number")).toBe(true)
     expect(chats.some(item => typeof item.attributes?.["gen_ai.request.model"] === "string")).toBe(true)
 
-    for (const body of bodies) await ingestOtlpTraces(store, body)
+    for (const body of bodies) expect(await ingestOtlpTraces(store, body)).toMatchObject({ addedRuns: 0, addedSpans: 0 })
     const again = await Promise.all(runIds.map(id => readRun(store, id)))
     expect(again.map(record => record.observations.length)).toEqual(counts)
 
@@ -85,6 +85,20 @@ describe("ingestOtlpTraces", () => {
     for (const forbidden of ["user.email", "user.id", "user.account_uuid", "organization.id", "user_prompt", "full_command"]) {
       expect(stored).not.toContain(forbidden)
     }
+  })
+
+  it("merges the time range and a failed root when the child arrives first", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const root = "00000000000000a1"
+    const child = span({ name: "chat", parent: root, spanId: "00000000000000a2" })
+    expect(await ingestOtlpTraces(store, payload([child]))).toMatchObject({ addedRuns: 1, addedSpans: 1 })
+    const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.conversation.id": "root-session" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
+    expect(await ingestOtlpTraces(store, payload([child, parent], { "service.name": "root-service" }))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
+    const run = await readRun(store, `otlp_${traceId}`)
+    expect(run.status).toBe("failed")
+    expect(run.agentName).toBe("root-service")
+    expect(run.threadId).toBe("root-session")
+    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(4500)
   })
 
   it("reads legacy model attributes before and after replay", async () => {
@@ -156,7 +170,7 @@ describe("ingestOtlpTraces", () => {
       expect(applyAgentInvocationStoreUpdate(record, { appendObservation, otlpHarness: "ai-sdk", timestamp: appendObservation.timestamp })).toBe(record)
     }
     await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed", updatedAt: "2099-01-01T00:00:00.000Z" })
-    await ingestOtlpTraces(legacy, root)
+    expect(await ingestOtlpTraces(legacy, root)).toMatchObject({ addedRuns: 0, addedSpans: 0 })
     const replay = await readRun(legacy, record.id)
     expect(replay).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "ai-sdk" }, status: "failed" })
     expect(replay.completedAt).toBe(record.completedAt)

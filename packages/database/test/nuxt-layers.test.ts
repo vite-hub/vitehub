@@ -36,12 +36,57 @@ async function createLayeredApp() {
     srcDir: join(appDir, "app"),
     vite: {},
   }
+  const serverDirs = resolveNuxtServerDirs(options)!
   return {
+    appDefinition: join(appDir, "server/databases/default.ts"),
     appDir,
+    discover: () => discoverDatabaseDefinitions(appDir, { serverDirs }),
+    inspect: () => inspectDatabaseDefinitions({ projectRoot: appDir, rootDir: appDir, serverDirs }),
     layerDefinition: (name: string) => join(layerDir(name), "server/databases/default.ts"),
     options,
-    serverDirs: resolveNuxtServerDirs(options)!,
+    serverDirs,
   }
+}
+
+type LayeredApp = Awaited<ReturnType<typeof createLayeredApp>>
+
+function dbModule(...lines: string[]) {
+  return ["import { defineDatabase } from '@vite-hub/database'", ...lines]
+}
+
+function sqliteIdDefinition(table: string, definitionLine: string) {
+  return dbModule(
+    "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
+    `const ${table} = sqliteTable(${JSON.stringify(table)}, { id: integer('id').primaryKey() })`,
+    definitionLine,
+  )
+}
+
+async function writePostgresLayers(app: LayeredApp) {
+  for (const [name, table] of [["accounts", "users"], ["blog", "posts"]] as const) {
+    await writeModule(app.layerDefinition(name), dbModule(
+      "import { pgTable, serial } from 'drizzle-orm/pg-core'",
+      `export const ${table} = pgTable(${JSON.stringify(table)}, { id: serial('id').primaryKey() })`,
+      `export default defineDatabase({ dialect: 'postgresql', schema: { ${table} } })`,
+    ))
+  }
+  await writeModule(app.appDefinition, dbModule(
+    "export default defineDatabase({ dialect: 'postgresql', connection: { url: 'postgres://user:password@127.0.0.1:1/app' }, schema: {} })",
+  ))
+}
+
+async function expectRouteTypeChecks(
+  nuxt: Awaited<ReturnType<typeof setupNuxtDatabase>>,
+  app: LayeredApp,
+  alias: Record<string, string>,
+  routeLines: string[],
+) {
+  const route = join(app.appDir, "server/api/posts.ts")
+  await writeModule(route, routeLines)
+  const paths: Record<string, string[]> = {}
+  await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
+  for (const [key, target] of Object.entries(alias)) paths[key] ??= [target]
+  expect(typeDiagnostics([route, join(app.appDir, ".vitehub/types/database.d.ts")], paths)).toEqual([])
 }
 
 function typeDiagnostics(rootNames: string[], paths: Record<string, string[]>) {
@@ -84,7 +129,7 @@ describe("Database Definitions in Nuxt layers", () => {
     const app = await createLayeredApp()
 
     expect(app.serverDirs).toEqual([join(app.appDir, "server"), dirname(dirname(app.layerDefinition("accounts"))), dirname(dirname(app.layerDefinition("blog")))])
-    expect(discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toEqual([
+    expect(app.discover()).toEqual([
       expect.objectContaining({
         handler: app.layerDefinition("accounts"),
         mode: "default",
@@ -97,7 +142,7 @@ describe("Database Definitions in Nuxt layers", () => {
       }),
     ])
 
-    expect((await inspectDatabaseDefinitions({ projectRoot: app.appDir, rootDir: app.appDir, serverDirs: app.serverDirs }))[0]?.fields).toContainEqual({
+    expect((await app.inspect())[0]?.fields).toContainEqual({
       label: "Schema sources",
       value: "../layers/blog/server/databases/default.ts, ../layers/accounts/server/databases/default.ts",
     })
@@ -140,18 +185,7 @@ describe("Database Definitions in Nuxt layers", () => {
     ["vercel", "vercel"],
   ])("gives the %s Postgres client the tables of every layer", async (preset, provider) => {
     const app = await createLayeredApp()
-    for (const [name, table] of [["accounts", "users"], ["blog", "posts"]] as const) {
-      await writeModule(app.layerDefinition(name), [
-        "import { defineDatabase } from '@vite-hub/database'",
-        "import { pgTable, serial } from 'drizzle-orm/pg-core'",
-        `export const ${table} = pgTable(${JSON.stringify(table)}, { id: serial('id').primaryKey() })`,
-        `export default defineDatabase({ dialect: 'postgresql', schema: { ${table} } })`,
-      ])
-    }
-    await writeModule(join(app.appDir, "server/databases/default.ts"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ dialect: 'postgresql', connection: { url: 'postgres://user:password@127.0.0.1:1/app' }, schema: {} })",
-    ])
+    await writePostgresLayers(app)
     const nuxt = await setupNuxtDatabase({ ...app.options, dev: false })
     const nitroConfig = await nuxt.runNitroConfig<Record<string, unknown>>({ alias: {}, preset })
 
@@ -168,20 +202,13 @@ describe("Database Definitions in Nuxt layers", () => {
     ["node", true, ".nuxt/vitehub/database/local-runtime.mjs"],
   ])("keeps the schema type of db in Nuxt server code on %s (dev: %s)", async (preset, dev, runtimePath) => {
     const app = await createLayeredApp()
-    for (const [name, table] of [["accounts", "users"], ["blog", "posts"]] as const) {
-      await writeModule(app.layerDefinition(name), [
-        "import { defineDatabase } from '@vite-hub/database'",
-        "import { pgTable, serial } from 'drizzle-orm/pg-core'",
-        `export const ${table} = pgTable(${JSON.stringify(table)}, { id: serial('id').primaryKey() })`,
-        `export default defineDatabase({ dialect: 'postgresql', schema: { ${table} } })`,
-      ])
-    }
-    await writeModule(join(app.appDir, "server/databases/default.ts"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ dialect: 'postgresql', connection: { url: 'postgres://user:password@127.0.0.1:1/app' }, schema: {} })",
-    ])
-    const route = join(app.appDir, "server/api/posts.ts")
-    await writeModule(route, [
+    await writePostgresLayers(app)
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev })
+    const nitroConfig = await nuxt.runNitroConfig({ alias: {} as Record<string, string>, preset })
+    if (dev) await writeGeneratedDatabaseArtifacts(resolveDBViteConfig(undefined, app.appDir, { serverDirs: app.serverDirs })!)
+    expect(nitroConfig.alias["@vite-hub/database/runtime/registry"]).toBe(join(app.appDir, runtimePath))
+
+    await expectRouteTypeChecks(nuxt, app, nitroConfig.alias, [
       "import { db, useDatabase } from '@vite-hub/database'",
       "export const findPosts = (): Promise<Array<{ id: number }>> => db.query.posts.findMany()",
       "export const userId: number = useDatabase('default').schema.users.$inferSelect.id",
@@ -189,21 +216,11 @@ describe("Database Definitions in Nuxt layers", () => {
       "// @ts-expect-error The schema has no comments table.",
       "export const comments = db.query.comments",
     ])
-    const nuxt = await setupNuxtDatabase({ ...app.options, dev })
-    const nitroConfig = await nuxt.runNitroConfig({ alias: {} as Record<string, string>, preset })
-    if (dev) await writeGeneratedDatabaseArtifacts(resolveDBViteConfig(undefined, app.appDir, { serverDirs: app.serverDirs })!)
-    expect(nitroConfig.alias["@vite-hub/database/runtime/registry"]).toBe(join(app.appDir, runtimePath))
-
-    const paths: Record<string, string[]> = {}
-    await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
-    for (const [alias, target] of Object.entries(nitroConfig.alias)) paths[alias] ??= [target]
-    expect(typeDiagnostics([route, join(app.appDir, ".vitehub/types/database.d.ts")], paths)).toEqual([])
   }, 60_000)
 
   it.each([false, true])("merges layer relations into db.query at runtime and in types (replace users: %s)", async (replaceUsers) => {
     const app = await createLayeredApp()
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
+    await writeModule(app.layerDefinition("blog"), dbModule(
       "import { defineRelationsPart } from 'drizzle-orm'",
       "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
       "import { users } from '../../../accounts/server/databases/default.ts'",
@@ -212,9 +229,8 @@ describe("Database Definitions in Nuxt layers", () => {
       "  schema: { posts },",
       "  relations: defineRelationsPart({ posts, users }, r => ({ posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) } })),",
       "})",
-    ])
-    await writeModule(join(app.appDir, "server/databases/default.ts"), [
-      "import { defineDatabase } from '@vite-hub/database'",
+    ))
+    await writeModule(app.appDefinition, dbModule(
       "import { defineRelationsPart } from 'drizzle-orm'",
       replaceUsers
         ? "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'"
@@ -228,7 +244,7 @@ describe("Database Definitions in Nuxt layers", () => {
       ...replaceUsers ? ["    posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) },"] : [],
       "  })),",
       "})",
-    ])
+    ))
 
     const { config, sql } = await generateMigration(app.appDir, app.serverDirs)
     expect(sql).toContain("`author_id` integer NOT NULL")
@@ -269,8 +285,7 @@ describe("Database Definitions in Nuxt layers", () => {
     expect(runtime).toContain("const relations_0 = mergeDatabaseRelations(\"default\", schema_0, [schemaSource_0_0.relations, schemaSource_0_1.relations, schemaSource_0_2.relations])")
     expect(runtime).toContain("db: createDefinitionRuntime({ ...definition_0, schema: schema_0, relations: relations_0 }, definitionDefaults),")
 
-    const route = join(app.appDir, "server/api/posts.ts")
-    await writeModule(route, [
+    await expectRouteTypeChecks(nuxt, app, nitroConfig.alias, [
       "import { db, useDatabase } from '@vite-hub/database'",
       "export const authors = (): Promise<Array<{ email: string, posts: Array<{ title: string }> }>> => db.query.users.findMany({ with: { posts: true } })",
       "export const firstPost = (): Promise<{ author: { email: string } | null } | undefined> => useDatabase('default').db.query.posts.findFirst({ with: { author: true } })",
@@ -278,10 +293,6 @@ describe("Database Definitions in Nuxt layers", () => {
       "// @ts-expect-error Posts have no comments relation.",
       "export const comments = db.query.posts.findMany({ with: { comments: true } })",
     ])
-    const paths: Record<string, string[]> = {}
-    await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
-    for (const [alias, target] of Object.entries(nitroConfig.alias)) paths[alias] ??= [target]
-    expect(typeDiagnostics([route, join(app.appDir, ".vitehub/types/database.d.ts")], paths)).toEqual([])
   }, 60_000)
 
   it("preserves an existing database type path", async () => {
@@ -295,21 +306,19 @@ describe("Database Definitions in Nuxt layers", () => {
 
   it("lets the application set options and replace a layer table", async () => {
     const app = await createLayeredApp()
-    const appDefinition = join(app.appDir, "server/databases/default.ts")
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
+    await writeModule(app.appDefinition, dbModule(
       "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
       "const users = sqliteTable('users', { id: integer('id').primaryKey(), email: text('email').notNull(), customerId: text('customer_id') })",
       "export default defineDatabase({ connection: { url: 'file:.data/app.db' }, schema: { users } })",
-    ])
+    ))
 
-    const [definition] = discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })
+    const [definition] = app.discover()
     expect(definition).toMatchObject({
-      handler: appDefinition,
+      handler: app.appDefinition,
       schemaSources: [
         { handler: app.layerDefinition("blog") },
         { handler: app.layerDefinition("accounts") },
-        { handler: appDefinition },
+        { handler: app.appDefinition },
       ],
       tableNames: ["users", "posts"],
     })
@@ -330,13 +339,12 @@ describe("Database Definitions in Nuxt layers", () => {
       "export const posts = sqliteTable('posts', { id: integer('id').primaryKey(), title: text('title').notNull() })",
       "export const comments = sqliteTable('comments', { id: integer('id').primaryKey(), postId: integer('post_id') })",
     ])
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
+    await writeModule(app.layerDefinition("blog"), dbModule(
       "import * as tables from '../utils/tables.ts'",
       "export default defineDatabase({ schema: { ...tables } })",
-    ])
+    ))
 
-    expect((await inspectDatabaseDefinitions({ projectRoot: app.appDir, rootDir: app.appDir, serverDirs: app.serverDirs }))[0]?.fields).toContainEqual({
+    expect((await app.inspect())[0]?.fields).toContainEqual({
       label: "Tables",
       value: "users, plus an imported or spread schema",
     })
@@ -351,91 +359,48 @@ describe("Database Definitions in Nuxt layers", () => {
 
   it("rejects application options that would drop a layer option", async () => {
     const app = await createLayeredApp()
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "const posts = sqliteTable('posts', { id: integer('id').primaryKey() })",
-      "export default defineDatabase({ connection: { url: 'file:.data/blog.db' }, schema: { posts } })",
-    ])
-    const appDefinition = join(app.appDir, "server/databases/default.ts")
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ remote: true, schema: {} })",
-    ])
+    await writeModule(app.layerDefinition("blog"), sqliteIdDefinition("posts", "export default defineDatabase({ connection: { url: 'file:.data/blog.db' }, schema: { posts } })"))
+    await writeModule(app.appDefinition, dbModule("export default defineDatabase({ remote: true, schema: {} })"))
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(
-      `It does not set \`connection\`, which a layer sets.\n  - ${appDefinition}\n  - ${app.layerDefinition("blog")}`,
+    expect(() => app.discover()).toThrow(
+      `It does not set \`connection\`, which a layer sets.\n  - ${app.appDefinition}\n  - ${app.layerDefinition("blog")}`,
     )
 
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ connection: { url: 'file:.data/app.db' }, remote: true, schema: {} })",
-    ])
-    expect(discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toEqual([
-      expect.objectContaining({ handler: appDefinition }),
-    ])
+    await writeModule(app.appDefinition, dbModule("export default defineDatabase({ connection: { url: 'file:.data/app.db' }, remote: true, schema: {} })"))
+    expect(app.discover()).toEqual([expect.objectContaining({ handler: app.appDefinition })])
   })
 
   it("rejects application options next to a layer whose options ViteHub cannot read", async () => {
     const app = await createLayeredApp()
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "const posts = sqliteTable('posts', { id: integer('id').primaryKey() })",
-      "const options = { connection: { url: 'file:.data/blog.db' }, schema: { posts } }",
-      "export default defineDatabase(options)",
-    ])
-    const appDefinition = join(app.appDir, "server/databases/default.ts")
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ remote: true, schema: {} })",
-    ])
+    await writeModule(app.layerDefinition("blog"), sqliteIdDefinition("posts", "const options = { connection: { url: 'file:.data/blog.db' }, schema: { posts } }\nexport default defineDatabase(options)"))
+    await writeModule(app.appDefinition, dbModule("export default defineDatabase({ remote: true, schema: {} })"))
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(
-      `ViteHub cannot read the options of these definitions.\n  - ${appDefinition}\n  - ${app.layerDefinition("blog")}`,
+    expect(() => app.discover()).toThrow(
+      `ViteHub cannot read the options of these definitions.\n  - ${app.appDefinition}\n  - ${app.layerDefinition("blog")}`,
     )
   })
 
   it("rejects layer options next to application options that ViteHub cannot read", async () => {
     const app = await createLayeredApp()
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "const posts = sqliteTable('posts', { id: integer('id').primaryKey() })",
-      "export default defineDatabase({ connection: { url: 'file:.data/blog.db' }, schema: { posts } })",
-    ])
-    const appDefinition = join(app.appDir, "server/databases/default.ts")
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "const options = { remote: true, schema: {} }",
-      "export default defineDatabase(options)",
-    ])
+    await writeModule(app.layerDefinition("blog"), sqliteIdDefinition("posts", "export default defineDatabase({ connection: { url: 'file:.data/blog.db' }, schema: { posts } })"))
+    await writeModule(app.appDefinition, dbModule("const options = { remote: true, schema: {} }", "export default defineDatabase(options)"))
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(
-      `ViteHub cannot read the options of these definitions.\n  - ${appDefinition}\n  - ${app.layerDefinition("blog")}`,
+    expect(() => app.discover()).toThrow(
+      `ViteHub cannot read the options of these definitions.\n  - ${app.appDefinition}\n  - ${app.layerDefinition("blog")}`,
     )
   })
 
   it("rejects two layers that declare the same table until the application declares it", async () => {
     const app = await createLayeredApp()
-    await writeModule(app.layerDefinition("blog"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "const users = sqliteTable('users', { id: integer('id').primaryKey() })",
-      "export default defineDatabase({ schema: { users } })",
-    ])
+    const usersDef = sqliteIdDefinition("users", "export default defineDatabase({ schema: { users } })")
+    await writeModule(app.layerDefinition("blog"), usersDef)
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(
+    expect(() => app.discover()).toThrow(
       `More than one Nuxt layer declares the table "users" in the database "default":\n  - ${app.layerDefinition("accounts")}\n  - ${app.layerDefinition("blog")}`,
     )
 
-    await writeModule(join(app.appDir, "server/databases/default.ts"), [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "const users = sqliteTable('users', { id: integer('id').primaryKey() })",
-      "export default defineDatabase({ schema: { users } })",
-    ])
-    expect(discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })[0]?.tableNames).toEqual(["users"])
+    await writeModule(app.appDefinition, usersDef)
+    expect(app.discover()[0]?.tableNames).toEqual(["users"])
   })
 
   it("rejects two layers that set database options until the application sets them", async () => {
@@ -445,15 +410,11 @@ describe("Database Definitions in Nuxt layers", () => {
       await writeFile(app.layerDefinition(name), source.replace("defineDatabase({", `defineDatabase({\n  connection: { url: "file:.data/${name}.db" },`))
     }
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(
+    expect(() => app.discover()).toThrow(
       `More than one Nuxt layer sets options for the database "default".\n  - ${app.layerDefinition("accounts")}\n  - ${app.layerDefinition("blog")}`,
     )
 
-    const appDefinition = join(app.appDir, "server/databases/default.ts")
-    await writeModule(appDefinition, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ connection: { url: 'file:.data/app.db' }, schema: {} })",
-    ])
+    await writeModule(app.appDefinition, dbModule("export default defineDatabase({ connection: { url: 'file:.data/app.db' }, schema: {} })"))
     expect(resolveDBViteConfig(undefined, app.appDir, { serverDirs: app.serverDirs })?.databases.default?.connection?.url).toBe("file:.data/app.db")
   })
 
@@ -461,11 +422,8 @@ describe("Database Definitions in Nuxt layers", () => {
     const app = await createLayeredApp()
     await rm(app.layerDefinition("blog"))
     const analytics = join(dirname(app.layerDefinition("blog")), "analytics/config.ts")
-    await writeModule(analytics, [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "export default defineDatabase({ name: 'analytics', schema: {} })",
-    ])
+    await writeModule(analytics, dbModule("export default defineDatabase({ name: 'analytics', schema: {} })"))
 
-    expect(() => discoverDatabaseDefinitions(app.appDir, { serverDirs: app.serverDirs })).toThrow(analytics)
+    expect(() => app.discover()).toThrow(analytics)
   })
 })

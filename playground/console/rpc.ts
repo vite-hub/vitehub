@@ -6,6 +6,7 @@ import { consoleDiagnosticBody, consoleStatusDiagnosticCode } from "../../packag
 import type { ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
 import { consolePublicURL } from "../../packages/vite-hub/src/console/runtime/server/request.ts"
 import { authConsoleActionOperations, authConsoleReadOperations } from "../../packages/vite-hub/src/console/runtime/auth-operations.ts"
+import { analyticsFixture } from "./analytics-fixture.ts"
 import { authFixture } from "./auth-fixture.ts"
 import { cacheFixture } from "./cache-fixture.ts"
 import { channelsFixture } from "./channels-fixture.ts"
@@ -84,6 +85,8 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
   if (cache) return cache
   const servedSkills = servedSkillsFixture(payload.operation, input)
   if (servedSkills) return servedSkills
+  const analytics = await analyticsFixture(payload.operation, input)
+  if (analytics) return analytics
   const webhooks = webhooksFixture(payload.operation, input)
   if (webhooks) return webhooks
   let route = fixtureRoutes[payload.operation]

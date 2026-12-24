@@ -318,20 +318,6 @@ export function consoleUsageModelChartPoints(
   ));
 }
 
-/**
- * Axis ticks from zero with a 1, 2, or 5 step, so labels read as round values.
- * Uses at most `count` steps. The last tick is the axis maximum.
- */
-export function consoleUsageChartTicks(peak: number, count = 4): number[] {
-  if (!(peak > 0) || !Number.isFinite(peak)) return [0];
-  const rough = peak / count;
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const normalized = rough / magnitude;
-  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-  const digits = Math.max(0, -Math.floor(Math.log10(step)));
-  return Array.from({ length: Math.ceil(peak / step - 1e-9) + 1 }, (_, index) => Number((index * step).toFixed(digits)));
-}
-
 /** A period without evidence is unknown, not zero. A period with some evidence is partial. */
 export function consoleUsagePointEvidence(
   totals: Pick<ConsoleUsageEvidence, "costAvailable" | "costUsd" | "invocations" | "invocationsAvailable" | "totalTokens" | "totalTokensAvailable">,

@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { Chat, Message } from "chat"
@@ -8,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
 import { mcp } from "../src/capabilities/mcp.ts"
+import { agentPlugins } from "../src/capabilities/plugins.ts"
 import { transcribe } from "../src/capabilities/transcribe.ts"
 import { webChat } from "../src/channels.ts"
 import { telegram } from "@vite-hub/channels/adapters"
@@ -24,6 +23,7 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentCapabilityDefinition, AgentChatOptions } from "../src/types.ts"
 import type { OperationApp } from "@vite-hub/internal/operations"
@@ -112,7 +112,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
   })
 }
 
-
 interface Fixture {
   adapter: ReturnType<typeof telegramAdapter>
   invocationStore: ReturnType<typeof createMemoryAgentInvocationStore>
@@ -122,10 +121,8 @@ interface Fixture {
   say: (id: number, text: string, extra?: Partial<TelegramMessage>, chat?: number, webhook?: string) => Promise<void>
 }
 
-const cleanups: Array<() => Promise<void>> = []
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
-  for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
 let memoryFixtures = 0
@@ -156,8 +153,7 @@ interface FixtureOptions {
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   vi.useFakeTimers({ toFake: ["Date"] })
   const idOffset = (options.state === "memory" ? ++memoryFixtures : 0) * 10_000
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-conversation-"))
-  cleanups.push(() => rm(directory, { force: true, recursive: true }))
+  const directory = await tempDir("vitehub-conversation-")
   const kind = options.state ?? "libsql"
   const libsql = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
   const state = kind === "cloudflare" ? createCloudflareAgentState({ namespace: createFakeCloudflareStateNamespace() }) : kind === "libsql" ? libsql : undefined
@@ -332,6 +328,25 @@ describe("Channel conversation operations", () => {
     expect(await answered.invocationStore.get(delivery!.invocationId!)).toMatchObject({ status: "completed" })
     await expect(operation("channels.deliveries", { conversations: "participant" }, "agent")({ agent: "support", channel: "telegram" }))
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+  })
+
+  it("refuses Chat before discovering Connection-backed plugin servers without access({ chat })", async () => {
+    const source = await tempDir("vitehub-chat-plugin-")
+    const mcpOptions = { issues: { connection: "github" } }
+    const capability = agentPlugins({ plugins: { tracker: { source, mcp: mcpOptions } } })
+    const resolve = vi.spyOn(capability, "resolve")
+    const run = vi.fn(async () => ({ text: "owner data" }))
+    const chat = await fixture({ baseCapabilities: [capability], run })
+    await chat.say(1, "list private issues")
+    expect(resolve).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+    expect(deliveries).toEqual([expect.objectContaining({ reason: "no-chat-access", status: "rejected" })])
+  })
+
+  it("leaves skills-only plugins and disabled MCP servers without Connection requirements", () => {
+    const tracker = { source: ".", components: { mcp: false }, mcp: { issues: { connection: "github" } } }
+    expect(agentPlugins({ plugins: { skills: ".", tracker } }).requires).toBeUndefined()
   })
 
   it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {

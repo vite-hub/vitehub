@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto"
-import { mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { rename, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
 import { sidecarFolder } from "./fs-sidecars.ts"
+import { fsDriver, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
@@ -14,20 +12,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-const directories: string[] = []
 
-afterEach(async () => {
+afterEach(() => {
   vi.mocked(rename).mockReset().mockImplementation(fs.rename)
   vi.mocked(stat).mockReset().mockImplementation(fs.stat)
   vi.mocked(writeFile).mockReset().mockImplementation(fs.writeFile)
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
 describe("filesystem content hash snapshots", () => {
   it.each(["metadata folder", "sidecar folder"])("preserves errors when the internal %s is a file", async (folder) => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-cache-"))
-    directories.push(base)
-    const driver = createDriver({ base, driver: "fs" })
+    const { base, driver } = await fsDriver("vitehub-blob-fs-cache-")
     await driver.put("photo", "original")
     const path = folder === "metadata folder" ? join(base, ".vitehub", "blob-meta") : sidecarFolder(base, "photo")
     await fs.rm(path, { recursive: true })
@@ -38,9 +32,7 @@ describe("filesystem content hash snapshots", () => {
   })
 
   it("keeps hash backfill separate from a concurrent put's content metadata", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-cache-"))
-    directories.push(base)
-    const driver = createDriver({ base, driver: "fs" })
+    const { base, driver } = await fsDriver("vitehub-blob-fs-cache-")
     await driver.put("photo", "first", { contentType: "text/plain", metadata: { version: "first" } })
     await fs.rm(join(sidecarFolder(base, "photo"), "hash.json"))
     vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
@@ -52,30 +44,26 @@ describe("filesystem content hash snapshots", () => {
     expect(await driver.head("photo")).toMatchObject({
       contentType: "text/html",
       metadata: { version: "later" },
-      etag: `"${createHash("sha256").update("later").digest("hex")}"`,
+      etag: `"${sha256("later")}"`,
     })
   })
 
   it("hashes the stored bytes when another writer replaces a put before its metadata", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-cache-"))
-    directories.push(base)
-    const driver = createDriver({ base, driver: "fs" })
+    const { base, driver } = await fsDriver("vitehub-blob-fs-cache-")
     vi.mocked(rename).mockImplementation(async (...args) => {
       await fs.rename(...args)
       if (args[1] === join(base, "photo")) await fs.writeFile(join(base, "photo"), "later")
     })
 
     const object = await driver.put("photo", "first")
-    const expected = `"${createHash("sha256").update("later").digest("hex")}"`
+    const expected = `"${sha256("later")}"`
     expect(object.etag).toBe(expected)
     expect((await driver.head("photo"))?.etag).toBe(expected)
   })
 
   it("retries when a file changes between stat and hashing", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-cache-"))
-    directories.push(base)
+    const { base, driver } = await fsDriver("vitehub-blob-fs-cache-")
     await fs.writeFile(join(base, "photo"), "first")
-    const driver = createDriver({ base, driver: "fs" })
     let changed = false
     vi.mocked(stat).mockImplementation(async (path, options) => {
       if (changed || path !== join(base, "photo")) return await fs.stat(path, options)
@@ -85,7 +73,7 @@ describe("filesystem content hash snapshots", () => {
       return before
     })
 
-    const expected = `"${createHash("sha256").update("later").digest("hex")}"`
+    const expected = `"${sha256("later")}"`
     expect((await driver.head("photo"))?.etag).toBe(expected)
     expect((await driver.head("photo"))?.etag).toBe(expected)
   })

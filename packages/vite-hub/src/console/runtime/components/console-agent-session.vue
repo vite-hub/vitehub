@@ -6,18 +6,20 @@ import {
   type AgentSessionSurface,
   AgentSessionTitle,
 } from "@vite-hub/ui";
-import { computed, type FunctionalComponent, h, ref, watch } from "vue";
+import { computed, defineAsyncComponent, type FunctionalComponent, h, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { consoleConnectionLocation } from "../console-route";
 import ConsoleAlert from "./console-alert.vue";
 import ConsoleIcon from "./console-icon.vue";
 import { AgentInvocation, invocationActivities, type AgentInvocationView } from "./invocation";
-import ConsolePageChanges from "./console-page-changes.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
-import ConsoleSessionInspector from "./console-session-inspector.vue";
 import ConsoleSessionLoading from "./console-session-loading.vue";
+import { inspectorView } from "./invocation/session-views";
 import ConsoleState from "./console-state.vue";
 import { invocationBrand, invocationBrandMark, invocationModelMaker, invocationModelName } from "./invocation/internal/invocation-brand";
+
+const ConsolePageChanges = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-page-changes.vue") });
+const ConsoleSessionInspector = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-session-inspector.vue") });
 
 type SurfaceId = "workspace" | "diff" | "trace" | "capabilities" | "details";
 
@@ -153,6 +155,26 @@ const mcpIssues = computed(() => (configuration.value?.capabilities ?? []).flatM
     return [{ name, status, reconnect: kind === "credential" && typeof connectionName === "string" ? consoleConnectionLocation(connectionName) : undefined }];
   });
 }));
+const replayLabels = new Map([
+  ["agent.replay.resumed", "Resumed after interruption"],
+  ["agent.replay.model", "Model replies reused"],
+  ["agent.replay.repair", "Tool repairs reused"],
+  ["agent.replay.tool", "Tool results reused"],
+  ["agent.replay.blocked", "Unsafe retries blocked"],
+  ["agent.replay.retried", "Safe tools retried"],
+  ["agent.replay.oversized", "Steps over the size limit"],
+  ["agent.replay.incomplete", "Incomplete step logs"],
+  ["agent.replay.missing", "Missing or incompatible logs"],
+  ["agent.replay.ended", "Model loops already finished"],
+]);
+const replay = computed(() => {
+  const counts = new Map<string, number>();
+  for (const { name } of props.invocation?.observations ?? []) {
+    const label = replayLabels.get(name);
+    if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts];
+});
 const pageChanges = computed(() => props.invocation?.observations.filter(observation => observation.name === "agent.page.change").length ?? 0);
 const changedFiles = computed(() => {
   const invocation = props.invocation;
@@ -253,6 +275,9 @@ const changedFiles = computed(() => {
         >
           <template #icon><ConsoleIcon name="i-lucide-mouse-pointer-click" /></template>
         </AgentSessionDetailsRow>
+      </AgentSessionDetailsSection>
+      <AgentSessionDetailsSection v-if="replay.length" title="Replay">
+        <AgentSessionDetailsRow v-for="[label, count] in replay" :key="label" :label :value="count" />
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection v-if="model || harness || skills.length || mcpServers.length" title="Agent">
         <AgentSessionDetailsRow v-if="model" :label="invocationModelName(model)" :title="model">

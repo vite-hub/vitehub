@@ -114,6 +114,8 @@ A same-origin redirect, such as a locale, canonical, or sign-in redirect, keeps 
 - The page sees a `GET`, and the frame address has the parameter. A client router that reads the query sees `vitehub-content-preview`. A redirect from a page script or `<meta http-equiv="refresh">` loads the next page with a `GET` without the form, so it reads `published`.
 - Each request in the chain has the `Referer` and `Origin` of the page that posted the form, as browsers send for redirects. A Content Security Policy of that page whose `form-action` does not allow the site origin blocks the form and its redirects.
 
+A frame render marks each rendered body block with `data-source-path`, its position in the Markdown source, such as `2` for the third block or `2.1` for the second item of a list. The Console uses it to link the body editor and the page, in both directions. Published pages and cookie previews have no marks. Your renderer must pass element attributes through, as `@comark/vue` and `renderContentHtml()` do. A page that drops them still works: the Console finds blocks by their text.
+
 Pages must allow a frame from their own origin: `frame-ancestors 'self'` or none, and no `X-Frame-Options: DENY`. Data the page fetches from the browser after load has no frame scope. It reads `published`, or `draft` with a preview cookie.
 
 ## Published reads

@@ -25,8 +25,8 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass the `cursor` of the previous page once, to the same store. If it fails, start again without `cursor`.",
     },
     KV_INVALID_KEY: {
-      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, has a NUL character, or contains an unpaired surrogate. Both "/" and ":" separate segments.`,
-      fix: "Use a well-formed Unicode key with at least one segment, no `.` or `..` segment, and no NUL character, such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
+      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, has a NUL or "?" character, or contains an unpaired surrogate. Both "/" and ":" separate segments.`,
+      fix: "Use a well-formed Unicode key with at least one segment, no `.` or `..` segment, and no NUL or `?` character, such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
       status: 400,
     },
     KV_INVALID_LIMIT: {
@@ -197,6 +197,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Run `vitehub provision run --host cloudflare --dry-run` and check the Cloudflare token permissions.",
     },
 
+    KV_REDIS_UNREACHABLE: {
+      why: ({ reason, server }: { reason: string, server: string }) => `KV cannot connect to the Redis server at ${server}: ${reason}.`,
+      fix: "Start the Redis server, or correct the URL that the store reads, `REDIS_URL` by default.",
+    },
     KV_REDIS_URL_UNUSED: {
       why: ({ name, store }: { name: string, store: string }) => store === "upstash"
         ? `KV on Vercel uses Upstash, and the build has no \`KV_REST_API_URL\` and \`KV_REST_API_TOKEN\`, so KV fails at runtime. The build has \`${name}\`, and KV does not select Redis on its own.`

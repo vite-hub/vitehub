@@ -1,8 +1,8 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 import { otlpModelUsage } from "./otlp/dialects.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentUsageCostParts, agentUsageFractionDigits, agentUsageMetrics, agentUsageStatement, usageIdBindings } from "./invocations/usage-sql.ts"
@@ -26,14 +26,13 @@ export interface AgentInvocationUsage {
   totalTokens?: number
 }
 
-export interface AgentUsageTotal {
+interface AgentUsageTotalFields {
   cacheWriteTokensAvailable: boolean
   cacheWriteTokens: number
   cachedInputTokensAvailable: boolean
   cachedInputTokens: number
   costAvailable: boolean
   costEstimated: boolean
-  cost: AgentUsageDecimal
   inputTokensAvailable: boolean
   inputTokens: number
   invocations: number
@@ -44,6 +43,10 @@ export interface AgentUsageTotal {
   reasoningTokens: number
   totalTokensAvailable: boolean
   totalTokens: number
+}
+
+export interface AgentUsageTotal extends AgentUsageTotalFields {
+  cost: AgentUsageDecimal
 }
 
 export interface AgentUsageDecimal {
@@ -51,26 +54,10 @@ export interface AgentUsageDecimal {
   units: bigint
 }
 
-export interface AgentUsageTotals {
-  cacheWriteTokensAvailable: boolean
-  cacheWriteTokens: number
-  cachedInputTokensAvailable: boolean
-  cachedInputTokens: number
-  costAvailable: boolean
-  costEstimated: boolean
+export interface AgentUsageTotals extends AgentUsageTotalFields {
   costUsd: string
   averageCostUsd?: string
-  inputTokensAvailable: boolean
-  inputTokens: number
   invocationsAvailable: boolean
-  invocations: number
-  pricedInvocations: number
-  outputTokensAvailable: boolean
-  outputTokens: number
-  reasoningTokensAvailable: boolean
-  reasoningTokens: number
-  totalTokensAvailable: boolean
-  totalTokens: number
 }
 
 export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
@@ -517,7 +504,8 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
     }
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
-    if (!partial && observation.name !== "agent.invocation.finish") continue
+    const importedError = observation.name === "agent.invocation.error" && observation.attributes?.["runtime.name"] === "import"
+    if (!partial && !importedError && observation.name !== "agent.invocation.finish") continue
     const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
     const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
     return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }
@@ -931,7 +919,7 @@ export async function readAgentUsage(
   settings: { table?: string } = {},
 ): Promise<AgentUsageSummary> {
   const table = settings.table ?? "vitehub_agent_invocations"
-  if (!/^[A-Za-z_]\w*$/.test(table)) throw agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+  if (!/^[A-Za-z_]\w*$/.test(table)) throw journalDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
   const idBindings = options.search === undefined ? undefined : usageIdBindings(await searchedUsageIds(client, table, options, period))
   const readEvidence = async () => {
     const exact = await client.execute(agentUsageStatement(table, options, period, idBindings, "exact"))

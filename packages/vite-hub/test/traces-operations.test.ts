@@ -53,6 +53,8 @@ describe("traces operations", () => {
   it("imports the capture, then lists runs with one summary line each", async () => {
     const ids = await importCapture()
     expect(await importCapture()).toEqual(ids)
+    const id = ids.find(value => value.endsWith("328d52"))
+    expect((await result("traces.get", { id })).value.trace.summary.durationMs).toBe(9269)
     const listed = await result("traces.list")
     expect(listed.value.traces.map((trace: { id: string }) => trace.id).sort()).toEqual([...ids].sort())
     for (const trace of listed.value.traces) {
@@ -77,6 +79,24 @@ describe("traces operations", () => {
     expect(next.value.traces.map((trace: { id: string }) => trace.id)).not.toContain(page.value.traces[0].id)
   })
 
+  it("filters by the root agent and session when a child arrives first", async () => {
+    const traceId = "0af7651916cd43dd8448eb211c80319c"
+    const root = "00000000000000a1"
+    const timing = { startTimeUnixNano: "1700000000000000000", endTimeUnixNano: "1700000001000000000" }
+    const send = async (span: Record<string, unknown>) => result("traces.import", {
+      payload: { resourceSpans: [{ scopeSpans: [{ spans: [{ ...timing, traceId, ...span }] }] }] },
+    })
+    expect((await send({ name: "chat", parentSpanId: root, spanId: "00000000000000a2" })).ok).toBe(true)
+    const attributes = [
+      { key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } },
+      { key: "gen_ai.agent.name", value: { stringValue: "support" } },
+      { key: "gen_ai.conversation.id", value: { stringValue: "session-a" } },
+    ]
+    expect((await send({ attributes, name: "invoke_agent support", spanId: root })).ok).toBe(true)
+    const filtered = await result("traces.list", { agent: "support", session: "session-a" })
+    expect(filtered.value.traces).toMatchObject([{ agent: "support", session: "session-a", id: `otlp_${traceId}` }])
+  })
+
   it("reads one run and its spans in pages", async () => {
     await importCapture()
     const { traces } = (await result("traces.list")).value
@@ -99,6 +119,13 @@ describe("traces operations", () => {
   it("answers 404 for a run that the journal does not have", async () => {
     expect((await call("traces.get", { id: "otlp_missing" })).status).toBe(404)
     expect((await call("traces.spans", { id: "otlp_missing" })).status).toBe(404)
+  })
+
+  it("keeps the disabled journal empty when a trace import is attempted", async () => {
+    installConsoleInvocations("/project")
+    const response = await call("traces.import", { payload: JSON.parse(capture[0]!) })
+    expect(response.status).toBe(409)
+    expect((await result("traces.list")).value.traces).toEqual([])
   })
 
   it("rejects a payload that is not OTLP traces, and accepts one above the default body limit", async () => {

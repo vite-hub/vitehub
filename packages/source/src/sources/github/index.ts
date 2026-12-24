@@ -1,10 +1,8 @@
-import { defineCachedFunction } from "ocache"
-
 import { sourceError } from "../../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../../core/path.ts"
 import { createPathMatcher } from "../path.ts"
 import { parseGitHubArchive } from "./archive.ts"
-import { createGitHubCacheKey, githubAuthenticationScope, normalizeGitHubCache } from "./cache.ts"
+import { createGitHubCacheKey, dedupeProviderPromise, defineCachedFunction, githubAuthenticationScope, normalizeGitHubCache } from "./cache.ts"
 import { createGitHubClient, githubEnvToken, githubErrorStatus, loadForge } from "./client.ts"
 import { getGitSparsePatterns, loadGitArchiveFiles } from "./git.ts"
 
@@ -16,20 +14,6 @@ import type { GitHubFile, GitHubFileCommit, GitHubPullRequest, GitHubSource, Git
 const historyBatch = 150
 const historyBatchMin = 20
 const historyConcurrency = 4
-
-function dedupeProviderPromise<TResult>(
-  promises: Map<string, Promise<TResult>>,
-  key: string,
-  load: () => Promise<TResult>,
-) {
-  const promise = promises.get(key)
-  if (promise) return promise
-  const nextPromise = load().finally(() => {
-    promises.delete(key)
-  })
-  promises.set(key, nextPromise)
-  return nextPromise
-}
 
 async function waitForCachedGitHubResult<TResult>(load: () => Promise<TResult>, signal?: AbortSignal): Promise<TResult> {
   signal?.throwIfAborted()
@@ -160,7 +144,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         const key = keyForRepoPath(entry.path)
         if (!key || !shouldInclude(key)) return undefined
         return {
-          content: entry.content,
+          ...entry,
           key,
           path: key,
           ref,
@@ -197,13 +181,13 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         async (resolvedRef: string | undefined, token: string | undefined) => await loadFiles(token, resolvedRef),
         {
           ...providerCache,
-          getKey: (resolvedRef, token) => cacheKey("archive", token, "", resolvedRef),
+          getKey: (resolvedRef, token) => cacheKey("archive-v2", token, "", resolvedRef),
           name: "github-source-archive",
         },
       )
     : (resolvedRef: string | undefined, token: string | undefined) => dedupeProviderPromise(
         loadedFiles,
-        cacheKey("archive", token, "", resolvedRef),
+        cacheKey("archive-v2", token, "", resolvedRef),
         () => loadFiles(token, resolvedRef),
       )
 
@@ -407,6 +391,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         path: file.path,
         content: fetchContent(file.key, file),
         metadata: {
+          ...(file.executable ? { gitMode: "100755" } : {}),
           ref: file.ref,
           sha: file.sha,
         },
@@ -429,6 +414,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         path: file.path,
         content: fetchContent(key, file),
         metadata: {
+          ...(file.executable ? { gitMode: "100755" } : {}),
           ref: file.ref,
           sha: file.sha,
         },

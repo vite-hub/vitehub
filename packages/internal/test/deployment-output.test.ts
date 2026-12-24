@@ -518,6 +518,9 @@ describe("provider deployment outputs", () => {
     const vercelDir = createDefaultVercelOutputRoot(rootDir)
     const queueFunctionDir = join(vercelDir, "functions/api/vitehub/queues/vercel/email/email.func")
     const queueFunctionFile = join(queueFunctionDir, "index.mjs")
+    const staticFile = join(vercelDir, "static", "index.html")
+    await mkdir(dirname(staticFile), { recursive: true })
+    await writeFile(staticFile, "existing page")
     await mkdir(queueFunctionDir, { recursive: true })
     await writeFile(queueFunctionFile, "export default {}")
     await writeFile(join(vercelDir, "config.json"), `${JSON.stringify({
@@ -533,6 +536,7 @@ describe("provider deployment outputs", () => {
       },
     })
 
+    await expect(readFile(staticFile, "utf8")).resolves.toBe("existing page")
     await expect(readFile(queueFunctionFile, "utf8")).resolves.toBe("export default {}")
     await expect(readFile(join(vercelDir, "config.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
       crons: [{ path: "/api/vitehub/schedules/vercel/daily", schedule: "0 0 * * *" }],
@@ -566,7 +570,10 @@ describe("provider deployment outputs", () => {
     const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const functionDir = join(outputRoot, "functions", "__blob.func")
-    await mkdir(functionDir, { recursive: true })
+    const runtime = join(functionDir, "node_modules", "pkg", "index.js")
+    await mkdir(dirname(runtime), { recursive: true })
+    await writeFile(runtime, "export default 1")
+    await writeFile(join(functionDir, "old.mjs"), "stale")
     await writeFile(join(functionDir, ".vc-config.json"), '{"stale":true}\n', "utf8")
 
     await writeOutputs(rootDir, {
@@ -578,6 +585,8 @@ describe("provider deployment outputs", () => {
       },
     })
 
+    expect(existsSync(join(functionDir, "old.mjs"))).toBe(false)
+    await expect(readFile(runtime, "utf8")).resolves.toBe("export default 1")
     await expect(readFile(join(functionDir, ".vc-config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       runtime: "nodejs24.x",
     })
