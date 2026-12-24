@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "../workbench-example.css";
   import Globe from "@lucide/svelte/icons/globe";
   import History from "@lucide/svelte/icons/history";
   import ListTree from "@lucide/svelte/icons/list-tree";
@@ -15,7 +16,7 @@
   <label>{surface.label} <input data-surface={surface.id} /></label>
 {/snippet}
 
-<div data-slot="example-workbench" style="height: 22rem; contain: layout; overflow: hidden">
+<div data-slot="example-workbench" class="example-workbench">
   <Workbench {surfaces} defaultSurface="browser" defaultPanelOpen {renderSurface}>
     <main>Editor</main>
   </Workbench>

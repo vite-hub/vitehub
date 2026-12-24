@@ -234,8 +234,28 @@ export interface WindowMove {
 type PointerLike = Pick<PointerEvent, "button" | "clientX" | "clientY" | "currentTarget" | "pointerId" | "preventDefault" | "target">;
 type KeyLike = Pick<KeyboardEvent, "key" | "preventDefault" | "shiftKey">;
 
+function bare(kind: WorkbenchPlace["kind"]): WorkbenchPlace {
+  switch (kind) {
+    case "column": return { kind };
+    case "split": return { kind };
+    case "panel": return { kind };
+    case "window": return { kind };
+  }
+}
+
+function arrowDelta(key: string, step: number): [number, number] | undefined {
+  switch (key) {
+    case "ArrowLeft": return [-step, 0];
+    case "ArrowRight": return [step, 0];
+    case "ArrowUp": return [0, -step];
+    case "ArrowDown": return [0, step];
+  }
+}
+
 export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   let state: WorkbenchState;
+  const windowed = (id: string) => Object.hasOwn(state.windows, id);
+  const windowRect = (id: string) => Object.entries(state.windows).find(([key]) => key === id)?.[1];
   let depth = 0;
   let dirty = false;
   let tracked: unknown[] = [];
@@ -273,7 +293,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const pinned = surfaces.filter(item => item.pinned).map(item => item.id);
     const valid = [...pinned, ...state.tabs.filter(id => known(id) && !pinned.includes(id))].filter(id => !inMain(id));
     const visibleTabs = active && known(active) && !valid.includes(active) ? [...valid, active] : valid;
-    const floating = props.floatable && !narrow ? visibleTabs.filter(id => id in state.windows) : [];
+    const floating = props.floatable && !narrow ? visibleTabs.filter(windowed) : [];
     const dockedTabs = visibleTabs.filter(id => !floating.includes(id));
     const dockedActive = active && floating.includes(active) ? null : active;
     const open = panelOpen && surfaces.length > 0 && (floating.length === 0 || dockedActive !== null || ((props.launcher || homeKnown) && !active));
@@ -288,7 +308,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       hostedBefore = hosted;
     }
     const placed = (id: string): WorkbenchWindow => {
-      const rect = state.windows[id]!;
+      const rect = windowRect(id)!;
       const width = Math.min(rect.width, state.rootWidth || rect.width);
       const height = Math.min(rect.height, state.rootHeight || rect.height);
       return {
@@ -300,13 +320,13 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     };
     const moves = (id: string): WorkbenchMove[] => {
       const column = state.columns.columns[columnIndex(state.columns, id)];
-      const places: { kind: WorkbenchPlace["kind"]; label: string; show: boolean }[] = [
-        { kind: "column", label: "Move to main", show: !column },
-        { kind: "split", label: "Move to new column", show: !narrow && column?.tabs.length !== 1 },
-        { kind: "panel", label: "Move to panel", show: !!column },
-        { kind: "window", label: "Open in a window", show: !!column },
+      const places: { place: WorkbenchPlace; label: string; show: boolean }[] = [
+        { place: { kind: "column" }, label: "Move to main", show: !column },
+        { place: { kind: "split" }, label: "Move to new column", show: !narrow && column?.tabs.length !== 1 },
+        { place: { kind: "panel" }, label: "Move to panel", show: !!column },
+        { place: { kind: "window" }, label: "Open in a window", show: !!column },
       ];
-      return places.filter(place => place.show && allowed(id, { kind: place.kind } as WorkbenchPlace)).map(({ kind, label }) => ({ kind, label }));
+      return places.filter(item => item.show && allowed(id, item.place)).map(({ place, label }) => ({ kind: place.kind, label }));
     };
     const label = props.panelLabel ?? "Right panel";
     return {
@@ -454,7 +474,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   }
 
   function floatWindow(id: string, at: { x?: number; y?: number }) {
-    if (id in state.windows) return;
+    if (windowed(id)) return;
     if (!state.tabs.includes(id)) set({ tabs: [...state.tabs, id] });
     const windowWidth = Math.min(state.width, 420);
     const height = Math.min(560, Math.max(240, state.rootHeight - 32));
@@ -477,7 +497,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   }
 
   function dropWindow(id: string) {
-    if (!(id in state.windows)) return;
+    if (!windowed(id)) return;
     const { [id]: _, ...rest } = state.windows;
     set({ windows: rest, stack: state.stack.filter(item => item !== id) });
   }
@@ -544,7 +564,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   }
 
   function dockSurface(id: string) {
-    if (id in state.windows) putSurface(id, homePlace(id));
+    if (windowed(id)) putSurface(id, homePlace(id));
   }
 
   function openSurface(id: string) {
@@ -612,7 +632,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   function move(id: string, kind: string) {
     const place = view().moves(id).find(item => item.kind === kind);
     if (!place) return;
-    putSurface(id, { kind: place.kind } as WorkbenchPlace);
+    putSurface(id, bare(place.kind));
     void focusTab(id);
   }
 
@@ -628,7 +648,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const root = host.root();
     if (!root || event.button !== 0) return;
     const origin = { x: event.clientX, y: event.clientY };
-    const update = (next: PointerEvent) => {
+    const update = (next: Pick<PointerEvent, "clientX" | "clientY">) => {
       const dx = next.clientX - origin.x;
       const dy = next.clientY - origin.y;
       if (!state.drag && !windowMove && Math.hypot(dx, dy) < TAB_THRESHOLD) return;
@@ -669,7 +689,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     window.addEventListener("pointerup", drop);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape, true);
-    if (windowMove) update(event as PointerEvent);
+    if (windowMove) update(event);
   }
 
   function startTabDrag(event: PointerLike, id: string) {
@@ -689,12 +709,12 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
 
   function moveWindowWithKeys(event: KeyLike, id: string) {
     const step = event.shiftKey ? 64 : 16;
-    const delta = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[] | undefined>)[event.key];
+    const delta = arrowDelta(event.key, step);
     if (!delta) return;
     event.preventDefault();
     batch(() => {
       const rect = view().placed(id);
-      set({ windows: { ...state.windows, [id]: { ...rect, x: rect.x + delta[0]!, y: rect.y + delta[1]! } } });
+      set({ windows: { ...state.windows, [id]: { ...rect, x: rect.x + delta[0], y: rect.y + delta[1] } } });
       set({ windows: { ...state.windows, [id]: view().placed(id) } });
     });
   }
@@ -702,7 +722,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   function keepWindowSize(event: Pick<PointerEvent, "currentTarget">, id: string) {
     const el = event.currentTarget;
     if (!(el instanceof HTMLElement) || state.drag) return;
-    const rect = state.windows[id]!;
+    const rect = windowRect(id)!;
     if (el.offsetWidth !== rect.width || el.offsetHeight !== rect.height)
       set({ windows: { ...state.windows, [id]: { ...view().placed(id), width: el.offsetWidth, height: el.offsetHeight } } });
     el.style.width = "";

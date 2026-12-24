@@ -1,4 +1,5 @@
 import { Globe, History, ListTree } from "lucide-react";
+import "../workbench-example.css";
 import { Workbench } from "../../workbench/react/index.ts";
 import type { WorkbenchSurface } from "../../workbench/react/index.ts";
 
@@ -10,7 +11,7 @@ const surfaces: WorkbenchSurface[] = [
 
 export function WorkbenchExample() {
   return (
-    <div data-slot="example-workbench" style={{ height: "22rem", contain: "layout", overflow: "hidden" }}>
+    <div data-slot="example-workbench" className="example-workbench">
       <Workbench
         surfaces={surfaces}
         defaultSurface="browser"

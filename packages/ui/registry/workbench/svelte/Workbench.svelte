@@ -58,8 +58,8 @@
     void snapshot;
     return core.view();
   });
-  const moveIcons: Record<string, Component<{ "aria-hidden"?: "true" }>> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
-  const menuItems = (moves: { kind: string; label: string }[]) => moves.map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind]! }));
+  const moveIcons: Record<"column" | "split" | "panel" | "window", Component<{ "aria-hidden"?: "true" }>> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
+  const menuItems = (moves: { kind: keyof typeof moveIcons; label: string }[]) => moves.map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind] }));
 
   const keep = (key: string) => (node: HTMLElement) => {
     core.keepBody(key, node);

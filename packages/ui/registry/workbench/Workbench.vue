@@ -44,8 +44,8 @@ const v = computed(() => {
   void snapshot.value;
   return core.view();
 });
-const moveIcons: Record<string, Component> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
-const menuItems = (id: string) => v.value.moves(id).map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind]! }));
+const moveIcons: Record<"column" | "split" | "panel" | "window", Component> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
+const menuItems = (id: string) => v.value.moves(id).map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind] }));
 
 watch(v, core.sync);
 watch([() => props.surface, () => props.surfaces], core.syncSurface);

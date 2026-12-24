@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./workbench-example.css";
 import { Globe, History, ListTree } from "@lucide/vue";
 import { Workbench, type WorkbenchSurface } from "../workbench/index.ts";
 
@@ -10,7 +11,7 @@ const surfaces: WorkbenchSurface[] = [
 </script>
 
 <template>
-  <div data-slot="example-workbench" style="height: 22rem; contain: layout; overflow: hidden">
+  <div data-slot="example-workbench" class="example-workbench">
     <Workbench :surfaces="surfaces" default-surface="browser" default-panel-open>
       <main>Editor</main>
       <template #surface="{ surface }">

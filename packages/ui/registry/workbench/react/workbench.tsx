@@ -22,8 +22,8 @@ export type WorkbenchProps = ReactProps<Contract.WorkbenchProps<WorkbenchIcon>, 
   & Omit<ComponentProps<"div">, "children">
   & { renderSurface?: SurfaceSlot; ref?: Ref<Contract.WorkbenchExposed> };
 
-const vars = (values: Record<string, string | number | undefined>) => values as CSSProperties;
-const moveIcons: Record<string, WorkbenchIcon> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
+const vars = (values: Record<`--${string}`, string | number | undefined>): CSSProperties => values;
+const moveIcons: Record<"column" | "split" | "panel" | "window", WorkbenchIcon> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
 
 interface MenuItem {
   id: string;
@@ -127,7 +127,8 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
   const [mounted, setMounted] = useState(false);
   const v = core.view();
   const attrs = Object.fromEntries(Object.entries(rest).filter(([key]) => !key.startsWith("surface-")));
-  const surfaceContent = (item: WorkbenchSurface) => renderSlot<SurfaceScope>((rest as Record<string, SurfaceSlot | undefined>)[`surface-${item.id}`] ?? renderSurface, { surface: item });
+  const surfaceSlots = new Map<string, SurfaceSlot>(Object.entries(rest).filter(([key]) => key.startsWith("surface-")));
+  const surfaceContent = (item: WorkbenchSurface) => renderSlot<SurfaceScope>(surfaceSlots.get(`surface-${item.id}`) ?? renderSurface, { surface: item });
 
   useImperativeHandle(ref, () => ({ openSurface: core.openSurface, closeSurface: core.closeSurface, putSurface: core.putSurface, locateSurface: core.locateSurface, togglePanel: core.togglePanel, floatSurface: core.floatSurface, dockSurface: core.dockSurface }), [core]);
   useEffect(() => {
@@ -351,6 +352,6 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
   );
 }
 
-function menuItems(moves: { kind: string; label: string }[]): MenuItem[] {
-  return moves.map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind]! }));
+function menuItems(moves: { kind: keyof typeof moveIcons; label: string }[]): MenuItem[] {
+  return moves.map(({ kind, label }) => ({ id: kind, label, icon: moveIcons[kind] }));
 }
