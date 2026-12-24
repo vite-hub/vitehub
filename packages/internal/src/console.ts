@@ -99,10 +99,7 @@ export interface ViteHubConsoleOperationAction {
   when?: Readonly<Record<string, readonly string[]>>
   /** Ask this question before the call. `{path}` takes a value from the item. */
   confirm?: string
-  /**
-   * For an operation with `resume`: while the result has `next`, the Console calls the operation again with the input
-   * `cursor` set to `next`, and loads the list again when the result has no `next`.
-   */
+  /** Pass each `next` as `cursor` until the operation returns no `next`, then reload the list. */
   resume?: true
 }
 
