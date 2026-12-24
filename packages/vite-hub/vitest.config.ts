@@ -23,6 +23,7 @@ const largeMemoryTests = [
   "test/content-preview-build.test.ts",
   "test/deployment-integration.test.ts",
   "test/drizzle-build-check.test.ts",
+  "test/flags-example.test.ts",
   "test/forge-build-check.test.ts",
   "test/i18n-build.test.ts",
   "test/nuxt-deno-schedule.test.ts",

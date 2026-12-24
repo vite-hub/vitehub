@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/payments",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "One-off payments for a ViteHub app: Stripe Checkout through fetch, a signed webhook, and onPaid that runs at least once per order.",
   "keywords": [
     "checkout",

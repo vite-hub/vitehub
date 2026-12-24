@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
@@ -45,6 +45,19 @@ it("installs server/quotas.ts with a Nitro plugin and types its meters", async (
     "}",
     "",
   ].join("\n"))
+})
+
+it("leaves the generated files alone when a second run has the same input", async () => {
+  const root = await project()
+  const plugin = hubQuotas({ database: true })
+  await configure(plugin, root)
+  await plugin.vitehub.databases({ projectRoot: root })
+  const files = [join(root, ".vitehub/nitro/quotas/plugin.mjs"), join(root, ".vitehub/quotas.d.ts")]
+  const past = new Date(1_700_000_000_000)
+  await Promise.all(files.map(file => utimes(file, past, past)))
+  await configure(plugin, root)
+  await plugin.vitehub.databases({ projectRoot: root })
+  for (const file of files) expect((await stat(file)).mtimeMs).toBe(past.getTime())
 })
 
 it("refuses server/quotas.ts without a Database", async () => {

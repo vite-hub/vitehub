@@ -152,7 +152,7 @@ export interface RefundFields {
   paymentIntent: string
   order: { id: string, createdAt: number } | null
   refundedAmount: number
-  full: boolean
+  full: boolean | undefined
 }
 
 export interface ListPaymentsOptions {
@@ -318,7 +318,9 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       return changed(await db().update(t).set({
         paymentIntent: sql`coalesce(${t.paymentIntent}, ${paymentIntent})`,
         refundedAmount: sql`case when ${t.refundedAmount} > ${refundedAmount} then ${t.refundedAmount} else ${refundedAmount} end`,
-        status: full ? "refunded" : sql`case when ${refundedAmount} >= coalesce(${t.paidAmount}, ${t.amount}) then 'refunded' else ${t.status} end`,
+        status: full === undefined
+          ? sql`case when ${refundedAmount} >= ${t.paidAmount} then 'refunded' else ${t.status} end`
+          : full ? "refunded" : sql`${t.status}`,
         updatedAt: now,
       }).where(order ? or(byIntent, and(eq(t.order, order.id), eq(t.createdAt, order.createdAt), isNull(t.paymentIntent))) : byIntent).returning({ order: t.order }))
     }),

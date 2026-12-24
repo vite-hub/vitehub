@@ -23,7 +23,7 @@ A meter name starts with a letter and has only letters, digits, and `_`.
 
 Give each plan a limit for each meter. `null` is no limit. `plan()` returns the plan name of a subject:
 
-```ts [server/quotas.ts]
+```ts [server/quotas.ts] fragment
 import { defineQuotas } from 'vite-hub/quotas'
 import { sql } from 'drizzle-orm'
 
@@ -46,7 +46,7 @@ A plan that has no limit for a meter, or a limit for an unknown meter, is a type
 
 When the work writes to the Database, put the statements of the hold in the same batch. The writes and the count then succeed or fail together:
 
-```ts [server/api/publish.post.ts]
+```ts [server/api/publish.post.ts] fragment
 import { db } from 'vite-hub/database'
 import { quotas } from 'vite-hub/quotas'
 import { pages } from '../database/schema'
@@ -66,7 +66,7 @@ await db.batch([
 
 Two requests can change the same record at the same time. Pass an SQL condition as `when`. When it is false at commit, the whole batch rolls back and nothing counts:
 
-```ts [server/api/publish.post.ts]
+```ts [server/api/publish.post.ts] fragment
 import { and, eq, sql } from 'drizzle-orm'
 
 const writer = crypto.randomUUID()
@@ -89,7 +89,7 @@ The update changes no row when another request wrote first, so the condition is 
 
 `hold.commit(actual)` counts the hold alone. `actual` replaces the amounts of reserved meters. For a `per` meter, such as `tokens: { per: 'month' }` for AI tokens, reserve an estimate and commit the real count:
 
-```ts
+```ts fragment
 const [error, hold] = await quotas.reserve(userId, { tokens: 4_000 })
 if (error) throw error
 await using _ = hold
@@ -104,7 +104,7 @@ A meter that the hold did not reserve fails with `QUOTAS_INPUT_INVALID`. For a s
 
 Pass `key`, such as the id of the record that the work changes. A second pending hold of the subject with the same key fails with `QUOTAS_BUSY`, status `409`:
 
-```ts
+```ts fragment
 const [error, hold] = await quotas.reserve(userId, { publishes: 1 }, { key: pageId })
 if (error) throw error
 await using _ = hold

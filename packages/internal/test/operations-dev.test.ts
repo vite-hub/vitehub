@@ -160,6 +160,15 @@ describe("standalone operation installation", () => {
     expect(process.env[viteHubDevPeerKeyEnv]).toBe(useViteHubDevPeerKey())
   })
 
+  it("serves the Flags operations from the Flags plugin alone", async () => {
+    const root = await tempDir(".operations-install-", import.meta.dirname)
+    const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
+    const module = "@vite-hub/flags/operations"
+    const config = { root, plugins: [{ name: "@vite-hub/flags/vite", vitehub: { operations: [{ export: "flagsOperations", module }] } }] }
+    await installStandaloneOperationRpc(config, "serve", module)
+    expect(await readFile(join(root, ".vitehub/nitro/operations/rpc.mjs"), "utf8")).toContain(`import { createStandaloneOperationHandler } from ${JSON.stringify(module)}`)
+  })
+
   it.each(["kv-first", "forms-first"])("refreshes discovered Forms operations with relocated owner modules: %s", async (order) => {
     const root = await tempDir(".operations-install-", import.meta.dirname)
     const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")

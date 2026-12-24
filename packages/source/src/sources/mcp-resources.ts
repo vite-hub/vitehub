@@ -11,7 +11,7 @@ import type { AnnotationsSchema, BlobResourceContentsSchema, ResourceContentsSch
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
-import { isRecord } from "@vite-hub/internal/object"
+import { isObject, isRecord } from "@vite-hub/internal/object"
 
 export interface McpResourcesRequestOptions {
   maxTotalTimeout?: number
@@ -132,36 +132,30 @@ interface ResourceEntry<TKey extends string = string> {
 const mcpInterruptedMessage = "[vitehub] MCP Resource Source operation was interrupted."
 
 function isMcpResourcesClient(value: unknown): value is McpResourcesClient {
-  return typeof value === "object"
-    && value !== null
-    && hasDeclaredFunction(value, "listResources")
-    && hasDeclaredFunction(value, "readResource")
+  return isObject(value) && hasDeclaredFunction(value, "listResources") && hasDeclaredFunction(value, "readResource")
 }
 
 function isMcpResourcesClientConfig(value: unknown): value is McpResourcesClientConfig {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && hasDeclaredProperty(value, "transport")
     && (isMcpTransport(Reflect.get(value, "transport")) || isMcpTransportConfig(Reflect.get(value, "transport")))
 }
 
 function isMcpTransport(value: unknown): value is McpResourcesTransport {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && hasDeclaredFunction(value, "close")
     && hasDeclaredFunction(value, "send")
     && hasDeclaredFunction(value, "start")
 }
 
 function isMcpTransportConfig(value: unknown): value is Exclude<McpResourcesTransportConfig, McpResourcesTransport> {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && Object.hasOwn(value, "url")
     && (!Reflect.has(value, "type") || (Object.hasOwn(value, "type") && (Reflect.get(value, "type") === "http" || Reflect.get(value, "type") === "sse")))
 }
 
 function hasDeclaredProperty(value: unknown, key: PropertyKey): value is object {
-  if (typeof value !== "object" || value === null) return false
+  if (!isObject(value)) return false
   if (Object.hasOwn(value, key)) return true
   let prototype = Object.getPrototypeOf(value)
   while (prototype && prototype !== Object.prototype) {
@@ -251,14 +245,18 @@ async function withMcpClient<T>(
   return result
 }
 
+const mimeTypeExtensions = new Map<string, string>([
+  ["application/json", "json"],
+  ["text/markdown", "md"],
+  ["text/plain", "txt"],
+  ["text/html", "html"],
+  ["application/xml", "xml"],
+  ["text/xml", "xml"],
+  ["application/octet-stream", "bin"],
+])
+
 function extensionForMimeType(mimeType: string | undefined) {
-  if (!mimeType) return
-  if (mimeType === "application/json") return "json"
-  if (mimeType === "text/markdown") return "md"
-  if (mimeType === "text/plain") return "txt"
-  if (mimeType === "text/html") return "html"
-  if (mimeType === "application/xml" || mimeType === "text/xml") return "xml"
-  if (mimeType === "application/octet-stream") return "bin"
+  return mimeType ? mimeTypeExtensions.get(mimeType) : undefined
 }
 
 function normalizePathSegment(input: string) {
@@ -421,32 +419,30 @@ function isResourceContent(value: unknown, schemas: McpSchemas): value is McpRes
   return hasText !== hasBlob && (!hasTextKey || hasText) && (!hasBlobKey || hasBlob)
 }
 
+function invalidMcpResponse(method: "listResources" | "readResource"): Error {
+  return sourceError(`[vitehub] mcpResources server returned an invalid ${method} response.`)
+}
+
 function parseResourceListPage(value: unknown, schemas: McpSchemas): { nextCursor?: string, resources: McpResourceDescriptor[] } {
-  if (!isRecord(value)) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
-  }
-  if (!Object.hasOwn(value, "resources") || (Reflect.has(value, "nextCursor") && !Object.hasOwn(value, "nextCursor"))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+  if (!isRecord(value) || !Object.hasOwn(value, "resources") || (Reflect.has(value, "nextCursor") && !Object.hasOwn(value, "nextCursor"))) {
+    throw invalidMcpResponse("listResources")
   }
   const resources = Reflect.get(value, "resources")
   const nextCursor = Object.hasOwn(value, "nextCursor") ? Reflect.get(value, "nextCursor") : undefined
   if (!isDenseArray(resources) || resources.some(resource => !isResourceDescriptor(resource, schemas)) || (nextCursor !== undefined && !isMcpString(nextCursor))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+    throw invalidMcpResponse("listResources")
   }
   // SAFETY: Every resource field declared by McpResourceDescriptor has passed validation.
   return { nextCursor, resources: resources as McpResourceDescriptor[] }
 }
 
 function parseResourceContents(value: unknown, schemas: McpSchemas): McpResourceContent[] {
-  if (!isRecord(value)) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
-  }
-  if (!Object.hasOwn(value, "contents")) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+  if (!isRecord(value) || !Object.hasOwn(value, "contents")) {
+    throw invalidMcpResponse("readResource")
   }
   const contents = Reflect.get(value, "contents")
   if (!isDenseArray(contents) || contents.some(content => !isResourceContent(content, schemas))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+    throw invalidMcpResponse("readResource")
   }
   // SAFETY: Every content entry is an object with the string URI required by the MCP response contract.
   return contents as McpResourceContent[]
@@ -562,21 +558,16 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     throw sourceErrorDiagnostics.SOURCE_R0022({ message: "[vitehub] mcpResources({ server }) requires an MCP server." })
   }
 
-  async function getEntries(ctx: SourceContext) {
-    return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-      return await createEntries(await listAllResources(client, request), { ...options, request }, client)
+  function withEntries<T>(ctx: SourceContext, run: (entries: ResourceEntry<TKey>[], client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T> | T) {
+    return withMcpClient(options.server, ctx, options.request, async (client, request) => {
+      const entries = await createEntries(await listAllResources(client, request), { ...options, request }, client)
+      return await run(entries, client, request)
     })
   }
 
-  async function getItems(ctx: SourceContext) {
-    return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-      const scopedOptions = { ...options, request }
-      const entries = await createEntries(await listAllResources(client, request), scopedOptions, client)
-      return await Promise.all(entries.map(async ({ contents, key, resource }) => {
-        const result = contents ?? await readResourceContents(client, resource, request)
-        return createResourceItem(key, resource, result)
-      }))
-    })
+  async function readEntryItem(client: McpResourcesClient, request: McpResourcesRequestOptions, entry: ResourceEntry<TKey>) {
+    const contents = entry.contents ?? await readResourceContents(client, entry.resource, request)
+    return createResourceItem(entry.key, entry.resource, contents)
   }
 
   return {
@@ -592,14 +583,10 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     },
     name: "mcpResources",
     capabilities: mcpResourcesSourceCapabilities,
-    async getKeys(ctx) {
-      return (await getEntries(ctx)).map(entry => entry.key)
-    },
-    async getItems(ctx) {
-      return await getItems(ctx)
-    },
-    async getMeta(key, ctx) {
-      const entry = (await getEntries(ctx)).find(entry => entry.key === key)
+    getKeys: ctx => withEntries(ctx, entries => entries.map(entry => entry.key)),
+    getItems: ctx => withEntries(ctx, (entries, client, request) => Promise.all(entries.map(entry => readEntryItem(client, request, entry)))),
+    getMeta: (key, ctx) => withEntries(ctx, (entries) => {
+      const entry = entries.find(entry => entry.key === key)
       if (!entry) return
       return {
         description: entry.resource.description,
@@ -609,16 +596,13 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
         title: entry.resource.title,
         uri: entry.resource.uri,
       }
-    },
-    async getItem(key, ctx) {
-      return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-        const entry = (await createEntries(await listAllResources(client, request), { ...options, request }, client)).find(entry => entry.key === key)
-        if (!entry) {
-          throw sourceError(`[vitehub] mcpResources could not find ${JSON.stringify(key)}.`)
-        }
-        const result = entry.contents ?? await readResourceContents(client, entry.resource, request)
-        return createResourceItem(key, entry.resource, result)
-      })
-    },
+    }),
+    getItem: (key, ctx) => withEntries(ctx, async (entries, client, request) => {
+      const entry = entries.find(entry => entry.key === key)
+      if (!entry) {
+        throw sourceError(`[vitehub] mcpResources could not find ${JSON.stringify(key)}.`)
+      }
+      return await readEntryItem(client, request, entry)
+    }),
   }
 }

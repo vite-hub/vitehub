@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -23,8 +23,8 @@ async function project(entry: string): Promise<string> {
   return root
 }
 
-async function configure(plugin: Plugin, root: string, command: ConfigEnv["command"] = "build") {
-  const config: UserConfig & Record<PropertyKey, unknown> = { root, [VITEHUB_PROJECT_ROOT]: root, plugins: [plugin] }
+async function configure(plugin: Plugin, root: string, command: ConfigEnv["command"] = "build", extra: Record<string, unknown> = {}) {
+  const config: UserConfig & Record<PropertyKey, unknown> = { root, [VITEHUB_PROJECT_ROOT]: root, plugins: [plugin], ...extra }
   const hook = plugin.config as { handler: (config: UserConfig, env: ConfigEnv) => Promise<void> }
   await hook.handler(config, { command, mode: command === "serve" ? "development" : "production" })
 }
@@ -53,4 +53,32 @@ it("serves its operations to the CLI on a development server without vite-hub", 
   const rpc = await readFile(join(root, ".vitehub/nitro/operations/rpc.mjs"), "utf8")
   expect(rpc).toContain('import { createStandaloneOperationHandler } from "@vite-hub/payments/operations"')
   expect(createStandaloneOperationHandler).toBeTypeOf("function")
+})
+
+it("does not touch the generated files when a second config run has the same input", async () => {
+  const root = await project("server/payments.ts")
+  await configure(hubPayments({ database: true }), root, "serve")
+  const files = ["handler.mjs", "plugin.mjs"].map(name => join(root, ".vitehub/nitro/payments", name))
+  const past = new Date(1_700_000_000_000)
+  await Promise.all(files.map(file => utimes(file, past, past)))
+  await configure(hubPayments({ database: true }), root, "serve")
+  for (const file of files) expect((await stat(file)).mtimeMs).toBe(past.getTime())
+})
+
+it("keeps the local pay page of a running dev server when a CLI command loads the config for a build", async () => {
+  const root = await project("server/payments.ts")
+  await configure(hubPayments({ database: true }), root, "serve")
+  const handler = join(root, ".vitehub/nitro/payments/handler.mjs")
+  const served = await readFile(handler, "utf8")
+  expect(served).toContain("local: true")
+  await configure(hubPayments({ database: true }), root, "build", { vitehubCliDiscovery: true })
+  expect(await readFile(handler, "utf8")).toBe(served)
+  expect(await readFile(join(root, ".vitehub/cli/nitro/payments/handler.mjs"), "utf8")).not.toContain("local: true")
+})
+
+it("leaves the local pay page out of a production build", async () => {
+  const root = await project("server/payments.ts")
+  await configure(hubPayments({ database: true }), root, "serve")
+  await configure(hubPayments({ database: true }), root, "build")
+  expect(await readFile(join(root, ".vitehub/nitro/payments/handler.mjs"), "utf8")).not.toContain("local: true")
 })

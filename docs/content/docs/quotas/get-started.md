@@ -56,7 +56,7 @@ vitehub database migrate
 
 Reserve the amounts before the work. Commit the hold when the work is done:
 
-```ts [server/api/reports.post.ts]
+```ts [server/api/reports.post.ts] fragment
 import { defineEventHandler } from 'vite-hub/server'
 import { quotas } from 'vite-hub/quotas'
 

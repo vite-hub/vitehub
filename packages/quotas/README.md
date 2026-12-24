@@ -26,7 +26,7 @@ export default defineQuotas({
 
 ## Reserve and commit
 
-```ts
+```ts fragment
 import { db } from "vite-hub/database"
 import { quotas } from "vite-hub/quotas"
 

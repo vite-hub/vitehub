@@ -110,6 +110,7 @@
     "@types/proper-lockfile": "catalog:",
     "@vite-hub/internal": "workspace:*",
     "fast-check": "catalog:tooling",
+    "h3": "catalog:unjs",
     "miniflare": "4.20260730.0",
     "ofetch": "catalog:unjs",
     "pg": "catalog:database",
