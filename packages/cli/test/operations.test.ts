@@ -169,6 +169,15 @@ describe("generated operation commands", () => {
     expect(timeout).toHaveBeenCalledWith(30_000)
   })
 
+  it("calls an operation with resume again with cursor set to next until the output has no next", async () => {
+    const step = defineOperation({ cli: { positional: ["name"] }, description: "Run a job in steps.", input: v.strictObject({ cursor: v.optional(v.number()), name: v.string() }), kind: "write", mcp: { catalog: true }, name: "jobs.step", report: ({ done }) => `Done ${done}.`, resume: true, run: ({ cursor = 0 }) => cursor < 2 ? { done: cursor, next: cursor + 1 } : { done: cursor }, section: "jobs" })
+    const fetch = server(undefined, {}, [step])
+    const result = await run(["jobs", "step", "nightly"], { fetch, operations: [step] })
+    expect(result.code).toBe(0)
+    expect(result.output).toEqual({ done: 2 })
+    expect(fetch.mock.calls.map(([url, init]) => operationRpcRequest(url, init!.body).input)).toEqual([{ name: "nightly" }, { cursor: 1, name: "nightly" }, { cursor: 2, name: "nightly" }])
+  })
+
   it("turns a contributed operation into a command with a positional and typed flags", async () => {
     const result = await run(["reports", "list", "acme", "--limit", "5", "--tags", "a", "--tags", "b", "--tags", "c"])
     expect(result.code).toBe(0)
