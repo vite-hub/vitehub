@@ -398,7 +398,7 @@ const tokenTypeStats = computed(() => {
   ];
 });
 const averageRows = computed(() => [
-  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent })),
+  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent || "Unknown agent" })),
   ...(summary.value?.models ?? []).map(row => ({ ...row, key: `model:${row.model}`, kind: "Model", label: row.model })),
 ]);
 const tokenSegments = computed(() => summary.value ? consoleUsageTokenSegments(summary.value.totals) : undefined);
@@ -633,7 +633,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                   </thead>
                   <tbody>
                     <tr v-for="row in agentOverview" :key="row.agent" class="border-t border-default hover:bg-elevated/40">
-                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent }}</span></td>
+                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span></td>
                       <td class="px-3 py-2.5 align-top text-muted"><span class="block truncate" :title="row.models.join(', ')">{{ row.models.length ? row.models.join(', ') : 'Unavailable' }}</span></td>
                       <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.invocations, row.invocationsAvailable) }}</td>
                       <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.inputTokens, row.inputTokensAvailable) }}</td>
@@ -840,7 +840,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </li>
                 <li v-for="row in agentRows" :key="row.agent">
                   <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
-                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span>
                     <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
                   </button>
                 </li>
