@@ -77,7 +77,7 @@ export const webPush: WebPushClient = {
     const blocked = unavailable()
     if (blocked) return blocked
     const subscription = Notification.permission === "granted" ? await current() : null
-    return subscription && await isSaved(subscription) ? "on" : "off"
+    return subscription && await isSaved(subscription) && sameKey(subscription, await readPublicKey()) ? "on" : "off"
   },
   async subscribe() {
     const blocked = unavailable()

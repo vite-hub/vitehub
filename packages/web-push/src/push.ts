@@ -124,8 +124,8 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
           }
           if (response.ok) report.sent++
           else if (isGone(response)) {
-            report.gone++
             await store.removeEndpoint(row.endpoint, row.user)
+            report.gone++
           }
           else {
             const answer = (await response.text()).slice(0, 200)

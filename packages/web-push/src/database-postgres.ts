@@ -1,7 +1,5 @@
 import { bigint, index, pgTable, text } from "drizzle-orm/pg-core"
 
-// Its own module, so an app on SQLite, libSQL or D1 does not load the Postgres column builders of Drizzle at startup.
-
 /** `webPushKeys` for a Postgres Database. */
 export const webPushKeysPostgres = pgTable("vitehub_web_push_keys", {
   id: text("id").primaryKey(),

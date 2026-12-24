@@ -72,6 +72,7 @@ export default defineEventHandler(async (event) => {
 
 - `webPush.publicKey()` returns the key that the app subscribes with.
 - `device` is your own id for the app. `webPush.send({ to: { user: 'user_1', device: 'pixel-9' }, … })` finds it. Two users can have the same id.
+- Send a message without a `title` only to `{ user, device }`. A browser must show every message, and Safari ends the subscription of a site that does not.
 - Pass `session` to stop the notifications when that Auth session ends.
 - The app gets one flat JSON object: your `data` fields beside `title`, `body`, `url`, and `tag`.
 
