@@ -99,6 +99,7 @@ describe("azure identity config", () => {
     [{ ...store, accountKey: "key", managedIdentity: true }, "sets `accountKey` with `managedIdentity`"],
     [{ ...store, clientId: "client", sasToken: "sas", tenantId: "tenant" }, "sets `sasToken` with `tenantId`"],
   ])("refuses %o", (options, message) => {
+    expect(() => createDriver(options)).toThrow(expect.objectContaining({ code: "BLOB_KEYLESS_OPTIONS_INVALID", message: expect.stringContaining(message) }))
     expect(() => normalizeBlobOptions(options, { env: {} })).toThrow(expect.objectContaining({ code: "BLOB_KEYLESS_OPTIONS_INVALID", message: expect.stringContaining(message) }))
   })
 })
