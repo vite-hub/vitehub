@@ -26,7 +26,7 @@
   onMount(() => {
     mounted = true;
   });
-  const days = $derived(groupActivityByDay(mergeActivity([events], order), timeZone ?? (mounted ? undefined : "UTC")));
+  const days = $derived(groupActivityByDay(mergeActivity([events], order), timeZone ?? (mounted ? undefined : "UTC")).map((group) => ({ ...group, rows: group.events.map((event) => ({ event, Mark: markOf(event.source) })) })));
   const dayLabel = $derived(new Intl.DateTimeFormat(locale, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }));
 </script>
 
@@ -44,10 +44,10 @@
       <div data-slot="activity-timeline-day">
         <h3 data-slot="activity-timeline-date"><time datetime={group.day}>{dayLabel.format(new Date(group.day))}</time></h3>
         <ol>
-          {#each group.events as event (event.id)}
-            {@const Mark = markOf(event.source)}
+          {#each group.rows as { event, Mark } (event.id)}
             <li data-slot="activity-timeline-event" data-source={event.source} data-kind={event.kind}>
               <span data-slot="activity-timeline-icon" aria-hidden="true">{#if icon}{@render icon({ event })}{:else}<Mark />{/if}</span>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
               <svelte:element
                 this={tag(event)}
                 data-slot="activity-timeline-text"

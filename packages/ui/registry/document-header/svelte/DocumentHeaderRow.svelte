@@ -4,7 +4,7 @@
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import type { DocumentHeaderRowProps, DocumentHeaderRowSlots } from "../types.ts";
 
-  let { label, control, description, error, missing, wide, icon, labelTrailing, children, ...rest }: SvelteProps<DocumentHeaderRowProps, NoEmits, DocumentHeaderRowSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "title"> = $props();
+  let { label, control, description, error, missing, wide, icon, "label-trailing": labelTrailing, children, ...rest }: SvelteProps<DocumentHeaderRowProps, NoEmits, DocumentHeaderRowSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "title"> = $props();
 </script>
 
 <div {...rest} data-slot="document-header-row" data-wide={wide ? "" : undefined} data-error={error ? "" : undefined}>

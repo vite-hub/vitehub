@@ -7,16 +7,15 @@
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import type { DocumentHeaderEmits, DocumentHeaderProps, DocumentHeaderSlots } from "../types.ts";
 
-  let { title, expanded, defaultExpanded = false, moreLabel = "See more", lessLabel = "See less", onExpandedChange, eyebrow, actions, more, children, ...rest }: Omit<SvelteProps<DocumentHeaderProps, DocumentHeaderEmits, DocumentHeaderSlots>, "title"> & { title?: string | Snippet } & Omit<HTMLAttributes<HTMLElement>, "children" | "title"> = $props();
+  let { title, expanded = $bindable(), defaultExpanded = false, moreLabel = "See more", lessLabel = "See less", onExpandedChange, eyebrow, actions, more, children, ...rest }: Omit<SvelteProps<DocumentHeaderProps, DocumentHeaderEmits, DocumentHeaderSlots>, "title"> & { title?: string | Snippet } & Omit<HTMLAttributes<HTMLElement>, "children" | "title"> = $props();
 
   const moreId = $props.id();
-  let local = $state(defaultExpanded);
-  const isExpanded = $derived(expanded ?? local);
+  const isExpanded = $derived(expanded ?? defaultExpanded);
   const defaultWordPair = $derived(moreLabel === "See more" && lessLabel === "See less");
 
   function toggle() {
     const next = !isExpanded;
-    local = next;
+    expanded = next;
     onExpandedChange?.(next);
   }
 </script>

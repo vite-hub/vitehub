@@ -5,6 +5,8 @@
   let refused = $state<string[]>([]);
 </script>
 
+{#snippet trailing()}<i data-slot="example-trailing">*</i>{/snippet}
+
 <div data-slot="example-document-header" style="max-width: 36rem">
   <div data-slot="example-bare"><DocumentHeader /></div>
   <div data-slot="example-title"><DocumentHeader title="Only a title" class="example-class" /></div>
@@ -30,9 +32,8 @@
     <DocumentHeader title="Welcome to the blog" onExpandedChange={(expanded) => changes.push(String(expanded))}>
       {#snippet eyebrow()}<span data-slot="example-eyebrow">Blog / Drafts</span>{/snippet}
       {#snippet actions()}<button type="button">Share</button>{/snippet}
-      <DocumentHeaderRow label="Author" control="author" description="Who wrote it">
+      <DocumentHeaderRow label="Author" control="author" description="Who wrote it" label-trailing={trailing}>
         {#snippet icon()}<b data-slot="example-row-icon">@</b>{/snippet}
-        {#snippet labelTrailing()}<i data-slot="example-trailing">*</i>{/snippet}
         <input id="author" value="Ada Lovelace" />
       </DocumentHeaderRow>
       <DocumentHeaderRow label="Date" wide>12 March 2026</DocumentHeaderRow>
@@ -49,7 +50,7 @@
     </DocumentHeader>
   </div>
   <div data-slot="example-controlled">
-    <DocumentHeader title="Controlled" expanded={false} onExpandedChange={(expanded) => refused.push(String(expanded))}>
+    <DocumentHeader title="Controlled" bind:expanded={() => false, () => {}} onExpandedChange={(expanded) => refused.push(String(expanded))}>
       {#snippet more()}<DocumentHeaderRow label="Id">7</DocumentHeaderRow>{/snippet}
     </DocumentHeader>
     <output data-slot="example-refused">{`Asked: ${refused.join(", ")}`}</output>

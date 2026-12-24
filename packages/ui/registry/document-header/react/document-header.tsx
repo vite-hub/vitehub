@@ -55,7 +55,7 @@ export function DocumentHeader({ title, expanded: controlled, defaultExpanded = 
   );
 }
 
-export function DocumentHeaderRow({ label, control, description, error, missing, wide, icon, labelTrailing, children, ...rest }: DocumentHeaderRowProps) {
+export function DocumentHeaderRow({ label, control, description, error, missing, wide, icon, "label-trailing": labelTrailing, children, ...rest }: DocumentHeaderRowProps) {
   return (
     <div {...rest} data-slot="document-header-row" data-wide={wide ? "" : undefined} data-error={error ? "" : undefined}>
       <dt data-slot="document-header-label" title={description}>

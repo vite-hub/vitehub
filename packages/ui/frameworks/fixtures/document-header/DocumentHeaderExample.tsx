@@ -29,7 +29,7 @@ export function DocumentHeaderExample() {
             </>
           )}
         >
-          <DocumentHeaderRow label="Author" control="author" description="Who wrote it" icon={<b data-slot="example-row-icon">@</b>} labelTrailing={<i data-slot="example-trailing">*</i>}>
+          <DocumentHeaderRow label="Author" control="author" description="Who wrote it" icon={<b data-slot="example-row-icon">@</b>} label-trailing={<i data-slot="example-trailing">*</i>}>
             <input id="author" defaultValue="Ada Lovelace" />
           </DocumentHeaderRow>
           <DocumentHeaderRow label="Date" wide>12 March 2026</DocumentHeaderRow>
