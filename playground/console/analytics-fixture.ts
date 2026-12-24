@@ -44,6 +44,12 @@ function sampleEvents(now: number): AnalyticsEvent[] {
       if (random() < 0.14) add("signup", "/signup", null, { plan: random() < 0.3 ? "team" : "free" })
       if (random() < 0.04) add("order_paid", "/checkout", null, { plan: "pro", total: 42 })
     }
+    for (const [name, most] of [["api-search", ago === 9 ? 24 : 5], ["invite", 0]] as const) {
+      for (let left = Math.floor(random() * (most + 1)); left > 0; left--) {
+        const time = start + random() * day
+        if (time < now) events.push({ id: `event-${events.length}`, name: "vitehub.rate_limited", path: null, props: { name }, visitor: `limited-${events.length}`, user: null, country: null, device: null, browser: null, os: null, source: null, medium: null, campaign: null, referrer: null, time })
+      }
+    }
   }
   return events
 }
