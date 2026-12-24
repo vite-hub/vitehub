@@ -38,6 +38,8 @@ the same behavior.
 | `vite-hub/logs/client` | `reportBrowserError()`: send an error that the page caught, or a warning, to the server logs. Needs `observability.browserErrors`. |
 | `vite-hub/agent/cloudflare` | Cloudflare Agent state helpers. |
 | `vite-hub/agent/vue` | Vue Agent client handle and AI SDK chat composable. `useChat(agent, { page })` connects the page's ui-sdk bridge. |
+| `vite-hub/agent/react` | The same Agent client as hooks for React: `useAgent()`, `useChat()`, `useAgentInvocation()`, and `useAgentInvocations()`. Needs `react` and `@ai-sdk/react`. |
+| `vite-hub/agent/svelte` | The same Agent client for Svelte 5. Each function returns an object whose properties read `$state`. Needs `svelte` and `@ai-sdk/svelte`. |
 | `vite-hub/agent/page` | [`connectPage()`](/docs/agents/capabilities/page): lets an Agent with `page()` work this page through ui-sdk's agent bridge, in any framework. |
 | `vite-hub/agent/ui` | The contract for [UI that an Agent sends](/docs/ui/agent-ui): the json-render catalog of layout and display parts, `validateSpec()`, `catalogPrompt()`, and `checkSpecForm()` for a Form of `@vite-hub/forms`. Needs `zod`, `@json-render/core`, and `@json-render/vue`. |
 | `vite-hub/agent/ui/vue` | Default Vue components and `defineCatalogRegistry()` to render an Agent UI spec with `@json-render/vue`. |
@@ -49,6 +51,11 @@ the same behavior.
 | `vite-hub/choices/testing` | [`selectionGateway()` and `wordGateway()`](/docs/choices/server-api#test-without-a-model): gateways that answer without a model, for tests and examples. Re-exports `@vite-hub/choices/testing`. |
 | `vite-hub/device` | [`openDevice()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()`](/docs/device/browser-api): the stored copies of server answers in the browser, for one account. Re-exports `@vite-hub/device`. |
 | `vite-hub/device/vue` | [`useStoredData()`](/docs/device/browser-api#usestoreddata) and [`useStoredFetch()`](/docs/device/browser-api#usestoredfetch): the last answer at once from the device, then a fresh one. Re-exports `@vite-hub/device/vue`. |
+| `vite-hub/flags` | `defineFlags()` for `server/flags.ts`, and `useFlags()` and `setFlagChoice()` for server code. Re-exports `@vite-hub/flags`. |
+| `vite-hub/flags/database` | The `vitehub_flags` and `vitehub_flag_users` tables and `createDrizzleFlagsStore()`. Re-exports `@vite-hub/flags/database`. |
+| `vite-hub/flags/operations` | The `flags.list`, `flags.set`, `flags.clear`, and `flags.explain` operations of the Console, `vitehub flags`, and MCP. Re-exports `@vite-hub/flags/operations`. |
+| `vite-hub/flags/runtime` | The installed flags of the running app: `listFlags()`, `setFlagRule()`, `clearFlagRule()`, and `explainFlag()`. Re-exports `@vite-hub/flags/runtime`. |
+| `vite-hub/flags/vue` | `useFlags()`, `refreshFlags()`, and `setFlagChoice()` for the `public` flags of the current user. Needs only `vue`. Re-exports `@vite-hub/flags/vue`; `useFlags()` and `refreshFlags()` are auto-imported in Nuxt. |
 | `vite-hub/forms` | `defineForm()` for `server/forms/<name>.ts`: a form that visitors send to the site owner. `formFields()`, `toElicitation()`, and `toChatModal()` draw the same schema as an MCP elicitation or a Slack or Teams modal, and `checkForm()` checks the answers. Re-exports `@vite-hub/forms`. |
 | `vite-hub/forms/client` | `submitForm()`: posts the values of a form to its route and returns the issue of each field. `fieldErrors()` gives them by field name. Re-exports `@vite-hub/forms/client`. |
 | `vite-hub/forms/database` | The `vitehub_form_submissions` table and `createDrizzleFormsStore()`. Re-exports `@vite-hub/forms/database`. |
@@ -108,6 +115,8 @@ the same behavior.
 | `vite-hub/auth/presets` | Auth presets, such as `stateless()` for sessions without a database. |
 | `vite-hub/auth/agent` | Better Auth session mapping into Agent Invokers. |
 | `vite-hub/auth/vue` | Better Auth Vue client, normalized session composables, `useAbility()`, and the `AuthPermission` component. |
+| `vite-hub/auth/react` | The same client, session hooks, `useAbility()`, and `AuthPermission` for React, with `AuthProvider`. |
+| `vite-hub/auth/svelte` | The same client, session functions, `useAbility()`, and `AuthPermission` for Svelte 5, with `provideAuthClient()`. |
 | `vite-hub/blob` | Blob Runtime Helpers, Blob Store access, `ensureBlob()`, `detectContentType()`, and the `image()` and `file()` Blob reference schemas. |
 | `vite-hub/blob/client` | Framework-neutral browser upload helpers: `uploadFiles()`, `createMultipartUploader()`, and `detectContentType()`. |
 | `vite-hub/blob/media` | Browser-safe media helpers: `responsiveImage()`, `imageVariantUrl()`, `parseImageVariant()`, and `probeImage()`. |
@@ -172,6 +181,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
+| `vite-hub/web-push` | [`webPush`](/docs/web-push/server-api) sends notifications from the server, and `createWebPush()` does so in a script or a test. Re-exports `@vite-hub/web-push`. |
+| `vite-hub/web-push/client` | [`webPush`](/docs/web-push/client) turns the notifications of a browser on and off. Re-exports `@vite-hub/web-push/client`. |
+| `vite-hub/web-push/database` | The Web Push tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/web-push/database`. |
+| `vite-hub/web-push/runtime` | The browser routes and the server setup that generated files import. Re-exports `@vite-hub/web-push/runtime`. |
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
@@ -283,6 +296,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/email/vite` | The plugin that `vitehub({ email })` adds. It sets up one built-in Email provider and its runtime binding. |
 | `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
 | `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
+| `@vite-hub/web-push/vite` | The plugin that `vitehub({ webPush })` adds. It adds the Web Push tables, the browser routes, and the service worker. |
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |

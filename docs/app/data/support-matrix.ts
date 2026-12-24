@@ -312,6 +312,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("flags", "Feature flags with rules and user choices", cell(
+      "package",
+      "The flags route and its rules run through the generated Nitro handlers and Database.",
+      "Host database",
+    )),
     featureRow("forge", "GitHub, GitLab, Forgejo, and Gitea identities", cell(
       "available",
       "Runs on every Nitro host over HTTP using server environment credentials.",
@@ -342,6 +347,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Evlog runs in the Nitro output of the selected host.",
       "Evlog",
     )),
+    featureRow("webPush", "Web Push notifications", cell(
+      "package",
+      "Keeps subscriptions and keys in the default Database of the app.",
+      "Host database",
+    ), "web-push"),
   ],
 };
 

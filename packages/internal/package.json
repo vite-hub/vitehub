@@ -138,6 +138,11 @@
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",
@@ -417,6 +422,11 @@
       "types": "./dist/runtime/client-rate-limit.d.ts",
       "import": "./dist/runtime/client-rate-limit.js",
       "default": "./dist/runtime/client-rate-limit.js"
+    },
+    "./runtime/primitive-analytics": {
+      "types": "./dist/runtime/primitive-analytics.d.ts",
+      "import": "./dist/runtime/primitive-analytics.js",
+      "default": "./dist/runtime/primitive-analytics.js"
     },
     "./runtime/request-log": {
       "types": "./dist/runtime/request-log.d.ts",

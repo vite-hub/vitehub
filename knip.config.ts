@@ -69,7 +69,7 @@ const viteHubAppEntries = [
   "server/databases/*.{ts,mts,js,mjs}",
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
-  "server/{auth,comments,content}.{ts,mts,js,mjs}",
+  "server/{auth,comments,content,flags}.{ts,mts,js,mjs}",
   "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
@@ -100,6 +100,7 @@ const bundledInternal: Record<string, string[]> = {
   database: ["@sqlite.org/sqlite-wasm"],
   email: ["@valibot/to-json-schema"],
   env: ["@valibot/to-json-schema"],
+  flags: ["@valibot/to-json-schema"],
   forms: ["@valibot/to-json-schema"],
   kv: ["@valibot/to-json-schema"],
   queue: ["@valibot/to-json-schema"],
@@ -117,9 +118,10 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
@@ -152,6 +154,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  "onmax-lock": { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
@@ -162,6 +165,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",
@@ -263,6 +267,7 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "vitest.artifact.config.ts"] },
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
+    "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),

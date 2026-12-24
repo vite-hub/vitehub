@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/auth",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Better Auth-powered authentication primitives and Vite integration for ViteHub.",
   "keywords": [
     "auth",
@@ -104,6 +104,11 @@
       "import": "./dist/presets.js",
       "default": "./dist/presets.js"
     },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
+    },
     "./runtime/console": {
       "types": "./dist/runtime/console.d.ts",
       "import": "./dist/runtime/console.js",
@@ -123,6 +128,11 @@
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js",
       "default": "./dist/server.js"
+    },
+    "./svelte": {
+      "types": "./dist/svelte.svelte.d.ts",
+      "import": "./dist/svelte.svelte.js",
+      "default": "./dist/svelte.svelte.js"
     },
     "./test": {
       "types": "./dist/test.d.ts",
@@ -199,10 +209,13 @@
     "@better-auth/oauth-provider": "catalog:auth",
     "@types/json-schema": "catalog:ai",
     "@types/mdast": "catalog:markdown",
+    "@types/react": "^18 || ^19",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "better-auth": "catalog:auth",
     "nitro": "catalog:nitro-compat",
+    "react": "^18 || ~19.0.1 || ~19.1.2 || ^19.2.1",
+    "svelte": "^5.31.0",
     "vite": "catalog:vite-compat",
     "vue": "catalog:vue-compat",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
@@ -211,10 +224,19 @@
     "@better-auth/oauth-provider": {
       "optional": true
     },
+    "@types/react": {
+      "optional": true
+    },
     "@vite-hub/agent": {
       "optional": true
     },
     "@vite-hub/database": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "svelte": {
       "optional": true
     },
     "vite": {
