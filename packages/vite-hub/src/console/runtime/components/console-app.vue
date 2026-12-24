@@ -950,9 +950,13 @@ watch(
 );
 
 watch(
-  [routeAgent, bootstrapNames, isUsageRoute, initialBootstrapPending],
-  async ([requestedAgent, names, usageRoute, bootstrapPending]) => {
+  [routeAgent, bootstrapNames, isUsageRoute, initialBootstrapPending, routeInvocation],
+  async ([requestedAgent, names, usageRoute, bootstrapPending, invocationId]) => {
     if (usageRoute) return;
+    if (requestedAgent && invocationId) {
+      updateSelectedAgentName(requestedAgent);
+      return;
+    }
     if (!names.length) return;
     if (!requestedAgent && bootstrapPending) return;
     const currentAgent = selectedAgentName.value;
