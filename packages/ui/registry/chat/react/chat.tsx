@@ -3,7 +3,7 @@
 import "../../core/vitehub.css";
 import "../chat.css";
 import { ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Component, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import type { NoEmits } from "../../core/contract.ts";
@@ -70,19 +70,33 @@ export function MessageScrollerViewport({ render, children, ...rest }: MessageSc
   return <div {...part}>{children}</div>;
 }
 
+class ContentSnapshot extends Component<{ children: ReactNode; measure: () => void; restore: () => void }> {
+  override getSnapshotBeforeUpdate() {
+    this.props.measure();
+    return null;
+  }
+
+  override componentDidUpdate() {
+    this.props.restore();
+  }
+
+  override render() {
+    return this.props.children;
+  }
+}
+
 export function MessageScrollerContent({ items = [], jumpOnPrepend = false, render, children, ...rest }: MessageScrollerContentProps) {
   const store = useInternalScroller();
   const latest = useRef({ items, jumpOnPrepend });
   const content = useMemo(() => store.core.content({ items: () => latest.current.items, jumpOnPrepend: () => latest.current.jumpOnPrepend }), [store]);
-  content.measure();
-  useLayoutEffect(() => {
+  const restore = () => {
     latest.current = { items, jumpOnPrepend };
-  });
-  useLayoutEffect(content.rendered);
-  useEffect(content.connect, [content]);
+    content.rendered();
+  };
+  useLayoutEffect(content.connect, [content]);
   const part = { "aria-relevant": "additions text" as const, role: "log", ...rest, "data-slot": "message-scroller-content", ref: content.setElement };
-  if (render !== undefined) return renderSlot(render, { props: part, children: () => children });
-  return <div {...part}>{children}</div>;
+  const body = render !== undefined ? renderSlot(render, { props: part, children: () => children }) : <div {...part}>{children}</div>;
+  return <ContentSnapshot measure={content.measure} restore={restore}>{body}</ContentSnapshot>;
 }
 
 export function MessageScrollerItem({ messageId, scrollAnchor = false, render, children, ...rest }: MessageScrollerItemProps) {

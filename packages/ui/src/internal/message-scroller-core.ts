@@ -101,6 +101,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
 
+  let renderedIds: readonly string[] = [];
   let prependAnchor: { id: string; offset: number; scrollTop: number } | undefined;
   const offset = (item: HTMLElement, viewport: HTMLElement) => item.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
 
@@ -137,11 +138,31 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let pointerScrolling = false;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
+      const reanchor = (node: HTMLElement) => {
+        if (!prependAnchor || node.scrollTop === prependAnchor.scrollTop) return;
+        const top = node.getBoundingClientRect().top;
+        let low = 0;
+        let high = renderedIds.length;
+        prependAnchor = undefined;
+        while (low < high) {
+          const index = Math.floor((low + high) / 2);
+          const id = renderedIds[index]!;
+          const item = items.get(id);
+          if (!item) return;
+          const rect = item.getBoundingClientRect();
+          if (rect.bottom <= top) low = index + 1;
+          else {
+            prependAnchor = { id, offset: rect.top - top, scrollTop: node.scrollTop };
+            high = index;
+          }
+        }
+      };
       const follow = () => {
         const node = view.viewport;
+        if (node) reanchor(node);
         if (prependAnchor && node) {
           const item = items.get(prependAnchor.id);
-          if (!item || following || node.scrollTop !== prependAnchor.scrollTop) prependAnchor = undefined;
+          if (!item || following) prependAnchor = undefined;
           else {
             const shift = offset(item, node) - prependAnchor.offset;
             if (Math.abs(shift) > 0.5) node.scrollTop += shift;
@@ -191,7 +212,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = false;
         },
         onScroll() {
-          if (prependAnchor && prependAnchor.scrollTop !== view.viewport?.scrollTop) prependAnchor = undefined;
+          if (view.viewport) reanchor(view.viewport);
           refresh();
           if (view.atEnd) following = true;
           else if (pointerScrolling) following = false;
@@ -224,6 +245,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         rendered() {
           const viewport = view.viewport;
           const ids = options.items();
+          renderedIds = ids;
           const first = ids[0];
           if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
             const retained = prependAnchor && items.has(prependAnchor.id) && prependAnchor.scrollTop === previousTop ? prependAnchor : undefined;
