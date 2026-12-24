@@ -3297,7 +3297,7 @@ async function startProviderDriver<
       : []),
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
-  const nativePlugins = isolated && options.plugins?.length ? options.plugins : undefined
+  const nativePlugins = isolated && !auxiliary && options.plugins?.length ? options.plugins : undefined
   const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
   if (nativePlugins) {
     if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
