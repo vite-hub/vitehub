@@ -1,12 +1,11 @@
-import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { contentRuntime, guard, invalid, leaseOption, metadata, optionalText, text, write } from "./operation-helpers.ts"
+import { contentRuntime, defineContentOperation, guard, invalid, leaseOption, metadata, optionalText, text, write } from "./operation-helpers.ts"
 
 import type { ContentRenameOptions } from "./collections-types.ts"
 import type { ContentDevRenameResult } from "./results.ts"
 
-export const renameOperation = defineOperation({
+export const renameOperation = defineContentOperation({
   cli: { positional: ["collection", "id", "to"] },
   description: "Move one document and its translations to a new id on the draft, pinned to the draft digest that you read. The site keeps the old URL until the next publish. Fails when the new id exists, while a schedule for the old id is pending, or while someone else holds the edit lease.",
   input: v.strictObject({
