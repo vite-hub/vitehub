@@ -604,7 +604,7 @@ export interface ViteHubOptions {
   /**
    * Page views and the events that `analytics.track()` and `track()` of `vite-hub/analytics/client` record. `true` keeps
    * them in the default Database and enables `database` when it is unset. `{ driver: "kv" }` keeps them in KV, and
-   * `{ driver: "posthog" }` sends them to PostHog.
+   * `{ driver: "posthog" }`, `"cloudflare"`, `"plausible"`, and `"umami"` send them to that platform.
    */
   analytics?: boolean | AnalyticsOptions
   /** `false` turns Auth off. `server/auth.ts` turns it on, and `defineAuth()` in that file holds every Auth option. */

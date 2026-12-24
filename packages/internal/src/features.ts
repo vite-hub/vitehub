@@ -221,6 +221,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
+const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]
+
 const definitions: { [K in FeatureId]: FeatureInput<K> } = {
   agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
@@ -242,11 +244,11 @@ export default defineAgent({
   },
   analytics: {
     docs: "/docs/analytics",
-    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV, Cloudflare Analytics Engine, Plausible, PostHog, or Umami instead."),
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
     packages: ["@vite-hub/analytics"],
-    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog, Umami, Plausible, or Cloudflare.",
     title: "Analytics",
   },
   auth: {
@@ -268,7 +270,7 @@ export default defineAgent({
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
     packages: ["@vite-hub/blob"],
-    providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
+    providerPackages: { driver: { s3: s3Packages, supabase: s3Packages } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
@@ -453,6 +455,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
     packages: ["@vite-hub/database", "drizzle-orm"],
+    providerPackages: { driver: { supabase: ["postgres"] } },
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   },

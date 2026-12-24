@@ -306,6 +306,11 @@ for (const example of examples) {
   }
 }
 
+test("the server renders without loading the whole Lucide icon set", () => {
+  const icons = [...server.environments.ssr.moduleGraph.idToModuleMap.keys()].filter(id => id.includes("/@lucide/svelte/dist/icons/"))
+  assert.ok(icons.length < 100, `The server loaded ${icons.length} modules from Lucide's icon folder. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
+})
+
 if (!named.length) {
   test("each allowed difference still happens", () => {
     const stale = allowed.filter(entry => !used.has(entry))

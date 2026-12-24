@@ -134,6 +134,7 @@ export type AgentInvocationContext<
   modelExecutionInstrumentation: AgentCapabilityRegistries["modelExecutionInstrumentation"]
   outputRenderers: AgentCapabilityRegistries["outputRenderers"]
   instructions?: string
+  instructionParts?: AgentAdapterRunContext["instructionParts"]
   handledResponse?: Response
   /** Output returned by `defineAgent({ intercept })`. The Driver does not run. */
   intercepted?: { value: unknown }

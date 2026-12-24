@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -168,6 +168,11 @@
       "import": "./dist/analytics/database.js",
       "default": "./dist/analytics/database.js"
     },
+    "./analytics/drivers/cloudflare": {
+      "types": "./dist/analytics/drivers/cloudflare.d.ts",
+      "import": "./dist/analytics/drivers/cloudflare.js",
+      "default": "./dist/analytics/drivers/cloudflare.js"
+    },
     "./analytics/drivers/database": {
       "types": "./dist/analytics/drivers/database.d.ts",
       "import": "./dist/analytics/drivers/database.js",
@@ -183,10 +188,20 @@
       "import": "./dist/analytics/drivers/memory.js",
       "default": "./dist/analytics/drivers/memory.js"
     },
+    "./analytics/drivers/plausible": {
+      "types": "./dist/analytics/drivers/plausible.d.ts",
+      "import": "./dist/analytics/drivers/plausible.js",
+      "default": "./dist/analytics/drivers/plausible.js"
+    },
     "./analytics/drivers/posthog": {
       "types": "./dist/analytics/drivers/posthog.d.ts",
       "import": "./dist/analytics/drivers/posthog.js",
       "default": "./dist/analytics/drivers/posthog.js"
+    },
+    "./analytics/drivers/umami": {
+      "types": "./dist/analytics/drivers/umami.d.ts",
+      "import": "./dist/analytics/drivers/umami.js",
+      "default": "./dist/analytics/drivers/umami.js"
     },
     "./analytics/operations": {
       "types": "./dist/analytics/operations.d.ts",
@@ -238,10 +253,20 @@
       "import": "./dist/auth/schema.js",
       "default": "./dist/auth/schema.js"
     },
+    "./auth/react": {
+      "types": "./dist/auth/react.d.ts",
+      "import": "./dist/auth/react.js",
+      "default": "./dist/auth/react.js"
+    },
     "./auth/server": {
       "types": "./dist/auth/server.d.ts",
       "import": "./dist/auth/server.js",
       "default": "./dist/auth/server.js"
+    },
+    "./auth/svelte": {
+      "types": "./dist/auth/svelte.d.ts",
+      "import": "./dist/auth/svelte.js",
+      "default": "./dist/auth/svelte.js"
     },
     "./auth/vue": {
       "types": "./dist/auth/vue.d.ts",

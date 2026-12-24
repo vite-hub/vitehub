@@ -451,7 +451,13 @@ const markdownFrontmatter: ContentPlugin = {
       ? ctx => parse({ ...ctx, async read() {
           const text = await ctx.read()
           if (typeof text !== "string") return text
-          parseFrontmatter(text)
+          try {
+            parseFrontmatter(text)
+          }
+          catch (error) {
+            const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
+            throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${ctx.filepath} does not parse: ${reason}.`, cause: error })
+          }
           return withComarkFrontmatter(text)
         } })
       : parse)
