@@ -156,6 +156,12 @@ export function normalizeWorkspaceSourceMetadata(key: string, input: WorkspaceSo
   return toWorkspaceSourceMetadata(normalizeWorkspaceSource(key, input))
 }
 
+export async function listWorkspaceSourceKeys(definition: WorkspaceDefinition, source: Pick<WorkspaceSourceMetadata, "key" | "mountPath" | "source">): Promise<string[]> {
+  const ctx = createSourceContext(definition, source)
+  await prepareWorkspaceSource(source.source, ctx)
+  return await source.source.getKeys(ctx)
+}
+
 export function workspaceSourceGrantPaths(key: string, input: WorkspaceSourceInput): string[] {
   const source = normalizeWorkspaceSourceMetadata(key, input)
   const descriptorPath = safeWorkspaceSourceRequestDescriptorPath(key)

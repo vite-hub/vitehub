@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer"
 
+import { CRC32C } from "@google-cloud/storage"
+
 export const LEAKED_BODY = "provider-body-with-secret"
 
 interface StoredObject {
@@ -8,6 +10,7 @@ interface StoredObject {
   contentType: string
   generation: number
   metadata: Record<string, string>
+  metageneration: number
   updated: Date
 }
 
@@ -17,8 +20,8 @@ class ObjectTable {
   objects = new Map<string, StoredObject>()
   generation = 0
 
-  put(key: string, body: Uint8Array, fields: Omit<StoredObject, "body" | "generation" | "updated">): StoredObject {
-    const object = { ...fields, body, generation: ++this.generation, updated: new Date() }
+  put(key: string, body: Uint8Array, fields: Omit<StoredObject, "body" | "generation" | "metageneration" | "updated">): StoredObject {
+    const object = { ...fields, body, generation: ++this.generation, metageneration: 1, updated: new Date() }
     this.objects.set(key, object)
     return object
   }
@@ -131,10 +134,18 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
   const requests: Request[] = []
   const base = `/storage/v1/b/${bucket}/o`
   const error = (status: number) => Response.json({ error: { code: status, message: LEAKED_BODY } }, { status })
+  const checksum = (body: Uint8Array) => {
+    const crc32c = new CRC32C()
+    crc32c.update(Buffer.from(body))
+    return crc32c.toString()
+  }
   const resource = (name: string, object: StoredObject) => ({
     bucket,
     contentType: object.contentType,
+    crc32c: checksum(object.body),
+    etag: `etag-${object.generation}`,
     generation: String(object.generation),
+    metageneration: String(object.metageneration),
     name,
     size: String(object.body.byteLength),
     updated: object.updated.toISOString(),
@@ -146,17 +157,22 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     requests.push(request.clone())
     const url = new URL(request.url)
     if (url.host !== "storage.googleapis.com") return error(400)
+    if (!url.pathname.replace(/^\/upload/, "").startsWith(base)) return Response.json({ error: { code: 404, message: "The specified bucket does not exist." } }, { status: 404 })
     const expected = options.accessToken?.()
     if (expected && request.headers.get("authorization") !== `Bearer ${expected}`) return error(401)
     if (request.method === "POST" && url.pathname === `/upload${base}`) {
       const boundary = /boundary=(.+)$/.exec(request.headers.get("content-type") ?? "")?.[1] ?? ""
       const [meta, media] = multipartParts(new Uint8Array(await request.arrayBuffer()), boundary)
-      const fields = JSON.parse(new TextDecoder().decode(meta)) as { cacheControl?: string, contentType: string, metadata?: Record<string, string>, name: string }
+      const fields = JSON.parse(new TextDecoder().decode(meta)) as { cacheControl?: string, contentType: string, metadata?: Record<string, string>, name?: string }
+      const name = fields.name ?? url.searchParams.get("name")
+      if (!name) return error(400)
       const match = url.searchParams.get("ifGenerationMatch")
-      const current = table.objects.get(fields.name)
+      const current = table.objects.get(name)
       if (match !== null && String(current?.generation ?? 0) !== match) return error(412)
-      const object = table.put(fields.name, media!, { cacheControl: fields.cacheControl, contentType: fields.contentType, metadata: fields.metadata ?? {} })
-      return Response.json(resource(fields.name, object))
+      const metaMatch = url.searchParams.get("ifMetagenerationMatch")
+      if (metaMatch !== null && String(current?.metageneration) !== metaMatch) return error(412)
+      const object = table.put(name, media!, { cacheControl: fields.cacheControl, contentType: fields.contentType, metadata: fields.metadata ?? {} })
+      return Response.json(resource(name, object))
     }
     if (request.method === "GET" && url.pathname === base) {
       const page = table.list(url, { after: "pageToken", delimiter: "delimiter", limit: "maxResults", prefix: "prefix" })
@@ -169,7 +185,8 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     const [name, rewrite] = url.pathname.slice(base.length + 1).split("/rewriteTo/b/")
     const key = decodeURIComponent(name!)
     const current = table.objects.get(key)
-    if (!url.pathname.startsWith(`${base}/`) || !current) return error(404)
+    if (!url.pathname.startsWith(`${base}/`)) return error(404)
+    if (!current) return Response.json({ error: { code: 404, message: `No such object: ${bucket}/${key}` } }, { status: 404 })
     if (request.method === "POST" && rewrite) {
       if (!url.searchParams.get("rewriteToken")) return Response.json({ done: false, rewriteToken: "second-step" })
       const to = decodeURIComponent(rewrite.slice(bucket.length + 3))
