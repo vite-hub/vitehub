@@ -1,50 +1,13 @@
 import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { computed, defineComponent, h, onMounted, type PropType, ref, watch } from "vue";
 import { useCopy } from "../components/copy-button.ts";
+import { canRunLocally, localCommand, localDirectory, managers, type PackageManager, readManager, storageKey } from "../internal/workspace-parts-core.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { encodePlaygroundLink, playgroundLinkLimit, playgroundUrl } from "../playground/share.ts";
 import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";
 import type { WorkspaceExample } from "./workspace-examples.ts";
 
-const managers = ["pnpm", "npm", "yarn", "bun"] as const;
-type PackageManager = typeof managers[number];
-
-const storageKey = "vitehub:workspace:pm";
-
-/** Whether the example declares a local development command. */
-export function canRunLocally(files: WorkspaceExample["files"]): boolean {
-  const text = files?.["package.json"];
-  if (!text) return false;
-  try {
-    const manifest: unknown = JSON.parse(text);
-    if (!manifest || typeof manifest !== "object" || !("scripts" in manifest)) return false;
-    const { scripts } = manifest;
-    return !!scripts && typeof scripts === "object" && "dev" in scripts && typeof scripts.dev === "string" && !!scripts.dev.trim();
-  } catch {
-    return false;
-  }
-}
-
-/** A safe folder name for the new project. */
-export function localDirectory(id: string): string {
-  return id.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-|-$/g, "") || "vitehub-app";
-}
-
-/** The command that creates the project in a folder from `source`, a URL or a path. */
-export function localCommand(manager: PackageManager, dir: string, source: string): string {
-  if (manager === "pnpm") return `pnpm create vitehub@latest ${dir} --from ${source}`;
-  if (manager === "npm") return `npm create vitehub@latest ${dir} -- --from ${source}`;
-  return `${manager} create vitehub ${dir} --from ${source}`;
-}
-
-function readManager(): PackageManager {
-  try {
-    const stored = localStorage.getItem(storageKey);
-    return managers.find(manager => manager === stored) ?? "pnpm";
-  } catch {
-    return "pnpm";
-  }
-}
+export { canRunLocally, localCommand, localDirectory };
 
 /**
  * The "Run locally" dialog of `Workspace`. It shows one command that moves the open example, with the edits of the
