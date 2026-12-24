@@ -17,6 +17,8 @@
  */
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
+import { applyWhen } from "./cms-store-features.ts"
+
 import type { InlineConfig, Plugin } from "vite"
 
 const entryId = "virtual:vite-hub/framework-entry"
@@ -37,6 +39,10 @@ const frameworkEntries = new Map([
 export function isFrameworkChildCompiler(config: InlineConfig): boolean {
   const names = (config.plugins ?? []).map(plugin => plugin && "name" in plugin ? plugin.name : "")
   return config.configFile === false && !names.includes("react-router") && names.some(name => name.startsWith("react-router:"))
+}
+
+export function guardFrameworkPlugins(plugins: Plugin[]): void {
+  for (const plugin of plugins) applyWhen(plugin, config => !isFrameworkChildCompiler(config))
 }
 
 export function frameworkEntryPlugin(): Plugin {

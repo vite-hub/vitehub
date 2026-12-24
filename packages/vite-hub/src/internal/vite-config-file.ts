@@ -10,6 +10,7 @@ import { withShortInspect } from "../hook-errors.ts"
 import { nitroConfigRoot, withNitroConfigHost } from "../nitro-config-host.ts"
 import { isNitroOrderPlugin } from "../nitro-order.ts"
 import { viteHubPlugins } from "../plugins.ts"
+import { guardFrameworkPlugins } from "./framework-entry.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
 import type { ViteHubOptions } from "../plugins.ts"
@@ -81,6 +82,7 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
           const plugins = await flattenPlugins(viteHubPlugins(resolved, false))
           selected = ordered(plugins.filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env)), plugin => plugin.enforce)
           selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(resolved.host)), true))
+          guardFrameworkPlugins(selected)
           config.plugins = [...config.plugins ?? [], ...selected]
           for (const { config: hook } of withHook(selected, "config")) {
             if (!hook) continue

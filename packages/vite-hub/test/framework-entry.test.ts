@@ -78,6 +78,26 @@ describe("the server entry of a framework that exports no fetch handler", () => 
     expect(await page()).toEqual({ entry: "app" })
   })
 
+  it.each(["vitehub.config.ts", "nitro.config.ts"])("excludes plugins selected by %s from the child compiler", async (file) => {
+    const root = await frameworkApp()
+    await writeFile(join(root, file), "export default {}\n")
+    const parent = await resolveConfig({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [reactRouterStandIn(root), vitehub({ ...options, host: undefined })],
+      root,
+    }, "build")
+    const copies = parent.plugins.filter(plugin => /^@?vite-hub\//.test(plugin.name)).map(plugin => ({ ...plugin }))
+    expect(copies.map(plugin => plugin.name)).toContain("vite-hub/deployment-host")
+    const child = await resolveConfig({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [{ name: "react-router:virtual-modules" }, ...copies],
+      root,
+    }, "serve")
+    expect(child.plugins.filter(plugin => /^@?vite-hub\//.test(plugin.name))).toEqual([])
+  })
+
   it("stays out of the second Vite server in which React Router reads route modules", async () => {
     const root = await frameworkApp()
     const originals = await flattenPluginOptions(vitehub(options)) as Plugin[]
