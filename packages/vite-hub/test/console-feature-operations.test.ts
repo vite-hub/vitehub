@@ -10,6 +10,7 @@ import { emailOperations } from "../../email/src/operations.ts"
 import { envOperations } from "../../env/src/operations.ts"
 import { formsOperations } from "../../forms/src/operations.ts"
 import { kvOperations } from "../../kv/src/operations.ts"
+import { paymentsOperations } from "../../payments/src/operations.ts"
 import { queueOperations } from "../../queue/src/operations.ts"
 import { rateLimitOperations } from "../../rate-limit/src/operations.ts"
 import { scheduleOperations } from "../../schedule/src/operations.ts"
@@ -27,7 +28,7 @@ import { taskOperations } from "../src/task/operations.ts"
 const contributedOperations = {
   analyticsOperations,
   agentChannelOperations, blobOperations, bundleOperations, cacheOperations, commentsOperations, contentOperations,
-  emailOperations, envOperations, formsOperations, kvOperations, queueOperations, rateLimitOperations, scheduleOperations,
+  emailOperations, envOperations, formsOperations, kvOperations, paymentsOperations, queueOperations, rateLimitOperations, scheduleOperations,
   servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
 }
 const operationNames = (operations: Record<string, readonly string[]>) =>

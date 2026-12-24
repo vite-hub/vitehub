@@ -89,6 +89,10 @@ export const consoleFeatureOperations = {
     fix: `Set \`blob\` ${inViteHub}, and add a document editor owner, such as Content with document collections in \`server/content.ts\`.`,
     operations: { media: ["action", "crop", "upload"] },
   },
+  paymentsOperations: {
+    fix: `Add a Payments Definition in \`server/payments.ts\`, and set \`database\` ${inViteHub}.`,
+    operations: { payments: ["get", "list", "retry"] },
+  },
   queueOperations: {
     fix: setFeature("queue"),
     operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "outbox-list", "outbox-retry", "outbox-sweep", "send"] },
