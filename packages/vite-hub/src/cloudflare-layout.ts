@@ -46,9 +46,11 @@ export function installCloudflareLayout(
     removeLayout?.()
     removeLayout = nitro.hooks.hookOnce("build:before", () => {
       const { baseURL = "/", output, rootDir } = nitro.options
-      if (isPathInside(output.publicDir, output.serverDir)) {
+      const segments = baseURL.split("/").filter(Boolean)
+      const assetsDir = resolve(output.publicDir, "../".repeat(segments.length))
+      if (isPathInside(assetsDir, output.serverDir)) {
         const dir = resolve(rootDir, options.directory)
-        const publicDir = join(dir, "public", ...baseURL.split("/").filter(Boolean))
+        const publicDir = join(dir, "public", ...segments)
         nitro.options.output = { ...output, dir, publicDir, serverDir: join(dir, "server") }
       }
       if (generated && nitro.options.commands.deploy === generated) {

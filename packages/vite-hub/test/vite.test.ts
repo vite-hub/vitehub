@@ -1796,8 +1796,8 @@ describe("vitehub", () => {
     expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
   })
 
-  it("keeps Wrangler assets under public when relocating a Cloudflare build with a base URL", async () => {
-    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+  it.each(["/app/dist", "/app/dist/docs/app"])("keeps Wrangler assets under public when relocating %s with a base URL", async incomingPublicDir => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", incomingPublicDir)
     nitro.options.baseURL = "/docs/app/"
 
     runBuildBefore(nitro)
