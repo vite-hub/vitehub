@@ -385,4 +385,27 @@ export const access: PrimitiveRow[] = [
       await expectJson(await fetch("/api/primitives/quotas"), { remaining: 10 })
     },
   },
+  {
+    id: "search",
+    packages: ["@vite-hub/search", "@vite-hub/database"],
+    files: {
+      "server/search/posts.ts": `
+        import { defineSearch } from "vite-hub/search"
+
+        export default defineSearch({ fields: ["title"], rows: async () => [] })
+      `,
+      "server/api/primitives/search.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { useSearch } from "vite-hub/search"
+
+        export default defineEventHandler(() => {
+          const index = useSearch("posts")
+          return { name: index.name, fields: index.fields }
+        })
+      `,
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/search"), { name: "posts", fields: ["title"] })
+    },
+  },
 ]

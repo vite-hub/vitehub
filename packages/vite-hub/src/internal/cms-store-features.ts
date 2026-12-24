@@ -62,6 +62,10 @@ function usesPayments(project: { projectRoot: string, serverDirs?: readonly stri
   return ownerModules.paymentsVite?.usesPayments(project) ?? false
 }
 
+function usesSearch(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.searchVite?.usesSearch(project) ?? false
+}
+
 function usesSync(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.syncVite?.usesSync(project) ?? false
 }
@@ -109,7 +113,7 @@ function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, pr
   const store = hasUnsetCmsStoreFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsStoreFeatures(options, store)
   if (options.database !== undefined) return options
-  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
+  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
@@ -168,7 +172,7 @@ export function applyWhen(option: unknown, when: SelectVariant): unknown {
 
 function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
   const project = projectOf(config)
-  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
+  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
 function selectsDatabaseDefinition(config: CmsStoreConfig): boolean {

@@ -1,4 +1,5 @@
 export { defineQuotas } from "./define.ts"
+export { quotasErrors } from "./errors.ts"
 export { quotas } from "./runtime.ts"
 export type {
   DefineQuotasOptions,

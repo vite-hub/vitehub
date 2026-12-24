@@ -41,6 +41,7 @@ export const diagnosticSections: Record<string, string> = {
   "runtime": "runtime",
   "sandbox": "sandbox",
   "schedule": "schedule",
+  "search": "search",
   "shell": "shell",
   "source": "source",
   "sync": "sync",

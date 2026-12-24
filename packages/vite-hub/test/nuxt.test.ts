@@ -4932,6 +4932,34 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(withEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
+  it("auto-imports useSearch only when the app has an index in server/search/, and restarts the dev server when it comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-search-"))
+    await mkdir(resolve(root, "server/search"), { recursive: true })
+    const setup = async () => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, search: config.imports.imports.filter(entry => entry.from === "vite-hub/search") }
+    }
+    const index = resolve(root, "server/search/posts.ts")
+
+    const withoutIndex = await setup()
+    expect(withoutIndex.search).toEqual([])
+    await withoutIndex.app.runBuilderWatchHook(resolve(root, "server/api/posts.ts"), "add")
+    expect(withoutIndex.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(index, "export default defineSearch({ fields: ['title'], rows: () => [] })\n")
+    await withoutIndex.app.runBuilderWatchHook(index, "add")
+    expect(withoutIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withIndex = await setup()
+    expect(withIndex.search).toEqual([expect.objectContaining({ from: "vite-hub/search", name: "useSearch" })])
+    await rm(index)
+    await withIndex.app.runBuilderWatchHook(index, "unlink")
+    expect(withIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
   it.each([
     { host: "cloudflare", agent: true, workflow: undefined, enabled: false },
     { host: "node", agent: true, workflow: undefined, enabled: false },

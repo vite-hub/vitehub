@@ -1,0 +1,14 @@
+{
+  "name": "search-published-types-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@vite-hub/search": "file:./vite-hub-search-0.0.1.tgz",
+    "drizzle-orm": "1.0.0-rc.6",
+    "vite": "^8.3.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

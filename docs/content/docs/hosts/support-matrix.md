@@ -74,6 +74,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
+| Search | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
 | Payments | Stripe Checkout | Stripe Checkout | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe + host database | Stripe Checkout |
 <!-- support-matrix:application-features:end -->
@@ -187,6 +188,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `auth` | Tested | Tested | Tested | Tested |
 | `comments` | Tested | Tested | Tested | Tested |
 | `quotas` | Tested | Tested | Tested | Tested |
+| `search` | Tested | Tested | Tested | Tested |
 | `console` | Tested | Tested | Tested | Tested |
 | `logs` | Tested | Tested | Tested | Tested |
 | `observability` | Tested | Tested | Tested | Tested |

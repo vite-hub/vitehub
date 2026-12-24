@@ -172,6 +172,7 @@ describe("landing page", () => {
       "forge",
       "webhooks",
       "mcp",
+      "search",
     ]);
     for (const primitive of landingPrimitives) {
       if (primitive.id === "cms") expect(primitive.to).toBe("/cms");

@@ -60,6 +60,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/realtime` | Realtime documents, server routes, history, Vue bindings | `@vite-hub/realtime`, `@vite-hub/realtime/server`, `@vite-hub/realtime/vue`, `@vite-hub/realtime/vite` |
 | `@vite-hub/runtime` | [Runtime](/docs/reference/runtime) contracts: Runtime Host Context, Capability handles, Policy Decisions, approvals, Trace Events, leases | `@vite-hub/runtime` |
 | `@vite-hub/schedule` | Static schedules, manual runs, cron Provider Output | `@vite-hub/schedule`, `@vite-hub/schedule/internal/runtime`, `@vite-hub/schedule/vite` |
+| `@vite-hub/search` | [Search](/docs/search): `defineSearch()` in `server/search/<name>.ts`, `useSearch()` with `put()`, `remove()`, and `match()` for the app's own Drizzle queries, and the `vitehub search-index` commands | `@vite-hub/search`, `@vite-hub/search/runtime`, `@vite-hub/search/vite` |
 | `@vite-hub/shell` | Shell drivers and Workspace shell helpers | `@vite-hub/shell`, `@vite-hub/shell/workspace` |
 | `@vite-hub/source` | Source Definitions and Loaders for file, glob, markdown, GitHub, custom, and MCP resources | `@vite-hub/source`, `@vite-hub/source/*` |
 | `@vite-hub/sync` | [Sync](/docs/sync) for local-first synced tables: `defineSync()` with a scope from `where`, an atomic change log in the Database, and `createSync()` and `useSync()` in the browser with writes queued offline | `@vite-hub/sync`, `@vite-hub/sync/client`, `@vite-hub/sync/vue`, `@vite-hub/sync/database`, `@vite-hub/sync/vite` |

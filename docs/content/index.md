@@ -47,6 +47,7 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/suppor
 - Content: [Content](/docs/content), [Source](/docs/source), [CMS](/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
 - Operate: [Env](/docs/env), [Logs](/docs/logs), [Sandbox](/docs/sandbox), [Browser](/docs/browser), [Shell](/docs/shell), [Forge](/docs/forge)
 - Sell: [Payments](/docs/payments), [Quotas](/docs/quotas)
+- Find: [Search](/docs/search)
 
 ## Define an Agent in one file.
 

@@ -200,6 +200,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     sectionOverrides.quotas = describeViteHubConsoleSection(quotasVite.quotasConsoleSection)
     if (!entries.includes("quotas")) entries.push("quotas")
   }
+  const searchVite = ownerModules.searchVite
+  if (searchVite?.usesSearch({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content["search-index"] = await readViteHubConsoleSection(searchVite.searchConsoleSection, undefined)
+    sectionOverrides["search-index"] = describeViteHubConsoleSection(searchVite.searchConsoleSection)
+    if (!entries.includes("search-index")) entries.push("search-index")
+  }
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
   if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {
