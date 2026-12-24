@@ -77,6 +77,22 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(spans[1]!, "gen_ai.usage.input_tokens")).toBe("12")
   })
 
+  it("keeps the parent tool from a separate invocation export", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const child = { ...runSpan, parentSpanId: toolSpan.spanId }
+    await exporterOf()(tracesContext([child, chatSpan], { OTLP: { ingest } }))
+    expect(sentSpans(ingest)[0]!.parentSpanId).toBe(toolSpan.spanId)
+  })
+
+  it("encodes large integers and cycles in tool results", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const result: Record<string, unknown> = { id: 9007199254740993n }
+    result.self = result
+    const tool = { ...toolSpan, attributes: { ...toolSpan.attributes, "tool.output": result } }
+    await exporterOf({ content: true })(tracesContext([runSpan, tool], { OTLP: { ingest } }))
+    expect(attributeValue(sentSpans(ingest)[1]!, "gen_ai.tool.call.result")).toBe('{"id":"9007199254740993","self":"[Circular]"}')
+  })
+
   it("maps tool content and takes the conversation id from the option", async () => {
     const ingest = vi.fn(async () => new Response(null, { status: 200 }))
     await exporterOf({ binding: "TRACES", conversationId: "conversation-9" })(tracesContext([runSpan, toolSpan], { TRACES: { ingest } }))

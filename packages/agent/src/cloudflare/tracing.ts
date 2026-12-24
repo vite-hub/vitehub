@@ -31,7 +31,16 @@ function isOtlpBinding(value: unknown): value is CloudflareOtlpBinding {
 }
 
 function stringValue(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value)
+  if (typeof value === "string") return value
+  const ancestors: object[] = []
+  return JSON.stringify(value, function (this: object, _key, item: unknown) {
+    if (typeof item === "bigint") return String(item)
+    if (!item || typeof item !== "object") return item
+    while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop()
+    if (ancestors.includes(item)) return "[Circular]"
+    ancestors.push(item)
+    return item
+  })
 }
 
 function operationOf(span: OpenTelemetrySpanView): string | undefined {
@@ -91,6 +100,11 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
     messages.set(id, (messages.get(id) ?? "") + text)
     outputs.set(chat.spanId, messages)
   }
+  const last = chats.at(-1)
+  const result = run.attributes?.["result.text"]
+  if (policy.messageOutputs && last && !outputs.has(last.spanId) && typeof result === "string") {
+    outputs.set(last.spanId, new Map([[last.spanId, result]]))
+  }
   for (const chat of chats) {
     const attributes = { ...shared }
     if (chat === first && input !== undefined && policy.messageInputs) {
@@ -120,7 +134,7 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
   }
   const keptParent = (span: OpenTelemetrySpanView): string | undefined => {
     for (let id = span.parentSpanId; id; id = byId.get(id)?.parentSpanId) {
-      if (kept.has(id)) return id
+      if (kept.has(id) || !byId.has(id)) return id
     }
   }
   return spans.flatMap((span) => {

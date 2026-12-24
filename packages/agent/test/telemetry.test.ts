@@ -5,6 +5,7 @@ import { MockLanguageModelV3 } from "ai/test"
 import { createTraceEventLog } from "@vite-hub/runtime"
 import { defineAgent, defineCapability, type AgentTelemetry, type AgentTelemetryExportContext } from "../src/index.ts"
 import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { cloudflareTracing } from "../src/cloudflare/tracing.ts"
 import { otlp } from "../src/capabilities.ts"
 import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
@@ -127,6 +128,30 @@ afterEach(() => {
 })
 
 describe("Agent telemetry", () => {
+  it("exports the non-streaming model answer to Cloudflare", async () => {
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const agent = defineAgent({
+      capabilities: [cloudflareTracing({ content: { outputs: true } })],
+      driver: { model: mockModel("assistant answer", 2) },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-cloudflare" } }), { prompt: "private input" })
+    await host.settle()
+
+    expect(ingest).toHaveBeenCalledWith(expect.objectContaining({
+      resourceSpans: [{ resource: expect.anything(), scopeSpans: [expect.objectContaining({
+        spans: expect.arrayContaining([expect.objectContaining({
+          name: expect.stringMatching(/^chat/),
+          attributes: expect.arrayContaining([{
+            key: "gen_ai.output.messages",
+            value: { stringValue: JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "assistant answer" }] }]) },
+          }]),
+        })]),
+      })] }],
+    }))
+    expect(JSON.stringify(ingest.mock.calls)).not.toContain("private input")
+  })
+
   it("preserves capability ownership when a provider refreshes tool contracts", async () => {
     const context = createAgentInvocationContextStore()
     await setAgentTelemetryConfiguration(context, {
