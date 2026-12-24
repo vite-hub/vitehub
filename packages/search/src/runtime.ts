@@ -148,15 +148,16 @@ async function readPage(name: string, definition: SearchDefinition, after: strin
   })
 }
 
-async function writePage(db: SearchBatchDatabase, name: string, definition: SearchDefinition, entries: readonly SearchEntry[], cursor: SearchRebuildCursor): Promise<void> {
+async function writePage(db: SearchBatchDatabase, name: string, definition: SearchDefinition, entries: readonly SearchEntry[], cursor: SearchRebuildCursor): Promise<boolean> {
   const statements = searchStatements(db)
   const ids = entries.map(entry => entry.id)
   const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
   const absent = entries.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
-  cursor.added += absent.length
   if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
-    for (const entry of await readPage(name, definition, cursor.after)) {
+    const latest = await readPage(name, definition, cursor.after)
+    if (latest.length !== ids.length || latest.some((entry, position) => entry.id !== ids[position])) return false
+    for (const entry of latest) {
       const current = stored.get(entry.id)
       if (!current || sameText(current.fields, entry)) continue
       writes.push(...statements.replace(current.row, entry))
@@ -165,6 +166,8 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
   }
   writes.push(...statements.mark(name, ids, cursor.mark))
   await db.batch(writes)
+  cursor.added += absent.length
+  return true
 }
 
 /**
@@ -198,7 +201,7 @@ export async function rebuildSearch(name: string, cursor?: SearchRebuildCursor):
           if (seen.has(entry.id)) throw searchErrors.SEARCH_ROWS_INVALID({ message: `[vitehub] rows() of the search index ${name} gave the row ${JSON.stringify(entry.id)} two times. Order the rows by id and return only the rows after \`after\`.` })
           seen.add(entry.id)
         }
-        await writePage(db, name, definition, entries, next)
+        if (!await writePage(db, name, definition, entries, next)) continue
         next.rows += entries.length
         next.after = entries.at(-1)!.id
         continue

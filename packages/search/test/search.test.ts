@@ -222,6 +222,20 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await testSearch("drops", "block"))[1]?.map(row => row.id).sort()).toEqual(["1", "2"])
   })
 
+  it("retries a page when an insert moves a changed row past its end", async () => {
+    pageCap = 2
+    source = drops.map(entry).map(row => row.id === "2" ? { ...row, title: "Revised" } : row)
+    onPage = async () => {
+      onPage = async () => {}
+      const earlier = { id: "0", title: "Earlier", text: "" }
+      source.push(earlier)
+      await harness.batch(useSearch("drops").put(earlier))
+    }
+    const results = await rebuildAll("drops")
+    expect(results.at(-1)).toMatchObject({ rows: 4, updated: 1, added: 0, removed: 0 })
+    expect((await testSearch("drops", "revised"))[1]?.map(row => row.id)).toEqual(["2"])
+  })
+
   it("replaces the text of a row, and removes many rows in one call", async () => {
     await harness.batch(useSearch("drops").put({ id: "1", title: "Renamed", text: null }))
     expect((await testSearch("drops", "editor"))[1]?.map(row => row.id)).toEqual(["2"])
