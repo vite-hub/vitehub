@@ -105,9 +105,15 @@ function reportLimited(event: RateLimitRequestEvent, name: string, key: string, 
   reportedUntil.delete(client)
   reportedUntil.set(client, counts.resetAt?.getTime() ?? now + counts.windowMs)
   if (reportedUntil.size > maxReportedClients) reportedUntil.delete(reportedUntil.keys().next().value ?? client)
-  const request = isRequestEvent(event) ? getStandardContext(event).req : isWebRequest(event) ? event : undefined
-  const context = request && Reflect.get(event, "req") === request ? event : request
-  recordPrimitiveEvent("rate_limited", { name }, context)
+  if (isRequestEvent(event)) {
+    const standard = getStandardContext(event)
+    const context = Reflect.get(event, "req") === standard.req
+      ? event
+      : { req: standard.req, waitUntil: standard.waitUntil?.bind(standard) }
+    recordPrimitiveEvent("rate_limited", { name }, context)
+  } else {
+    recordPrimitiveEvent("rate_limited", { name }, isWebRequest(event) ? event : undefined)
+  }
 }
 
 async function consumeRateLimit(
