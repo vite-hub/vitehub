@@ -52,6 +52,7 @@ export type { ContentHost }
 
 /** The request scope of the tenant of `content`. A runtime without tenants only runs the callback. */
 export function contentTenantRequests<TRuntime extends object>(content: ContentHost<TRuntime>): Pick<ContentTenantRequests, "run" | "current"> {
+  // SAFETY: setContentTenantRequests stores a ContentTenantRequests value under this symbol. Other runtimes can omit it.
   const runtime = contentRequestRuntime(content) as TRuntime & { readonly [tenantRequestsKey]?: ContentTenantRequests }
   const requests = runtime[tenantRequestsKey]
   return requests ?? { run: async (_request, callback) => await callback(), current: () => null }
