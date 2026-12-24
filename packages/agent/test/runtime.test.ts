@@ -1773,11 +1773,10 @@ describe("agent message protocol", () => {
         constructor(private settings: Record<string, unknown>) {}
 
         async generate() {
-          const telemetry = this.settings.telemetry as { integrations: import("ai").Telemetry[] }
-          for (const integration of telemetry.integrations) {
-            await integration.onToolExecutionStart?.({ toolCallId: "local-1", toolName: "search" } as never)
-            await integration.onToolExecutionEnd?.({ toolCallId: "local-1", toolName: "search", toolOutput: { type: "text", value: "done" } } as never)
-          }
+          const callbacks = this.settings as Record<string, (event: unknown) => Promise<void>>
+          const toolCall = { toolCallId: "local-1", toolName: "search" }
+          await callbacks.onToolExecutionStart!({ toolCall })
+          await callbacks.onToolExecutionEnd!({ toolCall, toolOutput: { type: "tool-result", output: "done" } })
           return { text: "done" }
         }
       },
@@ -1966,13 +1965,11 @@ describe("agent message protocol", () => {
         }
 
         async generate() {
-          const telemetry = this.settings.telemetry as { integrations: Array<Record<string, (event: unknown) => Promise<void>>> }
-          const viteHubTelemetry = telemetry.integrations.at(-1)!
-          await viteHubTelemetry.onToolExecutionStart?.({
-            toolCall: { toolCallId: "call-1", toolName: "search" },
-          })
-          await viteHubTelemetry.onToolExecutionEnd?.({
-            toolCall: { toolCallId: "call-1", toolName: "search" },
+          const callbacks = this.settings as Record<string, (event: unknown) => Promise<void>>
+          const toolCall = { toolCallId: "call-1", toolName: "search" }
+          await callbacks.onToolExecutionStart!({ toolCall })
+          await callbacks.onToolExecutionEnd!({
+            toolCall,
             toolOutput: { error: new Error("lookup failed"), type: "tool-error" },
           })
           return { finishReason: "stop", text: "ok" }

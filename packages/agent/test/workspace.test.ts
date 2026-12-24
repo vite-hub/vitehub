@@ -2286,8 +2286,6 @@ describe("defineAgent workspace option", () => {
     const settings = agentSettings.at(-1)!
     expect(settings).toMatchObject({
       onStepEnd,
-      onToolExecutionEnd,
-      onToolExecutionStart,
       runtimeContext: expect.objectContaining({
         input: expect.objectContaining({ messages: [] }),
         run: { runId: "run_123" },
@@ -2301,8 +2299,8 @@ describe("defineAgent workspace option", () => {
     await (settings.onToolExecutionEnd as (event: unknown) => Promise<void>)({ durationMs: 12, toolName: "shell" })
 
     expect(onStepEnd).toHaveBeenCalledWith({ stepNumber: 1 })
-    expect(onToolExecutionStart).toHaveBeenCalledWith({ toolName: "shell" })
-    expect(onToolExecutionEnd).toHaveBeenCalledWith({ durationMs: 12, toolName: "shell" })
+    expect(onToolExecutionStart).toHaveBeenCalledExactlyOnceWith({ toolName: "shell" })
+    expect(onToolExecutionEnd).toHaveBeenCalledExactlyOnceWith({ durationMs: 12, toolName: "shell" })
     expect((settings.runtimeContext as { run?: unknown }).run).toEqual({ runId: "run_123" })
   })
 
