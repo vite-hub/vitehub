@@ -1,7 +1,8 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../number-input.css";
-  import { Minus, Plus } from "@lucide/svelte";
+  import Minus from "@lucide/svelte/icons/minus";
+  import Plus from "@lucide/svelte/icons/plus";
   import { NumberInput as NumberInputPart, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/svelte/number-input";
   import type { ComponentProps } from "svelte";
   import type { SvelteProps } from "../../core/svelte/props.ts";

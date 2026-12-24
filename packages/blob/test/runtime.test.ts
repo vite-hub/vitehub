@@ -68,6 +68,123 @@ function expectBlobSuccess<TResult>(result: Result<TResult, BlobErrorCode>): TRe
   return value as TResult
 }
 
+const defaultUploadedAt = new Date("2026-01-01T00:00:00.000Z")
+
+function createDefaultFilesPage() {
+  return {
+    items: [
+      {
+        etag: "\"etag\"",
+        key: "notes/hello.txt",
+        lastModified: "2026-01-01T00:00:00.000Z",
+        metadata: {},
+        size: 5,
+        contentType: "text/plain",
+      },
+    ],
+  }
+}
+
+function vercelBlobEntry(pathname: string, size = 4) {
+  return {
+    contentType: "text/plain",
+    pathname,
+    size,
+    uploadedAt: defaultUploadedAt,
+  }
+}
+
+function cloudflareStoreConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    binding: "BLOB",
+    bucketName: "assets",
+    driver: "cloudflare" as const,
+    ...overrides,
+  }
+}
+
+function maskedR2StoreConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    accountId: "********",
+    accessKeyId: "********",
+    binding: "BLOB",
+    bucketName: "********",
+    driver: "cloudflare" as const,
+    secretAccessKey: "********",
+    ...overrides,
+  }
+}
+
+function setR2FallbackEnv(includeBucket = true) {
+  process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
+  process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
+  process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "secret-key"
+  if (includeBucket) process.env.R2_BUCKET_NAME = "runtime-assets"
+}
+
+function vercelStoreConfig(token = "default-token", access: "private" | "public" = "public") {
+  return {
+    access,
+    driver: "vercel" as const,
+    token,
+  }
+}
+
+function setupNamedVercelStores(serve?: ResolvedBlobModuleOptions["serve"]) {
+  setBlobRuntimeConfig({
+    ...(serve ? { serve } : {}),
+    store: vercelStoreConfig("default-token"),
+    stores: {
+      assets: vercelStoreConfig("assets-token"),
+      default: vercelStoreConfig("default-token"),
+    },
+  })
+}
+
+function setupCloudflareBinding(options: { serve?: ResolvedBlobModuleOptions["serve"] } = {}) {
+  const bucket = createMemoryBucket()
+  setBlobRuntimeConfig({
+    store: cloudflareStoreConfig(),
+    ...(options.serve ? { serve: options.serve } : {}),
+  })
+  setActiveCloudflareEnv({ BLOB: bucket })
+  return bucket
+}
+
+function createStubDriver(
+  name: string,
+  overrides: Partial<Parameters<typeof createBlobStorage>[0]> = {},
+): Parameters<typeof createBlobStorage>[0] {
+  return {
+    name,
+    options: {},
+    async delete() {},
+    async get() { return null },
+    async getArrayBuffer() { return null },
+    async head() { return null },
+    async list() { return { cursor: null, folders: [], items: [] } },
+    async put() { throw new Error("not reached") },
+    ...overrides,
+  }
+}
+
+const clearedEnvKeys = [
+  "BLOB_READ_WRITE_TOKEN",
+  "BLOB_STORE_ID",
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_R2_ACCOUNT_ID",
+  "CLOUDFLARE_R2_ACCESS_KEY_ID",
+  "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+  "MINIO_ACCESS_KEY_ID",
+  "MINIO_ROOT_PASSWORD",
+  "MINIO_ROOT_USER",
+  "MINIO_SECRET_ACCESS_KEY",
+  "R2_ACCOUNT_ID",
+  "R2_ACCESS_KEY_ID",
+  "R2_BUCKET_NAME",
+  "R2_SECRET_ACCESS_KEY",
+] as const
+
 const vercelBlobMock = vi.hoisted(() => ({
   del: vi.fn(async () => {}),
   get: vi.fn(async (pathname: string) => ({
@@ -105,27 +222,13 @@ const vercelBlobMock = vi.hoisted(() => ({
   })),
 }))
 
-const filesSdkMock = vi.hoisted(() => {
-  const defaultPage = {
-    items: [
-      {
-        etag: "\"etag\"",
-        key: "notes/hello.txt",
-        lastModified: "2026-01-01T00:00:00.000Z",
-        metadata: {},
-        size: 5,
-        contentType: "text/plain",
-      },
-    ],
-  }
-  return {
-    list: vi.fn(async (_options?: unknown): Promise<typeof defaultPage & { cursor?: string, prefixes?: string[] }> => defaultPage),
-    minio: vi.fn(() => ({ provider: "minio" })),
-    r2: vi.fn((options: unknown) => ({ options, provider: "r2" })),
-    s3: vi.fn(() => ({ provider: "s3" })),
-    vercelBlob: vi.fn((options: unknown) => ({ options, provider: "vercel-blob" })),
-  }
-})
+const filesSdkMock = vi.hoisted(() => ({
+  list: vi.fn(async (_options?: unknown): Promise<ReturnType<typeof createDefaultFilesPage> & { cursor?: string, prefixes?: string[] }> => createDefaultFilesPage()),
+  minio: vi.fn(() => ({ provider: "minio" })),
+  r2: vi.fn((options: unknown) => ({ options, provider: "r2" })),
+  s3: vi.fn(() => ({ provider: "s3" })),
+  vercelBlob: vi.fn((options: unknown) => ({ options, provider: "vercel-blob" })),
+}))
 
 vi.mock("@vercel/blob", () => vercelBlobMock)
 
@@ -224,41 +327,13 @@ afterEach(() => {
   setActiveCloudflareEnv(undefined)
   setBlobRuntimeConfig(undefined)
   setBlobRuntimeStorage(undefined)
-  vercelBlobMock.del.mockClear()
-  vercelBlobMock.get.mockClear()
-  vercelBlobMock.head.mockClear()
-  vercelBlobMock.list.mockClear()
-  vercelBlobMock.put.mockClear()
-  filesSdkMock.list.mockReset().mockImplementation(async () => ({
-    items: [
-      {
-        etag: "\"etag\"",
-        key: "notes/hello.txt",
-        lastModified: "2026-01-01T00:00:00.000Z",
-        metadata: {},
-        size: 5,
-        contentType: "text/plain",
-      },
-    ],
-  }))
+  for (const mock of Object.values(vercelBlobMock)) mock.mockClear()
+  filesSdkMock.list.mockReset().mockImplementation(async () => createDefaultFilesPage())
   filesSdkMock.minio.mockClear()
   filesSdkMock.r2.mockClear()
   filesSdkMock.s3.mockClear()
   filesSdkMock.vercelBlob.mockClear()
-  delete process.env.BLOB_READ_WRITE_TOKEN
-  delete process.env.BLOB_STORE_ID
-  delete process.env.CLOUDFLARE_ACCOUNT_ID
-  delete process.env.CLOUDFLARE_R2_ACCOUNT_ID
-  delete process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
-  delete process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY
-  delete process.env.MINIO_ACCESS_KEY_ID
-  delete process.env.MINIO_ROOT_PASSWORD
-  delete process.env.MINIO_ROOT_USER
-  delete process.env.MINIO_SECRET_ACCESS_KEY
-  delete process.env.R2_ACCOUNT_ID
-  delete process.env.R2_ACCESS_KEY_ID
-  delete process.env.R2_BUCKET_NAME
-  delete process.env.R2_SECRET_ACCESS_KEY
+  for (const key of clearedEnvKeys) delete process.env[key]
   vi.restoreAllMocks()
 })
 
@@ -270,52 +345,38 @@ function createMemoryBucket() {
     uploaded: Date
   }>()
 
+  const objectMeta = (
+    key: string,
+    value: { body: Uint8Array, contentType?: string, customMetadata?: Record<string, string>, uploaded: Date },
+  ) => ({
+    customMetadata: value.customMetadata,
+    httpEtag: "\"etag\"",
+    httpMetadata: { contentType: value.contentType },
+    key,
+    size: value.body.byteLength,
+    uploaded: value.uploaded,
+  })
+
   return {
     async delete(pathname: string) {
       store.delete(pathname)
     },
     async get(pathname: string) {
       const current = store.get(pathname)
-      if (!current) {
-        return null
-      }
-
+      if (!current) return null
       return {
+        ...objectMeta(pathname, current),
         arrayBuffer: async () => current.body.buffer.slice(current.body.byteOffset, current.body.byteOffset + current.body.byteLength),
-        customMetadata: current.customMetadata,
-        httpEtag: "\"etag\"",
-        httpMetadata: { contentType: current.contentType },
-        key: pathname,
-        size: current.body.byteLength,
-        uploaded: current.uploaded,
       }
     },
     async head(pathname: string) {
       const current = store.get(pathname)
-      if (!current) {
-        return null
-      }
-
-      return {
-        customMetadata: current.customMetadata,
-        httpEtag: "\"etag\"",
-        httpMetadata: { contentType: current.contentType },
-        key: pathname,
-        size: current.body.byteLength,
-        uploaded: current.uploaded,
-      }
+      return current ? objectMeta(pathname, current) : null
     },
     async list(options: { cursor?: string, delimiter?: string, include?: string[], limit?: number, prefix?: string } = {}) {
       const objects = [...store.entries()]
         .filter(([key]) => !options.prefix || key.startsWith(options.prefix))
-        .map(([key, value]) => ({
-          customMetadata: value.customMetadata,
-          httpEtag: "\"etag\"",
-          httpMetadata: { contentType: value.contentType },
-          key,
-          size: value.body.byteLength,
-          uploaded: value.uploaded,
-        }))
+        .map(([key, value]) => objectMeta(key, value))
       const delimitedPrefixes = options.delimiter
         ? [...new Set(objects.flatMap((object) => {
             const remainder = object.key.slice(options.prefix?.length || 0)
@@ -335,29 +396,17 @@ function createMemoryBucket() {
         body: new Uint8Array(arrayBuffer),
         contentType: options.httpMetadata?.contentType,
         customMetadata: options.customMetadata,
-        uploaded: new Date("2026-01-01T00:00:00.000Z"),
+        uploaded: defaultUploadedAt,
       }
       store.set(pathname, value)
-      return {
-        customMetadata: value.customMetadata,
-        httpEtag: "\"etag\"",
-        httpMetadata: { contentType: value.contentType },
-        key: pathname,
-        size: value.body.byteLength,
-        uploaded: value.uploaded,
-      }
+      return objectMeta(pathname, value)
     },
   }
 }
 
 describe("blob runtime", () => {
   it.each([false, true])("returns null for missing R2 metadata with serving %s", async (serve) => {
-    setBlobRuntimeConfig({
-      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
-      ...(serve ? { serve: { route: "/f", store: "default" } } : {}),
-    })
-    const bucket = createMemoryBucket()
-    setActiveCloudflareEnv({ BLOB: bucket })
+    const bucket = setupCloudflareBinding(serve ? { serve: { route: "/f", store: "default" } } : {})
 
     expect(await blob.head("missing.txt")).toEqual([undefined, null])
     expect(await blob.get("missing.txt")).toEqual([undefined, null])
@@ -373,16 +422,9 @@ describe("blob runtime", () => {
 
   it("returns provider failures as Blob results", async () => {
     const cause = new Error("provider unavailable")
-    const storage = createBlobStorage({
-      name: "failure",
-      options: {},
-      async delete() {},
-      async get() { return null },
-      async getArrayBuffer() { return null },
-      async head() { return null },
-      async list() { return { cursor: null, folders: [], items: [] } },
+    const storage = createBlobStorage(createStubDriver("failure", {
       async put() { throw cause },
-    }, "archive")
+    }), "archive")
 
     const [error, value] = await storage.put("proof.txt", "value")
 
@@ -399,9 +441,7 @@ describe("blob runtime", () => {
 
   it("returns provider initialization failures as Blob results", async () => {
     setBlobRuntimeConfig({
-      store: {
-        driver: "unavailable",
-      } as never,
+      store: { driver: "unavailable" } as never,
     })
 
     const [error, value] = await blob.get("proof.txt")
@@ -416,16 +456,7 @@ describe("blob runtime", () => {
 
   it("keeps invalid Blob calls throwing", async () => {
     const get = vi.fn(async () => null)
-    const storage = createBlobStorage({
-      name: "validation",
-      options: {},
-      async delete() {},
-      get,
-      async getArrayBuffer() { return null },
-      async head() { return null },
-      async list() { return { cursor: null, folders: [], items: [] } },
-      async put() { throw new Error("not reached") },
-    })
+    const storage = createBlobStorage(createStubDriver("validation", { get }))
 
     await expect(storage.get(Symbol("invalid") as never)).rejects.toBeInstanceOf(TypeError)
     expect(get).not.toHaveBeenCalled()
@@ -433,13 +464,7 @@ describe("blob runtime", () => {
 
   it("rehydrates the masked Vercel token", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
-    setBlobRuntimeConfig({
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "********",
-      },
-    })
+    setBlobRuntimeConfig({ store: vercelStoreConfig("********") })
 
     const result = expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
 
@@ -454,13 +479,7 @@ describe("blob runtime", () => {
   it("lets the Vercel SDK use OIDC when the project has BLOB_STORE_ID", async () => {
     process.env.BLOB_STORE_ID = "store_1"
     process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
-    setBlobRuntimeConfig({
-      store: {
-        access: "private",
-        driver: "vercel",
-        token: "********",
-      },
-    })
+    setBlobRuntimeConfig({ store: vercelStoreConfig("********", "private") })
 
     expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
 
@@ -527,37 +546,17 @@ describe("blob runtime", () => {
   })
 
   it("preserves provider cursors for folded Vercel listings", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "default-token",
-      },
-    })
+    setBlobRuntimeConfig({ store: vercelStoreConfig() })
     ;(vercelBlobMock.list as any).mockImplementation(async (options: { cursor?: string } = {}) => {
       if (options.cursor === "page-2") {
         return {
-          blobs: [
-            {
-              contentType: "text/plain",
-              pathname: "a/z-last.txt",
-              size: 4,
-              uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
-            },
-          ],
+          blobs: [vercelBlobEntry("a/z-last.txt")],
           folders: [],
           hasMore: false,
         }
       }
       return {
-        blobs: [
-          {
-            contentType: "text/plain",
-            pathname: "a/root.txt",
-            size: 4,
-            uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
-          },
-        ],
+        blobs: [vercelBlobEntry("a/root.txt")],
         cursor: "page-2",
         folders: ["a/nested/"],
         hasMore: true,
@@ -583,25 +582,7 @@ describe("blob runtime", () => {
   })
 
   it("selects named stores from runtime config", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "default-token",
-      },
-      stores: {
-        assets: {
-          access: "public",
-          driver: "vercel",
-          token: "assets-token",
-        },
-        default: {
-          access: "public",
-          driver: "vercel",
-          token: "default-token",
-        },
-      },
-    })
+    setupNamedVercelStores()
 
     expectBlobSuccess(await blob.store("assets").put("notes/assets.txt", "value"))
 
@@ -612,37 +593,13 @@ describe("blob runtime", () => {
   })
 
   it("decorates objects from the served store with public URLs", async () => {
-    setBlobRuntimeConfig({
-      serve: {
-        publicBaseUrl: "https://assets.example/",
-        route: "/_vitehub/blob/",
-        store: "assets",
-      },
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "default-token",
-      },
-      stores: {
-        assets: {
-          access: "public",
-          driver: "vercel",
-          token: "assets-token",
-        },
-        default: {
-          access: "public",
-          driver: "vercel",
-          token: "default-token",
-        },
-      },
+    setupNamedVercelStores({
+      publicBaseUrl: "https://assets.example/",
+      route: "/_vitehub/blob/",
+      store: "assets",
     })
     ;(vercelBlobMock.list as any).mockResolvedValue({
-      blobs: [{
-        contentType: "text/plain",
-        pathname: "notes/served.txt",
-        size: 5,
-        uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
-      }],
+      blobs: [vercelBlobEntry("notes/served.txt", 5)],
       hasMore: false,
     })
 
@@ -664,29 +621,7 @@ describe("blob runtime", () => {
     ["assets", "/assets/notes/served.txt"],
     ["/", "/notes/served.txt"],
   ])("returns route-relative URLs for the %s Blob serving route", async (route, expectedUrl) => {
-    setBlobRuntimeConfig({
-      serve: {
-        route,
-        store: "assets",
-      },
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "default-token",
-      },
-      stores: {
-        assets: {
-          access: "public",
-          driver: "vercel",
-          token: "assets-token",
-        },
-        default: {
-          access: "public",
-          driver: "vercel",
-          token: "default-token",
-        },
-      },
-    })
+    setupNamedVercelStores({ route, store: "assets" })
 
     const put = expectBlobSuccess(await blob.store("assets").put("notes/served.txt", "value"))
 
@@ -780,14 +715,7 @@ describe("blob runtime", () => {
   })
 
   it("uses the active Cloudflare binding", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        binding: "BLOB",
-        bucketName: "assets",
-        driver: "cloudflare",
-      },
-    })
-    setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
+    setupCloudflareBinding()
 
     expectBlobSuccess(await blob.put("notes/hello.txt", "hello", {
       contentType: "text/plain",
@@ -809,7 +737,7 @@ describe("blob runtime", () => {
   })
 
   it("serves byte ranges from the active Cloudflare binding in one read, without reading the whole object", async () => {
-    setBlobRuntimeConfig({ store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } })
+    setBlobRuntimeConfig({ store: cloudflareStoreConfig() })
     const reads: unknown[] = []
     const object = { httpEtag: "\"v1\"", httpMetadata: { contentType: "video/mp4" }, key: "video.mp4", size: 10, uploaded: new Date(0) }
     setActiveCloudflareEnv({
@@ -835,21 +763,12 @@ describe("blob runtime", () => {
   })
 
   it("falls back to Files SDK R2 when no Cloudflare binding exists", async () => {
-    process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
-    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "secret-key"
-    process.env.R2_BUCKET_NAME = "runtime-assets"
+    setR2FallbackEnv()
     setBlobRuntimeConfig({
-      store: {
-        accountId: "********",
-        accessKeyId: "********",
-        binding: "BLOB",
-        bucketName: "********",
+      store: maskedR2StoreConfig({
         defaultUrlExpiresIn: 900,
-        driver: "cloudflare",
         publicBaseUrl: "https://assets.example.com",
-        secretAccessKey: "********",
-      },
+      }),
     })
 
     const list = expectBlobSuccess(await blob.list())
@@ -870,15 +789,12 @@ describe("blob runtime", () => {
   it("points the Files SDK R2 fallback at the jurisdiction host", async () => {
     process.env.R2_ACCOUNT_ID = "account"
     setBlobRuntimeConfig({
-      store: {
-        accountId: "********",
+      store: maskedR2StoreConfig({
         accessKeyId: "access-key",
-        binding: "BLOB",
         bucketName: "eu-assets",
-        driver: "cloudflare",
         jurisdiction: "eu",
         secretAccessKey: "secret-key",
-      },
+      }),
     })
 
     expectBlobSuccess(await blob.list())
@@ -891,20 +807,8 @@ describe("blob runtime", () => {
   })
 
   it("rechecks the active Cloudflare binding after runtime storage is cached", async () => {
-    process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
-    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "secret-key"
-    process.env.R2_BUCKET_NAME = "runtime-assets"
-    setBlobRuntimeConfig({
-      store: {
-        accountId: "********",
-        accessKeyId: "********",
-        binding: "BLOB",
-        bucketName: "********",
-        driver: "cloudflare",
-        secretAccessKey: "********",
-      },
-    })
+    setR2FallbackEnv()
+    setBlobRuntimeConfig({ store: maskedR2StoreConfig() })
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
     expectBlobSuccess(await blob.list())
 
@@ -919,11 +823,7 @@ describe("blob runtime", () => {
 
   it("keeps Cloudflare binding mode when the binding appears after driver creation", async () => {
     const { createDriver } = await import("../src/drivers/cloudflare.ts")
-    const storage = createBlobStorage(createDriver({
-      binding: "BLOB",
-      bucketName: "assets",
-      driver: "cloudflare",
-    }))
+    const storage = createBlobStorage(createDriver(cloudflareStoreConfig()))
 
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
     expectBlobSuccess(await storage.put("notes/late-binding.txt", "hello"))
@@ -933,14 +833,7 @@ describe("blob runtime", () => {
   })
 
   it("returns folded folders from the active Cloudflare binding", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        binding: "BLOB",
-        bucketName: "assets",
-        driver: "cloudflare",
-      },
-    })
-    setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
+    setupCloudflareBinding()
 
     expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
     expectBlobSuccess(await blob.put("images/logo.png", "logo"))
@@ -955,8 +848,7 @@ describe("blob runtime", () => {
   const codeUnitFolderOrder = ["B/", "Z/", "_/", "a/", "\u00E4/"]
 
   it("orders R2 folders by code unit, as the fs driver does", async () => {
-    setBlobRuntimeConfig({ store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } })
-    setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
+    setupCloudflareBinding()
     for (const folder of folderNames) expectBlobSuccess(await blob.put(`${folder}file.txt`, "x"))
 
     expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
@@ -1059,11 +951,7 @@ describe("blob runtime", () => {
   })
 
   it("decodes percent-encoded pathnames once before reaching drivers", async () => {
-    const bucket = createMemoryBucket()
-    setBlobRuntimeConfig({
-      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
-    })
-    setActiveCloudflareEnv({ BLOB: bucket })
+    setupCloudflareBinding()
 
     expectBlobSuccess(await blob.put("notes/100%25.txt", "value"))
     expectBlobSuccess(await blob.put("notes/h%C3%A9llo.txt", "unicode"))
@@ -1084,9 +972,7 @@ describe("blob runtime", () => {
 
   it("passes decoded pathnames to the Vercel driver", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
-    setBlobRuntimeConfig({
-      store: { access: "public", driver: "vercel", token: "********" },
-    })
+    setBlobRuntimeConfig({ store: vercelStoreConfig("********") })
 
     expectBlobSuccess(await blob.put("notes/100%25.txt", "value"))
     expectBlobSuccess(await blob.delete("notes/h%C3%A9llo.txt"))
@@ -1103,11 +989,7 @@ describe("blob runtime", () => {
   })
 
   it("accepts literal percent characters in blob pathnames", async () => {
-    const bucket = createMemoryBucket()
-    setBlobRuntimeConfig({
-      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
-    })
-    setActiveCloudflareEnv({ BLOB: bucket })
+    setupCloudflareBinding()
 
     expectBlobSuccess(await blob.put("notes/100%.txt", "value"))
 
@@ -1134,16 +1016,7 @@ describe("blob runtime", () => {
   })
 
   it("keeps R2 HTTP fallback credentials isolated across request envs", async () => {
-    const config: ResolvedBlobModuleOptions = {
-      store: {
-        accountId: "********",
-        accessKeyId: "********",
-        binding: "BLOB",
-        bucketName: "********",
-        driver: "cloudflare",
-        secretAccessKey: "********",
-      },
-    }
+    const config: ResolvedBlobModuleOptions = { store: maskedR2StoreConfig() }
 
     await cloudflareRequest(config, {
       CLOUDFLARE_R2_ACCESS_KEY_ID: "first-access-key",
@@ -1173,7 +1046,7 @@ describe("blob runtime", () => {
   })
 
   it("keeps the Cloudflare binding available for deferred Blob tasks", async () => {
-    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
+    const config: ResolvedBlobModuleOptions = { store: cloudflareStoreConfig() }
     const env = { BLOB: createMemoryBucket() }
     let deferred: Promise<void> | undefined
     await cloudflareRequest(config, env, async () => {
@@ -1194,7 +1067,7 @@ describe("blob runtime", () => {
   })
 
   it("keeps Cloudflare bindings isolated across overlapping requests", async () => {
-    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
+    const config: ResolvedBlobModuleOptions = { store: cloudflareStoreConfig() }
     const envA = { BLOB: createMemoryBucket() }
     const envB = { BLOB: createMemoryBucket() }
 
@@ -1286,9 +1159,7 @@ describe("blob runtime in vite dev", () => {
 
   it("uses the R2 API instead of the local binding with remote: true", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
-    process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
-    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "secret-key"
+    setR2FallbackEnv(false)
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
     setBlobRuntimeConfig(normalizeBlobOptions({ bucketName: "assets", remote: true }, { dev: true, hosting: "cloudflare" }))
 
