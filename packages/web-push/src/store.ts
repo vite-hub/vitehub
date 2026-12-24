@@ -1,7 +1,7 @@
 import { and, eq, is, isNull, or } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
-import { webPushSchema } from "./database.ts"
+import { webPushSchema } from "./database-sqlite.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
