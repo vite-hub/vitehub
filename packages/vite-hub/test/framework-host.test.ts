@@ -204,17 +204,21 @@ describe("the build half of the framework host", () => {
     }
   })
 
-  it("serves the routes, server/api and the public files of the app below the base of the framework", { timeout: 240_000 }, async () => {
+  it.each([
+    { base: "/docs", nitro: {} },
+    { base: "/", nitro: { baseURL: "/docs/" } },
+  ])("serves routes and public files below /docs with framework base $base", { timeout: 240_000 }, async ({ base, nitro }) => {
     const root = await app()
     const host = frameworkHost(options)
     const userPlugin: Plugin = { name: "user-plugin", transform: code => code.includes("__USER_PLUGIN__") ? code.replaceAll("__USER_PLUGIN__", "1") : undefined }
     const phaseOne = await createBuilder({
       configFile: false, logLevel: "silent", root,
+      nitro,
       plugins: [[host.plugins()], userPlugin],
       environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
     })
     await phaseOne.build(phaseOne.environments.ssr!)
-    await host.buildServer({ base: "/docs", entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
+    await host.buildServer({ base, entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
     const server = await outputText(join(root, ".output/server"))
     expect(server, "Nitro puts the base before each route.").toContain("/docs/api/plugin")

@@ -113,13 +113,20 @@ describe("vite dev for a framework that owns its server", () => {
   })
 
   it("sends the first bytes of a page before the rest", { timeout: 120_000 }, async () => {
+    const received = Promise.withResolvers<void>()
+    let timedOut = false
     const framework: Plugin = {
       name: "stand-in-framework",
       configureServer: server => () => {
         server.middlewares.use(async (req, res, next) => {
           if (req.url !== "/stream") return next()
           res.write("first-part")
-          await new Promise(resolve => setTimeout(resolve, 400))
+          const timer = setTimeout(() => {
+            timedOut = true
+            received.resolve()
+          }, 10_000)
+          await received.promise
+          clearTimeout(timer)
           res.end("second-part")
         })
       },
@@ -128,12 +135,14 @@ describe("vite dev for a framework that owns its server", () => {
 
     const page = await ask("/stream")
     const reader = page.body!.getReader()
-    const arrivals: Array<{ at: number, text: string }> = []
-    const started = Date.now()
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) arrivals.push({ at: Date.now() - started, text: new TextDecoder().decode(chunk.value) })
-    expect(arrivals.map(chunk => chunk.text).join(""), pinned.fetchNodeHandler).toBe("first-partsecond-part")
-    expect(arrivals.length, "The host must pass the framework's chunks on as they come, not after the response ends.").toBeGreaterThan(1)
-    expect(arrivals.at(-1)!.at - arrivals[0]!.at).toBeGreaterThanOrEqual(300)
+    const first = await reader.read()
+    received.resolve()
+    expect(timedOut, pinned.fetchNodeHandler).toBe(false)
+    expect(first.done).toBe(false)
+    const decoder = new TextDecoder()
+    let body = decoder.decode(first.value)
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) body += decoder.decode(chunk.value)
+    expect(body).toBe("first-partsecond-part")
   })
 
   it("keeps two cookies on a redirect", { timeout: 120_000 }, async () => {
