@@ -307,8 +307,7 @@ import type { AgentInvocationExecutionOptions, AgentInvocationFinishOutcome } fr
 
 export { agentInvocationId } from "./invocations.ts"
 export { agentInvocationRerunInput } from "./invocation-rerun.ts"
-export { invocationPageChanges } from "./invocations/page-changes.ts"
-export type { InvocationPageApproval, InvocationPageChange } from "./invocations/page-changes.ts"
+export { invocationPageChanges, type InvocationPageApproval, type InvocationPageChange } from "./invocations/page-changes.ts"
 
 export type {
   AgentInvocationAnnotationValue,

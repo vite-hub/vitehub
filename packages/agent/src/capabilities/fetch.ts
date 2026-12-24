@@ -83,10 +83,10 @@ function createFetchTool(name: string, options: FetchCapabilityToolOptions): Age
   return defineInternalTool({
     description: options.description || `Fetch ${name}.`,
     inputSchema: options.inputSchema,
-    pluginProfile: {
+    pluginProfile: typeof options.request === "function" ? undefined : {
       name: "web.fetch",
-      async input(input) {
-        const request = normalizeHttpRequest(await resolveFetchToolRequest(options, await parseInput(input)))
+      async input() {
+        const request = normalizeHttpRequest(await resolveFetchToolRequest(options, undefined))
         const url = urlWithQuery(request)
         if (request.method === "GET" && request.body === undefined && (url.protocol === "http:" || url.protocol === "https:")) return { url: url.href }
       },

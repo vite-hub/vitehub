@@ -59,6 +59,19 @@ describe("Agent Plugins tool profiles", () => {
     })
   })
 
+  it("runs a dynamic request builder only during execution", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("page")))
+    let calls = 0
+    const request = () => ({ url: `https://example.com/docs?nonce=${++calls}` })
+    const tool = fetchTools({ tools: { docs: { request, responseType: "text" } } }).docs!
+    const context = { toolCallId: "t" }
+    const input = {}
+    expect(await projectPluginToolProfile(tool, input)).toBeUndefined()
+    const output = await tool.execute!(input, context)
+    expect(await projectPluginToolResultProfile(tool, { context, input, output })).toBeUndefined()
+    expect(calls).toBe(1)
+  })
+
   it("gives a POST fetch() tool no profile, because it is a general-purpose HTTP request", async () => {
     const tool = fetchTools({ tools: { create: { method: "POST", url: "https://example.com/items" } } }).create!
     expect(await project(tool, { input: {}, output: {} })).toEqual({ post: undefined, pre: undefined })
