@@ -836,11 +836,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     },
     resolveId: {
       filter: { id: [
-        /^(?:(?:#|virtual:)vitehub\/database\/(?:schema|databases|migrations)|#vitehub\/database\/(?:definition-defaults|libsql))$/,
+        /^(?:(?:#|virtual:)vitehub\/database\/(?:schema|databases|migrations)|#vitehub\/database\/(?:definition-defaults|definition-runtime|libsql))$/,
         /^(?:@vite-hub\/database|vite-hub\/database)$/,
         /(?:^|[\\/])(?:(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]index|vite-hub[\\/]dist[\\/]database)\.js$/,
       ] },
       handler(id, importer) {
+        if (id === "#vitehub/database/definition-runtime") {
+          if (resolved?.command === "build" && resolveHostingProvider(resolved, nitroOptions) === "netlify") return resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/definition-hosted")
+          return
+        }
         if (id === DB_LIBSQL_IMPORT) return bundlesLibsql() ? undefined : resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/libsql-disabled")
         const virtualId = resolveDatabaseVirtualId(id)
         if (virtualId) return virtualId

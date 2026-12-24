@@ -565,6 +565,15 @@ describe("hubDatabase", () => {
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
   }
 
+  it("uses the hosted SQLite adapter for runtime URLs on Netlify", async () => {
+    const root = await createTempProject()
+    await writeDefinition(root, "server/databases/default.ts")
+    const plugin = hubDatabase()
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root })
+    const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
+    expect(resolveId("#vitehub/database/definition-runtime")).toMatch(/definition-hosted\.(?:js|ts)$/)
+  })
+
   it("rejects a SQLite Definition without a remote connection when Vite builds for Netlify", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts")

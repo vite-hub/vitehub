@@ -873,6 +873,7 @@ describe("Database Nuxt integration", () => {
     expect(config.alias).toMatchObject({ "@vite-hub/database/runtime/registry": registry })
     const source = await readFile(registry, "utf8")
     expect(source).toContain('["default"]:')
+    expect(source).toContain("definition-hosted.js")
     expect(source).toContain("libsql://database.example")
 
     const native = await setupNuxtDb({ rootDir }, { driver: "cloudflare", databaseId: "native-id", databaseName: "native-db" })
@@ -899,6 +900,7 @@ describe("Database Nuxt integration", () => {
     if (code) return await expect(result).rejects.toMatchObject({ code, why: expect.stringContaining("Netlify output") })
     const nitro = await result
     await nitro.close()
+    expect(await readFile(join(rootDir, ".vitehub/database/local-runtime.mjs"), "utf8")).toContain("definition-hosted.js")
   })
 
   it.each([

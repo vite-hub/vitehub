@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineRelations, eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { getActiveCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { build } from "esbuild"
 
 import { defaultDatabaseNotConfiguredError } from "../src/runtime/agent.ts"
@@ -487,6 +487,15 @@ describe("database definition runtime", () => {
 
     const { runtimeConfig } = await import("../src/runtime/definition-config.ts")
     expect(runtimeConfig(database).connection?.url).toBe("file:.vitehub/data/database/billing/archive.sqlite.db")
+  })
+
+  it("rejects a local fallback when a hosted SQLite URL resolves at runtime", async () => {
+    const { createDefinitionRuntime } = await import("../src/runtime/definition-hosted.ts")
+    const definition = { name: "analytics", relations: defineRelations(analyticsSchema), schema: analyticsSchema }
+    const database = createDefinitionRuntime(definition, { connection: { url: "file:.data/local.db" } })
+    expect(() => Reflect.get(database, "$client")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_CONNECTION" }))
+    const remote = createDefinitionRuntime(definition, { connection: { url: "libsql://database.example" } })
+    expect(Reflect.get(remote, "$client")).toBeDefined()
   })
 
   it("uses the definition's active Cloudflare binding in hosted mode", async () => {
