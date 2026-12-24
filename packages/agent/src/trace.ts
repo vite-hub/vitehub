@@ -827,6 +827,7 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
       await traceAgentEvent(context, {
         attributes: {
           ...toolAttributes(event),
+          "tool.output": valueFromPath(event, ["toolOutput", "output"]),
           "error.message": error instanceof Error ? error.message : typeof error === "string" ? error : undefined,
         },
         name: failed ? "agent.tool.error" : "agent.tool.finish",
@@ -835,7 +836,7 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
     },
     async onToolExecutionStart(event) {
       await traceAgentEvent(context, {
-        attributes: toolAttributes(event),
+        attributes: { ...toolAttributes(event), "tool.input": valueFromPath(event, ["toolCall", "input"]) },
         name: "agent.tool.start",
         type: "run",
       })

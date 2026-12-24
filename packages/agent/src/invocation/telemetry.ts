@@ -221,7 +221,23 @@ export function agentTelemetryUsesContent(registration: { content?: AgentTelemet
 const errorAttributeKeys = new Set(["error.message", "error.stack", "exception.stacktrace", "tool.error"])
 
 
+export function selectedGenAiContent(key: string, policy: AgentTelemetryContentPolicy) {
+  switch (key) {
+    case "gen_ai.input.messages":
+    case "gen_ai.prompt": return policy.messageInputs
+    case "gen_ai.output.messages":
+    case "gen_ai.completion": return policy.messageOutputs
+    case "gen_ai.system_instructions": return policy.systemInstructions
+    case "gen_ai.tool.definitions": return policy.tools
+    case "gen_ai.tool.call.arguments": return policy.toolInputs
+    case "gen_ai.tool.call.result": return policy.toolOutputs
+    default: return undefined
+  }
+}
+
 function allowedAgentTelemetryContent(key: string, policy: AgentTelemetryContentPolicy): boolean {
+  const selected = selectedGenAiContent(key, policy)
+  if (selected !== undefined) return selected
   if (errorAttributeKeys.has(key)) return policy.errors
   if (!isTraceContentAttributeKey(key)) return false
   if (key === "tool.input" || key === "approval.input") return policy.toolInputs

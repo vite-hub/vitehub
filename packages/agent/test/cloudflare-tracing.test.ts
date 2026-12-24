@@ -149,7 +149,11 @@ describe("cloudflareTracing", () => {
       "vitehub.agent.configuration": { instructions: ["private rules"], tools: [{ name: "lookup", description: "private definition" }] },
     } })
     await traceLog.append({ name: "agent.invocation.start", type: "run", attributes: {
-      "input.messages": [{ role: "user", parts: [{ type: "text", text: "private question" }] }],
+      "input.messages": [{ role: "user", parts: [
+        { type: "text", text: "private question" },
+        { type: "tool-lookup", input: "sensitive argument", output: "sensitive result", errorText: "sensitive error" },
+        { type: "approval-request", input: "sensitive approval" },
+      ] }],
     } })
     await traceLog.append({ name: "agent.model.call.start", type: "run", attributes: { "model.call.id": "model:1", "gen_ai.operation.name": "chat" } })
     for (const text of ["private ", "answer"]) {
@@ -170,10 +174,12 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(chat, "gen_ai.input.messages")).toContain("private question")
     expect(attributeValue(chat, "gen_ai.output.messages")).toContain("private answer")
     if (content !== true) {
+      expect(JSON.stringify(chat)).not.toContain("sensitive")
       expect(attributeValue(chat, "gen_ai.system_instructions")).toBeUndefined()
       expect(attributeValue(chat, "gen_ai.tool.definitions")).toBeUndefined()
       return
     }
+    expect(attributeValue(chat, "gen_ai.input.messages")).toContain("sensitive argument")
     expect(attributeValue(chat, "gen_ai.system_instructions")).toContain("private rules")
     expect(attributeValue(chat, "gen_ai.tool.definitions")).toContain("private definition")
   })

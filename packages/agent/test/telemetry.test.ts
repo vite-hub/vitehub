@@ -128,11 +128,11 @@ afterEach(() => {
 })
 
 describe("Agent telemetry", () => {
-  it("filters driver GenAI content from metadata-only Cloudflare exports", async () => {
+  it.each([false, true])("filters driver GenAI content with content=%j", async (content) => {
     const host = hostRuntime()
     const ingest = vi.fn(async (_payload: unknown) => new Response(null))
     const agent = defineAgent({
-      capabilities: [cloudflareTracing()],
+      capabilities: [cloudflareTracing({ content })],
       driver: {
         async run(context) {
           await appendRunEvent(context, "application.content", {
@@ -150,7 +150,9 @@ describe("Agent telemetry", () => {
     await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-metadata" } }), {})
     await host.settle()
     expect(ingest).toHaveBeenCalledOnce()
-    expect(JSON.stringify(ingest.mock.calls)).not.toContain("private")
+    for (const field of ["instructions", "definitions", "arguments", "result", "input", "output"]) {
+      expect(JSON.stringify(ingest.mock.calls).includes(`private ${field}`)).toBe(content)
+    }
   })
 
   it("exports the non-streaming model answer to Cloudflare", async () => {
@@ -672,9 +674,11 @@ describe("Agent telemetry", () => {
       outputTokens: { reasoning: 0, text: output, total: output },
     })
     const child = defineAgent({ capabilities: [telemetryCapability(exporter)], driver: { run: () => "child done" }, name: "researcher" })
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
     const parent = defineAgent({
       capabilities: [
         telemetryCapability(exporter),
+        cloudflareTracing({ content: { toolCalls: true } }),
         defineCapability({
           id: "delegation",
           tools: {
@@ -709,8 +713,13 @@ describe("Agent telemetry", () => {
       name: "lead",
     })
 
-    await runAgentWithContext(parent, host.context({ run: { runId: "run-lead" } }), { prompt: "research it" })
+    await runAgentWithContext(parent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-lead" } }), { prompt: "research it" })
     await host.settle()
+
+    const payload = JSON.stringify(ingest.mock.calls)
+    expect(payload).toContain("gen_ai.tool.call.arguments")
+    expect(payload).toContain("gen_ai.tool.call.result")
+    expect(payload).toContain("child done")
 
     type Span = { attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }
     const spans: Span[] = fetch.mock.calls.flatMap((_call, index) => postedBody(fetch, index).resourceSpans[0].scopeSpans[0].spans)

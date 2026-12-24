@@ -4,7 +4,7 @@ import type { OpenTelemetrySpanView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentTelemetryContentPolicy, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
+import { agentTelemetryContentPolicy, selectedGenAiContent, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import { otlpTracesRequest } from "../telemetry.ts"
 import type { AgentCapabilityDefinition, AgentTelemetryContentOptions } from "../types.ts"
 
@@ -54,15 +54,37 @@ function textMessage(role: string, content: string) {
   return { role, parts: [{ type: "text", content }] }
 }
 
-function inputMessages(input: unknown) {
+function historyPart(part: unknown, policy: AgentTelemetryContentPolicy) {
+  if (!isRuntimeRecord(part) || typeof part.type !== "string") return
+  if (part.type === "text") return { type: "text", content: part.text ?? part.content }
+  if (!part.type.includes("tool") && !part.type.includes("approval")) return
+  const selected: Record<string, unknown> = {}
+  for (const key of ["type", "toolName", "toolCallId", "id", "name", "state"]) selected[key] = part[key]
+  if (policy.toolInputs) {
+    selected.input = part.input
+    selected.arguments = part.arguments
+    selected.args = part.args
+  }
+  const failed = part.type.includes("error") || part.state === "output-error"
+    || (isRuntimeRecord(part.output) && typeof part.output.type === "string" && part.output.type.startsWith("error"))
+  if (policy.toolOutputs && (!failed || policy.errors)) {
+    selected.output = part.output
+    selected.result = part.result
+  }
+  if (policy.errors) {
+    selected.error = part.error
+    selected.errorText = part.errorText
+  }
+  return selected
+}
+
+function inputMessages(input: unknown, policy: AgentTelemetryContentPolicy) {
   if (typeof input === "string") return [textMessage("user", input)]
-  if (!Array.isArray(input)) return input
-  return input.map((message: unknown) => {
-    if (!isRuntimeRecord(message)) return message
+  if (!Array.isArray(input)) return []
+  return input.filter(isRuntimeRecord).map((message) => {
     if (typeof message.role === "string" && typeof message.content === "string") return textMessage(message.role, message.content)
-    if (!Array.isArray(message.parts)) return message
-    const parts = message.parts.map((part: unknown) => isRuntimeRecord(part) && part.type === "text" ? { type: "text", content: part.text } : part)
-    return { role: message.role, parts }
+    const parts = message.parts ?? message.content
+    return { role: message.role, parts: Array.isArray(parts) ? parts.map(part => historyPart(part, policy)).filter(Boolean) : [] }
   })
 }
 
@@ -108,27 +130,13 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
   for (const chat of chats) {
     const attributes = { ...shared }
     if (chat === first && input !== undefined && policy.messageInputs) {
-      attributes["gen_ai.input.messages"] = JSON.stringify(inputMessages(input))
+      attributes["gen_ai.input.messages"] = stringValue(inputMessages(input, policy))
     }
     const messages = outputs.get(chat.spanId)
     if (messages) attributes["gen_ai.output.messages"] = JSON.stringify(Array.from(messages.values(), content => textMessage("assistant", content)))
     content.set(chat.spanId, attributes)
   }
   return content
-}
-
-function selectedAttribute(key: string, policy: AgentTelemetryContentPolicy) {
-  switch (key) {
-    case "gen_ai.input.messages":
-    case "gen_ai.prompt": return policy.messageInputs
-    case "gen_ai.output.messages":
-    case "gen_ai.completion": return policy.messageOutputs
-    case "gen_ai.system_instructions": return policy.systemInstructions
-    case "gen_ai.tool.definitions": return policy.tools
-    case "gen_ai.tool.call.arguments": return policy.toolInputs
-    case "gen_ai.tool.call.result": return policy.toolOutputs
-    default: return key.startsWith("gen_ai.")
-  }
 }
 
 function exportStatus(span: OpenTelemetrySpanView, attributes: Record<string, unknown>, policy: AgentTelemetryContentPolicy) {
@@ -168,7 +176,7 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     if (!operation) return []
     const source = span.attributes ?? {}
     const approval = span.name.startsWith("agent.approval")
-    const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => selectedAttribute(key, policy)))
+    const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.") && (selectedGenAiContent(key, policy) ?? true)))
     const parent = keptParent(span)
     const callId = source["gen_ai.tool.call.id"]
     const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
