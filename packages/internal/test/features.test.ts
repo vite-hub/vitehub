@@ -134,8 +134,9 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "flags", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 12)
+    expect(features.flags.enabledByDiscovery).toEqual(["flags.ts", "flags.mts", "flags.js", "flags.mjs"])
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -145,6 +146,8 @@ describe("feature catalog", () => {
 
   it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
+    expect(impliedFeatures(["flags"])).toEqual(["database"])
+    expect(features.flags.definition?.file("")).toBe("server/flags.ts")
     expect(impliedFeatures(["forms"])).toEqual(["database"])
     expect(features.forms.definition?.defaultName).toBe("contact")
     expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
@@ -206,6 +209,18 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Analytics as an opt-in feature that keeps events in the Database", () => {
+    expect(features.analytics.enabledByDefault).toBe(false)
+    expect(features.analytics.packages).toEqual(["@vite-hub/analytics"])
+    expect(featureSupport("analytics", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
+  })
+
+  it("registers Web Push as an opt-in feature that keeps subscriptions in the Database", () => {
+    expect(features.webPush.enabledByDefault).toBe(false)
+    expect(features.webPush.packages).toEqual(["@vite-hub/web-push"])
+    expect(featureSupport("webPush", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {

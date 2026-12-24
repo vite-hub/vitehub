@@ -6,6 +6,7 @@ import { authSessionMarkerCookie } from "../src/session-marker.ts"
 import type { AuthDefinition, AuthRuntimeOptions } from "../src/index.ts"
 import type { BetterAuthPlugin } from "better-auth"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, memoryTables } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const secret = "vitehub-session-marker-test-secret-2f8a9c1e7b"
@@ -15,7 +16,7 @@ function createDefinition(plugins: BetterAuthPlugin[] = [], options: Pick<AuthRu
     emailAndPassword: { enabled: true },
     plugins,
     baseURL: origin,
-    database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+    database: memoryAdapter(memoryTables()),
     secret,
     session: { expiresIn: 3600 },
     ...options,
@@ -23,11 +24,7 @@ function createDefinition(plugins: BetterAuthPlugin[] = [], options: Pick<AuthRu
 }
 
 function post(definition: AuthDefinition, path: string, body: unknown, cookie?: string, handler = (request: Request) => handleAuthRequest(definition, request)): Promise<Response> {
-  return handler(new Request(`${origin}/api/auth/${path}`, {
-    body: JSON.stringify(body),
-    headers: { "content-type": "application/json", origin, ...(cookie ? { cookie } : {}) },
-    method: "POST",
-  }))
+  return handler(authRequest(origin, path, body, cookie ? { cookie } : {}))
 }
 
 function find(response: { headers: Headers }, name: string): string | undefined {
@@ -46,11 +43,10 @@ describe("session marker cookie", () => {
     }
     const signUp = await auth.api.signUpEmail({ ...options, body: account })
     expect(signUp instanceof Response).toBe(mode !== "returnHeaders")
-    const headers = signUp.headers
     expect.soft(find(signUp, authSessionMarkerCookie)).toMatch(/^vitehub_session=1;/)
     const body = signUp instanceof Response ? await signUp.json() : signUp.response
     expect(body).toMatchObject({ user: { email: account.email } })
-    const cookie = headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await auth.api.signOut({
       ...options,
       ...(mode === "request" ? { request: new Request(`${origin}/api/auth/sign-out`, { method: "POST" }) } : {}),
@@ -75,7 +71,7 @@ describe("session marker cookie", () => {
     expect(signUp.status).toBe(200)
     expect(find(signUp, "__Secure-app_session")).toBeDefined()
     expect.soft(find(signUp, authSessionMarkerCookie)).toMatch(/^vitehub_session=1;.*Domain=app.example.com/i)
-    headers.set("cookie", signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; "))
+    headers.set("cookie", cookieHeader(signUp))
     const signOut = await auth.api.signOut({ asResponse: true, headers })
     expect(signOut.status).toBe(200)
     expect(find(signOut, authSessionMarkerCookie)).toMatch(/^vitehub_session=;.*Max-Age=0/i)
@@ -102,7 +98,7 @@ describe("session marker cookie", () => {
     expect.soft(find(signUp, authSessionMarkerCookie)).toMatch(/^vitehub_session=1;/)
     expect(await signUp.clone().json()).toMatchObject({ user: { email: account.email } })
 
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await post(definition, "sign-out", {}, cookie, handler)
     expect(signOut.status).toBe(200)
     expect(signOut.headers.get("x-application-response")).toBe("1")
@@ -131,7 +127,7 @@ describe("session marker cookie", () => {
     expect(signUp.status).toBe(200)
     expect(find(signUp, authSessionMarkerCookie)).toMatch(/^vitehub_session=1;/)
     expect(signUp.headers.getSetCookie()).toContain(preference)
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await post(definition, "sign-out", {}, cookie)
     expect(signOut.status).toBe(200)
     expect(find(signOut, authSessionMarkerCookie)).toMatch(/^vitehub_session=;.*Max-Age=0/i)
@@ -147,7 +143,7 @@ describe("session marker cookie", () => {
     expect(token).toMatch(/; Partitioned/i)
     expect(find(signUp, authSessionMarkerCookie)).toMatch(/; Partitioned/i)
     expect(find(signUp, authSessionMarkerCookie)).not.toMatch(/HttpOnly/i)
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await post(definition, "sign-out", {}, cookie, auth.handler)
     expect(find(signOut, authSessionMarkerCookie)).toMatch(/; Partitioned/i)
     expect(find(signOut, authSessionMarkerCookie)).toMatch(/Max-Age=0/i)
@@ -170,7 +166,7 @@ describe("session marker cookie", () => {
     expect(marker).toMatch(/Domain=app.example.com/i)
     expect(marker).toMatch(/Secure/i)
 
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await post(definition, "sign-out", {}, cookie, auth.fetch)
     expect(signOut.status).toBe(200)
     expect(find(signOut, authSessionMarkerCookie)).toMatch(/^vitehub_session=;.*Max-Age=0/i)
@@ -190,7 +186,7 @@ describe("session marker cookie", () => {
     }
     expect(sessionCookie).toMatch(/httponly/i)
 
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     const signOut = await post(definition, "sign-out", {}, cookie)
     const cleared = find(signOut, authSessionMarkerCookie)!
     expect(cleared).toMatch(/^vitehub_session=;/)
@@ -202,14 +198,14 @@ describe("session marker cookie", () => {
     const definition = defineFixedAuth({
       emailAndPassword: { enabled: true },
       baseURL: origin,
-      database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+      database: memoryAdapter(memoryTables()),
       secret,
       session: { expiresIn: 3600, updateAge: 0 },
     })
     const reset = /^vitehub-tools=; Path=\/; Max-Age=0; SameSite=Lax$/
     const signUp = await post(definition, "sign-up/email", account, "vitehub-tools=0")
     expect(find(signUp, "vitehub-tools")).toMatch(reset)
-    const session = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const session = cookieHeader(signUp)
     const signIn = await post(definition, "sign-in/email", { email: account.email, password: account.password }, "vitehub-tools=1")
     expect(find(signIn, authSessionMarkerCookie)).toMatch(/^vitehub_session=1;/)
     expect(find(signIn, "vitehub-tools")).toMatch(reset)

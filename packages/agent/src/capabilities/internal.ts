@@ -2,7 +2,7 @@ import type {
   AgentCapabilityContext,
   AgentToolDefinition,
 } from "../types.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export type JsonSchema = Record<string, unknown>
 
