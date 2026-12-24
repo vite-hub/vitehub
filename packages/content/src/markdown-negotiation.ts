@@ -256,7 +256,8 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
       const headers = resultHeaders(result)?.has("content-type") ? resultHeaders(result) : event.res.headers
       const html = status === 200 && isHtml(headers)
       const converted = html && render !== undefined && convertsPages(seo) && !noindex(resultHeaders(result)) && !noindex(event.res.headers)
-      const exists = converted || await contentTenantRequests(runtime).run(request, async () => runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
+      const exists = converted || await serveContentTenant(runtime, request, async () => runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
+      if (exists instanceof Response) return exists
       if (!exists) return result
       if (!varies) vary(result, seo)
       if (!html) return result

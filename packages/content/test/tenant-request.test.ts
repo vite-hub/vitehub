@@ -308,6 +308,8 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     }
     expect((await defineContentSitemapHandler(content).fetch(at("Not a tenant", "/sitemap.xml"))).status).toBe(400)
     expect(await markdown({ req: at("Not a tenant", "/blog/hello.md") })).toMatchObject({ status: 400 })
+    const page = { req: at("Not a tenant", "/blog/hello"), res: { headers: new Headers(), errHeaders: new Headers() } }
+    expect(await markdown(page, async () => new Response("<p>Hello</p>", { headers: { "content-type": "text/html" } }))).toMatchObject({ status: 400 })
     const changes = await defineContentChangesHandler(content).fetch(at("a", "/api/content/changes"))
     expect(changes.status).toBe(200)
     await changes.body?.cancel()
