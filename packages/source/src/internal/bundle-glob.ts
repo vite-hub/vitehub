@@ -124,10 +124,12 @@ export function createDevGlobReload(root: string, watcher: ViteDevServer["watche
       else tracked.delete(key)
     },
     reload(server: Pick<ViteDevServer, "environments">, file: string) {
+      const affected = new Set<string>()
       for (const [key, { environment, module, matches }] of tracked) {
         if (module === file) tracked.delete(key)
-        else if (matches.some(match => match(file))) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
+        else if (matches.some(match => match(file))) affected.add(environment)
       }
+      for (const environment of affected) server.environments[environment]?.hot.send({ type: "full-reload" })
     },
   }
 }
