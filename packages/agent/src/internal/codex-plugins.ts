@@ -143,7 +143,12 @@ type CodexHook = v.InferOutput<typeof codexHookSchema>
 
 async function listCodexHooks(codex: string, cwd: string, env: Record<string, string>, signal: AbortSignal): Promise<CodexHook[]> {
   const child = spawn(codex, ["app-server"], { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] })
+  let inputError: Error | undefined
   child.on("error", () => undefined)
+  child.stdin.on("error", (error) => {
+    inputError = error
+    child.kill()
+  })
   try {
     child.stdin.write([
       { id: 1, method: "initialize", params: { clientInfo: { name: "vitehub", version: "0" } } },
@@ -157,7 +162,7 @@ async function listCodexHooks(codex: string, cwd: string, env: Record<string, st
       if (!result) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: error?.message ?? "hooks/list failed" })
       return result.data.flatMap(entry => entry.hooks)
     }
-    throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: "it closed before it answered." })
+    throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: inputError?.message ?? "it closed before it answered." })
   }
   finally {
     child.kill()

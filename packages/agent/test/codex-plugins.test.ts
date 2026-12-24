@@ -173,7 +173,7 @@ describe("codexDriver({ plugins })", () => {
     expect(() => defineAgent({ runtime: false, driver })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_HOME_REQUIRED" }))
   })
 
-  posix.each(["--disable codex_hooks", "-c features.codex_hooks=false", "--disable plugins", "-c features.plugins=false", "--disable hooks", "--config=features.hooks=false", "-c 'features={hooks=false}'"])("rejects %s before starting Codex", async (launchArgs) => {
+  posix.each(["-c 'features.hooks=false # disabled'", "--disable codex_hooks", "-c features.codex_hooks=false", "--disable plugins", "-c features.plugins=false", "--disable hooks", "--config=features.hooks=false", "-c 'features={hooks=false}'"])("rejects %s before starting Codex", async (launchArgs) => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const driver = codexDriver({ isolated: true, plugins: ["demo"], providerSettings: { binaryPath: await fakeCodex(directory), launchArgs } })
     const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
@@ -181,7 +181,7 @@ describe("codexDriver({ plugins })", () => {
     expect(existsSync(join(directory, "calls.jsonl"))).toBe(false)
   })
 
-  posix.each(["-c 'features={codex_hooks=false}'", "-c plugins.demo@vitehub.enabled=false", "--config='plugins.demo@vitehub={enabled=false}'", "-c 'plugins={\"demo@vitehub\"={enabled=false}}'", "-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
+  posix.each(["-c 'features.hooks=false # disabled'", "-c 'features={codex_hooks=false}'", "-c plugins.demo@vitehub.enabled=false", "--config='plugins.demo@vitehub={enabled=false}'", "-c 'plugins={\"demo@vitehub\"={enabled=false}}'", "-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
     const driver = codexDriver({ isolated: true, plugins: ["demo"], env: { VITEHUB_CODEX_LAUNCH_ARGS: launchArgs } })
     const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
     expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })

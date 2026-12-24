@@ -48,7 +48,7 @@ export function withCodexIsolation(launchArgs: string | undefined, options: { pl
       if (disabled === "plugins" || disabled === "hooks" || disabled === "codex_hooks") return true
       const config = arg === "-c" || arg === "--config" ? tokens[index + 1] : arg.replace(/^(?:-c=?|--config=)/, "")
       if (config && /^\s*plugins\s*[.=]/.test(config)) return true
-      if (config && /^\s*features\.(?:plugins|hooks|codex_hooks)\s*=\s*false\s*$/.test(config)) return true
+      if (config && /^\s*features\.(?:plugins|hooks|codex_hooks)\s*=\s*false\s*(?:#.*)?$/.test(config)) return true
       if (config && /^\s*features\s*=\s*\{/.test(config) && /[{,]\s*["']?(?:plugins|hooks|codex_hooks)["']?\s*=\s*false\s*[,}]/.test(config)) return true
     }
     const feature = arg === "--enable" ? tokens[index + 1] : arg.startsWith("--enable=") ? arg.slice("--enable=".length) : undefined
