@@ -73,13 +73,18 @@ function promptSnapshot(messages: ModelMessage[]) {
   })
 }
 
-function changedUserTexts(previous: ReturnType<typeof promptSnapshot>, current: ReturnType<typeof promptSnapshot>) {
+function retainedPrefix(previous: ReturnType<typeof promptSnapshot>, current: ReturnType<typeof promptSnapshot>) {
   let retained = 0
   for (const [index, message] of previous.entries()) {
     const next = current[index]
     if (message.role !== next?.role || message.text !== next.text) break
     if (message.role === "assistant" || index === previous.length - 1) retained = index + 1
   }
+  return retained
+}
+
+function changedUserTexts(previous: ReturnType<typeof promptSnapshot>, current: ReturnType<typeof promptSnapshot>, prepared?: ReturnType<typeof promptSnapshot>) {
+  const retained = Math.max(retainedPrefix(previous, current), prepared ? retainedPrefix(prepared, current) : 0)
   return current.slice(retained).flatMap(message => message.text === undefined ? [] : [message.text])
 }
 
@@ -184,6 +189,7 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
   const history = initialMessages.slice(0, Math.max(0, lastUser))
   const priorTexts = promptSnapshot(history.slice(0, history.findLastIndex(message => message.role === "assistant") + 1))
   const reviewedInput: { messages?: ModelMessage[] } = {}
+  let preparedTexts: ReturnType<typeof promptSnapshot> | undefined
   let reviewedTexts: ReturnType<typeof promptSnapshot> | undefined
   const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
   const preparePluginCall = async (input: Record<string, unknown>) => {
@@ -195,12 +201,14 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
     const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
       const prepared = await call.prepareStep?.(step)
       const messages = prepared?.messages ?? step.messages
-      const changed = changedUserTexts(reviewedTexts ?? priorTexts, promptSnapshot(messages))
+      const current = promptSnapshot(messages)
+      const changed = changedUserTexts(reviewedTexts ?? priorTexts, current, preparedTexts)
       if (!reviewedTexts || changed.length) await plugins.submit(changed.join("\n\n"))
       if (!reviewedTexts) await setup?.()
       const steered = await steer({ ...step, messages })
       const effective = steered?.messages ?? messages
       pendingContext.length = 0
+      preparedTexts = current
       reviewedTexts = promptSnapshot(effective)
       plugins.reviewedPrompt(changedUserTexts(priorTexts, reviewedTexts))
       reviewedInput.messages = effective

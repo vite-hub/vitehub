@@ -54,6 +54,7 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const next = await prepared.preparePluginCall({ messages })
   expect(next.messages).toEqual(messages)
   expect(next.prompt).toBeUndefined()
+  await first.prepareStep({ ...options, stepNumber: 1 })
   expect(submit).toHaveBeenCalledTimes(1)
   expect(wrap).toHaveBeenCalledTimes(2)
   replacementMessages = [{ role: "user", content: "redacted" }]

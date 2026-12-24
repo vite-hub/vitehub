@@ -536,18 +536,6 @@ function getPromptText(context: AgentAdapterRunContext) {
   return latestUserMessage ? getMessageText(latestUserMessage) : ""
 }
 
-async function synthesizeWorkspaceFallback(
-  model: ToolLoopAgentSettings["model"],
-  context: AgentAdapterRunContext,
-  result: { steps?: Array<{ content?: Array<{ type: string, output?: unknown }> }> },
-  maxToolResults: number,
-  usageCapture?: ReturnType<typeof createUsageCapture>,
-  fallbackPrompt?: () => string,
-) {
-  const evidence = collectToolResults(result, maxToolResults)
-  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture, fallbackPrompt)
-}
-
 async function synthesizeWorkspaceFallbackFromEvidence(
   model: ToolLoopAgentSettings["model"],
   context: AgentAdapterRunContext,
@@ -1805,10 +1793,8 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        const synthesized = generated !== originalGenerated && fallbackCapture
-          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-          : await synthesizeWorkspaceFallback(model, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-            ?? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+        const evidence = generated === originalGenerated ? collectToolResults(generated, fallback.maxToolResults) : []
+        const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence.length ? evidence : fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
