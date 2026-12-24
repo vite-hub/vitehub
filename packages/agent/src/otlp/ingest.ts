@@ -1,7 +1,9 @@
 import type { TraceEvent } from "@vite-hub/runtime"
 
 import { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE } from "../invocations.ts"
-import type { AgentInvocationRecord, AgentInvocationStore } from "../invocations.ts"
+import { agentInvocationsStore } from "../internal/invocation-store.ts"
+import { isAgentInvocations } from "../invocations.ts"
+import type { AgentInvocationRecord, AgentInvocations, AgentInvocationStore } from "../invocations.ts"
 import { agentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import type { AgentTelemetryContentOptions } from "../types.ts"
 import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
@@ -10,6 +12,8 @@ import { parseOtlpTraces, type OtlpParseFailure, type OtlpSpan } from "./parse.t
 export interface OtlpIngestOptions {
   /** Content categories to keep from the payload. Everything except metadata is dropped by default. */
   content?: AgentTelemetryContentOptions | boolean
+  /** Spans accepted in one call. At most 512, which is also the default. */
+  maxSpans?: number
 }
 
 export type OtlpIngestResult =
@@ -61,12 +65,14 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
   ]
 }
 
+/** Writes the spans of an OTLP/JSON payload as runs in a store or in the store of an Agent journal. */
 export async function ingestOtlpTraces(
-  store: AgentInvocationStore,
+  target: AgentInvocationStore | AgentInvocations,
   payload: unknown,
   options: OtlpIngestOptions = {},
 ): Promise<OtlpIngestResult> {
-  const parsed = parseOtlpTraces(payload)
+  const store = isAgentInvocations(target) ? agentInvocationsStore(target) : target
+  const parsed = parseOtlpTraces(payload, options)
   if (!parsed.ok) return parsed
   const traces = new Map<string, Map<string, OtlpSpan>>()
   for (const span of parsed.spans) {

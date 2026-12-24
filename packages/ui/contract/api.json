@@ -2303,7 +2303,10 @@
         "comment-composer-extra",
         "comment-composer-mention",
         "comment-composer-mention-empty",
+        "comment-composer-mention-kind",
+        "comment-composer-mention-label",
         "comment-composer-mention-name",
+        "comment-composer-mention-username",
         "comment-composer-mentions",
         "comment-composer-status",
         "prompt-input-attachments"
