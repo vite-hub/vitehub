@@ -20,7 +20,7 @@ import { expandPluginArgs, expandStdioServer, resolveContainedPath } from "@vite
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { resolvePluginCommand } from "./plugin-stdio-transport.ts"
-import { shellQuote } from "./pull-request-checkout.ts"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 
 import type { PluginHookEvent, PluginMcpServer } from "@vite-hub/internal/agent-plugins"
 import type { LoadedPlugin } from "./plugin-loader.ts"
@@ -54,8 +54,8 @@ export interface StagedClaudePlugins {
 const toolEvents: ReadonlySet<PluginHookEvent> = new Set(["PreToolUse", "PostToolUse"])
 
 export function validateClaudePluginArgs(callerArgs: readonly string[] = [], environmentPluginDirs?: string) {
-  if (environmentPluginDirs || callerArgs.some(arg => /^--plugin-(?:dir|url)(?:=|$)/.test(arg))) {
-    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-url and CLAUDE_CODE_PLUGIN_DIRS. Select plugins with the plugins option." })
+  if (environmentPluginDirs || callerArgs.some(arg => /^--(?:plugin-dir(?:-no-mcp)?|plugin-url|settings)(?:=|$)/.test(arg))) {
+    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-dir-no-mcp, --plugin-url, --settings and CLAUDE_CODE_PLUGIN_DIRS. The plugins option supplies its own settings file." })
   }
 }
 
@@ -67,7 +67,9 @@ export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], direc
   const settings = join(directory, "settings.json")
   await mkdir(configDir, { mode: 0o700, recursive: true })
   await writeFile(shim, claudePluginShim)
-  await writeFile(settings, JSON.stringify({ enabledPlugins: Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])) }))
+  const enabledPlugins: Record<string, boolean> = Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false]))
+  for (const plugin of plugins) enabledPlugins[`${plugin.manifest.name}@inline`] = true
+  await writeFile(settings, JSON.stringify({ enabledPlugins }))
   const pluginDirs = await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(directory, "plugins", plugin.key), shim)))
   return {
     configDir,

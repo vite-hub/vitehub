@@ -11,8 +11,8 @@ describe("vitehub catalog", () => {
 
     const human = await runSetup(["catalog"], root)
     expect(human.exitCode).toBe(0)
-    expect(human.stdout).toMatch(/^feature +dev +cloudflare +vercel +netlify +deno +node\n/u)
-    expect(human.stdout).toMatch(/\nblob +fs +R2 +Vercel Blob +Netlify Blobs +S3 \(set blob\.driver\) +fs \/ S3\n/u)
+    expect(human.stdout).toMatch(/^feature +dev +aws-lambda +cloudflare +vercel +netlify +deno +node\n/u)
+    expect(human.stdout).toMatch(/\nblob +fs +S3 \(set blob\.driver\) +R2 +Vercel Blob +Netlify Blobs +S3 \(set blob\.driver\) +fs \/ S3\n/u)
 
     const json = await runSetup(["catalog", "--json"], root)
     expect(json.exitCode).toBe(0)

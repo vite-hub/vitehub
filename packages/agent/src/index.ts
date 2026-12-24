@@ -16,6 +16,7 @@ import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, agentCapacityScope, inspectAgentCapacity } from "./internal/agent-capacity.ts"
 import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
+import { hasRecordedDriverUsage } from "./internal/auxiliary-usage.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
@@ -31,8 +32,7 @@ import {
   startLiveAgentInvocation,
 } from "./agent-invocation.ts"
 import { agentInvocationInputSupport, sendAgentInvocationInput } from "./internal/agent-invocation-control.ts"
-import { agentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
-import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import { agentInvocationCancellationDriver, type AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
 import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
 import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
@@ -63,7 +63,7 @@ import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal,
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
 import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
-import { type Message } from "./messages.ts"
+import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
   agentInvokerInputReplayProvenance,
@@ -161,7 +161,6 @@ import type {
   AgentInvocationSnapshot,
   BackedAgentInvocationOptions,
 } from "./agent-invocation.ts"
-import type { StreamEvent } from "./messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResult } from "./trigger-runtime.ts"
 import type {
@@ -2310,7 +2309,8 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
-    const instructions = [workspaceInstructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
+    const literal = capabilities.registries.instructions.join("\n\n")
+    const instructions = [workspaceInstructions, literal || undefined, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
       // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
@@ -2420,6 +2420,7 @@ async function createAgentInvocationContext<
       // SAFETY: Invocation context stores the capability-resolved input with the caller's CALL_OPTIONS generic.
       input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
       instructions,
+      instructionParts: literal ? { template: [workspaceInstructions, channelInstructions].filter(Boolean).join("\n\n"), literal } : undefined,
       invoker,
       invocationJournal,
       messages: capabilities.messages,
@@ -2631,7 +2632,7 @@ async function executeAgentInvocationWithCapacityLease<
           const reminder = provider.next(invocation.context)
           if (!reminder) break
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = customRun ? undefined : await resolveAgentUsageRecord(result)
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2664,8 +2665,8 @@ async function executeAgentInvocationWithCapacityLease<
             reminderContext.prompt = undefined
             if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
             result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
-            result = await includeReminderUsage(previousUsage, result)
           }
+          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(previousUsage, result)
         }
       }
     }
@@ -2686,7 +2687,7 @@ async function executeAgentInvocationWithCapacityLease<
           firstReminder = false
           reminderResultSettled = false
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = customRun ? undefined : await resolveAgentUsageRecord(nextResult)
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2718,7 +2719,7 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
-          if (!customRun) nextResult = await includeReminderUsage(previousUsage, nextResult)
+          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(previousUsage, nextResult)
         }
       }
       return nextResult

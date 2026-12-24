@@ -35,6 +35,7 @@ const readWrangler = (root: string) => readFile(join(createDefaultCloudflareOutp
 const readNetlifySchedule = (root: string, name = "cleanup") => readFile(join(createDefaultNetlifyOutputRoot(root), "functions", `vitehub-schedule-${name}.mjs`), "utf8")
 const readVercelConfig = async (root: string) => JSON.parse(await readFile(join(createDefaultVercelOutputRoot(root), "config.json"), "utf8"))
 const readHints = async (root: string) => JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { command?: string, hints: Array<{ code: string, docs?: string }> }
+const nitroSetup = (plugin: ReturnType<typeof hubSchedule>) => (plugin.nitro as { setup: (nitro: { options: object }) => void }).setup
 const runLifecycleHook = (hook: unknown) => hookHandler<(this: never) => Promise<void>>(hook).call({} as never)
 
 async function runNitroPlugin(
@@ -561,6 +562,56 @@ describe("Vite schedule integration", () => {
 
     await expect(readWrangler(root)).resolves.toContain("\"0 9 * * *\"")
     await expect(readNetlifySchedule(root, "report")).resolves.toContain("schedule: \"0 9 * * *\"")
+  })
+
+  it.each(["cloudflare-module", "cloudflare_module", "cloudflare-durable"])("writes an empty cron list for a %s build with no Schedule cron, so a deploy removes the old cron", (preset) => {
+    const nitro = { options: { preset } }
+    nitroSetup(hubSchedule())(nitro)
+
+    expect(nitro.options).toMatchObject(cloudflareTriggers([]))
+  })
+
+  it("keeps the crons of the app in a Cloudflare build with no Schedule cron", () => {
+    const nitro = { options: { preset: "cloudflare-module", ...cloudflareTriggers(["0 5 * * *"]) } }
+    nitroSetup(hubSchedule())(nitro)
+
+    expect(nitro.options).toMatchObject(cloudflareTriggers(["0 5 * * *"]))
+  })
+
+  it.each([false, "standalone"] as const)("writes no cron list when providerOutput is %s, so a deploy keeps the crons set outside the build", (providerOutput) => {
+    const nitro = { options: { preset: "cloudflare-module" } }
+    nitroSetup(hubSchedule({ providerOutput }))(nitro)
+
+    expect(nitro.options).toEqual({ preset: "cloudflare-module" })
+  })
+
+  it("writes an empty cron list when providerOutput is nitro", () => {
+    const nitro = { options: { preset: "cloudflare-module" } }
+    nitroSetup(hubSchedule({ providerOutput: "nitro" }))(nitro)
+
+    expect(nitro.options).toMatchObject(cloudflareTriggers([]))
+  })
+
+  it.each(["cloudflare-pages", "node-server", "nitro-prerender"])("writes no Cloudflare cron list for a %s build", (preset) => {
+    const nitro = { options: { preset } }
+    nitroSetup(hubSchedule())(nitro)
+
+    expect(nitro.options).toEqual({ preset })
+  })
+
+  it("removes the cron of the last Schedule from the standalone Cloudflare Worker and keeps the crons of the app", async () => {
+    const root = await scheduleProject("vitehub-schedule-standalone-last-", {
+      "server/schedules/report.ts": scheduleSource("{ cron: '0 9 * * *', run: () => {} }"),
+    }, ["dist/client"])
+    await buildStandalone(root)
+    const config = JSON.parse(await readWrangler(root)) as { triggers: { crons: string[] } }
+    expect(config.triggers.crons).toEqual(["0 9 * * *"])
+    await writeFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), JSON.stringify({ ...config, triggers: { crons: ["0 5 * * *", "0 9 * * *"] } }))
+
+    await rm(join(root, "server/schedules/report.ts"))
+    await buildStandalone(root)
+
+    expect(JSON.parse(await readWrangler(root)).triggers.crons).toEqual(["0 5 * * *"])
   })
 
   it("writes standalone Provider Output only for the host of Nitro's resolved preset", async () => {

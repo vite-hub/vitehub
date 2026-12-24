@@ -16,6 +16,7 @@ beforeAll(async () => {
     rules: [
       { id: "fallback", match: { textContains: "Workspace tool results:" }, reply: [{ type: "text", text: "Summarized." }] },
       { id: "corrected", match: { textContains: "Check again." }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "London" } }] },
+      { id: "verify", match: { textContains: "Verify the answer." }, reply: [{ type: "text", text: "Verified." }] },
       { id: "call", match: { hasToolResult: false }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "Paris" } }] },
       { id: "answer", match: { hasToolResult: true }, reply: [{ type: "text", text: "Answered." }] },
     ],
@@ -141,8 +142,18 @@ it("uses the corrected lookup when the continuation fills the fallback limit", a
 it("retains completed tool calls and results when Stop continues the turn", async () => {
   plugin = await hookedPlugin({ Stop: 'if (!input.continuation_active) print({ decision: "continue", reason: "Verify the answer." })' })
   const { agent, lookup } = hookedAgent(plugin.root)
-  const [error] = await runAgent(agent, { prompt: "Weather in Paris?" })
+  const [error, result] = await runAgent(agent, { prompt: "Weather in Paris?" })
   expect(error).toBeUndefined()
-  expect((await ai.calls()).map(call => call.matched?.id)).toEqual(["call", "answer", "answer"])
+  expect(result?.raw).toMatchObject({
+    text: "Verified.",
+    toolCalls: [{ toolName: "lookup" }],
+    toolResults: [{ toolName: "lookup" }],
+  })
+  const calls = await ai.calls()
+  expect(calls.map(call => call.matched?.id)).toEqual(["call", "answer", "verify"])
+  const parts = calls[2]!.messages.flatMap(message => message.parts)
+  const call = parts.find(part => part.type === "tool_call")
+  expect(call?.name).toBe("lookup")
+  expect(parts).toContainEqual(expect.objectContaining({ type: "tool_result", id: call?.id, output: expect.stringContaining("celsius") }))
   expect(lookup).toHaveBeenCalledTimes(1)
 })
