@@ -51,8 +51,8 @@ export { contentRequestRuntime, contentRequestRuntimeKey }
 export type { ContentHost }
 
 /** The request scope of the tenant of `content`. A runtime without tenants only runs the callback. */
-export function contentTenantRequests(content: object): Pick<ContentTenantRequests, "run" | "current"> {
-  const requests: Pick<ContentTenantRequests, "run" | "current"> | undefined = Reflect.get(contentRequestRuntime<object>(content), tenantRequestsKey)
+export function contentTenantRequests<TRuntime extends object>(content: ContentHost<TRuntime>): Pick<ContentTenantRequests, "run" | "current"> {
+  const requests: Pick<ContentTenantRequests, "run" | "current"> | undefined = Reflect.get(contentRequestRuntime(content), tenantRequestsKey)
   return requests ?? { run: async (_request, callback) => await callback(), current: () => null }
 }
 
