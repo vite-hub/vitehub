@@ -132,6 +132,7 @@ const checkoutSession = v.object({
 
 const charge = v.object({
   payment_intent: v.optional(v.nullable(v.union([v.string(), v.object({ id: v.string() })]))),
+  amount: v.optional(v.number()),
   amount_refunded: v.number(),
   refunded: v.optional(v.boolean()),
   metadata: v.optional(v.nullable(v.record(v.string(), v.string()))),
@@ -146,7 +147,7 @@ export type StripeEvent =
   | { kind: "completed", session: StripeCheckoutSession }
   | { kind: "succeeded", session: StripeCheckoutSession }
   | { kind: "failed", session: StripeCheckoutSession }
-  | { kind: "refunded", paymentIntent: string, order: { id: string, createdAt: number } | null, refundedAmount: number, full: boolean }
+  | { kind: "refunded", paymentIntent: string, order: { id: string, createdAt: number } | null, refundedAmount: number, full: boolean | undefined }
   | { kind: "ignored", type: string }
 
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id ?? null
@@ -178,10 +179,10 @@ export function parseStripeEvent(body: string): StripeEvent | undefined {
     const refunded = v.safeParse(charge, data.object)
     const paymentIntent = refunded.success ? idOf(refunded.output.payment_intent) : null
     if (!refunded.success || !paymentIntent) return { kind: "ignored", type }
-    const { amount_refunded, metadata, refunded: full } = refunded.output
+    const { amount, amount_refunded, metadata, refunded: full } = refunded.output
     const createdAt = Number(metadata?.vitehub_created_at)
     const order = metadata?.vitehub_order && Number.isSafeInteger(createdAt) ? { id: metadata.vitehub_order, createdAt } : null
-    return { kind: "refunded", paymentIntent, order, refundedAmount: amount_refunded, full: full === true }
+    return { kind: "refunded", paymentIntent, order, refundedAmount: amount_refunded, full: full ?? (amount === undefined ? undefined : amount_refunded >= amount) }
   }
   return { kind: "ignored", type }
 }
