@@ -18,6 +18,10 @@ In this tutorial, you turn on Analytics, create its tables, open a page in the b
 ::tutorial-step{title="Install and enable Analytics"}
 ## Install and enable Analytics
 
+:::copy-prompt
+Install ViteHub Analytics and its Database dependencies in this app and set `analytics: true` without changing existing ViteHub plugins or options. Follow https://vitehub.dev/docs/analytics/get-started#install-and-enable-analytics
+:::
+
 Install Analytics with the Database packages that store its tables and run migrations:
 
 ```bash pm [commands/install]
