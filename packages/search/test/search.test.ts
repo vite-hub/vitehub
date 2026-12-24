@@ -168,7 +168,7 @@ it("counts replacements over D1 HTTP when the endpoint only returns rows", async
     return Response.json({ success: true, result: results.map(({ columns, rows }) => ({ success: true, results: { columns, rows: rows.map(row => Array.from(row)) } })) })
   })
   let title = "First"
-  const index = defineSearch({ fields: ["title"], rows: () => [{ id: "1", title }] })
+  const index = defineSearch({ fields: ["title"], rows: page => page.after === undefined ? [{ id: "1", title }] : [] })
   installSearch({ indexes: { notes: index }, useDatabase: () => db })
   expect((await rebuildSearch("notes"))[1]).toMatchObject({ added: 1 })
   title = "Second"
@@ -351,13 +351,13 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     onPage = async () => {
       calls++
       if (calls !== 2) return
-      source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
       await harness.batch(useSearch("drops").put({ id: "1", title: "Newest title", text: drops[0]!.body }))
     }
     expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 1, removed: 0, rows: 3 }])
     expect((await testSearch("drops", "newest"))[1]?.map(row => row.id)).toEqual(["1"])
     expect((await testSearch("drops", "changed"))[1]?.map(row => row.id)).toEqual(["3"])
     expect((await testSearch("drops", "block"))[1]?.map(row => row.id)).toEqual(["2"])
+    source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
     calls = 0
     expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 0, removed: 0, rows: 3 }])
   })
