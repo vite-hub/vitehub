@@ -385,6 +385,23 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect(await a.head("published")).not.toBe(head)
   })
 
+  it("publishes a tenant with ifHead from its own head(), and refuses it after the tenant or the base published", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a")
+    const save = async (runtime: typeof a, title: string) => await runtime.collection("pages").save("about", { data: { title } })
+    const inherited = await a.head("published")
+    await save(a, "First")
+    await a.publish({ ifHead: inherited })
+    const reviewed = await a.head("published")
+    await save(a, "Second")
+    await expect(a.publish({ ifHead: inherited })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { actual: reviewed, expected: inherited, ref: "published" } })
+    await save(content.base, "New base")
+    await content.base.publish()
+    await expect(a.publish({ ifHead: reviewed })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
+    await a.publish({ ifHead: await a.head("published") })
+    expect((await a.collection("pages").get("about"))?.data.title).toBe("Second")
+  })
+
   it("drops a seed file deleted from the repository from the base on the next start, unless an editor changed it", async () => {
     const workspace = await historyWorkspace(cleanup)
     const first = site(workspace, { "pages/about.md": page("Seed about"), "pages/contact.md": page("Seed contact"), "pages/faq.md": page("Seed faq"), "posts/news.md": page("Seed news") })

@@ -35,7 +35,7 @@ import { createCollectionHistory, publishedHistory } from "./collection-history.
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
-import { hideFile, openRead, overlayRevision, storedDocumentChanged, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
+import { hideFile, openRead, overlayKey, overlayRevision, storedDocumentChanged, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
@@ -738,7 +738,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     ])
     const own = head ? await openRevision(head) : undefined
     if (!base) return head ? { revision: head, opened: own } : { revision: null }
-    const key = `${own?.key ?? ""}+${base.revision.id}`
+    const key = overlayKey(own?.key, base)
     let opened = overlays.get(key)
     if (!opened) {
       opened = overlayRevision(own, base)
@@ -2271,14 +2271,16 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     for (let attempt = 1; ; attempt++) {
       await syncDraft()
       const [draftHead, publishedHead] = await Promise.all([retained.head({ ref: "draft" }), retained.head({ ref: "published" })])
-      if (publishOptions.ifHead !== undefined && (publishedHead?.id ?? null) !== publishOptions.ifHead) {
+      const base = await options.base?.published()
+      const actual = base ? overlayKey(publishedHead?.id, base) : publishedHead?.id ?? null
+      if (publishOptions.ifHead !== undefined && actual !== publishOptions.ifHead) {
         throw contentConflict("[vitehub] The published Content changed before publish().", {
-          actual: publishedHead?.id ?? null, expected: publishOptions.ifHead, ref: "published",
+          actual, expected: publishOptions.ifHead, ref: "published",
         })
       }
       const published = publishedHead ? await openRevision(publishedHead) : undefined
       const draft = draftHead ? await openRevision(draftHead) : published
-      const baseFiles = (await options.base?.published())?.files
+      const baseFiles = base?.files
       const visibleDigest = (opened: OpenedRevision | undefined, path: string) => opened?.hidden?.has(path) ? null : opened?.files.get(path) ?? baseFiles?.get(path) ?? null
       if (expectations) {
         const mismatches: ContentPublishMismatch[] = []

@@ -62,6 +62,9 @@ export function hideFile(base: string): { content: string, metadata: { hidden: t
   return { content: "", metadata: { hidden: true, base } }
 }
 
+/** Names a tenant's revision merged with one base revision. `head()` returns it and `publish({ ifHead })` compares it. */
+export const overlayKey = (own: string | undefined, base: ContentBaseRevision): string => `${own ?? ""}+${base.revision.id}`
+
 /** The tenant's revision with each base document at a path that the tenant does not have. */
 export function overlayRevision(own: OpenedRevision | undefined, base: ContentBaseRevision): OpenedRevision {
   const files = new Map([...base.files].filter(([path]) => !own?.hidden?.has(path)))
@@ -69,7 +72,7 @@ export function overlayRevision(own: OpenedRevision | undefined, base: ContentBa
   const side = (path: string) => own?.files.has(path) ? own.view : base.view
   return {
     revision: own?.revision ?? base.revision,
-    key: `${own?.key ?? ""}+${base.revision.id}`,
+    key: overlayKey(own?.key, base),
     files,
     overlay: { own, base },
     view: {
