@@ -54,3 +54,15 @@ it("reports a session store that Auth cannot read as a server error, not as a vi
   expect(log).toHaveBeenCalledWith(expect.stringContaining("could not read the signed-in user"), expect.objectContaining({ code: "FLAGS_USER_FAILED" }))
   log.mockRestore()
 })
+
+it("gives the Vue client the base path of the app", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-flags-"))
+  roots.push(root)
+  mkdirSync(join(root, "server"), { recursive: true })
+  writeFileSync(join(root, "server/flags.ts"), "export default {}\n")
+  const config: Record<string, unknown> = { base: "/portal/", root }
+  const plugin = hubFlags({ database: true })
+  const hook = plugin.config as { handler: (config: object, env: { command: "build", mode: string }) => Promise<void> }
+  await hook.handler(config, { command: "build", mode: "production" })
+  expect(config.define).toMatchObject({ __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") })
+})

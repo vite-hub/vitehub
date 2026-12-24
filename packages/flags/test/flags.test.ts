@@ -6,7 +6,7 @@ import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import { Miniflare } from "miniflare"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts"
 
@@ -341,6 +341,25 @@ describe("createFlagsState", () => {
     expect(error).toMatchObject({ code: "FLAGS_CHOICE_REFUSED", why: "No.", status: 403 })
     expect(await state.choose("newEditor", true)).toEqual([undefined, { flag: "newEditor", value: true }])
     expect(state.values.newEditor).toBe(true)
+  })
+})
+
+describe("flags in Vue without a provided state", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it("reads the flags route below the base path of the app", async () => {
+    const fetch = vi.fn(async () => Response.json({ flags: { newEditor: true }, signedIn: true }))
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", fetch)
+    vi.stubGlobal("__VITEHUB_APP_BASE_URL__", "/portal/")
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    vue.useFlags()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/flags", expect.anything())
   })
 })
 

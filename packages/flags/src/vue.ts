@@ -113,6 +113,8 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   return state
 }
 
+declare const __VITEHUB_APP_BASE_URL__: string | undefined
+
 let browserState: FlagsState | undefined
 
 function currentState(): FlagsState | undefined {
@@ -120,7 +122,8 @@ function currentState(): FlagsState | undefined {
   if (provided) return provided
   if (!("window" in globalThis)) return undefined
   if (!browserState) {
-    browserState = createFlagsState({ url: "/_vitehub/flags" })
+    const base = typeof __VITEHUB_APP_BASE_URL__ === "undefined" ? "/" : __VITEHUB_APP_BASE_URL__
+    browserState = createFlagsState({ url: `${base.replace(/\/+$/, "")}/_vitehub/flags` })
     void browserState.refresh().catch((error: unknown) => console.error(error))
   }
   return browserState
