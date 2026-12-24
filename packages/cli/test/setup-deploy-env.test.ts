@@ -590,6 +590,15 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     expect(result.json.env?.pushed).toEqual([])
   })
 
+  it("creates the Vercel project when the Vercel CLI answers an agent in JSON", async () => {
+    const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
+    const hosts = await fakeHosts()
+    await seedHostState(hosts.env, { vercelAgent: true })
+    const result = await loginDeploy(root, hosts.env)
+    expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
+  })
+
   it("uses the same Vercel project and scope as a matching folder link without an explicit team", async () => {
     const loginLink = { default: "vercel", schemaVersion: 2, targets: { vercel: { linkedAt: "", project: { name: "my-app" }, verified: false } } }
     const root = await project("vercel", [apiKey, sentry], { files: {

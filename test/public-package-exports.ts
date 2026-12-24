@@ -3,6 +3,7 @@ import { packageInfos, readPackageManifest } from "./utils/repo"
 export type PublicPackageExportKind
   = | "cli"
     | "framework-hook"
+    | "svelte-source"
     | "node-import"
     | "provider-specific"
     | "static-asset"
@@ -60,8 +61,12 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
   ["@vite-hub/agent/invocations/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/agent/state/postgres", { "@vite-hub/database": "runtime", "drizzle-orm": "runtime" }],
+  ["@vite-hub/agent/react", { "@ai-sdk/react": "both", "react": "both" }],
+  ["@vite-hub/agent/svelte", { "@ai-sdk/svelte": "both", "svelte": "both" }],
   ["@vite-hub/agent/ui", { "@json-render/core": "both", "@json-render/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
   ["@vite-hub/agent/ui/vue", { "@json-render/vue": "both", "@ui-sdk/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
+  ["@vite-hub/analytics/database", { "drizzle-orm": "both" }],
+  ["@vite-hub/analytics/drivers/database", { "drizzle-orm": "both" }],
   ["@vite-hub/auth/agent", { "@vite-hub/agent": "both" }],
   ["@vite-hub/auth/database", { "@vite-hub/database": "runtime" }],
   ["@vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
@@ -81,6 +86,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/env/cli", { "vite": "runtime" }],
   ["@vite-hub/env/database", { "drizzle-orm": "both" }],
   ["@vite-hub/env/internal/agent", { "@vite-hub/agent": "runtime" }],
+  ["@vite-hub/flags/vue", { "vue": "both" }],
   ["@vite-hub/forms/formisch", { "@formisch/vue": "both", "vue": "both" }],
   ["@vite-hub/gateways/ai-sdk", { "@ai-sdk/provider": "declaration" }],
   ["@vite-hub/kit/nuxt", { "@nuxt/kit": "runtime", "@nuxt/schema": "declaration" }],
@@ -97,10 +103,15 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/internal/runtime/hosted-database", { "drizzle-orm": "runtime" }],
   ["vite-hub", { "vite": "both" }],
+  ["vite-hub/agent/react", { "@ai-sdk/react": "both", "react": "both" }],
+  ["vite-hub/agent/svelte", { "@ai-sdk/svelte": "both", "svelte": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/postgres", { "drizzle-orm": "both" }],
+  ["vite-hub/analytics/database", { "drizzle-orm": "both" }],
+  ["vite-hub/analytics/drivers/database", { "drizzle-orm": "both" }],
+  ["vite-hub/analytics/drivers/kv", { "@vite-hub/kv": "declaration" }],
   ["vite-hub/observability", { "@vite-hub/agent": "both", "evlog": "both" }],
   ["vite-hub/auth/database", { "@vite-hub/database": "runtime" }],
   ["vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
@@ -133,6 +144,8 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
     "vue": "both",
   }],
   ["@vite-hub/agent/vite", { "vite": "both" }],
+  ["@vite-hub/analytics/drivers/kv", { "@vite-hub/kv": "declaration" }],
+  ["@vite-hub/analytics/vite", { "vite": "declaration" }],
   ["@vite-hub/auth/vite", { "vite": "both" }],
   ["@vite-hub/blob/vite", { "vite": "declaration" }],
   ["@vite-hub/browser/vite", { "vite": "declaration" }],
@@ -186,7 +199,8 @@ function exportKind(packageName: string, subpath: string, specifier: string, tar
   if (/(?:^|\/)(?:cloudflare|vercel|netlify|upstash|drivers?|providers?|hosted)(?:\/|-|$)/.test(subpath)) {
     return "provider-specific"
   }
-  if (/(?:^|\/)(?:nuxt|vite|vue)$/.test(subpath)) return "framework-hook"
+  if (/(?:^|\/)svelte$/.test(subpath)) return "svelte-source"
+  if (/(?:^|\/)(?:nuxt|react|vite|vue)$/.test(subpath)) return "framework-hook"
   return "node-import"
 }
 

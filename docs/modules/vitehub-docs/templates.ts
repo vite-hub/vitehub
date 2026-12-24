@@ -3,7 +3,8 @@ import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { zipFiles } from "@vite-hub/ui/playground";
-import { initTemplateInfo, templateManifest, templatePnpmWorkspace, templateVersion, type BundledTemplate } from "../../../packages/cli/src/setup/init-template.ts";
+import { stringify } from "yaml";
+import { initTemplateInfo, templateDeclinedBuilds, templateManifest, templateVersion, type BundledTemplate } from "../../../packages/cli/src/setup/init-template.ts";
 
 export async function templateArchive(docsRoot: string, name: BundledTemplate) {
   const cwd = resolve(docsRoot, "../templates", initTemplateInfo[name].framework, name);
@@ -16,6 +17,6 @@ export async function templateArchive(docsRoot: string, name: BundledTemplate) {
       ? templateManifest(await readFile(file, "utf8"), name, templateVersion())
       : await readFile(file);
   }
-  files["pnpm-workspace.yaml"] ??= templatePnpmWorkspace[name];
+  files["pnpm-workspace.yaml"] ??= stringify({ allowBuilds: Object.fromEntries(templateDeclinedBuilds[name].map((id) => [id, false])) });
   return zipFiles(files, name);
 }

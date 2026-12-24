@@ -2,6 +2,7 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { invariantError } from "./invariant.ts"
 import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.ts"
 
+import type { ViteHubConsoleDocumentOverrideState } from "./console-document-origin.ts"
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
@@ -171,7 +172,19 @@ export interface ViteHubConsoleWebhooksView {
 
 export interface ViteHubConsoleWebhooksSection extends ViteHubConsoleSectionDescriptor<ViteHubConsoleWebhooksView> {}
 
+/**
+ * The visitors, page views, and events of the app. The Console calls the `analytics.*` operations of
+ * `@vite-hub/analytics` with the Console user. It has no build-time data.
+ */
+export interface ViteHubConsoleAnalyticsView {
+  kind: "analytics"
+  notice: string
+}
+
+export interface ViteHubConsoleAnalyticsSection extends ViteHubConsoleSectionDescriptor<ViteHubConsoleAnalyticsView> {}
+
 export type ViteHubConsoleSectionView =
+  | ViteHubConsoleAnalyticsView
   | ViteHubConsoleOperationView
   | ViteHubConsoleAuthView
   | ViteHubConsoleWebhooksView
@@ -356,6 +369,7 @@ export interface ViteHubConsoleDocumentEditorSection<TOptions = void> extends Vi
 export type ViteHubConsoleSectionContribution<TOptions = void> =
   | ViteHubConsoleAuthSection
   | ViteHubConsoleWebhooksSection
+  | ViteHubConsoleAnalyticsSection
   | ViteHubConsoleDefinitionCatalogSection<TOptions>
   | ViteHubConsoleRecordTableSection<TOptions>
   | ViteHubConsoleRuntimeRecordTableSection<TOptions>
@@ -366,6 +380,7 @@ export type ViteHubConsoleSectionContent =
   | { kind: "operation-view" }
   | { kind: "auth-management" }
   | { kind: "webhooks" }
+  | { kind: "analytics" }
   | { definitions: readonly ViteHubDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ViteHubConsoleRecord[] }
   | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup }
@@ -500,7 +515,7 @@ export interface ViteHubConsoleDocumentScheduled extends ViteHubConsoleDocumentS
   documents: ViteHubConsoleDocumentPublishExpectation[]
 }
 
-export interface ViteHubConsoleDocumentSummary {
+export interface ViteHubConsoleDocumentSummary extends ViteHubConsoleDocumentOverrideState {
   id: string
   path: string
   /** Value of the collection `titleField`, or the id. */
@@ -523,6 +538,8 @@ export interface ViteHubConsoleDocumentSummary {
   conflict?: ViteHubConsoleDocumentConflict
   /** The state of each translation, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /** Inside a tenant: the tenant hides this base document. */
+  hidden?: true
 }
 
 /** A document that changed on the published side and in the draft. */
@@ -572,7 +589,7 @@ export interface ViteHubConsoleDocumentPage {
 }
 
 /** One document as the editor opens it. */
-export interface ViteHubConsoleDocument {
+export interface ViteHubConsoleDocument extends ViteHubConsoleDocumentOverrideState {
   collection: string
   id: string
   path: string
@@ -1164,6 +1181,7 @@ export async function readViteHubConsoleSection<TOptions>(
 ): Promise<ViteHubConsoleSectionContent> {
   if (section.view.kind === "auth-management") return { kind: "auth-management" };
   if (section.view.kind === "webhooks") return { kind: "webhooks" }
+  if (section.view.kind === "analytics") return { kind: "analytics" }
   if (isViteHubConsoleDocumentEditorSection(section)) return { collections: [], kind: "document-editor" }
   if (isViteHubConsoleRuntimeSection(section)) {
     return { kind: "record-table", records: section.read ? [...await section.read(options)] : [] }
