@@ -12,6 +12,26 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, status, url }: { plugin: string, status: number, url: string }) => `[vitehub] The archive of plugin "${plugin}" at ${url} answered ${status}.`,
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
+    AGENT_PLUGIN_CODEX_HOME_REQUIRED: {
+      why: "[vitehub] codexDriver({ plugins }) requires a private Codex Home and a direct Codex launch.",
+      fix: "Set `isolated: true` on codexDriver(), and remove `launch`, `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
+    },
+    AGENT_PLUGIN_CODEX_HOOKS_UNLISTED: {
+      why: ({ problem }: { problem: string }) => `[vitehub] The Codex app server did not list the hooks: ${problem}`,
+      fix: "Update the Codex CLI to a version whose `codex app-server` answers `hooks/list`.",
+    },
+    AGENT_PLUGIN_CODEX_INSTALL_FAILED: {
+      why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] Codex could not install plugin "${plugin}": ${problem}`,
+      fix: "Check that the Codex CLI supports `codex plugin add` and that the plugin name in plugin.json is a valid Codex plugin name.",
+    },
+    AGENT_PLUGIN_CODEX_NOT_LOADED: {
+      why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
+      fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
+    },
+    AGENT_PLUGIN_CODEX_SELECTION_INVALID: {
+      why: "[vitehub] codexDriver({ plugins }) requires an array of non-empty string keys.",
+      fix: "Pass an array of plugin keys from `agentPlugins()`.",
+    },
     AGENT_PLUGIN_COMMAND_INVALID: {
       why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
       fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",

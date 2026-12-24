@@ -118,6 +118,7 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignoreBinaries: ["codex"],
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
