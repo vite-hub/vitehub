@@ -506,8 +506,6 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
 }
 
 async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, peers: "required" | "mixed" = "required") {
-  // Mixed fixtures omit one external peer. Supply transitive workspace peers from tarballs
-  // so pnpm never needs a freshly published registry version to satisfy them.
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
