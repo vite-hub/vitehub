@@ -703,11 +703,12 @@ function hasPendingToolApproval(value: unknown): boolean {
   })
 }
 
-function cloneStreamTextResult<T extends object>(result: T, streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown> }): T {
-  return cloneWithPropertyDescriptors(result, Object.fromEntries(Object.entries(streams).map(([key, stream]) => [
-    key,
-    teeingAsyncIterableStreamDescriptor(stream),
-  ])))
+function cloneStreamTextResult<T extends object>(result: T, state: { usage?: unknown }, streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown> }): T {
+  const usage = (key: string) => ({ configurable: true, enumerable: true, get: () => state.usage ?? Reflect.get(result, key) })
+  return cloneWithPropertyDescriptors(result, {
+    ...Object.fromEntries(Object.entries(streams).map(([key, stream]) => [key, teeingAsyncIterableStreamDescriptor(stream)])),
+    usage: usage("usage"), totalUsage: usage("totalUsage"),
+  })
 }
 
 function withWorkspaceFallbackFullStream(
@@ -715,6 +716,7 @@ function withWorkspaceFallbackFullStream(
   model: ToolLoopAgentSettings["model"],
   context: AgentAdapterRunContext,
   maxToolResults: number,
+  state: { usage?: unknown },
   capturedEvidence?: () => string[],
   fallbackPrompt?: () => string,
 ): AsyncIterable<unknown> {
@@ -763,12 +765,14 @@ function withWorkspaceFallbackFullStream(
     const capture = createUsageCapture(context.executionBudget)
     const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, capture, fallbackPrompt)
     const usage = await capture.usage ?? await synthesized?.result.totalUsage
+    const finish = workspaceFallbackFinishEvent(finishEvent, usage, Boolean(synthesized))
+    if (usage) state.usage = Promise.resolve(finish.usage)
     if (synthesized) {
       yield* workspaceFallbackTextEvents(synthesized.text)
-      yield workspaceFallbackFinishEvent(finishEvent, usage)
+      yield finish
       return
     }
-    if (finishEvent) yield usage ? workspaceFallbackFinishEvent(finishEvent, usage, false) : finishEvent
+    if (finishEvent) yield usage ? finish : finishEvent
   })()
 }
 
@@ -781,24 +785,25 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
   fallbackPrompt?: () => string,
 ): T | AsyncIterable<unknown> {
   if (!fallback.enabled) return result
+  const state: { usage?: unknown } = {}
   const stream = result.stream
   const fullStream = result.fullStream
   if (stream || fullStream) {
     const wrappedStream = stream
-      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
       : undefined
     const wrappedFullStream = fullStream
       ? fullStream === stream && wrappedStream
         ? wrappedStream
-        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
       : undefined
-    return cloneStreamTextResult(result as object, {
+    return cloneStreamTextResult(result, state, {
       ...(wrappedStream ? { stream: wrappedStream } : {}),
       ...(wrappedFullStream ? { fullStream: wrappedFullStream } : {}),
-    }) as T
+    })
   }
   if (isAsyncIterable(result)) {
-    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
   }
   return result
 }
@@ -1279,7 +1284,6 @@ function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginH
   if (!invocationId && !hooks) return {}
   let plugins: PluginHookTurn | undefined
   const steering = openModelSteering(invocationId, {
-    acceptedSteering: texts => plugins?.acceptedSteering(texts),
     review: hooks && (text => plugins!.review(text)),
   })
   plugins = hooks && openPluginHookTurn(hooks, {

@@ -17,7 +17,8 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const pendingContext: string[] = []
   effective.push({ role: "assistant", content: "prefill" })
   let replacementMessages: typeof effective | undefined
-  const prepared = preparePluginCalls({ submit }, () => ({
+  const reviewedPrompt = vi.fn()
+  const prepared = preparePluginCalls({ submit, reviewedPrompt }, () => ({
     messages: replacementMessages,
     prepareStep: () => ({ messages: effective }),
     tools: { unchanged, lookup: replacement },
@@ -59,6 +60,7 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   effective[0] = { role: "user", content: "edited" }
   effective.push({ role: "assistant", content: "answer" })
   await first.prepareStep({ ...options, stepNumber: 1, messages: [...tail] })
+  expect(reviewedPrompt).toHaveBeenLastCalledWith(["edited", "context"])
   expect(setup).toHaveBeenCalledTimes(1)
   expect(submit).toHaveBeenLastCalledWith("edited")
   expect(prepared.reviewedInput.messages?.[0]?.content).toBe("edited")

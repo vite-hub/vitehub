@@ -43,7 +43,7 @@ export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
   pendingContext: string[]
-  acceptedSteering: (texts: string[]) => void
+  reviewedPrompt: (texts: string[]) => void
   fallbackPrompt: () => string
   submit: (prompt: string) => Promise<void>
   review: (prompt: string) => Promise<PluginPromptReview>
@@ -98,10 +98,9 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
-  const fallback: string[] = []
+  let fallback: string[] = []
   const pendingContext: string[] = []
   function addContext(texts: string[]) {
-    fallback.push(...texts)
     pendingContext.push(...texts)
     options.addContext(texts)
   }
@@ -113,13 +112,12 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
   return {
     pendingContext,
-    acceptedSteering(texts) { fallback.push(...texts) },
-    fallbackPrompt: () => fallback.join("\n\n"),
+    reviewedPrompt(texts) { fallback = texts },
+    fallbackPrompt: () => [...fallback, ...pendingContext].join("\n\n"),
     async submit(prompt) {
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      fallback.push(prompt)
       addContext([...started, ...reviewed.context])
     },
     review,
@@ -178,7 +176,7 @@ export function pluginReminderMessages(transcript: object, messages: ModelMessag
 }
 
 /** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
-export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
   initialMessages = [], setup, pendingContext = [],
 }: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
   const lastUser = initialMessages.findLastIndex(message => message.role === "user")
@@ -203,6 +201,7 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prep
       const effective = steered?.messages ?? messages
       pendingContext.length = 0
       reviewedTexts = userTexts(effective)
+      plugins.reviewedPrompt(changedUserTexts(priorTexts, reviewedTexts))
       reviewedInput.messages = effective
       reviewedHistory.set(context, effective)
       return { ...prepared, messages: effective }
