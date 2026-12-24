@@ -236,9 +236,12 @@ const list = useAgentInvocations({
 const selectedSummary = computed(() =>
   list.invocations.value.find((invocation) => invocation.id === selectedInvocationId.value),
 );
+const deletedInvocations = createConsoleInvocationDeletion();
+const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
+const firstMatchingInvocation = computed(() => list.invocations.value.find(item => matchesOrigin(item.origin) && !deletedInvocations.has(item.id)));
 const { selectAgentName } = useConsoleSessionBootstrap({
   agentNames: sessionAgentNames,
-  firstInvocation: computed(() => list.invocations.value[0]),
+  firstInvocation: firstMatchingInvocation,
   initialBootstrapPending,
   isUsageRoute,
   isLoading: list.isLoading,
@@ -315,7 +318,7 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     status: invocation.status,
     title: agentInvocationTitle(invocation),
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
-  })).filter(item => matchesSessionSearch(item) && (!selectedOrigin.value || item.origin === selectedOrigin.value)),
+  })).filter(item => matchesSessionSearch(item) && matchesOrigin(item.origin)),
 );
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
@@ -599,8 +602,6 @@ async function selectStartedInvocation(invocation: { agent: string; id: string }
   scheduleInvocationListRefresh();
 }
 
-const deletedInvocations = createConsoleInvocationDeletion();
-
 async function removeDeletedInvocation(id: string): Promise<void> {
   const agentName = selectedAgentName.value;
   const selected = selectedInvocationId.value === id || routeInvocation.value === id;
@@ -865,7 +866,7 @@ function updatePageVisibility(): void {
 }
 
 watch(
-  [routeInvocation, routeAgent, () => list.invocations.value.find(invocation => !deletedInvocations.has(invocation.id)), selectedAgentName, isUsageRoute],
+  [routeInvocation, routeAgent, firstMatchingInvocation, selectedAgentName, isUsageRoute],
   async (
     [requestedInvocation, requestedAgent, firstInvocation, agentName, usageRoute],
   ) => {

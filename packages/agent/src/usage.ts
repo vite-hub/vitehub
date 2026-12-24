@@ -130,7 +130,7 @@ export interface AgentUsageSummary {
   sessions: AgentUsageSession[]
   sessionCount: number
   costSupported: boolean
-  agents: Array<AgentUsageTotals & { agent: string }>
+  agents: Array<AgentUsageTotals & { agent: string, errors?: number, models?: string[] }>
   runs: AgentUsageRun[]
   cursor?: string
   expensive: AgentUsageRun[]
@@ -714,7 +714,17 @@ function usageRun(row: AgentUsageRow): AgentUsageRun {
   return { id: row.id, agent: row.agentName, status: row.status, at: row.at, ...(row.usage ? { usage: row.usage } : {}) }
 }
 
+function agentEvidence() {
+  const values = new Map<string, { errors: number, models: Set<string> }>()
+  return (agent: string) => {
+    const entry = values.get(agent) ?? { errors: 0, models: new Set<string>() }
+    values.set(agent, entry)
+    return entry
+  }
+}
+
 interface UsageParts {
+  evidence: ReturnType<typeof agentEvidence>
   agents: Map<string, AgentUsageTotal>
   bucketModels: Map<string, Map<string, AgentUsageTotal>>
   buckets: Map<string, AgentUsageTotal>
@@ -740,7 +750,7 @@ function usageSummary(parts: UsageParts, options: AgentUsageQuery, period: Agent
     sessions: sessions.map(rowSession),
     sessionCount: parts.sessionCount,
     costSupported: totals.pricedInvocations > 0,
-    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, ...publicUsageTotals(total) })),
+    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, errors: parts.evidence(agent).errors, models: [...parts.evidence(agent).models].sort(), ...publicUsageTotals(total) })),
     runs: sessions.filter(row => !row.missing).map(usageRun),
     ...(page.length > 50 && last ? { cursor: agentUsageCursor(options, to, last) } : {}),
     expensive: parts.expensive,
@@ -769,6 +779,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
   const models = new Map<string, AgentUsageTotal>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const selected: AgentUsageRow[] = []
   let partial = false
@@ -781,6 +792,9 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
 
   for (const row of rows) {
     if (!matchesAgentUsageQuery(row, options, period)) continue
+    const entry = evidence(row.agentName)
+    if (row.status === "failed") entry.errors++
+    if (!row.usage && row.configuredModel) entry.models.add(row.configuredModel)
     const bucket = bucketStart(row.at, period.window.bucket)
     if (row.missing) {
       if (bucket) {
@@ -806,6 +820,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
     addUsage(totals, usage)
     add(buckets, bucket, usage)
     for (const [model, call] of modelUsage(usage)) {
+      entry.models.add(model)
       add(models, model, call)
       const periodModels = bucketModels.get(bucket) ?? new Map<string, AgentUsageTotal>()
       add(periodModels, model, call)
@@ -817,6 +832,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const { after } = period
   return usageSummary({
     agents,
+    evidence,
     bucketModels,
     buckets,
     expensive: selected
@@ -925,6 +941,7 @@ export async function readAgentUsage(
   let partial = false
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const models = new Map<string, AgentUsageTotal>()
   const page: AgentUsageRow[] = []
@@ -939,11 +956,15 @@ export async function readAgentUsage(
       partial = Number(data.partial ?? 0) === 1
     }
     else if (row.kind === "bucket") buckets.set(key, sqlUsageTotal(data))
-    else if (row.kind === "agent") agents.set(key, sqlUsageTotal(data))
+    else if (row.kind === "agent") {
+      agents.set(key, sqlUsageTotal(data))
+      evidence(key).errors = Number(data.errors ?? 0)
+    }
+    else if (row.kind === "agentModel") evidence(key).models.add(model)
     else if (row.kind === "model") models.set(model, sqlUsageTotal(data))
     else if (row.kind === "bucketModel") bucketModels.set(key, (bucketModels.get(key) ?? new Map()).set(model, sqlUsageTotal(data)))
     else if (row.kind === "page") page.push(sqlUsageRow(data))
     else if (row.kind === "expensive") expensive.push(usageRun(sqlUsageRow(data)))
   }
-  return usageSummary({ agents, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
+  return usageSummary({ agents, evidence, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
 }

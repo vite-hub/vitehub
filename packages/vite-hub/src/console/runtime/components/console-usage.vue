@@ -136,7 +136,7 @@ const providerStatusSchema = v.object({
 const usageSummarySchema = v.object({
   available: v.boolean(),
   costSupported: v.boolean(),
-  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string() })),
+  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string(), errors: v.optional(v.number()), models: v.optional(v.array(v.string())) })),
   sessions: v.array(usageSessionSchema),
   sessionCount: v.number(),
   runs: v.array(usageRunSchema),
@@ -642,7 +642,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                     </tr>
                   </tbody>
                 </table>
-                <p v-if="summary.cursor" class="mt-2 text-xs text-muted">Models and errors cover the newest sessions only.</p>
+                <p v-if="summary.agents.some(row => !row.models)" class="mt-2 text-xs text-muted">Models and errors cover the loaded sessions only.</p>
               </section>
 
               <section v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0" aria-label="Tokens by type">

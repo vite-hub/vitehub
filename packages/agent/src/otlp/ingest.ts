@@ -108,9 +108,10 @@ export async function ingestOtlpTraces(
     const updatedAt = spans.reduce((latest, span) => span.endTime > latest ? span.endTime : latest, spans[0]!.endTime)
     const agentName = spans.map(otlpAgentName).find(name => name !== undefined)
     const threadId = spans.map(otlpConversationId).find(id => id !== undefined)
+    const harness = otlpHarness(spans, agentName)
     const record: Omit<AgentInvocationRecord, "cursor"> = {
       ...(agentName ? { agentName: agentName.slice(0, 512) } : {}),
-      annotations: { "otlp.harness": otlpHarness(spans, agentName) },
+      annotations: { "otlp.harness": harness },
       completedAt: updatedAt,
       createdAt,
       id: runId,
@@ -127,7 +128,7 @@ export async function ingestOtlpTraces(
       .flatMap(span => spanObservations(span, runId, options.content))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
     for (const appendObservation of observations) {
-      await store.update(runId, { appendObservation, timestamp: appendObservation.timestamp })
+      await store.update(runId, { appendObservation, otlpHarness: harness, timestamp: appendObservation.timestamp })
     }
     runIds.push(runId)
     acceptedSpans += spans.length

@@ -122,11 +122,10 @@ describe("Console Usage page", () => {
   it("lists each Agent with its models, tokens and failed sessions", async () => {
     responses.push(summary({
       agents: [
-        { ...totals({ cachedInputTokens: 640, inputTokens: 1_900, invocations: 2, outputTokens: 210 }), agent: "claude-code" },
+        { ...totals({ cachedInputTokens: 640, inputTokens: 1_900, invocations: 2, outputTokens: 210 }), agent: "claude-code", errors: 1, models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
         { ...totals({ invocations: 1, inputTokens: 50, outputTokens: 5 }), agent: "bot" },
       ],
       sessions: [
-        { ...session("a"), agent: "claude-code", models: ["claude-sonnet-5-5"], status: "failed" },
         { ...session("b"), agent: "claude-code", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
         { ...session("c"), models: ["gpt-5.6"] },
       ],

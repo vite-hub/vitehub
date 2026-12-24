@@ -340,12 +340,12 @@ callPairTotals AS MATERIALIZED (
   SELECT callPairSums.*, ${carried("sum", "cost")} FROM callPairSums
 ),
 pairs AS MATERIALIZED (
-  SELECT bucket, modelKey AS model,
+  SELECT id, bucket, modelKey AS model,
     ${metrics.map(metric => `CASE WHEN ${metric}Count = n THEN ${metric} END AS ${metric}`).join(", ")},
     costCount = n AS hasCost, estimated AS costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, ${strippedScale("cost")} AS costScale
   FROM callPairTotals
   UNION ALL
-  SELECT bucket, COALESCE(model, 'Unknown model'), ${metrics.join(", ")}, hasCost, costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, pairScale
+  SELECT id, bucket, COALESCE(model, 'Unknown model'), ${metrics.join(", ")}, hasCost, costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, pairScale
   FROM costed WHERE defined AND callCount = 0
 ),
 page AS MATERIALIZED (
@@ -363,7 +363,9 @@ SELECT * FROM (
       EXISTS (SELECT 1 FROM recordedCost WHERE usd IS NULL AND (${validDecimal("usdText")}))) AS data
   FROM costed
   UNION ALL SELECT 'bucket', bucket, NULL, ${totalsObject()} FROM costed GROUP BY bucket
-  UNION ALL SELECT 'agent', agent, NULL, ${totalsObject()} FROM costed GROUP BY agent
+  UNION ALL SELECT 'agent', agent, NULL, json_insert(${totalsObject()}, '$.errors', SUM(status = 'failed')) FROM costed GROUP BY agent
+  UNION ALL SELECT DISTINCT 'agentModel', agent, pairs.model, '{}' FROM pairs JOIN costed USING (id)
+  UNION ALL SELECT DISTINCT 'agentModel', agent, model, '{}' FROM costed WHERE NOT defined AND model IS NOT NULL
   UNION ALL SELECT 'model', NULL, model, ${totalsObject()} FROM pairs GROUP BY model
 )
 UNION ALL SELECT * FROM (

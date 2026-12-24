@@ -128,6 +128,7 @@ describe("readAgentUsage()", { timeout: 60_000 }, () => {
     const query = { now, search: "split-trace" }
     const { period, summary } = await expected(store, query)
     const result = await readAgentUsage(client, query, period)
+    expect(result.agents).toMatchObject([{ errors: 1, models: ["small"] }])
     expect(result.sessions).toMatchObject([{ partial: true, totals: { inputTokens: 19, outputTokens: 2, totalTokens: 21 } }])
     expect(result.partial).toBe(true)
     expect(withoutTime(result)).toEqual(withoutTime(summary))

@@ -100,7 +100,7 @@ describe("ingestOtlpTraces", () => {
     expect((await read()).usage?.totalTokens).toBe(17)
     if (!rootFirst) await ingestOtlpTraces(store, root)
     await ingestOtlpTraces(store, chat)
-    expect(await read()).toMatchObject({ incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
+    expect(await read()).toMatchObject({ status: "failed", incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
   })
 
   it("normalizes GenAI semantic convention spans", async () => {
@@ -147,11 +147,15 @@ describe("ingestOtlpTraces", () => {
   it("names the harness from span names and the Agent name", async () => {
     const store = createMemoryAgentInvocationStore()
     const harness = async (id: string, name: string, attributes: Record<string, string> = {}) => {
-      await ingestOtlpTraces(store, JSON.stringify(payload([span({ attributes, name, spanId: "00000000000000b1", traceId: id })], { "service.name": attributes["gen_ai.agent.name"] ?? "demo" })))
+      await ingestOtlpTraces(store, JSON.stringify(payload([span({ attributes, name, spanId: name === "ai.streamText" ? "00000000000000b2" : "00000000000000b1", traceId: id })], { "service.name": attributes["gen_ai.agent.name"] ?? "demo" })))
       return (await readRun(store, `otlp_${id}`)).annotations?.["otlp.harness"]
     }
     expect(await harness("1".repeat(32), "claude_code.interaction")).toBe("claude-code")
+    expect(await harness("5".repeat(32), "invoke_agent")).toBe("otlp")
+    expect(await harness("5".repeat(32), "ai.streamText")).toBe("ai-sdk")
+    expect(await harness("5".repeat(32), "invoke_agent")).toBe("ai-sdk")
     expect(await harness("2".repeat(32), "ai.streamText")).toBe("ai-sdk")
+    expect(await harness("2".repeat(32), "invoke_agent")).toBe("ai-sdk")
     expect(await harness("3".repeat(32), "invoke_agent pi", { "gen_ai.agent.name": "pi", "gen_ai.operation.name": "invoke_agent" })).toBe("pi")
     expect(await harness("4".repeat(32), "invoke_agent", { "gen_ai.operation.name": "invoke_agent" })).toBe("otlp")
   })

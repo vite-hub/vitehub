@@ -1,3 +1,4 @@
+import type { OtlpHarness } from "./otlp/dialects.ts"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
@@ -206,6 +207,7 @@ export interface AgentInvocationStoreCreateResult {
 }
 
 export interface AgentInvocationStoreUpdateInput {
+  otlpHarness?: OtlpHarness
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
@@ -1686,6 +1688,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
   if (!isAppend && input.observation?.attributes?.[APPENDED_OBSERVATION_ATTRIBUTE] === true) {
@@ -1829,6 +1832,18 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     ...(status === "cancelled" && !isAppend && !record.cancelledAt ? { cancelledAt: input.timestamp } : {}),
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
+  }
+  if (otlpHarness) {
+    const current = record.annotations?.["otlp.harness"]
+    const priority = ["otlp", "pi", "ai-sdk", "claude-code"]
+    if (priority.indexOf(otlpHarness) > priority.indexOf(String(current))) {
+      updated.annotations = { ...updated.annotations, "otlp.harness": otlpHarness }
+    }
+    if (incoming?.name === "agent.invocation.error") {
+      updated.status = "failed"
+      updated.failedAt = incoming.timestamp
+      updated.completedAt = incoming.timestamp
+    }
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending

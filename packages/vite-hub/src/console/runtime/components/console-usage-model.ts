@@ -179,9 +179,9 @@ export interface ConsoleUsageAgentRow extends ConsoleUsageEvidence {
   models: string[];
 }
 
-/** Joins the per-Agent totals with the models and failures of the loaded sessions. Busiest Agent first. */
+/** Uses loaded sessions only for servers without per-Agent model and failure totals. Busiest Agent first. */
 export function consoleUsageAgentOverview(
-  agents: readonly (ConsoleUsageEvidence & { agent: string })[],
+  agents: readonly (ConsoleUsageEvidence & { agent: string; errors?: number; models?: string[] })[],
   sessions: readonly { agent: string; models: readonly string[]; status: string }[],
 ): ConsoleUsageAgentRow[] {
   return agents
@@ -189,8 +189,8 @@ export function consoleUsageAgentOverview(
       const own = sessions.filter((session) => session.agent === row.agent);
       return {
         ...row,
-        errors: own.filter((session) => session.status === "failed").length,
-        models: [...new Set(own.flatMap((session) => session.models))].sort(),
+        errors: row.errors ?? own.filter((session) => session.status === "failed").length,
+        models: row.models ?? [...new Set(own.flatMap((session) => session.models))].sort(),
       };
     })
     .sort((left, right) => right.invocations - left.invocations || left.agent.localeCompare(right.agent));
