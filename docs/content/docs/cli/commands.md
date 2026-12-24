@@ -36,11 +36,13 @@ pnpm vitehub --help
 ```txt [Output]
 Usage: vitehub <namespace> <feature> [args...]
        vitehub <command> [args...]
+Put --team <id|slug> before the command to select a Console team.
+Run `vitehub <command> --help` for the details of a command.
 
 Project:
-  catalog     List every ViteHub feature and how each host supports it. Needs no project.
-  status      Show the host, the enabled features, and what each one still needs. Reads the config without running it.
-  drain       Drain a running Node server before it stops, for systemd ExecStop. Needs no project.
+  catalog     List every ViteHub feature and how each host supports it.
+  status      Show the host, the features, and the live deployment of this project.
+  drain       Drain a running Node server before it stops, for systemd ExecStop.
 
 Available namespaces:
   workspace   Workspace development workflows and retained history.
@@ -71,12 +73,19 @@ Available namespaces:
   types       Generate ViteHub TypeScript declarations.
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
-  choices     List the Choices of the app and run one with a text. Does not load the project config.
-  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox. Does not load the project config.
-  inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
+  choices     List the Choices of the app and run one with a text.
+  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox.
+  inspect     Inspect what ViteHub resolves for this app.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
+
+Console account:
+  login       Sign in to a ViteHub Console and save an API key for this machine.
+  whoami      Show the person, the key, and the team that Console calls act as.
+  apps        Manage the apps of your team in the ViteHub Console.
 ```
+
+Root help shows the first sentence of each description. `vitehub <command> --help` shows all of it. The commands of a ViteHub Console account come last. A mistyped command or feature names the closest one, such as `deploy` for `vitehub deplyo`.
 
 ## Commands
 

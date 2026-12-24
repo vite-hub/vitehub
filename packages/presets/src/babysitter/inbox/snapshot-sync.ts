@@ -2,7 +2,7 @@ import * as v from 'valibot'
 import { parseEvidence, parsePullRequest, type GitHubReviewThread, type GitHubEvidence, type GitHubDelivery, type GitHubPullRequestRecord } from './types.ts'
 import { createHash } from 'node:crypto'
 import { type Claim, type PullRequestInbox, type Snapshot, type SnapshotPatch } from './store.ts'
-import { repoRef, type GitHubProvider } from '@vite-hub/forge'
+import { NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
@@ -145,10 +145,16 @@ export async function reconcileOneSnapshot(inbox: PullRequestInbox, read: ReadGi
   await probeSnapshot(inbox, read, s, now, readThreads, activityAuthors, signal)
 }
 
-async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, s: Snapshot, now: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<void> {
+async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, s: Snapshot, now: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal, leftOpenList = false): Promise<void> {
   signal?.throwIfAborted()
   await inbox.setMeta(`snapshot-probe:${s.repository}:${s.number}`, now + 15 * 60_000, signal)
-  const snapshot = await readSnapshot(read, s.repository, s.number, readThreads, activityAuthors, signal)
+  let snapshot: Awaited<ReturnType<typeof readSnapshot>>
+  try {
+    snapshot = await readSnapshot(read, s.repository, s.number, readThreads, activityAuthors, signal)
+  } catch (error) {
+    if (!leftOpenList || !s.pr || !(error instanceof NotFoundError)) throw error
+    snapshot = { pr: { ...s.pr, state: 'closed' } }
+  }
   signal?.throwIfAborted()
   if (snapshot.threads) await inbox.refreshThreads(s, snapshot.threads, signal)
   const ingest = async (event: string, payload: GitHubDelivery) => {
@@ -375,7 +381,7 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
   await runBounded(selected, probeConcurrency, async ({ key, repository, number, pending, snapshot }) => {
     await inbox.setMeta(key, { ...pending, retryAt: now + 2 * 60_000 } satisfies PendingChange, signal)
     probed++
-    await probeSnapshot(inbox, read, snapshot, now, readThreads, activityAuthors, signal)
+    await probeSnapshot(inbox, read, snapshot, now, readThreads, activityAuthors, signal, pending.fingerprint === 'closed')
     signal?.throwIfAborted()
     await inbox.setMeta(`change-fingerprint:${repository}:${number}`, pending.fingerprint, signal)
     signal?.throwIfAborted()

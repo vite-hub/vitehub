@@ -75,6 +75,8 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     holder.runtime = makeRuntime(db, () => {}, { fetch: fetcher }).runtime
     const [a, b] = await Promise.all([holder.runtime.checkout(order()), holder.runtime.checkout(order())])
     expect(a[1]!.session).toBe(b[1]!.session)
+    expect(a[1]!.url).toBe(`https://checkout.stripe.com/c/pay/${a[1]!.session}`)
+    expect(b[1]!.url).toBe(a[1]!.url)
     expect(new Set(seen.keys).size).toBe(1)
     expect(seen.keys[0]).toMatch(/^vitehub-payments:[0-9a-f]{24}:1:[0-9a-f]{24}$/)
     expect(seen.rowsAtCall.every(Boolean)).toBe(true)
@@ -82,6 +84,26 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     expect(third).toEqual(a[1])
     expect(fetcher.mock.calls.length).toBeLessThanOrEqual(2)
     expect((await holder.runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: a[1]!.session })
+  })
+
+  it("a late checkout response preserves processing", async () => {
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let calls = 0
+    const fetcher = vi.fn(async () => {
+      if (calls++ === 0) await held
+      return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_800_086_400 })
+    })
+    const { runtime } = makeRuntime(await open(), () => {}, { fetch: fetcher })
+    const late = runtime.checkout(order())
+    await vi.waitFor(() => expect(calls).toBe(1))
+    const [, first] = await runtime.checkout(order())
+    expect(first?.url).toBe("https://checkout.stripe.com/c/pay/cs_test_1")
+    await runtime.fetch(await signedRequest(completed("cs_test_1", { payment_status: "unpaid" })))
+    release()
+    expect((await late)[0]).toMatchObject({ code: "PAYMENTS_PROCESSING" })
+    expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_PROCESSING" })
   })
 
   it("refuses a paid order and an order with another price", async () => {
@@ -115,12 +137,13 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const onPaid = vi.fn()
     const { runtime } = makeRuntime(await open(), onPaid)
     const [, checkout] = await runtime.checkout(order())
-    expect(checkout!.url.startsWith(`/_vitehub/payments/local/${checkout!.session}?`)).toBe(true)
-    const page = await runtime.fetch(new Request(`https://shop.test${checkout!.url}`))
+    expect(checkout!.url.startsWith(`https://shop.test/_vitehub/payments/local/${checkout!.session}?`)).toBe(true)
+    const page = await runtime.fetch(new Request(checkout!.url))
     const html = await page.text()
     expect(html).toContain("Printed book")
-    expect(html).toContain(`action="${checkout!.url.replaceAll("&", "&#38;")}"`)
-    const paid = await runtime.fetch(new Request(`https://shop.test${checkout!.url}`, { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
+    const { pathname, search } = new URL(checkout!.url)
+    expect(html).toContain(`action="${`${pathname}${search}`.replaceAll("&", "&#38;")}"`)
+    const paid = await runtime.fetch(new Request(checkout!.url, { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
     expect(paid.status).toBe(303)
     expect(paid.headers.get("location")).toBe(`https://shop.test/done?s=${checkout!.session}`)
     expect(onPaid).toHaveBeenCalledOnce()
@@ -280,8 +303,10 @@ it("drops the Stripe options that would change the charge or the order fields", 
       "metadata[vitehub_order]": "other",
       "payment_intent_data": { description: "Book order", metadata: { vitehub_created_at: "1", campaign: "spring" } },
       "payment_intent_data[metadata][vitehub_order]": "other",
+      "after_expiration": { recovery: { enabled: true, allow_promotion_codes: true } },
     },
   })
+  expect([...form.keys()].filter(key => key.startsWith("after_expiration"))).toEqual([])
   expect([...form.keys()].filter(key => key.startsWith("line_items")).sort()).toEqual([
     "line_items[0][price_data][currency]",
     "line_items[0][price_data][product_data][name]",
