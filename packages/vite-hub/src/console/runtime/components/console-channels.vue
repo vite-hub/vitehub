@@ -8,6 +8,7 @@ import type { LocationQueryValue } from "vue-router";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import { saveConsoleFile } from "../client/download";
 import { requestConsole } from "../client/request";
 import { queryText, useConsoleQuery } from "../client/route-query";
 import { consoleMountBase, consoleMountPath, encodeAgentRouteParam } from "../console-route";
@@ -353,15 +354,6 @@ function invocationRoute(message: MessageRow): string | undefined {
     : undefined;
 }
 
-function save(name: string, type: string, parts: BlobPart[]): void {
-  const url = URL.createObjectURL(new Blob(parts, { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 async function download(format: "json" | "markdown"): Promise<void> {
   const entry = selected.value;
   const thread = selectedThread.value;
@@ -374,8 +366,8 @@ async function download(format: "json" | "markdown"): Promise<void> {
     const name = text(value.filename) ?? (format === "json" ? "history.json" : "conversation.md");
     if (format === "json") {
       const archive = inlineChannelArchiveMedia(record(JSON.parse(text(value.text) ?? "{}")) as { messages: Record<string, unknown>[] }, list(value.media).map(file => ({ base64: text(file.base64) ?? "", path: text(file.path) ?? "" })));
-      save(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
-    } else save(name, "text/markdown", [text(value.text) ?? ""]);
+      saveConsoleFile(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
+    } else saveConsoleFile(name, "text/markdown", [text(value.text) ?? ""]);
   } catch (failure) {
     error.value = failure;
   } finally {

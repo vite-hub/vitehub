@@ -12,6 +12,7 @@
   },
   "include": [
     "src/console/runtime/components/invocation/**/*.ts",
+    "src/console/runtime/client/download.ts",
     "src/console/ui.ts",
     "src/page/**/*.ts",
     "../ui/src/standalone/virtual.d.ts",
