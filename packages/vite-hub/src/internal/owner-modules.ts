@@ -89,6 +89,13 @@ const [
   importOptionalOwner("@vite-hub/workspace", () => import("@vite-hub/workspace/vite")),
 ])
 
+export const flagsImports = {
+  runtime: "vite-hub/flags/runtime",
+  operations: "vite-hub/flags/operations",
+  database: "vite-hub/flags/database",
+  types: "vite-hub/flags",
+}
+
 export const ownerModules = {
   agentVite,
   analyticsVite,

@@ -33,7 +33,8 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
+import { generatedOwnerPackageNames } from "./internal/generated-owner-packages.ts"
+import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
@@ -159,7 +160,6 @@ export type { WebContainerOptions } from "@vite-hub/web-container/vite"
 export type { WorkflowOptions } from "@vite-hub/workflow"
 export type { WorkspaceOptions } from "@vite-hub/workspace"
 
-type FrameworkDependencyName = Extract<keyof typeof frameworkPackageManifest.dependencies | keyof typeof frameworkPackageManifest.peerDependencies, `@vite-hub/${string}`>
 type DeploymentServicesManifest = Record<DeploymentService, object>
 
 function resolveServerOptions(config: ResolvedConfig) {
@@ -176,58 +176,6 @@ function resolveServerOptions(config: ResolvedConfig) {
     preserveSymlinks: serverResolve?.preserveSymlinks ?? false,
   }
 }
-
-const generatedOwnerPackageAccess = {
-  "@vite-hub/agent": true,
-  "@vite-hub/analytics": true,
-  "@vite-hub/auth": true,
-  "@vite-hub/blob": true,
-  "@vite-hub/bundle": false,
-  "@vite-hub/browser": true,
-  "@vite-hub/sandbox": true,
-  "@vite-hub/channels": true,
-  "@vite-hub/cli": false,
-  "@vite-hub/cms": true,
-  "@vite-hub/comments": true,
-  "@vite-hub/compress": true,
-  "@vite-hub/connections": true,
-  "@vite-hub/content": true,
-  "@vite-hub/daemon": true,
-  "@vite-hub/database": true,
-  "@vite-hub/choices": true,
-  "@vite-hub/device": false,
-  "@vite-hub/docs": true,
-  "@vite-hub/email": true,
-  "@vite-hub/env": true,
-  "@vite-hub/forge": true,
-  "@vite-hub/flags": true,
-  "@vite-hub/forms": true,
-  "@vite-hub/gateways": true,
-  "@vite-hub/i18n": true,
-  "@vite-hub/kv": true,
-  "@vite-hub/markdown-template": true,
-  "@vite-hub/mcp": true,
-  "@vite-hub/payments": true,
-  "@vite-hub/presets": true,
-  "@vite-hub/quotas": true,
-  "@vite-hub/queue": true,
-  "@vite-hub/rate-limit": true,
-  "@vite-hub/realtime": true,
-  "@vite-hub/runtime": true,
-  "@vite-hub/schedule": true,
-  "@vite-hub/shell": true,
-  "@vite-hub/source": true,
-  "@vite-hub/sync": true,
-  "@vite-hub/ui": true,
-  "@vite-hub/web-container": false,
-  "@vite-hub/webhooks": true,
-  "@vite-hub/workflow": true,
-  "@vite-hub/workspace": true,
-} satisfies Record<FrameworkDependencyName, boolean>
-
-const generatedOwnerPackageNames = Object.entries(generatedOwnerPackageAccess)
-  .filter(([, allowed]) => allowed)
-  .map(([name]) => name)
 
 let generatedOwnerProviderImportAliases: Record<string, string> | undefined
 
@@ -2056,13 +2004,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
-    imports: {
-      runtime: "vite-hub/flags/runtime",
-      operations: "vite-hub/flags/operations",
-      database: "vite-hub/flags/database",
-      databases: "@vite-hub/database/runtime/registry",
-      types: "vite-hub/flags",
-    },
+    imports: flagsImports,
   }))
   if (options.analytics) {
     plugins.push(requireOptionalOwner(ownerModules.analyticsVite, "analytics").hubAnalytics({
@@ -2145,7 +2087,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.quotasVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

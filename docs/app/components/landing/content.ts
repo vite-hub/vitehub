@@ -560,7 +560,8 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
   { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
-  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms", "flags", "analytics"] },
+  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress"] },
+  { label: "Product", ids: ["forms", "flags", "analytics"] },
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },

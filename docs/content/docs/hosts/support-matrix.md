@@ -152,7 +152,6 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 <!-- support-matrix:nuxt:start -->
 | Package | Node build | Node dev | Cloudflare build | Cloudflare dev |
 | --- | --- | --- | --- | --- |
-| `flags` | Tested | Tested | Tested | Tested |
 | `payments` | Tested | Tested | Tested | Tested |
 | `kv` | Tested | Tested | Tested | Tested |
 | `database` | Tested | Tested | Tested | Tested |
