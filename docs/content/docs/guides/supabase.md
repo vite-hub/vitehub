@@ -95,7 +95,9 @@ Supabase serves the `public` schema through its Data API. A table without row le
 
 With `driver: 'supabase'`, ViteHub turns on row level security for the tables that its migrations create, including the Better Auth tables, and for its own `vitehub_*` tables. It installs an event trigger called `vitehub_protect_tables` for this. Your server connects as `postgres`, which skips row level security, so your queries do not change.
 
-`supabase-js` sees no rows in these tables until you add a [policy](https://supabase.com/docs/guides/database/postgres/row-level-security) for the ones you want to share. ViteHub does not change tables that existed before, such as tables from another driver or from the Supabase dashboard. Check those in **Advisors** in Supabase.
+`supabase-js` sees no rows in these tables until you add a [policy](https://supabase.com/docs/guides/database/postgres/row-level-security) for the ones you want to share. This includes `vitehub_*` tables that existed in `public` before you chose this driver.
+
+ViteHub does not change your other existing tables. If another driver created your Better Auth tables, they can still be open to anyone with the publishable key. Check them in **Advisors** in Supabase and run `alter table <name> enable row level security` for each one.
 
 A migration stops if ViteHub cannot install the trigger. A running server logs `Could not turn on row level security`, keeps serving, and tries again on its next connection. Until that works, a new `vitehub_*` table can be readable with the publishable key, so treat that log line as an error.
 
