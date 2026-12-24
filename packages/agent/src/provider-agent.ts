@@ -119,7 +119,7 @@ import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { stageClaudePlugins } from "./internal/claude-plugin.ts"
+import { stageClaudePlugins, validateClaudePluginArgs } from "./internal/claude-plugin.ts"
 
 export interface ProviderAgentAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -3089,6 +3089,7 @@ async function startProviderDriver<
       Promise.resolve(resolveRuntimeValue(options.launch, launchContext)),
       effectiveSignal,
     ))
+    if (claudePluginArgs) validateClaudePluginArgs(launch.args)
     if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: effectiveSignal })), effectiveSignal)
     effectiveSignal?.throwIfAborted()
     state.providerLaunchDiagnosticSecrets = providerLaunchSecretValues(launch)
