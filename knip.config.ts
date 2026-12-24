@@ -116,7 +116,6 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
-    entry: ["frameworks/*.spec.{ts,tsx}", "frameworks/auth-types.ts", "frameworks/vitest.config.ts"],
     ignoreDependencies: ["unstorage"],
   },
   auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
@@ -206,7 +205,6 @@ const packageWorkspaces = Object.fromEntries(
 const config: KnipConfiguration = {
   include: ["files", "dependencies", "unlisted", "unresolved", "binaries", "catalog"],
   exclude: ["optionalPeerDependencies"],
-  ignoreIssues: { "packages/agent/frameworks/**": ["unlisted"] },
   ignore: ["fixtures/**", "test/fixtures/**", "test/multi-instance/app/**", "packages/*/fixtures/**", "packages/*/test/fixtures/**", "playground/chatgpt/**", "packages/docs/playground/examples/**", "packages/docs/playground/fixtures/**", "scripts/console-weight/fixture/**"],
   compilers: {
     css: (text: string) => [...text.matchAll(/(?:@import\s+|url\(\s*)["']([^"']+)["']/g)]
@@ -244,7 +242,7 @@ const config: KnipConfiguration = {
     },
     ...packageWorkspaces,
     "packages/agent/frameworks": {
-      entry: ["vitest.config.ts", "*.spec.{ts,tsx}"],
+      entry: ["vitest.config.ts", "*.spec.{ts,tsx}", "auth-types.ts"],
     },
     docs: {
       entry: [
