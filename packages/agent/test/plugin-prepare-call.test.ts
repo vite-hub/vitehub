@@ -15,14 +15,14 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const effective: Array<{ role: "user" | "assistant", content: string }> = [{ role: "user", content: "effective" }]
   const setup = vi.fn(async () => {})
   const pendingContext: string[] = []
-  effective.push({ role: "assistant", content: "prefill" })
+  const initialMessages = [...effective, { role: "assistant" as const, content: "prefill" }, { role: "user" as const, content: "original" }]
   let replacementMessages: typeof effective | undefined
   const reviewedPrompt = vi.fn()
   const prepared = preparePluginCalls({ submit, reviewedPrompt }, () => ({
     messages: replacementMessages,
     prepareStep: () => ({ messages: effective }),
     tools: { unchanged, lookup: replacement },
-  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }), { setup, pendingContext, initialMessages: effective })
+  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }), { setup, pendingContext, initialMessages })
   const first = await prepared.preparePluginCall({ prompt: "original" })
   const options = {
     messages: [{ role: "user" as const, content: "original" }], initialMessages: [], responseMessages: [],
@@ -40,6 +40,7 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const tail = [{ role: "assistant" as const, content: "answer" }, { role: "user" as const, content: "reminder" }]
   expect(pluginReminderMessages(transcript, [{ role: "user", content: "original" }, ...tail])).toEqual([...step!.messages!, ...tail])
   expect(submit).toHaveBeenCalledWith("effective")
+  expect(reviewedPrompt).toHaveBeenCalledWith(["effective", "context"])
   expect(submit).toHaveBeenCalledBefore(setup)
   pendingContext.push("post")
   const tool = { role: "tool" as const, content: [] }
@@ -69,12 +70,13 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
 it.each([true, false])("streams prepared tools and posts only the completion (fails: %s)", async (fails) => {
   const afterTool = vi.fn(async () => {})
   const failure = new Error("failed")
+  async function* progress() {
+    yield "first"
+    if (fails) throw failure
+    yield "last"
+  }
   const tools = preparedPluginTools({
-    lookup: { name: "lookup", async *execute() {
-      yield "first"
-      if (fails) throw failure
-      yield "last"
-    } },
+    lookup: { name: "lookup", execute: () => progress() },
   }, { beforeTool: async () => {}, afterTool })
   const values: unknown[] = []
   async function consume() {

@@ -1823,6 +1823,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
         }
       }
+      if (fallbackUsageCapture.captured) trackCall(fallbackUsageCapture)
       const auxiliaryUsageCaptures = [...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures]
       const usageRecord = auxiliaryUsageCaptures.some(capture => capture.captured)
         ? await combinedUsageRecord([

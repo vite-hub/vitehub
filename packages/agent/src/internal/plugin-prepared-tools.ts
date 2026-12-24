@@ -2,7 +2,7 @@ import { isAsyncIterable } from "./stream-result.ts"
 import type { PluginHookTurn } from "./plugin-hooks.ts"
 import type { AgentToolExecutionContext, AgentToolSet } from "../types.ts"
 
-const AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {}).constructor
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 
 /** SDK tools added during preparation can stream intermediate values before the final result. */
 export function preparedPluginTools(tools: AgentToolSet, hooks: Pick<PluginHookTurn, "beforeTool" | "afterTool">, signal?: AbortSignal, collect?: (event: unknown) => void): AgentToolSet {
@@ -40,7 +40,6 @@ export function preparedPluginTools(tools: AgentToolSet, hooks: Pick<PluginHookT
       for await (const part of run(input, context)) final = part
       return final
     }
-    const streaming = execute instanceof AsyncGeneratorFunction
-    return [name, { ...tool, execute: streaming ? run : complete }]
+    return [name, { ...tool, execute: execute instanceof AsyncFunction ? complete : run }]
   }))
 }

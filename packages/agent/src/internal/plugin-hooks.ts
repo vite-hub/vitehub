@@ -63,23 +63,24 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
-function userTexts(messages: ModelMessage[]) {
-  return messages.flatMap(message => {
-    if (message.role !== "user") return []
-    if (typeof message.content === "string") return [message.content]
-    return [message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")]
+function promptSnapshot(messages: ModelMessage[]) {
+  return messages.map((message) => {
+    if (message.role !== "user") return { role: message.role }
+    const text = typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")
+    return { role: message.role, text }
   })
 }
 
-function changedUserTexts(previous: string[], current: string[]) {
-  const remaining = new Map<string, number>()
-  for (const text of previous) remaining.set(text, (remaining.get(text) ?? 0) + 1)
-  return current.filter((text) => {
-    const count = remaining.get(text) ?? 0
-    if (!count) return true
-    remaining.set(text, count - 1)
-    return false
-  })
+function changedUserTexts(previous: ReturnType<typeof promptSnapshot>, current: ReturnType<typeof promptSnapshot>) {
+  let retained = 0
+  for (const [index, message] of previous.entries()) {
+    const next = current[index]
+    if (message.role !== next?.role || message.text !== next.text) break
+    if (message.role === "assistant" || index === previous.length - 1) retained = index + 1
+  }
+  return current.slice(retained).flatMap(message => message.text === undefined ? [] : [message.text])
 }
 
 export interface PluginHookTurnOptions {
@@ -181,9 +182,9 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
 }: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
   const lastUser = initialMessages.findLastIndex(message => message.role === "user")
   const history = initialMessages.slice(0, Math.max(0, lastUser))
-  const priorTexts = userTexts(history.slice(0, history.findLastIndex(message => message.role === "assistant") + 1))
+  const priorTexts = promptSnapshot(history.slice(0, history.findLastIndex(message => message.role === "assistant") + 1))
   const reviewedInput: { messages?: ModelMessage[] } = {}
-  let reviewedTexts: string[] | undefined
+  let reviewedTexts: ReturnType<typeof promptSnapshot> | undefined
   const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
   const preparePluginCall = async (input: Record<string, unknown>) => {
     // SAFETY: prepareCall returns the SDK call settings with its step callback and executable tools.
@@ -194,13 +195,13 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
     const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
       const prepared = await call.prepareStep?.(step)
       const messages = prepared?.messages ?? step.messages
-      const changed = changedUserTexts(reviewedTexts ?? priorTexts, userTexts(messages))
+      const changed = changedUserTexts(reviewedTexts ?? priorTexts, promptSnapshot(messages))
       if (!reviewedTexts || changed.length) await plugins.submit(changed.join("\n\n"))
       if (!reviewedTexts) await setup?.()
       const steered = await steer({ ...step, messages })
       const effective = steered?.messages ?? messages
       pendingContext.length = 0
-      reviewedTexts = userTexts(effective)
+      reviewedTexts = promptSnapshot(effective)
       plugins.reviewedPrompt(changedUserTexts(priorTexts, reviewedTexts))
       reviewedInput.messages = effective
       reviewedHistory.set(context, effective)
