@@ -1,3 +1,5 @@
+import { shellArgument } from "./shell-quote.ts"
+
 const drizzleRange = "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
 
 const installRanges: Readonly<Record<string, string>> = {
@@ -24,5 +26,5 @@ export function quoteSupportedInstallSpecifier(value: string): string | undefine
 }
 
 export function formatInstallArgument(value: string): string {
-  return quoteSupportedInstallSpecifier(value) ?? (/^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+  return quoteSupportedInstallSpecifier(value) ?? shellArgument(value)
 }

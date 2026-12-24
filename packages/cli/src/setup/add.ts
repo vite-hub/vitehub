@@ -11,7 +11,7 @@ import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -24,8 +24,7 @@ import type { PnpmBuildsChange } from "./install.ts"
 import type { SetupConfigPatch, SetupProject } from "./project.ts"
 import type { SetupStatus } from "./status.ts"
 import { isRecord } from "@vite-hub/internal/object"
-
-export { shellQuote } from "./status.ts"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 
 export interface SetupAddArgs {
   features: FeatureId[]
@@ -216,7 +215,7 @@ function rerunCommand(args: SetupAddArgs, extra: SetupOptions = {}, extraFeature
     "vitehub add",
     ...ids,
     ...(args.name ? ["--name", args.name] : []),
-    ...options.flatMap(option => ["--option", shellQuote(option)]),
+    ...options.flatMap(option => ["--option", shellArgument(option)]),
     ...(args.install ? [] : ["--no-install"]),
     ...(args.dryRun ? ["--dry-run"] : ["--yes"]),
     ...(args.json ? ["--json"] : []),

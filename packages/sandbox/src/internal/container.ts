@@ -13,7 +13,7 @@ import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { collectProcessWithInput, failureMessage, resolveRealPathWithShell, type RuntimeProcess, type RuntimeSession } from "./session.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
 /**
