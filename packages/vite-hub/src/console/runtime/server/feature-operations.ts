@@ -73,6 +73,10 @@ export const consoleFeatureOperations = {
     fix: envFix,
     operations: { env: ["inspect"] },
   },
+  flagsOperations: {
+    fix: `Add \`server/flags.ts\` that default-exports \`defineFlags()\`, and set \`database\` ${inViteHub}.`,
+    operations: { flags: ["clear", "explain", "list", "set"] },
+  },
   formsOperations: {
     fix: "Add a Form Definition in `server/forms/`.",
     operations: { forms: ["get", "list", "mark", "reservations-list", "reservations-resolve"] },
