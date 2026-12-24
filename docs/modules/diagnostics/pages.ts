@@ -2,6 +2,7 @@ import type { DiagnosticCode } from "./catalog.ts"
 
 export const diagnosticSections: Record<string, string> = {
   "agent": "agents",
+  "analytics": "analytics",
   "auth": "auth",
   "blob": "blob",
   "browser": "browser",

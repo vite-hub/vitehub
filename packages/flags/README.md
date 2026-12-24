@@ -30,11 +30,12 @@ export default defineFlags({
 
 ```ts
 import { useFlags } from "vite-hub/flags"
+import { defineEventHandler } from "vite-hub/server"
 
-const flags = await useFlags(event)
-if (flags.newEditor) {
-  // ...
-}
+export default defineEventHandler(async (event) => {
+  const flags = await useFlags(event)
+  return { newEditor: flags.newEditor }
+})
 ```
 
 The value comes from, in this order: a stored rule without conditions, the user's own choice, a stored rule whose `users`, `roles`, or `percent` match, and the default in code. Change rules with `vitehub flags set`, with no deploy.

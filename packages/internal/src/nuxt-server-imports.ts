@@ -13,6 +13,7 @@
  */
 export const viteHubServerImports = {
   agent: { "vite-hub/agent": ["runAgent", "streamAgent"] },
+  analytics: { "vite-hub/analytics": ["analytics"] },
   auth: { "vite-hub/auth/server": ["authMiddleware", "can", "checkCaller", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
   blob: { "vite-hub/blob": ["blob"] },
   browser: { "vite-hub/browser": ["defineBrowser", "useBrowser"] },

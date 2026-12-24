@@ -8,6 +8,7 @@ import { defineAuth } from "../src/definition.ts"
 import { createAuth } from "../src/internal/server.ts"
 import { stateless } from "../src/presets.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables } from "./support/http.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 import type { AuthDefinition, AuthDeleteAccountOptions } from "../src/index.ts"
@@ -35,7 +36,7 @@ const notes: BetterAuthPlugin = {
 }
 
 async function signedUp(deleteAccount?: true | AuthDeleteAccountOptions) {
-  const tables: Record<string, Record<string, unknown>[]> = { account: [], apikey: [], emailNote: [], note: [], session: [], user: [], verification: [] }
+  const tables = memoryTables({ extra: { apikey: [], emailNote: [], note: [] } })
   const definition = defineFixedAuth({
     baseURL: origin,
     database: memoryAdapter(tables),
@@ -47,7 +48,7 @@ async function signedUp(deleteAccount?: true | AuthDeleteAccountOptions) {
   host.definition = definition
   const auth = createAuth(definition)
   const signUp = await auth.api.signUpEmail({ body: account, returnHeaders: true })
-  const headers = new Headers({ cookie: signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") })
+  const headers = new Headers({ cookie: cookieHeader(signUp) })
   const deleteAccountRequest = () => auth.api.deleteUser({ body: { password: account.password }, headers })
   const signIn = () => auth.api.signInEmail({ body: { email: account.email, password: account.password } }).then(() => true, () => false)
   return { auth, deleteAccount: deleteAccountRequest, signIn, tables, userId: signUp.response.user.id }

@@ -46,15 +46,15 @@ export const flagsErrors = /*#__PURE__*/ defineErrors({
       fix: "Call `setFlagChoice()` in a route that only signed-in users reach, or pass `{ user }` with the user's `id`.",
       status: 401,
     },
-    FLAGS_USER_FAILED: {
-      why: "Flags could not read the signed-in user of the request.",
-      fix: "Read `error.cause` for the Auth error. `useFlags()` gives the values of a visitor who is not signed in until the user read works again; `setFlagChoice()` stores nothing.",
-      status: 503,
-    },
     FLAGS_UNKNOWN: {
       why: ({ flag }: { flag: string }) => `The app defines no flag named ${JSON.stringify(flag)}.`,
       fix: "Pass the name of a flag of `server/flags.ts`. `vitehub flags list` shows them.",
       status: 404,
+    },
+    FLAGS_USER_FAILED: {
+      why: "Flags could not read the signed-in user of the request.",
+      fix: "Read `error.cause` for the Auth error. `useFlags()` gives the values of a visitor who is not signed in until the user read works again; `setFlagChoice()` stores nothing.",
+      status: 503,
     },
   },
 })

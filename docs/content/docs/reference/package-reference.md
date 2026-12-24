@@ -24,6 +24,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | Package | Owns | Primary imports |
 | --- | --- | --- |
 | `@vite-hub/agent` | Agent Definitions, Invocations, Drivers, Capabilities, Evals, and Triggers | `@vite-hub/agent`, `@vite-hub/agent/capabilities`, `@vite-hub/agent/channels`, `@vite-hub/agent/eval`, `@vite-hub/agent/vite` |
+| `@vite-hub/analytics` | [Analytics](/docs/analytics): page views and app events, kept in Database or KV or sent to PostHog, and the queries that read them | `@vite-hub/analytics`, `@vite-hub/analytics/client`, `@vite-hub/analytics/drivers/*`, `@vite-hub/analytics/vite` |
 | `@vite-hub/auth` | Auth Definitions, Better Auth server setup, generated Auth routes | `@vite-hub/auth`, `@vite-hub/auth/server`, `@vite-hub/auth/vite` |
 | `@vite-hub/blob` | Blob Stores, the default Blob Store, Blob Driver Modules, provider storage output | `@vite-hub/blob`, `@vite-hub/blob/vite`, `@vite-hub/blob/drivers/*` |
 | `@vite-hub/browser` | Browser Definitions, per-invocation sessions, controllers, drivers, live handoff, Browser Run output | `@vite-hub/browser`, `@vite-hub/browser/controllers/*`, `@vite-hub/browser/drivers/*`, `@vite-hub/browser/vite` |

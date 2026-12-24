@@ -4,6 +4,7 @@ import { invariant } from "./invariant.ts"
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -237,6 +238,15 @@ export default defineAgent({
     packages: ["@vite-hub/agent"],
     summary: "Agents in `server/agents/` with tools, Capabilities, channels, and invocations.",
     title: "Agent",
+  },
+  analytics: {
+    docs: "/docs/analytics",
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
+    packages: ["@vite-hub/analytics"],
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    title: "Analytics",
   },
   auth: {
     docs: "/docs/auth",
