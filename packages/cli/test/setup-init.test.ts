@@ -684,6 +684,7 @@ describe("vitehub init", () => {
     { dependencies: { nitro: "3.0.261103-rc", nuxt: "^4.7.0" } },
     { dependencies: { nitro: "3.0.261211-rc", nuxt: "^4.7.0" } },
     { dependencies: { nitro: "^3.0.261211-rc", nuxt: "^4.7.0" } },
+    { dependencies: { nitro: "3.0.261221-rc", nuxt: "^4.7.0" } },
     { dependencies: { nuxt: "^4.7.0" }, devDependencies: { nitro: "^3.0.261103-rc" } },
   ])("adopts a Nuxt 4.7 app that declares nitro without installing nitro again (%j)", async (dependencies) => {
     const pkg = { ...dependencies, type: "module" }
