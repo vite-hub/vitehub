@@ -61,7 +61,7 @@ const page = (tag: string) => new Request(`http://localhost:5173/page?tag=${tag}
 describe("ViteHub imports in a framework server environment", () => {
   it("shares server imports and keeps client imports in the framework", () => {
     expect(["vite-hub/kv", "vite-hub/auth/server", "@vite-hub/queue", "@vite-hub/database/postgres"].filter(id => !isSharedRuntimeImport(id))).toEqual([])
-    expect(["vite-hub", "vite-hub/auth/vue", "vite-hub/ui", "vite-hub/ui/styles.css", "vite-hub/comments/card.js", "@vite-hub/ui", "@vite-hub/blob/client", "nitro/h3"].filter(isSharedRuntimeImport)).toEqual([])
+    expect(["vite-hub", "vite-hub/auth/vue", "vite-hub/agent/react", "@vite-hub/agent/svelte", "vite-hub/ui", "vite-hub/ui/styles.css", "vite-hub/comments/card.js", "@vite-hub/ui", "@vite-hub/blob/client", "nitro/h3"].filter(isSharedRuntimeImport)).toEqual([])
   })
 
   it.each([

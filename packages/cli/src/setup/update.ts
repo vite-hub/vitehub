@@ -493,7 +493,7 @@ async function runUpdate(args: string[], context: ViteHubCliContext): Promise<nu
 }
 
 export const updateCommand: ViteHubCliCommand = {
-  description: "Move vite-hub and every @vite-hub/* package to the latest npm release, or to one pkg.pr.new build with --preview <commit>. Reports known breaking changes without editing source or loading the project config. Updates dependencies, overrides, and catalogs in every package of the workspace, then installs.",
+  description: "Update vite-hub and every @vite-hub/* package to the latest npm release. --preview <commit> picks one pkg.pr.new build instead. Reports known breaking changes without editing source or loading the project config. Updates dependencies, overrides, and catalogs in every package of the workspace, then installs.",
   name: "update",
   run: runUpdate,
   usage,

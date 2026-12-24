@@ -48,6 +48,32 @@ function openPglite(dir = "memory://") {
   return client
 }
 
+type NotesDbOptions = {
+  connection?: { url?: string }
+  dataDir?: string
+  driver?: "drizzle-postgres" | "node-postgres" | "pglite" | "postgres-js"
+  factory?: typeof createDevPostgresDatabase
+  migrationsDir?: string
+  migrationsSchema?: string
+  name?: string
+  table?: typeof notes | typeof appNotes
+}
+
+function openNotesDb(root: string, { connection, dataDir = join(root, "pglite"), driver, factory = createDevPostgresDatabase, migrationsDir = join(root, "migrations"), migrationsSchema, name = "default", table = notes }: NotesDbOptions = {}) {
+  return factory(
+    { ...(connection && { connection }), dialect: "postgresql", ...(driver && { driver }), ...(migrationsSchema && { migrationsSchema }), name, relations: defineRelations({ notes: table }), schema: { notes: table } },
+    { binding: "HYPERDRIVE" },
+    { dataDir, migrationsDir },
+  )
+}
+
+const pgMigration = (name: string, statements: string[], { hash = `hash-${name}`, noTransaction, when = 1 }: { hash?: string, noTransaction?: true, when?: number } = {}) => ({
+  dataLoss: [], hash, name, statements, when, ...(noTransaction && { noTransaction }),
+})
+const migratePglite = (client: PGlite, migrations: ReturnType<typeof pgMigration>[], log: (message: string) => void = () => {}, name = "default") => migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations, name }], { log })
+const logMessages = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(([message]) => message)
+const ledgerNames = async (client: PGlite) => (await client.query<{ name: string }>("select name from drizzle.__drizzle_migrations order by id")).rows.map(row => row.name)
+
 async function createProject(definition: string[]) {
   const root = await tempDir(".pglite-", testDir)
   await writeProjectFile(join(root, "server/databases/default.ts"), [
@@ -60,6 +86,12 @@ async function createProject(definition: string[]) {
     "})",
   ])
   return root
+}
+
+async function setupProject(definition: string[] = [], command: "build" | "serve" = "serve", migrations?: Record<string, string>) {
+  const root = await createProject(definition)
+  if (migrations) await writeMigrations(join(root, "server/databases/default/migrations"), migrations)
+  return { plugin: await startVite(root, command), root }
 }
 
 function serverlessEnv(): NodeJS.ProcessEnv {
@@ -113,9 +145,7 @@ describe("a Postgres Database without a server in development", () => {
     ["an unset connection", "  connection: undefined,"],
     ["an unrelated connection spread", "  connection: { ...{ authToken: 'unused' } },"],
   ])("allows local CLI migrations with %s and no URL", async (_, definition) => {
-    const root = await createProject([definition])
-    const plugin = await startVite(root, "serve")
-    await writeMigrations(join(root, "server/databases/default/migrations"), { "20260101000000_notes": notesSql('"notes"') })
+    const { plugin, root } = await setupProject([definition], "serve", { "20260101000000_notes": notesSql('"notes"') })
     await expect(runCli(plugin, root, "migrate", ["--local", "--dry-run"])).resolves.toMatchObject({
       exitCode: 0,
       stderr: "",
@@ -128,8 +158,7 @@ describe("a Postgres Database without a server in development", () => {
     ["a literal spread with a URL", "  ...{ connection: { url: process.env.DATABASE_URL } },"],
     ["an unreadable connection", "  connection: Object.assign({}, { url: process.env.DATABASE_URL }),"],
   ])("refuses local CLI migrations with %s", async (_, definition) => {
-    const root = await createProject([definition])
-    const plugin = await startVite(root, "serve")
+    const { plugin, root } = await setupProject([definition])
     await expect(runCli(plugin, root, "migrate", ["--local", "--dry-run"])).resolves.toMatchObject({
       exitCode: 1,
       stderr: expect.stringContaining("DATABASE_MISSING_CONNECTION"),
@@ -137,9 +166,7 @@ describe("a Postgres Database without a server in development", () => {
   }, 120_000)
 
   it("keeps the dev fallback but refuses to migrate a missing DATABASE_URL", async () => {
-    const root = await createProject(["  connection: { url: process.env.DATABASE_URL },"])
-    const plugin = await startVite(root, "serve")
-    await writeMigrations(join(root, "server/databases/default/migrations"), { "20260101000000_notes": notesSql('"notes"') })
+    const { plugin, root } = await setupProject(["  connection: { url: process.env.DATABASE_URL },"], "serve", { "20260101000000_notes": notesSql('"notes"') })
     for (const args of [["--dry-run"], [], ["--allow-data-loss"]]) {
       const result = await runCli(plugin, root, "migrate", args)
       expect(result.exitCode).toBe(1)
@@ -152,8 +179,7 @@ describe("a Postgres Database without a server in development", () => {
   }, 120_000)
 
   it("generates and applies migrations to PGlite, and `vite dev` queries the same folder", async () => {
-    const root = await createProject([])
-    const plugin = await startVite(root, "serve")
+    const { plugin, root } = await setupProject()
 
     await expect(runCli(plugin, root, "generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     const dryRun = await runCli(plugin, root, "migrate", ["--dry-run"])
@@ -185,10 +211,7 @@ describe("a Postgres Database without a server in development", () => {
   ])("connects with postgres.js and does not open PGlite for %s", async (_, connection, env) => {
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
     const root = await tempDir(".pglite-", testDir)
-    const db = createDevPostgresDatabase({ connection, dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, "pglite"),
-      migrationsDir: join(root, "migrations"),
-    })
+    const db = openNotesDb(root, { connection })
     expect(Reflect.get(db, "$client")).toEqual(expect.any(Function))
     expect(existsSync(join(root, "pglite"))).toBe(false)
   })
@@ -196,10 +219,7 @@ describe("a Postgres Database without a server in development", () => {
   it("runs on PGlite with `driver: \"pglite\"`, even with a URL", async () => {
     const root = await tempDir(".pglite-", testDir)
     vi.spyOn(console, "info").mockImplementation(() => {})
-    const db = createDevPostgresDatabase({ connection: { url: "postgres://localhost:5432/app" }, dialect: "postgresql", driver: "pglite", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, "pglite"),
-      migrationsDir: join(root, "migrations"),
-    })
+    const db = openNotesDb(root, { connection: { url: "postgres://localhost:5432/app" }, driver: "pglite" })
     expect(await db.execute(sql`select 1 as one, count(*) as count`)).toMatchObject({ rows: [{ one: 1, count: "1" }] })
     expect(existsSync(join(root, "pglite/PG_VERSION"))).toBe(true)
     await (db.$client as PGlite).close()
@@ -208,10 +228,7 @@ describe("a Postgres Database without a server in development", () => {
   it("counts the Drizzle queries on PGlite in the request stats, also in transactions and when they fail", async () => {
     const root = await tempDir(".pglite-", testDir)
     vi.spyOn(console, "info").mockImplementation(() => {})
-    const db = createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, "pglite"),
-      migrationsDir: join(root, "migrations"),
-    })
+    const db = openNotesDb(root)
     const client = Reflect.get(db, "$client") as { close: () => Promise<void>, query: (query: string) => Promise<unknown> }
     const set = vi.fn()
     await runWithDatabaseRequestStats({ req: { context: { log: { set, warn: vi.fn(), error: vi.fn() } } } }, async () => {
@@ -231,12 +248,10 @@ describe("a Postgres Database without a server in development", () => {
   it("keeps one PGlite client per folder when `vite dev` evaluates the databases module again", async () => {
     const root = await tempDir(".pglite-", testDir)
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
-    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
-    const definition = { dialect: "postgresql" as const, name: "default", relations: defineRelations({ notes }), schema: { notes } }
-    const before = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
+    const before = openNotesDb(root)
     await before.execute(sql`create table notes (id serial primary key, title text not null)`)
     await before.insert(notes).values({ title: "before the change" })
-    const after = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
+    const after = openNotesDb(root)
 
     expect(await after.select().from(notes)).toEqual([{ id: 1, title: "before the change" }])
     expect(Reflect.get(after, "$client")).toBe(Reflect.get(before, "$client"))
@@ -298,9 +313,7 @@ describe("a Postgres Database without a server in development", () => {
 
   it("names the fix on the first query when `vite dev` cannot load PGlite", async () => {
     const root = await tempDir("vitehub-no-pglite-")
-    const createDatabase = withDevPglite(createPostgresDatabase, join(root, "runtime.js"))
-    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
-    const db = createDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
+    const db = openNotesDb(root, { factory: withDevPglite(createPostgresDatabase, join(root, "runtime.js")) })
 
     expect(() => db.select().from(notes)).toThrow(expect.objectContaining({
       code: "DATABASE_PGLITE_NOT_INSTALLED",
@@ -312,8 +325,7 @@ describe("a Postgres Database without a server in development", () => {
 
   it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("has no PGlite fallback with `driver: \"%s\"`, and the first query names the missing connection", async (driver) => {
     const root = await tempDir(".pglite-", testDir)
-    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
-    const db = createDevPostgresDatabase({ dialect: "postgresql", driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
+    const db = openNotesDb(root, { driver })
 
     expect(() => db.select().from(notes)).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_CONNECTION" }))
     expect(existsSync(join(root, "pglite"))).toBe(false)
@@ -323,11 +335,10 @@ describe("a Postgres Database without a server in development", () => {
 describe("migrations on start on PGlite", () => {
   it("applies the migrations of each PGlite client to that client, with Drizzle's ledger rows", async () => {
     const clients = [openPglite(), openPglite()]
-    const migration = (name: string, when: number) => ({ dataLoss: [], hash: name, name, statements: [`CREATE TABLE "${name}" ("id" serial PRIMARY KEY)`], when })
     const log = vi.fn()
     await migrateOnStart([
-      { db: drizzle({ client: clients[0]! }), dialect: "postgresql", migrations: [migration("one", 1)], name: "one" },
-      { db: drizzle({ client: clients[1]! }), dialect: "postgresql", migrations: [migration("two", 2)], name: "two" },
+      { db: drizzle({ client: clients[0]! }), dialect: "postgresql", migrations: [pgMigration("one", ['CREATE TABLE "one" ("id" serial PRIMARY KEY)'], { hash: "one", when: 1 })], name: "one" },
+      { db: drizzle({ client: clients[1]! }), dialect: "postgresql", migrations: [pgMigration("two", ['CREATE TABLE "two" ("id" serial PRIMARY KEY)'], { hash: "two", when: 2 })], name: "two" },
     ], { log })
 
     for (const [index, name] of ["one", "two"].entries()) {
@@ -335,58 +346,65 @@ describe("migrations on start on PGlite", () => {
       expect(rows).toEqual([{ created_at: String(index + 1), hash: name, name }])
       await expect(clients[index]!.query(`select count(*)::int as count from "${name}"`)).resolves.toMatchObject({ rows: [{ count: 0 }] })
     }
-    expect(log.mock.calls.map(([message]) => message).sort()).toEqual(["[vitehub] Database \"one\": applied one.", "[vitehub] Database \"two\": applied two."])
+    expect(logMessages(log).sort()).toEqual(["[vitehub] Database \"one\": applied one.", "[vitehub] Database \"two\": applied two."])
   }, 60_000)
 })
 
 describe("NuxtHub's _hub_migrations on PGlite", () => {
+  const createNotesSql = "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);"
   const nuxtHubHistory = [
-    "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);",
+    createNotesSql,
     "CREATE TABLE _hub_migrations (id SERIAL PRIMARY KEY, name VARCHAR(255) UNIQUE, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);",
     "INSERT INTO _hub_migrations (name) VALUES ('0000_init');",
   ].join("\n")
 
-  it.each(["preserved", "ambiguous", "normalized collision", "fallback", "read-only", "missing drizzle schema"])("handles %s history without skipping pending SQL", async (scenario) => {
+  async function openNuxtHubPglite() {
     const client = openPglite()
+    await client.exec(nuxtHubHistory)
+    return { client, log: vi.fn() }
+  }
+
+  it.each(["preserved", "ambiguous", "normalized collision", "fallback", "read-only", "missing drizzle schema"])("handles %s history without skipping pending SQL", async (scenario) => {
+    const { client } = await openNuxtHubPglite()
     const makeDatabase = (name: string, tag: string, statement: string) => ({
       db: drizzle({ client }), dialect: "postgresql" as const,
-      migrations: [{ dataLoss: [], hash: `hash-${tag}`, name: tag, statements: [statement], when: 1 }], name,
+      migrations: [pgMigration(tag, [statement])], name,
     })
     const options = { log: () => {} }
-    await client.exec(nuxtHubHistory)
     if (scenario === "preserved") {
       await client.exec("update _hub_migrations set name = '0001_seed'")
-      const database = makeDatabase("default", "20260101000000_0001_seed", "create table notes (id int)")
-      database.migrations.push(...makeDatabase("default", "20260102000000_seed", "create table next_seed (id int)").migrations)
-      await migrateOnStart([database], options)
+      await migratePglite(client, [
+        pgMigration("20260101000000_0001_seed", ["create table notes (id int)"]),
+        pgMigration("20260102000000_seed", ["create table next_seed (id int)"]),
+      ])
       expect((await client.query("select to_regclass('next_seed')::text as name")).rows).toEqual([{ name: "next_seed" }])
     }
     else if (scenario === "ambiguous" || scenario === "normalized collision") {
       const firstTag = scenario === "ambiguous" ? "20260101000000_init" : "20260101000000_0000_init"
       const secondTag = scenario === "ambiguous" ? "20260102000000_init" : "20260102000000_0000_init.postgresql"
-      const first = makeDatabase("first", firstTag, "create table notes (id int)")
-      const second = makeDatabase("second", secondTag, "create table widgets (id int)")
-      await expect(migrateOnStart([first, second], options)).rejects.toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED" })
+      await expect(migrateOnStart([
+        makeDatabase("first", firstTag, "create table notes (id int)"),
+        makeDatabase("second", secondTag, "create table widgets (id int)"),
+      ], options)).rejects.toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED" })
       expect((await client.query("select to_regclass('drizzle.__drizzle_migrations') as ledger")).rows).toEqual([{ ledger: null }])
     }
     else if (scenario === "fallback") {
       await client.exec("create schema app; set search_path to app, public")
-      await migrateOnStart([makeDatabase("default", "20260101000000_init", "create table widgets (id int)")], options)
+      await migratePglite(client, [pgMigration("20260101000000_init", ["create table widgets (id int)"])])
       expect((await client.query("select to_regclass('app.widgets')::text as name")).rows).toEqual([{ name: "widgets" }])
     }
     else if (scenario === "missing drizzle schema") {
       await client.exec("set search_path to drizzle, public")
-      await migrateOnStart([makeDatabase("default", "20260101000000_init", "create table notes (id int)")], options)
-      expect((await client.query("select name from drizzle.__drizzle_migrations")).rows).toEqual([{ name: "20260101000000_init" }])
+      await migratePglite(client, [pgMigration("20260101000000_init", ["create table notes (id int)"])])
+      expect(await ledgerNames(client)).toEqual(["20260101000000_init"])
       expect((await client.query("select to_regclass('drizzle.notes') as name")).rows).toEqual([{ name: null }])
     }
     else {
-      const database = makeDatabase("default", "20260101000000_init", "create table notes (id int)")
-      await migrateOnStart([database], options)
+      const initial = [pgMigration("20260101000000_init", ["create table notes (id int)"])]
+      await migratePglite(client, initial)
       await client.exec("create role app; grant usage on schema drizzle to app; grant select on drizzle.__drizzle_migrations to app; set role app")
-      await migrateOnStart([database], options)
-      const pending = makeDatabase("default", "20260102000000_more", "create table more (id int)")
-      await expect(migrateOnStart([pending], options)).rejects.toMatchObject({ code: "42501" })
+      await migratePglite(client, initial)
+      await expect(migratePglite(client, [pgMigration("20260102000000_more", ["create table more (id int)"])])).rejects.toMatchObject({ code: "42501" })
     }
   }, 30_000)
 
@@ -394,29 +412,22 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     ["20260101000000_bootstrap", "bootstrap"],
     ["20260101000000_0001_create-users.postgresql", "0001_create-users"],
   ])("does not replay the PGlite folder %s on start", async (tag, name) => {
-    const client = openPglite()
-    const log = vi.fn()
-    await client.exec(nuxtHubHistory)
+    const { client, log } = await openNuxtHubPglite()
     await client.query("update _hub_migrations set name = $1", [name])
-    await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
-      { dataLoss: [], hash: `hash-${tag}`, name: tag, statements: ["CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 },
-    ], name: "default" }], { log })
+    await migratePglite(client, [pgMigration(tag, [createNotesSql], { when: 1_767_225_600_000 })], log)
 
-    expect(log.mock.calls.map(([message]) => message)).toEqual([`[vitehub] Database "default": recorded ${tag} as applied, as _hub_migrations lists it.`])
-    expect((await client.query("select name from drizzle.__drizzle_migrations")).rows).toEqual([{ name: tag }])
+    expect(logMessages(log)).toEqual([`[vitehub] Database "default": recorded ${tag} as applied, as _hub_migrations lists it.`])
+    expect(await ledgerNames(client)).toEqual([tag])
   })
 
   it("adopts on PGlite", async () => {
-    const client = openPglite()
-    const migration = (name: string, when: number, statement: string) => ({ dataLoss: [], hash: `hash-${name}`, name, statements: [statement], when })
-    const log = vi.fn()
-    await client.exec(nuxtHubHistory)
-    await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
-      migration("20260101000000_init", 1_767_225_600_000, "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);"),
-      migration("20260102000000_add_body", 1_767_312_000_000, "ALTER TABLE \"notes\" ADD COLUMN \"body\" text;"),
-    ], name: "default" }], { log })
+    const { client, log } = await openNuxtHubPglite()
+    await migratePglite(client, [
+      pgMigration("20260101000000_init", [createNotesSql], { when: 1_767_225_600_000 }),
+      pgMigration("20260102000000_add_body", ["ALTER TABLE \"notes\" ADD COLUMN \"body\" text;"], { when: 1_767_312_000_000 }),
+    ], log)
 
-    expect(log.mock.calls.map(([message]) => message)).toEqual([
+    expect(logMessages(log)).toEqual([
       "[vitehub] Database \"default\": recorded 20260101000000_init as applied, as _hub_migrations lists it.",
       "[vitehub] Database \"default\": applied 20260102000000_add_body.",
     ])
@@ -431,20 +442,18 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     { case: "the marked file comes first", order: ["index", "body"] },
     { case: "a stretch comes before the marked file", order: ["body", "index"] },
   ])("writes the queued migrationsSchema ledger rows before a marked file on PGlite when $case", async ({ order }) => {
-    const client = openPglite()
-    const log = vi.fn()
+    const { client, log } = await openNuxtHubPglite()
     const files = {
-      body: { dataLoss: [], hash: "hash-body", name: "", statements: ["ALTER TABLE \"notes\" ADD COLUMN \"body\" text;"], when: 0 },
-      index: { dataLoss: [], hash: "hash-index", name: "", noTransaction: true as const, statements: ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\");"], when: 0 },
+      body: pgMigration("", ["ALTER TABLE \"notes\" ADD COLUMN \"body\" text;"], { hash: "hash-body", when: 0 }),
+      index: pgMigration("", ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\");"], { hash: "hash-index", noTransaction: true, when: 0 }),
     }
     const pending = order.map((key, index) => ({ ...files[key as keyof typeof files], name: `2026010${index + 2}000000_${key}`, when: 1_767_312_000_000 + index * 86_400_000 }))
-    await client.exec(nuxtHubHistory)
     await migratePostgres([{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: [
-      { dataLoss: [], hash: "hash-init", name: "20260101000000_init", statements: ["CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 },
+      pgMigration("20260101000000_init", [createNotesSql], { hash: "hash-init", when: 1_767_225_600_000 }),
       ...pending,
     ], migrationsSchema: "app", name: "default" } }], { log })
 
-    expect(log.mock.calls.map(([message]) => message)).toEqual([
+    expect(logMessages(log)).toEqual([
       "[vitehub] Database \"default\": recorded 20260101000000_init as applied, as _hub_migrations lists it.",
       ...pending.map(migration => `[vitehub] Database "default": applied ${migration.name}.`),
     ])
@@ -453,19 +462,17 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
   })
 
   it("adopts on PGlite, then runs only the pending marked file outside the transaction", async () => {
-    const client = openPglite()
-    const log = vi.fn()
-    await client.exec(nuxtHubHistory)
-    await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
-      { dataLoss: [], hash: "hash-init", name: "20260101000000_init", statements: ["CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 },
-      { dataLoss: [], hash: "hash-index", name: "20260102000000_index", noTransaction: true, statements: ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\");", "VACUUM \"notes\";"], when: 1_767_312_000_000 },
-    ], name: "default" }], { log })
+    const { client, log } = await openNuxtHubPglite()
+    await migratePglite(client, [
+      pgMigration("20260101000000_init", [createNotesSql], { hash: "hash-init", when: 1_767_225_600_000 }),
+      pgMigration("20260102000000_index", ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\");", "VACUUM \"notes\";"], { hash: "hash-index", noTransaction: true, when: 1_767_312_000_000 }),
+    ], log)
 
-    expect(log.mock.calls.map(([message]) => message)).toEqual([
+    expect(logMessages(log)).toEqual([
       "[vitehub] Database \"default\": recorded 20260101000000_init as applied, as _hub_migrations lists it.",
       "[vitehub] Database \"default\": applied 20260102000000_index.",
     ])
-    await expect(client.query("select name from drizzle.__drizzle_migrations order by id")).resolves.toMatchObject({ rows: [{ name: "20260101000000_init" }, { name: "20260102000000_index" }] })
+    expect(await ledgerNames(client)).toEqual(["20260101000000_init", "20260102000000_index"])
     await expect(client.query("select indisvalid from pg_index where indexrelid = 'notes_title'::regclass")).resolves.toMatchObject({ rows: [{ indisvalid: true }] })
   })
 
@@ -474,9 +481,8 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     ["20260101000000_bootstrap", "bootstrap"],
     ["20260101000000_0001_create-users.postgresql", "0001_create-users"],
   ])("previews and adopts the PGlite folder %s", async (tag, name) => {
-    const root = await createProject([])
-    await writeMigrations(join(root, "server/databases/default/migrations"), {
-      [tag]: "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n",
+    const { plugin, root } = await setupProject([], "serve", {
+      [tag]: `${createNotesSql}\n`,
       "20260102000000_add_body": "ALTER TABLE \"notes\" ADD COLUMN \"body\" text;\n",
     })
     await mkdir(join(root, ".vitehub/data/database"), { recursive: true })
@@ -484,7 +490,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     await seeded.exec(nuxtHubHistory)
     await seeded.query("update _hub_migrations set name = $1", [name])
     await seeded.close()
-    const plugin = await startVite(root, "serve")
 
     const dryRun = await runCli(plugin, root, "migrate", ["--dry-run"])
     expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
@@ -498,10 +503,8 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
   }, 60_000)
 
   it("reports a migration check failure when opening and closing the PGlite store both fail", async () => {
-    const root = await createProject([])
-    await writeMigrations(join(root, "server/databases/default/migrations"), { "20260101000000_init": "CREATE TABLE notes (id int);" })
+    const { plugin, root } = await setupProject([], "serve", { "20260101000000_init": "CREATE TABLE notes (id int);" })
     await writeProjectFile(join(root, ".vitehub/data/database/pglite"), "not a directory")
-    const plugin = await startVite(root, "serve")
 
     const dryRun = await runCli(plugin, root, "migrate", ["--dry-run"])
     expect(dryRun.exitCode).toBe(1)
@@ -512,10 +515,8 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
 
 describe("migrationsSchema on PGlite", () => {
   it.each(appSchemaCases)("creates migrationsSchema in a fresh PGlite folder after the migrations when $case, and after a reset", async ({ migrations, table }) => {
-    const root = await createProject(["  migrationsSchema: 'app',"])
-    await writeMigrations(join(root, "server/databases/default/migrations"), migrations)
+    const { plugin, root } = await setupProject(["  migrationsSchema: 'app',"], "serve", migrations)
     const folder = join(root, ".vitehub/data/database/pglite")
-    const plugin = await startVite(root, "serve")
     const readFolder = async () => {
       const client = new PGlite(folder)
       try {
@@ -545,58 +546,55 @@ describe("migrationsSchema on PGlite", () => {
 })
 
 describe("-- vitehub:no-transaction migrations on PGlite", () => {
-  const migration = (name: string, when: number, statements: string[], noTransaction?: true) => ({ dataLoss: [], hash: name, name, statements, when, ...noTransaction && { noTransaction } })
+  const migration = (name: string, when: number, statements: string[], noTransaction?: true) => pgMigration(name, statements, { hash: name, noTransaction, when })
   const init = migration("init", 1, ["CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text)", "INSERT INTO \"notes\" (\"title\") VALUES ('a'), ('b')"])
 
   it("runs a marked migration outside the transaction, statement by statement, and records it after its last statement", async () => {
     const client = openPglite()
     const log = vi.fn()
-    await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
+    await migratePglite(client, [
       init,
       migration("index", 2, ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\")", "VACUUM \"notes\""], true),
       migration("body", 3, ["ALTER TABLE \"notes\" ADD COLUMN \"body\" text"]),
-    ], name: "default" }], { log })
+    ], log)
 
-    const { rows } = await client.query("select name from drizzle.__drizzle_migrations order by id")
-    expect(rows).toEqual([{ name: "init" }, { name: "index" }, { name: "body" }])
+    expect(await ledgerNames(client)).toEqual(["init", "index", "body"])
     await expect(client.query("select indisvalid from pg_index where indexrelid = 'notes_title'::regclass")).resolves.toMatchObject({ rows: [{ indisvalid: true }] })
-    expect(log.mock.calls.map(([message]) => message)).toEqual(["init", "index", "body"].map(name => `[vitehub] Database "default": applied ${name}.`))
+    expect(logMessages(log)).toEqual(["init", "index", "body"].map(name => `[vitehub] Database "default": applied ${name}.`))
   })
 
   it("names the marker when Postgres refuses a statement in the transaction", async () => {
     const client = openPglite()
-    await expect(migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [init, migration("index", 2, ["CREATE INDEX CONCURRENTLY \"notes_title\" ON \"notes\" (\"title\")"])], name: "default" }], { log: () => {} }))
+    await expect(migratePglite(client, [init, migration("index", 2, ["CREATE INDEX CONCURRENTLY \"notes_title\" ON \"notes\" (\"title\")"])]))
       .rejects.toMatchObject({ code: "DATABASE_MIGRATION_FAILED", fix: expect.stringContaining("first line is `-- vitehub:no-transaction`"), why: expect.stringContaining("cannot run inside a transaction block") })
     await expect(client.query("select to_regclass('drizzle.__drizzle_migrations') as ledger")).resolves.toMatchObject({ rows: [{ ledger: null }] })
   })
 
   it("runs BEGIN, COMMIT, and an unnamed CREATE INDEX CONCURRENTLY in a marked migration", async () => {
     const client = openPglite()
-    await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
+    await migratePglite(client, [
       init,
       migration("marked", 2, ["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')", "COMMIT", "CREATE INDEX CONCURRENTLY ON \"notes\" (\"title\")"], true),
-    ], name: "default" }], { log: () => {} })
+    ])
 
     await expect(client.query("select count(*)::int as count from notes")).resolves.toMatchObject({ rows: [{ count: 3 }] })
     await expect(client.query("select indisvalid from pg_index where indrelid = 'notes'::regclass and not indisprimary")).resolves.toMatchObject({ rows: [{ indisvalid: true }] })
-    await expect(client.query("select name from drizzle.__drizzle_migrations order by id")).resolves.toMatchObject({ rows: [{ name: "init" }, { name: "marked" }] })
+    expect(await ledgerNames(client)).toEqual(["init", "marked"])
   })
 
   it("lists only the invalid index that a marked file left, and keeps the file pending while that index is invalid", async () => {
     const client = openPglite()
-    const run = () => migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
+    const run = () => migratePglite(client, [
       init,
       migration("unique", 2, ["INSERT INTO \"notes\" (\"title\") VALUES ('a')", "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\")"], true),
-    ], name: "default" }], { log: () => {} })
+    ])
     await client.exec("create table other (id integer); insert into other values (1), (1)")
     await expect(client.exec("create unique index concurrently other_id on other (id)")).rejects.toThrow()
 
-    const failed = run()
-    await expect(failed).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringMatching(/statement 2 failed[\s\S]*Invalid indexes:\n {2}- public\.notes_title$/) })
+    await expect(run()).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringMatching(/statement 2 failed[\s\S]*Invalid indexes:\n {2}- public\.notes_title$/) })
     await client.exec("delete from notes where title = 'a'")
-    const retried = run()
-    await expect(retried).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringMatching(/The index "public\.notes_title" is invalid[\s\S]*Invalid indexes:\n {2}- public\.notes_title$/) })
-    await expect(client.query("select name from drizzle.__drizzle_migrations order by id")).resolves.toMatchObject({ rows: [{ name: "init" }] })
+    await expect(run()).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringMatching(/The index "public\.notes_title" is invalid[\s\S]*Invalid indexes:\n {2}- public\.notes_title$/) })
+    expect(await ledgerNames(client)).toEqual(["init"])
 
     await client.exec("delete from notes where title = 'a'")
     await client.exec("drop index concurrently notes_title")
@@ -606,41 +604,46 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
 
   it("rolls back a failed BEGIN block of a marked file, so the next run on the same client applies the fixed file", async () => {
     const client = openPglite()
-    const db = drizzle({ client })
-    const run = (statement: string) => migrateOnStart([{ db, dialect: "postgresql", migrations: [init, migration("marked", 2, ["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')", statement, "COMMIT"], true)], name: "default" }], { log: () => {} })
+    const run = (statement: string) => migratePglite(client, [init, migration("marked", 2, ["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')", statement, "COMMIT"], true)])
     await expect(run("INSERT INTO \"missing_table\" VALUES (1)")).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringContaining("ViteHub rolled back the transaction that the file opened with BEGIN.") })
     await expect(client.query("select count(*)::int as count from notes")).resolves.toMatchObject({ rows: [{ count: 2 }] })
     await expect(run("INSERT INTO \"notes\" (\"title\") VALUES ('d')")).resolves.toBeUndefined()
     await expect(client.query("select count(*)::int as count from notes")).resolves.toMatchObject({ rows: [{ count: 4 }] })
-    await expect(client.query("select name from drizzle.__drizzle_migrations order by id")).resolves.toMatchObject({ rows: [{ name: "init" }, { name: "marked" }] })
+    expect(await ledgerNames(client)).toEqual(["init", "marked"])
   }, 15_000)
 
   it("does not record a marked file that ends inside an open transaction", async () => {
     const client = openPglite()
-    const db = drizzle({ client })
-    const run = (statements: string[]) => migrateOnStart([{ db, dialect: "postgresql", migrations: [init, migration("marked", 2, statements, true)], name: "default" }], { log: () => {} })
+    const run = (statements: string[]) => migratePglite(client, [init, migration("marked", 2, statements, true)])
     await expect(run(["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')"])).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringContaining("ends inside a transaction that it opened with BEGIN") })
     await expect(client.query("select count(*)::int as count from notes")).resolves.toMatchObject({ rows: [{ count: 2 }] })
-    await expect(client.query("select name from drizzle.__drizzle_migrations order by id")).resolves.toMatchObject({ rows: [{ name: "init" }] })
+    expect(await ledgerNames(client)).toEqual(["init"])
     await expect(run(["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')", "COMMIT"])).resolves.toBeUndefined()
     await expect(client.query("select count(*)::int as count from notes")).resolves.toMatchObject({ rows: [{ count: 3 }] })
   }, 15_000)
 
   it("reports that marked SQL stays applied when its ledger write fails", async () => {
     const client = openPglite()
-    const db = drizzle({ client })
-    const run = (migrations: ReturnType<typeof migration>[]) => migrateOnStart([{ db, dialect: "postgresql", migrations, name: "default" }], { log: () => {} })
+    const run = (migrations: ReturnType<typeof migration>[]) => migratePglite(client, migrations)
     await run([init])
     await client.exec("alter table drizzle.__drizzle_migrations add constraint only_init check (name = 'init')")
     await expect(run([init, migration("body", 2, ["ALTER TABLE notes ADD COLUMN body text"], true)]))
       .rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringContaining("the ledger write failed after all its statements ran") })
     await expect(client.query("select body from notes")).resolves.toMatchObject({ rows: [{ body: null }, { body: null }] })
-    await expect(client.query("select name from drizzle.__drizzle_migrations")).resolves.toMatchObject({ rows: [{ name: "init" }] })
+    expect(await ledgerNames(client)).toEqual(["init"])
   })
 })
 
 describe("a Postgres Database on PGlite in app tests", () => {
   const root = join(import.meta.dirname, ".pglite-test-mode")
+
+  async function openAppTestDb(name: string, migrations: Record<string, string>, overrides: Parameters<typeof openNotesDb>[1] = {}) {
+    const migrationsDir = join(root, `server/databases/${name}/migrations`)
+    await writeMigrations(migrationsDir, migrations)
+    const dataDir = join(root, `.vitehub/data/database/${name === "default" ? "pglite" : name}`)
+    const db = openNotesDb(root, { dataDir, migrationsDir, name, ...overrides })
+    return { db, mode: enableViteHubTestMode({ root }) }
+  }
 
   afterAll(async () => {
     await enableViteHubTestMode({ root }).reset()
@@ -649,13 +652,7 @@ describe("a Postgres Database on PGlite in app tests", () => {
   })
 
   it("uses an in-memory PGlite with the migrations, empty after each reset", async () => {
-    const migrations = join(root, "server/databases/default/migrations")
-    await writeMigrations(migrations, { "20260101000000_notes": notesSql("\"notes\"") })
-    const db = createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, ".vitehub/data/database/pglite"),
-      migrationsDir: migrations,
-    })
-    const mode = enableViteHubTestMode({ root })
+    const { db, mode } = await openAppTestDb("default", { "20260101000000_notes": notesSql("\"notes\"") })
 
     await db.insert(notes).values({ title: "first" })
     expect(await db.select().from(notes)).toEqual([{ id: 1, title: "first" }])
@@ -668,13 +665,10 @@ describe("a Postgres Database on PGlite in app tests", () => {
 
   it.each(["postgres-js", "drizzle-postgres", "node-postgres", undefined] as const)("uses the in-memory PGlite with a URL and `driver: %s`, and never connects to the server", async (driver) => {
     const name = `server${driver ?? "default"}`.replaceAll("-", "")
-    const migrations = join(root, `server/databases/${name}/migrations`)
-    await writeMigrations(migrations, { "20260101000000_notes": notesSql("\"notes\"") })
-    const db = createDevPostgresDatabase({ connection: { url: "postgres://vitehub:unused@127.0.0.1:9/unreachable" }, dialect: "postgresql", ...driver ? { driver } : {}, name, relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, `.vitehub/data/database/${name}`),
-      migrationsDir: migrations,
+    const { db, mode } = await openAppTestDb(name, { "20260101000000_notes": notesSql("\"notes\"") }, {
+      connection: { url: "postgres://vitehub:unused@127.0.0.1:9/unreachable" },
+      driver,
     })
-    const mode = enableViteHubTestMode({ root })
     expect(() => readPostgresConnectionUrl({ [name]: { db } }, name)).toThrowError(expect.objectContaining({ code: "DATABASE_CONNECTION_URL_ON_PGLITE" }))
 
     await db.insert(notes).values({ title: "first" })
@@ -688,31 +682,23 @@ describe("a Postgres Database on PGlite in app tests", () => {
     expect(await db.select().from(notes)).toEqual([])
   }, 60_000)
 
-  it.each(appSchemaCases.map((value, index) => ({ ...value, index })))("creates migrationsSchema in the in-memory PGlite when $case, on the first query and after each reset", async ({ index, migrations, notes }) => {
-    const name = `ledger${index}`
-    const dir = join(root, `server/databases/${name}/migrations`)
-    await writeMigrations(dir, migrations)
-    const db = createDevPostgresDatabase({ dialect: "postgresql", migrationsSchema: "app", name, relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
-      dataDir: join(root, `.vitehub/data/database/${name}`),
-      migrationsDir: dir,
-    })
-    const mode = enableViteHubTestMode({ root })
+  it.each(appSchemaCases.map((value, index) => ({ ...value, index })))("creates migrationsSchema in the in-memory PGlite when $case, on the first query and after each reset", async ({ index, migrations, notes: table }) => {
+    const { db, mode } = await openAppTestDb(`ledger${index}`, migrations, { migrationsSchema: "app", table })
 
-    await db.insert(notes).values({ title: "first" })
-    expect(await db.select().from(notes)).toEqual([{ id: 1, title: "first" }])
+    await db.insert(table).values({ title: "first" })
+    expect(await db.select().from(table)).toEqual([{ id: 1, title: "first" }])
     expect(await db.execute(sql`select count(*)::int as count from app.__drizzle_migrations`)).toMatchObject({ rows: [{ count: Object.keys(migrations).length }] })
 
     await mode.reset()
 
-    expect(await db.select().from(notes)).toEqual([])
+    expect(await db.select().from(table)).toEqual([])
     expect(await db.execute(sql`select count(*)::int as count from app.__drizzle_migrations`)).toMatchObject({ rows: [{ count: Object.keys(migrations).length }] })
   }, 60_000)
 })
 
 describe("PGlite in a production build", () => {
   it("fails a Vite build of a Database with `driver: \"pglite\"`, and names the fix", async () => {
-    const root = await createProject(["  driver: 'pglite',"])
-    const plugin = await startVite(root, "build")
+    const { plugin } = await setupProject(["  driver: 'pglite',"], "build")
 
     expect(() => callHook(plugin.buildStart)).toThrow(expect.objectContaining({
       code: "DATABASE_PGLITE_IN_BUILD",
@@ -729,8 +715,7 @@ describe("PGlite in a production build", () => {
   })
 
   it("keeps PGlite out of the production module of a Database without a URL", async () => {
-    const root = await createProject([])
-    const plugin = await startVite(root, "build")
+    const { plugin } = await setupProject([], "build")
 
     expect(() => callHook(plugin.buildStart)).not.toThrow()
     const code = await callHook<string>(plugin.load, await callHook<string>(plugin.resolveId, "#vitehub/database/databases"))
