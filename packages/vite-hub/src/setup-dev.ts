@@ -8,7 +8,9 @@ import process from "node:process"
 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { registerViteHubDevEndpoint } from "@vite-hub/internal/dev-endpoint"
+import { isViteHubLoopbackAddress } from "@vite-hub/internal/dev-peer"
 import { createViteHubDevToken, removeViteHubDevToken, viteHubDevTokenHeader } from "@vite-hub/internal/dev-token"
+import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -59,15 +61,6 @@ function hostname(host: string): string {
   return colon === -1 ? trimmed : trimmed.slice(0, colon)
 }
 
-function isLoopback(name: string): boolean {
-  return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(name)
-}
-
-function isLoopbackPeer(req: IncomingMessage): boolean {
-  const address = req.socket.remoteAddress?.replace(/^::ffff:/u, "")
-  return address === "::1" || (address !== undefined && /^127(?:\.\d{1,3}){3}$/u.test(address))
-}
-
 /**
  * Loopback `Host` and `Origin`, and host names that `server.allowedHosts` lists one by one. An IP literal of the network,
  * `allowedHosts: true`, or `server.https` does not open the Setup endpoints, because they write files. The dev endpoint
@@ -76,7 +69,7 @@ function isLoopbackPeer(req: IncomingMessage): boolean {
 export function isSetupDevRequestAllowed(server: Pick<ViteHubDevEndpointServer, "config">, req: Pick<IncomingMessage, "headers">): boolean {
   const allowed = server.config.server.allowedHosts
   const explicit = Array.isArray(allowed) ? allowed.map(host => host.toLowerCase()).filter(host => !host.startsWith(".")) : []
-  const accepts = (name: string) => isLoopback(name) || explicit.includes(name)
+  const accepts = (name: string) => isLocalHostname(name) || explicit.includes(name)
   const host = req.headers.host
   if (!host || !accepts(hostname(host))) return false
   const origin = req.headers.origin
@@ -225,7 +218,7 @@ function register(server: ViteDevServer, state: SetupDevState): void {
     authorize: (req) => {
       const rejection = authorize(req)
       if (rejection) return rejection
-      if (!isLoopbackPeer(req)) return new Response("Open Setup through a local connection or an SSH port forward.", { status: 403 })
+      if (!isViteHubLoopbackAddress(req.socket.remoteAddress)) return new Response("Open Setup through a local connection or an SSH port forward.", { status: 403 })
       const site = req.headers["sec-fetch-site"]
       return site === undefined || site === "same-origin" ? undefined : new Response(`Forbidden ${label} request.`, { status: 403 })
     },
