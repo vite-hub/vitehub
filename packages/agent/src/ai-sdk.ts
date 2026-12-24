@@ -16,7 +16,7 @@ import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
-import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage } from "./agent-output.ts"
+import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage, workspaceFallbackFinishEvent } from "./agent-output.ts"
 import { emulatedGateway, isModelEmulationRequested, languageModelRoute, resolveModelEmulation } from "./internal/agent-emulation.ts"
 import { emulatedModelOverride, materializeAgentModel } from "./internal/agent-model.ts"
 import { chatgptLanguageModel } from "./internal/chatgpt-model.ts"
@@ -678,12 +678,6 @@ function streamEventType(event: unknown): string | undefined {
     : undefined
 }
 
-function workspaceFallbackFinishEvent(finishEvent: unknown): unknown {
-  return typeof finishEvent === "object" && finishEvent !== null
-    ? { ...finishEvent, finishReason: "stop", type: "finish" }
-    : { finishReason: "stop", type: "finish" }
-}
-
 function finishEventReason(event: unknown): string | undefined {
   if (typeof event !== "object" || event === null) return undefined
   const record = event as { finishReason?: unknown, reason?: unknown }
@@ -766,13 +760,15 @@ function withWorkspaceFallbackFullStream(
       return
     }
 
-    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, undefined, fallbackPrompt)
+    const capture = createUsageCapture(context.executionBudget)
+    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, capture, fallbackPrompt)
+    const usage = await capture.usage ?? await synthesized?.result.totalUsage
     if (synthesized) {
       yield* workspaceFallbackTextEvents(synthesized.text)
-      yield workspaceFallbackFinishEvent(finishEvent)
+      yield workspaceFallbackFinishEvent(finishEvent, usage)
       return
     }
-    if (finishEvent) yield finishEvent
+    if (finishEvent) yield usage ? workspaceFallbackFinishEvent(finishEvent, usage, false) : finishEvent
   })()
 }
 

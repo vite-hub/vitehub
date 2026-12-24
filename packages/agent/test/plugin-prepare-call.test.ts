@@ -16,10 +16,12 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const setup = vi.fn(async () => {})
   const pendingContext: string[] = []
   effective.push({ role: "assistant", content: "prefill" })
+  let replacementMessages: typeof effective | undefined
   const prepared = preparePluginCalls({ submit }, () => ({
+    messages: replacementMessages,
     prepareStep: () => ({ messages: effective }),
     tools: { unchanged, lookup: replacement },
-  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }), { setup, pendingContext })
+  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }), { setup, pendingContext, initialMessages: effective })
   const first = await prepared.preparePluginCall({ prompt: "original" })
   const options = {
     messages: [{ role: "user" as const, content: "original" }], initialMessages: [], responseMessages: [],
@@ -52,6 +54,8 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   expect(next.prompt).toBeUndefined()
   expect(submit).toHaveBeenCalledTimes(1)
   expect(wrap).toHaveBeenCalledTimes(2)
+  replacementMessages = [{ role: "user", content: "redacted" }]
+  expect((await prepared.preparePluginCall({ messages })).messages).toEqual(replacementMessages)
   effective[0] = { role: "user", content: "edited" }
   effective.push({ role: "assistant", content: "answer" })
   await first.prepareStep({ ...options, stepNumber: 1, messages: [...tail] })

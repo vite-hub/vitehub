@@ -15,9 +15,15 @@ import {
   toAgentRunResult,
   toAgentStreamEvent,
   usageRecordFromStreamChunk,
+  workspaceFallbackFinishEvent,
 } from "../src/agent-output.ts"
 
 describe("agent output helpers", () => {
+  it("includes workspace synthesis in the final stream usage", () => {
+    const finish = workspaceFallbackFinishEvent({ type: "finish", totalUsage: { inputTokens: 7, outputTokens: 3 } }, { inputTokens: 4, outputTokens: 2 })
+    expect(usageRecordFromStreamChunk(finish)?.usage).toMatchObject({ inputTokens: 11, outputTokens: 5 })
+  })
+
   it("classifies a hostile proxy result without reading its properties", () => {
     const hostile = new Proxy({}, { get() { throw new Error("blocked property") } })
     expect(agentResultKind(hostile)).toBe("object")

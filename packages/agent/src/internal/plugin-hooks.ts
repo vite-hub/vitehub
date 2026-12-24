@@ -181,14 +181,16 @@ export function pluginReminderMessages(transcript: object, messages: ModelMessag
 export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
   initialMessages = [], setup, pendingContext = [],
 }: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
-  const priorTexts = userTexts(initialMessages.slice(0, initialMessages.findLastIndex(message => message.role === "assistant") + 1))
+  const lastUser = initialMessages.findLastIndex(message => message.role === "user")
+  const history = initialMessages.slice(0, Math.max(0, lastUser))
+  const priorTexts = userTexts(history.slice(0, history.findLastIndex(message => message.role === "assistant") + 1))
   const reviewedInput: { messages?: ModelMessage[] } = {}
   let reviewedTexts: string[] | undefined
   const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
   const preparePluginCall = async (input: Record<string, unknown>) => {
     // SAFETY: prepareCall returns the SDK call settings with its step callback and executable tools.
     const call = (typeof prepare === "function" ? await prepare(input) ?? input : input) as {
-      prepareStep?: PrepareStepFunction<ToolSet>, tools?: AgentToolSet
+      messages?: ModelMessage[], prompt?: string | ModelMessage[], prepareStep?: PrepareStepFunction<ToolSet>, tools?: AgentToolSet
     }
     const continuation = reviewedInput.messages !== undefined
     const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
@@ -212,7 +214,7 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prep
       ...call,
       prepareStep,
       ...(tools ? { tools: { ...tools, ...wrap(replacements) } } : {}),
-      ...(continuation ? { messages: input.messages, prompt: undefined } : {}),
+      ...(continuation && call.messages === undefined && call.prompt === undefined ? { messages: input.messages } : {}),
     }
   }
   function completeStep(response: ModelMessage[] = []) {

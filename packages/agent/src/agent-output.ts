@@ -605,6 +605,16 @@ async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>)
   return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
 }
 
+export function workspaceFallbackFinishEvent(event: unknown, synthesisUsage: unknown, answered = true) {
+  const finish = isRuntimeRecord(event) ? event : {}
+  const usage = synthesisUsage && sumCallUsage([finish.totalUsage ?? finish.usage, synthesisUsage])
+  return {
+    ...finish,
+    ...(answered ? { finishReason: "stop", type: "finish" } : {}),
+    ...(usage ? { usage, totalUsage: usage } : {}),
+  }
+}
+
 export function sumCallUsage(usages: unknown[]) {
   if (usages.length < 2) return usages[0]
   const add = (left: unknown, right: unknown): unknown => {
