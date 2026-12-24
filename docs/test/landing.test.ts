@@ -156,6 +156,7 @@ describe("landing page", () => {
       "browser",
       "shell",
       "channels",
+      "web-push",
       "email",
       "forms",
       "flags",

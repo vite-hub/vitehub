@@ -13,6 +13,7 @@ const definition = defineFlags({
   newEditor: { description: "The new editor.", default: false, public: true, userChoice: true },
   listLayout: { values: ["list", "grid"], default: "list", public: true },
   fastImport: { default: ({ user }) => user?.role === "admin" },
+  betaSearch: { default: false, userChoice: true },
 })
 
 declare module "@vite-hub/flags" {
@@ -31,6 +32,9 @@ export async function read(): Promise<"list" | "grid"> {
 }
 export async function choose(event: { req: Request }): Promise<string | undefined> {
   const [error] = await setFlagChoice(event, "newEditor", true)
+  await setFlagChoice(event, "betaSearch", false)
+  // @ts-expect-error A flag without userChoice takes no choice.
+  await setFlagChoice(event, "listLayout", "grid")
   return error?.code
 }
 export async function explain(): Promise<FlagExplanation | undefined> {
@@ -51,5 +55,7 @@ export function browser(): boolean | undefined {
   const flags = useBrowserFlags()
   void refreshFlags()
   void chooseFlag("newEditor", null)
+  // @ts-expect-error The browser chooses only flags with public and userChoice.
+  void chooseFlag("betaSearch", true)
   return flags.newEditor
 }

@@ -71,11 +71,14 @@ describe("Agent Plugins tool profiles", () => {
     expect((await project(tool, { error: new Error("offline"), input: {} })).post).toBeUndefined()
   })
 
-  it("omits an HTTP failure from a fetch transform", async () => {
+  it.each(["transform", "schema"])("omits an HTTP failure from a fetch %s", async (stage) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("page")).mockResolvedValueOnce(new Response("missing", { status: 404 })))
     const other = fetchTools({ tools: { other: { url: "https://example.com/other" } } }).other!
     const transform = async () => await other.execute!({}, { toolCallId: "other" })
-    const tool = fetchTools({ tools: { docs: { responseType: "text", transform, url: "https://example.com/docs" } } }).docs!
+    const validation = stage === "transform" ? { transform } : {
+      schema: { "~standard": { vendor: "test", version: 1 as const, validate: async () => ({ value: await transform() }) } },
+    }
+    const tool = fetchTools({ tools: { docs: { responseType: "text", ...validation, url: "https://example.com/docs" } } }).docs!
     const context = { toolCallId: "t" }
     const error = await Promise.resolve(tool.execute!({}, context)).catch((cause: unknown) => cause)
     expect(error).toMatchObject({ code: "INTERNAL_R0012", status: 404 })

@@ -68,7 +68,7 @@ export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeC
     return id ? await emulatedLanguageModel(id, emulatedModelApi(id), context) : await emulatedModelObject(model, context)
   }
   if (!descriptor || !id) return model as LanguageModel
-  const { createGateway } = await import("ai")
+  const { createGateway } = await import("./ai-sdk-bindings.ts")
   const apiKey = gatewayApiKey(descriptor.apiKey, context)
   const fallbackUrl = !apiKey && missingKeyEmulatorUrl(context)
   if (fallbackUrl) return await emulatedLanguageModel(id, emulatedModelApi(id), context, fallbackUrl)

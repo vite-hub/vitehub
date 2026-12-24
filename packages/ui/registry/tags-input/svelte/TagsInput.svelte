@@ -1,7 +1,7 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../tags-input.css";
-  import { X } from "@lucide/svelte";
+  import X from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
   import type { ComponentProps } from "svelte";
   import type { SvelteProps } from "../../core/svelte/props.ts";
