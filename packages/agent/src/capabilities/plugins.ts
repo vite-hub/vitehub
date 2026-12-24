@@ -86,8 +86,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
     }
     const { components, mcp, source } = isPluginOptions(entry) ? entry : { components: undefined, mcp: undefined, source: entry }
-    return { components, key, mcp, source: resolvePluginSource(key, source) }
+    const servers = components?.mcp !== false && mcp
+      ? Object.fromEntries(Object.entries(mcp).map(([name, server]) => [name, { connection: server.connection }]))
+      : undefined
+    return { components, key, mcp: servers, source: resolvePluginSource(key, source) }
   })
+  const usesConnections = entries.some(entry => entry.mcp && Object.values(entry.mcp).some(server => server.connection !== undefined))
   const opened = new Map<string, Promise<OpenedPluginSource>>()
   const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
@@ -111,6 +115,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       },
     },
     metadata: { plugins: entries.map(entry => entry.key) },
+    ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
       const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
