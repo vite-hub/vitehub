@@ -249,6 +249,7 @@ onBeforeUnmount(() => controller?.abort());
             variant="naked"
             class="flex-1 py-12"
             icon="i-lucide-search"
+            data-export-omit
             :title="`No items match “${search.trim()}”`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
            />

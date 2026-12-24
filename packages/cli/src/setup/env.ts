@@ -712,7 +712,7 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
     if (output.generated && !output.pushed.includes(appSecretName)) delete output.generated
     for (const item of items) {
       context.stderr.write(item.source === "generated"
-        ? `Generated ${item.name}, saved it in ${kept}, and set it on ${host}.\n`
+        ? `Generated ${item.name} and saved it in ${kept}. Setting it on ${host}${host === "cloudflare" ? " with the new version" : ""}.\n`
         : `Setting ${item.name} on ${host}${host === "cloudflare" ? " with the new version" : ""} from ${sourceLabel(item.source)}${item.encrypted ? ", decrypted" : ""}${onHost.has(item.name) ? ", replaced" : ""}.\n`)
     }
   }
