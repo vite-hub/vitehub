@@ -1,4 +1,4 @@
-import type { RelativeTimeFormat, RelativeTimeValue } from "../../src/headless/relative-time.ts";
+import type { RelativeTimeFormat, RelativeTimeValue } from "../../src/internal/relative-time-core.ts";
 
 export interface RelativeTimeProps {
   at: RelativeTimeValue;
