@@ -43,6 +43,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     headers.delete(header)
     headers.delete("set-cookie")
     if (isFederatedProvider(provider)) {
+      headers.delete("x-amz-content-sha256")
       headers.delete("x-amz-date")
       headers.delete("x-amz-security-token")
     }

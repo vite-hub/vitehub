@@ -205,9 +205,10 @@ describe("aws() on Vercel", () => {
     })
     vi.useFakeTimers({ now: Date.parse("2026-09-29T10:00:00.000Z"), toFake: ["Date"] })
     const runtime = runtimeFor(provider({ retry: { attempts: 2, delay: "0ms", methods: ["POST"] } }), { fetch: routeFetch({ [new URL(ORIGIN).host]: api.handle, [STS]: identity.aws }) })
-    expect((await runtime.client("orders", {}).fetch(`${ORIGIN}/`, { body: "{\"a\":1}", headers: { "x-amz-target": "T" }, method: "POST" })).status).toBe(200)
+    expect((await runtime.client("orders", {}).fetch(`${ORIGIN}/`, { body: "{\"a\":1}", headers: { "x-amz-content-sha256": "stale", "x-amz-target": "T" }, method: "POST" })).status).toBe(200)
     expect(identity.exchanges).toEqual([`aws:${ROLE}`])
     expect(api.requests.map(request => request.headers.get("x-amz-date"))).toEqual(["20260929T100000Z", "20260929T100002Z"])
+    for (const request of api.requests) expect(request.headers.has("x-amz-content-sha256")).toBe(false)
     for (const request of api.requests) await expectSigned(request, "session-1")
   })
 
@@ -349,6 +350,8 @@ describe("googleCloud()", () => {
   })
 
   it.each([
+    { origins: [BIGQUERY], serviceAccount: "", workloadIdentityProvider: POOL },
+    { origins: [BIGQUERY], serviceAccount: "  ", workloadIdentityProvider: POOL },
     { binding: "ANALYTICS_GCP", origins: [BIGQUERY], serviceAccount: ACCOUNT },
     { binding: "ANALYTICS_GCP", origins: ["https://*.googleapis.com"] },
     { origins: [BIGQUERY] },

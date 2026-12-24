@@ -31,6 +31,7 @@ export type GoogleCloudProviderOptions<TApis extends object = object> = Federate
  */
 export function googleCloud<const TApis extends object = object>(options: GoogleCloudProviderOptions<TApis>): ConnectionFederatedProvider<TApis> {
   const { binding, scopes, serviceAccount, workloadIdentityProvider } = options
+  if (serviceAccount !== undefined && !serviceAccount.trim()) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ problem: "google-cloud" })
   if (binding && !scopes && !serviceAccount && !workloadIdentityProvider) return federatedProvider("google-cloud", options, workerBinding(binding, "the Workload Identity provider in Google Cloud"))
   if (binding || !workloadIdentityProvider) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ problem: "google-cloud" })
   let token: CredentialSource<GoogleAccessToken> | undefined
