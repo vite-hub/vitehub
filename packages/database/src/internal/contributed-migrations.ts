@@ -113,16 +113,16 @@ export function orderGeneratedMigrations(migrationsDir: string, foldersBefore: r
  * only the first statement of a part, so a file without breakpoints is split at the semicolons outside quotes and
  * comments. A file that already has breakpoints is copied as written.
  */
-export function toMigrationSql(sql: string): string {
+export function toMigrationSql(sql: string, dialect?: DatabaseDialect): string {
   if (sql.includes(statementBreakpoint)) return sql
-  return `${splitSqlStatements(sql).join(`\n${statementBreakpoint}\n`)}\n`
+  return `${splitSqlStatements(sql, dialect).join(`\n${statementBreakpoint}\n`)}\n`
 }
 
 /**
  * Adds each pending contributed migration to `migrationsDir` as a Drizzle Kit 1.0 folder,
  * `<YYYYMMDDHHmmss>_<key>/migration.sql`, after the newest folder there. Returns the new folder names.
  */
-export function writeContributedMigrations(migrationsDir: string, pending: readonly ContributedMigration[], now = Date.now()): string[] {
+export function writeContributedMigrations(migrationsDir: string, pending: readonly ContributedMigration[], dialect: DatabaseDialect, now = Date.now()): string[] {
   if (!pending.length) return []
   const newest = existsSync(migrationsDir)
     ? readdirSync(migrationsDir).filter(name => /^\d{14}_/.test(name)).sort().at(-1)
@@ -132,12 +132,14 @@ export function writeContributedMigrations(migrationsDir: string, pending: reado
     const folder = `${folderStamp(time)}_${migration.key}`
     time += 1000
     mkdirSync(join(migrationsDir, folder), { recursive: true })
-    writeFileSync(join(migrationsDir, folder, "migration.sql"), toMigrationSql(readFileSync(migration.file, "utf8")))
+    writeFileSync(join(migrationsDir, folder, "migration.sql"), toMigrationSql(readFileSync(migration.file, "utf8"), dialect))
     return folder
   })
 }
 
-const extensionStatement = /^CREATE\s+(?:EXTENSION\b|SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s*;?$)/i
+const extensionStatement = /^CREATE\s+EXTENSION\b/i
+const postgresName = String.raw`(?:"(?:[^"]|"")+"|[\w$]+)`
+const schemaStatement = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:${postgresName}|(?:${postgresName}\s+)?AUTHORIZATION\s+${postgresName})\s*;?$`, "i")
 
 /**
  * True for a Postgres file that only creates extensions, and schemas to hold them. Generated tables can use the types
@@ -146,7 +148,7 @@ const extensionStatement = /^CREATE\s+(?:EXTENSION\b|SCHEMA\s+(?:IF\s+NOT\s+EXIS
 export function createsOnlyExtensions(migration: ContributedMigration, dialect: DatabaseDialect): boolean {
   if (dialect !== "postgresql") return false
   const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
-  return statements.length > 0 && statements.every(statement => extensionStatement.test(statement))
+  return statements.some(statement => extensionStatement.test(statement)) && statements.every(statement => extensionStatement.test(statement) || schemaStatement.test(statement))
 }
 
 /** Describes a contributed migration file for messages, such as `0001_feedback.sql from "feedback" (plugin "x")`. */

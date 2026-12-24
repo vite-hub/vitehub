@@ -35,7 +35,7 @@ describe("contributed migrations", () => {
     const { contribution, migrationsDir, source } = await createDirs()
     await writeFile(join(source, "0001_init.sql"), "SELECT 1;")
     const first = { ...contribution, name: "foo-bar" }
-    writeContributedMigrations(migrationsDir, planContributedMigrations(migrationsDir, [first], "sqlite").pending)
+    writeContributedMigrations(migrationsDir, planContributedMigrations(migrationsDir, [first], "sqlite").pending, "sqlite")
     expect(() => planContributedMigrations(migrationsDir, [first, { ...contribution, name: "foo_bar" }], "sqlite")).toThrow("identity collision")
   })
 
@@ -92,7 +92,7 @@ describe("contributed migrations", () => {
 
     const plan = planContributedMigrations(migrationsDir, [contribution], "sqlite")
     expect(plan.pending.map(migration => migration.key)).toEqual(["feedback_0001_feedback", "feedback_0002_votes"])
-    expect(writeContributedMigrations(migrationsDir, plan.pending, Date.UTC(2026, 10, 13))).toEqual([
+    expect(writeContributedMigrations(migrationsDir, plan.pending, "sqlite", Date.UTC(2026, 10, 13))).toEqual([
       "20990101000001_feedback_0001_feedback",
       "20990101000002_feedback_0002_votes",
     ])

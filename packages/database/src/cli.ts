@@ -753,7 +753,7 @@ async function addContributedMigrations(config: ResolvedDBViteConfig | undefined
   const { createsOnlyExtensions, describeContributedMigration, planContributedMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
   const plan = planContributedMigrations(migrationsDir, contributed, database.dialect)
   const pending = options.extensionsOnly ? plan.pending.filter(migration => createsOnlyExtensions(migration, database.dialect)) : plan.pending
-  writeContributedMigrations(migrationsDir, pending).forEach((folder, index) => {
+  writeContributedMigrations(migrationsDir, pending, database.dialect).forEach((folder, index) => {
     context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(migrationsDir, folder))} from ${describeContributedMigration(pending[index]!)}.\n`)
   })
 }
