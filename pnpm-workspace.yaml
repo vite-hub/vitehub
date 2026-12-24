@@ -18,6 +18,7 @@ catalog:
   ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@d56ffac
   forges: 0.4.1
   proper-lockfile: 4.1.2
+  tla: 0.0.22
   unlogo: 0.1.1
   vite-doctor: 0.9.4
   whoasks: 0.1.1
@@ -439,3 +440,4 @@ minimumReleaseAgeExclude:
   - comark-xref@0.19.0
   - comark-zoom@0.19.0
   - vite-doctor@0.9.4
+  - tla@0.0.22
