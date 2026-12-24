@@ -26,7 +26,6 @@ const hostedParts = {
 const hostedToolStubs: Record<string, string> = {
   "\0hosted-tools:edit": "export function createInlineEdit() { return { start: async () => {}, finish: async () => {}, element: undefined } }",
   "\0hosted-tools:marker": [
-    "export const markerAvailable = false",
     "export const markerTips = { marker: { label: 'Marker', key: 'B', width: 14 }, pen: { label: 'Pen', key: 'P', width: 3 }, arrow: { label: 'Arrow', key: 'A', width: 3 }, text: { label: 'Text', key: 'T', width: 20 } }",
     "export const markerColors = { pink: '#ec4899', amber: '#f59e0b', blue: '#2563eb', green: '#16a34a' }",
     "export function markerBox() { return undefined }",
@@ -60,6 +59,7 @@ export default defineConfig({
   base: "./",
   configFile: false,
   define: {
+    __VITEHUB_HOSTED_COMMENTS__: "true",
     __VUE_OPTIONS_API__: "false",
     __VUE_PROD_DEVTOOLS__: "false",
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
