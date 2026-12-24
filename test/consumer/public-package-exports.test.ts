@@ -110,6 +110,8 @@ async function workspaceConfig(specs: Record<string, string>) {
   const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
   const overrides = Object.entries({
     ...specs,
+    "@aws-sdk/client-s3": await installedVersion(join(repoRoot, "packages/blob/node_modules/@aws-sdk/client-s3/package.json")),
+    "@aws-sdk/lib-storage": await installedVersion(join(repoRoot, "packages/blob/node_modules/@aws-sdk/lib-storage/package.json")),
     "@vite-hub/docs>nuxt-link-checker": await installedVersion(linkCheckerManifest),
     "nuxt-link-checker>@vueuse/core": await installedVersion(linkChecker.resolve("@vueuse/core/package.json")),
     "@tailwindcss/vite": await installedVersion(resolve(dirname(nuxtUi.resolve("@tailwindcss/vite")), "../package.json")),
@@ -805,6 +807,14 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("keeps the S3 client and upload helper on the workspace versions", async () => {
+    const config = await workspaceConfig({})
+    for (const name of ["client-s3", "lib-storage"]) {
+      const version = await installedVersion(join(repoRoot, `packages/blob/node_modules/@aws-sdk/${name}/package.json`))
+      expect(config).toContain(`"@aws-sdk/${name}": "${version}"`)
+    }
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))

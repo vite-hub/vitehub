@@ -73,7 +73,7 @@ export interface ClaudeCodeDriverOptions<TOutput = unknown> extends Omit<AgentPr
    * no Skills and connects no MCP server of these plugins itself. Claude Code runs in a private config directory with
    * its built-in plugins off, so it loads only these plugins and none of the host user's. Sign in with `gateway` or
    * `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in `env`, since the host sign-in is not read. Not supported with
-   * a Sandbox or a plugin that uses an MCP Connection.
+   * a Sandbox, a custom launch, or a plugin that uses an MCP Connection.
    */
   plugins?: readonly string[]
   /** How much Claude thinks before it answers. Without it, Claude Code uses its own setting or the default of the model. */

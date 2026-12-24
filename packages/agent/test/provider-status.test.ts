@@ -41,6 +41,33 @@ afterEach(() => {
 })
 
 describe("provider inspection", () => {
+  it("checks native Claude plugins with a temporary home and no Invocation plugins", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "/host")
+    inspectProvider.mockResolvedValue(ready())
+    await inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { homePath: "/host" } }, context())
+    const { environment, settings } = inspectProvider.mock.calls[0]![0]
+    expect(environment.CLAUDE_CONFIG_DIR).toContain("vitehub-provider-inspection-")
+    expect(settings.homePath).toBe(environment.CLAUDE_CONFIG_DIR)
+    expect(settings.launchArgs).toContain("--settings")
+    expect(settings.launchArgs).not.toContain("--plugin-dir")
+    await expect(access(settings.homePath)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("rejects custom launches that cannot guarantee access to local Claude plugins", async () => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], launch: { command: "ssh" } }, context())).rejects.toThrow("custom launch")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
+  it.each(['--model "unfinished', "value\\", "--"])("rejects Claude arguments that hide generated flags: %s", async (launchArgs) => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { launchArgs } }, context())).rejects.toThrow("Close quoted")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
+  it("rejects non-string launch arguments before probing Claude", async () => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { launchArgs: ["--plugin-dir=/extra"] } }, context())).rejects.toThrow("launchArgs must be a string")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
   it.each([
     [google({ apiKey: "probe-key" }), "https://generativelanguage.googleapis.com"],
     [cliproxy({ url: "https://proxy.example", apiKey: "probe-key" }), "https://proxy.example"],

@@ -16,7 +16,7 @@ import { installCodexPlugins } from "./internal/codex-plugins.ts"
 import { getLoadedPlugins } from "./internal/plugin-loader.ts"
 import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
-import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
+import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, parseCodexArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
 import { emulatedGateway, resolveModelEmulation } from "./internal/agent-emulation.ts"
@@ -120,7 +120,7 @@ import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { stageClaudePlugins, validateClaudePluginArgs } from "./internal/claude-plugin.ts"
+import { stageClaudePlugins } from "./internal/claude-plugin.ts"
 
 export interface ProviderAgentAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -1253,6 +1253,15 @@ function withoutReplacedCredentials<TOptions extends ProviderAgentAdapterOptions
   return { ...options, credentialProfile: undefined, credentials: undefined }
 }
 
+function claudePluginLaunchTokens(args: unknown, launch: unknown) {
+  if (launch !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "A custom launch cannot guarantee access to the local plugin files." })
+  if (args === undefined) return []
+  if (typeof args !== "string") throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "launchArgs must be a string." })
+  const { tokens, quote } = parseCodexArgs(args)
+  if (quote || args.endsWith("\\") || tokens.includes("--")) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Close quoted launch arguments and remove trailing escapes and the -- separator." })
+  return tokens
+}
+
 export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeConfig>(
   configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig>,
   context: AgentProviderCredentialContext<TRuntimeConfig>,
@@ -1309,7 +1318,8 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     signal?.throwIfAborted()
     const resolvedGateway = options.gateway === undefined ? undefined : await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, context, { ...options, peek: true }), signal)
     signal?.throwIfAborted()
-    if (resolvedGateway?.home) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
+    const privateClaudeConfig = options.provider === "claude-code" && Boolean(options.plugins?.length)
+    if (resolvedGateway?.home || privateClaudeConfig) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
     const gateway = resolvedGateway && root ? await materializeAgentDriverGatewayHome(resolvedGateway, join(root, "gateway-home")) : resolvedGateway
     const overrides = withAgentDriverGatewayEnvironment(gateway, configuredOverrides)
     if (home && overrides?.CODEX_HOME !== undefined) throw agentDiagnostics.AGENT_R0906({ message: "[vitehub] driver.credentials owns CODEX_HOME." })
@@ -1317,10 +1327,17 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
+    let claudeConfig
+    if (privateClaudeConfig && root) {
+      if (options.sandbox) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
+      if (overrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
+      claudeConfig = await stageClaudePlugins([], join(root, "claude-plugins"), claudePluginLaunchTokens(options.providerSettings?.launchArgs, options.launch), environment.CLAUDE_CODE_PLUGIN_DIRS)
+      environment.CLAUDE_CONFIG_DIR = claudeConfig.configDir
+    }
     if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
-    const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
+    const launchArgs = [options.providerSettings?.launchArgs, claudeConfig?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
     const binary = options.providerSettings?.binaryPath ?? resolveInstalledProviderExecutable(options.provider)
     let binaryPath = binary
     let launchDiagnosticPath: string | undefined
@@ -1367,7 +1384,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const sessionModel = agentDriverSessionModel(gateway, options.model)
     const snapshot = await driverHarness(options.provider).inspect({
       environment, signal,
-      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
+      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(claudeConfig ? { homePath: claudeConfig.configDir } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
     })
     const launchFailure = snapshot.status === "error"
       ? await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
@@ -3106,7 +3123,7 @@ async function startProviderDriver<
       return plugin
     })
     const callerArgs = options.providerSettings?.launchArgs
-    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), typeof callerArgs === "string" ? shellArgTokens(callerArgs) : [], state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), claudePluginLaunchTokens(callerArgs, options.launch), state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
     state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
     claudePluginArgs = staged.launchArgs
   }
@@ -3159,7 +3176,6 @@ async function startProviderDriver<
       throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
     }
     const requiredEnvironment = Object.freeze([
-      ...(claudePluginArgs ? ["CLAUDE_CONFIG_DIR"] : []),
       "VITEHUB_BROWSER_ACTIVE",
       ...(state.codexCredentialHome || emulatedCodexHome || isolatedCodexHome ? ["CODEX_HOME"] : []),
       ...(isolatedHome ? ["HOME"] : []),
@@ -3179,7 +3195,6 @@ async function startProviderDriver<
       Promise.resolve(resolveRuntimeValue(options.launch, launchContext)),
       effectiveSignal,
     ))
-    if (claudePluginArgs) validateClaudePluginArgs(launch.args)
     if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: effectiveSignal })), effectiveSignal)
     effectiveSignal?.throwIfAborted()
     state.providerLaunchDiagnosticSecrets = providerLaunchSecretValues(launch)
