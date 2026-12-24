@@ -220,6 +220,28 @@ describe("mention ranking", () => {
 });
 
 describe("composer mentions", () => {
+  it("shows names, usernames and agent identity and submits only the selected account", async () => {
+    const people = [
+      { id: "person", name: "River", username: "river" },
+      { id: "bot", kind: "agent" as const, name: "River", username: "review-2" },
+    ];
+    const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global, props: { people } });
+    const field = wrapper.get("textarea");
+    await field.setValue("@riv");
+    await flushPromises();
+    expect(wrapper.findAll("[data-slot=comment-composer-mention-username]").map(item => item.text())).toEqual(["@river", "@review-2"]);
+    expect(wrapper.findAll("[role=option]")[1]!.text()).toContain("Agent");
+    await field.setValue("@rev");
+    await flushPromises();
+    expect(wrapper.get("[role=option]").text()).toContain("@review-2");
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(field.element).toHaveProperty("value", "@review-2 ");
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "@review-2", files: [], mentions: ["bot"] }]]);
+  });
+
   it("finds people through the comments state when no users or people are given", async () => {
     const text = ref("");
     const wrapper = mountTest(withState(() => h(CommentComposer, {
@@ -577,6 +599,14 @@ describe("composer attachments", () => {
     expect(chips.map((chip) => chip.get("[data-slot=attachment-title]").text())).toEqual(["notes.txt"]);
   });
 
+  it("removes the selected occurrence of a repeated picture", async () => {
+    const wrapper = mountComposer({ files: [shot, notes, shot] });
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-image-stack-toggle]").trigger("click");
+    await wrapper.findAll("button[aria-label='Remove shot.png']")[1]!.trigger("click");
+    expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[shot, notes]]);
+  });
+
   it("removes a picture from the stack", async () => {
     const wrapper = mountComposer({ files: [shot, notes] });
     await flushPromises();
@@ -609,7 +639,7 @@ describe("posted messages", () => {
   it("shows each mentioned person as a chip, marks the signed-in user, and keeps other Markdown", async () => {
     const wrapper = mountReply({
       message: message("m1", { body: "**Look** @Ben Soto and @Ana Ruiz, not `@Ben Soto` or @Ana", mentions: ["ben", "ana"] }),
-      people: [ana, ben],
+      people: [ana, { ...ben, username: "ben-soto" }],
       user: ana,
     });
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]")).toHaveLength(2));
@@ -627,6 +657,36 @@ describe("posted messages", () => {
     });
     await vi.waitFor(() => expect(wrapper.text()).toContain("Hi @Ben Soto"));
     expect(wrapper.find("[data-slot=comment-mention]").exists()).toBe(false);
+  });
+
+  it("marks a queued reply's username when the directory loads after the message", async () => {
+    const wrapper = mountReply({
+      message: message("m1", {
+        body: "Hi @ana-review and @Ana Ruiz",
+        delivery: { files: [], requestId: "draft", status: "pending" },
+        mentions: ["ana"],
+      }),
+    });
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Hi @ana-review"));
+    await wrapper.setProps({ people: [{ ...ana, username: "ana-review" }] });
+    await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]").map(chip => chip.text())).toEqual(["@ana-review"]));
+  });
+
+  it("keeps the original recipient through a rename and ignores longer handles with the same prefix", async () => {
+    const onEdit = vi.fn();
+    const wrapper = mountReply({
+      editable: true,
+      message: message("m1", { body: "Hi @river and @river-2", mentions: ["ben"], mentionNames: { ben: "river" } }),
+      onEdit,
+      people: [{ ...ben, username: "renamed" }, { ...ana, username: "river" }],
+    }, { attachTo: document.body });
+    await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]").map(chip => chip.text())).toEqual(["@river"]));
+    await wrapper.get("[aria-label=Edit]").trigger("click");
+    const editor = wrapper.get("textarea");
+    await editor.setValue("Thanks @river!");
+    await editor.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onEdit).toHaveBeenCalledWith("m1", "Thanks @river!", ["ben"]);
   });
 
   it("names a mention from the comments state when no people are given", async () => {

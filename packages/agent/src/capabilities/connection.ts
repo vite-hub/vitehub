@@ -6,7 +6,7 @@ import { primitiveHandle } from "./internal.ts"
 
 import type { EnvAccessContext } from "@vite-hub/env/bridge"
 import type { AgentCapabilityContext } from "../types.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { agentEnvIdentity } from "../internal/env-identity.ts"
 
 export const connectionNameSchema: v.GenericSchema<unknown, string> = v.pipe(v.string(), v.trim(), v.minLength(1))

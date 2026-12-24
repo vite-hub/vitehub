@@ -8,7 +8,7 @@ import { createClient } from "@libsql/client"
 import { destr } from "destr"
 import fc from "fast-check"
 import { normalizeKey } from "unstorage"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { hostileJson, hostileKey, hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
 import { kvKeyError, kvListPage, listKVKeys } from "../src/errors.ts"
@@ -408,6 +408,16 @@ async function play(target: Target, commands: Command[]): Promise<void> {
   }
 }
 
+function openStore(target: Target): RuntimeStorage {
+  const storage = target.open(randomUUID())
+  onTestFinished(() => storage.dispose())
+  return storage
+}
+
+const eachTarget = (pick: (target: Target) => boolean) => targets.filter(pick).map(target => [target.name, target] as const)
+const allTargets = eachTarget(() => true)
+const atomicTargets = eachTarget(target => target.atomic)
+
 describe("KV drivers against one model", () => {
   it.each(targets.filter(target => target.atomic))("$name releases a 500 ms claim exactly at expiry", async (target) => {
     await play(target, [
@@ -420,7 +430,7 @@ describe("KV drivers against one model", () => {
     ])
   })
 
-  it.each(targets.map(target => [target.name, target] as const))("%s gives the model's answers for get, set, list, TTL, atomic operations, and lock", async (_name, target) => {
+  it.each(allTargets)("%s gives the model's answers for get, set, list, TTL, atomic operations, and lock", async (_name, target) => {
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 40, size: "medium" }), commands => play(target, commands)), runs(40))
   })
 })
@@ -450,135 +460,104 @@ describe("KV keys and values with hostile text", () => {
     }), runs(100))
   })
 
-  it.each(targets.map(target => [target.name, target] as const))("%s reads back each value as text with lone surrogates as U+FFFD", async (_name, target) => {
-    const storage = target.open(randomUUID())
-    try {
-      await fc.assert(fc.asyncProperty(hostileValue, async (value) => {
-        await storage.setItem("value", value)
-        expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
-      }), { ...runs(100), examples: [[`${bom}a`]] })
-    }
-    finally {
-      await storage.dispose()
-    }
+  it.each(allTargets)("%s reads back each value as text with lone surrogates as U+FFFD", async (_name, target) => {
+    const storage = openStore(target)
+    await fc.assert(fc.asyncProperty(hostileValue, async (value) => {
+      await storage.setItem("value", value)
+      expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
+    }), { ...runs(100), examples: [[`${bom}a`]] })
   })
 
-  it.each(targets.map(target => [target.name, target] as const))("%s rejects a string value with a NUL character before any store", async (_name, target) => {
-    const storage = target.open(randomUUID())
-    try {
-      const rejection = { code: "KV_INVALID_VALUE" }
-      await expect(storage.setItem("value", `a${nul}b`)).rejects.toMatchObject(rejection)
-      await expect(storage.setMany([{ key: "value", value: `a${nul}b` }])).rejects.toMatchObject(rejection)
-      await expect(storage.setIfAbsentItem?.("value", `a${nul}b`) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
-      const instance = new class { toJSON() { return `a${nul}b` } }()
-      await expect(storage.setItem("value", instance)).rejects.toMatchObject(rejection)
-      await expect(storage.setMany([{ key: "value", value: instance }])).rejects.toMatchObject(rejection)
-      await expect(storage.setIfAbsentItem?.("value", instance) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
-      for (const text of [nul, `a${nul}`]) await expect(storage.setItem("value", text)).rejects.toMatchObject(rejection)
-      expect(await storage.hasItem("value")).toBe(false)
-      await storage.setItem("value", { text: `a${nul}b` })
-      expect(await storage.getItem("value")).toEqual({ text: `a${nul}b` })
-    }
-    finally {
-      await storage.dispose()
-    }
+  it.each(allTargets)("%s rejects a string value with a NUL character before any store", async (_name, target) => {
+    const storage = openStore(target)
+    const rejection = { code: "KV_INVALID_VALUE" }
+    await expect(storage.setItem("value", `a${nul}b`)).rejects.toMatchObject(rejection)
+    await expect(storage.setMany([{ key: "value", value: `a${nul}b` }])).rejects.toMatchObject(rejection)
+    await expect(storage.setIfAbsentItem?.("value", `a${nul}b`) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
+    const instance = new class { toJSON() { return `a${nul}b` } }()
+    await expect(storage.setItem("value", instance)).rejects.toMatchObject(rejection)
+    await expect(storage.setMany([{ key: "value", value: instance }])).rejects.toMatchObject(rejection)
+    await expect(storage.setIfAbsentItem?.("value", instance) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
+    for (const text of [nul, `a${nul}`]) await expect(storage.setItem("value", text)).rejects.toMatchObject(rejection)
+    expect(await storage.hasItem("value")).toBe(false)
+    await storage.setItem("value", { text: `a${nul}b` })
+    expect(await storage.getItem("value")).toEqual({ text: `a${nul}b` })
   })
 
-  it.each(targets.map(target => [target.name, target] as const))("%s writes the value from the first serialization", async (_name, target) => {
-    const storage = target.open(randomUUID())
+  it.each(allTargets)("%s writes the value from the first serialization", async (_name, target) => {
+    const storage = openStore(target)
     class ChangingValue {
       calls = 0
       toJSON() { return this.calls++ === 0 ? "first" : `a${nul}b` }
     }
-    try {
-      const single = new ChangingValue()
-      await storage.setItem("single", single)
-      expect(single.calls).toBe(1)
-      expect(await storage.getItem("single")).toBe("first")
+    const single = new ChangingValue()
+    await storage.setItem("single", single)
+    expect(single.calls).toBe(1)
+    expect(await storage.getItem("single")).toBe("first")
 
-      const batch = new ChangingValue()
-      await storage.setMany([{ key: "batch/key", value: `a${nul}b` }, { key: "batch:key", value: batch }])
-      expect(batch.calls).toBe(1)
-      expect(await storage.getItem("batch:key")).toBe("first")
-      await expect(storage.setMany([{ key: "single", value: undefined }, { key: "batch:key", value: Symbol(`a${nul}b`) }])).rejects.toMatchObject({ code: "KV_INVALID_VALUE" })
-      expect(await storage.getItem("single")).toBe("first")
-      expect(await storage.getItem("batch:key")).toBe("first")
+    const batch = new ChangingValue()
+    await storage.setMany([{ key: "batch/key", value: `a${nul}b` }, { key: "batch:key", value: batch }])
+    expect(batch.calls).toBe(1)
+    expect(await storage.getItem("batch:key")).toBe("first")
+    await expect(storage.setMany([{ key: "single", value: undefined }, { key: "batch:key", value: Symbol(`a${nul}b`) }])).rejects.toMatchObject({ code: "KV_INVALID_VALUE" })
+    expect(await storage.getItem("single")).toBe("first")
+    expect(await storage.getItem("batch:key")).toBe("first")
 
-      if (storage.setIfAbsentItem) {
-        const atomic = new ChangingValue()
-        expect(await storage.setIfAbsentItem("atomic", atomic)).toBe(true)
-        expect(atomic.calls).toBe(1)
-        expect(await storage.getItem("atomic")).toBe("first")
-      }
-    }
-    finally {
-      await storage.dispose()
+    if (storage.setIfAbsentItem) {
+      const atomic = new ChangingValue()
+      expect(await storage.setIfAbsentItem("atomic", atomic)).toBe(true)
+      expect(atomic.calls).toBe(1)
+      expect(await storage.getItem("atomic")).toBe("first")
     }
   })
 
-  it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
-    const storage = target.open(randomUUID())
-    try {
-      await fc.assert(fc.asyncProperty(hostileName, async (name) => {
-        expect(await hostileOutcome(storage, name)).toEqual({
-          set: { value: undefined },
-          get: { value: "v" },
-          has: { value: true },
-          list: { value: [wellFormed(normalizeKey(name))] },
-          remove: { value: undefined },
-          gone: { value: false },
-        })
-      }), runs(100))
-    }
-    finally {
-      await storage.dispose()
-    }
+  it.each(allTargets)("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
+    const storage = openStore(target)
+    await fc.assert(fc.asyncProperty(hostileName, async (name) => {
+      expect(await hostileOutcome(storage, name)).toEqual({
+        set: { value: undefined },
+        get: { value: "v" },
+        has: { value: true },
+        list: { value: [wellFormed(normalizeKey(name))] },
+        remove: { value: undefined },
+        gone: { value: false },
+      })
+    }), runs(100))
   })
 })
 
 const longKey = (bytes: number) => `k${"x".repeat(bytes - 1)}`
 
 async function roundTrip(target: Target, names: string[]) {
-  const storage = target.open(randomUUID())
-  try {
-    for (const name of names) {
-      await storage.setItem(name, "v")
-      expect(await storage.getItem(name), name.slice(0, 20)).toBe("v")
-    }
-    const listed = (await listKVKeys(options => storage.listKeys(options), {})).keys
-    expect(listed.toSorted()).toEqual(names.map(normalizeKey).toSorted())
-    for (const name of names) {
-      await storage.removeItem(name)
-      expect(await storage.hasItem(name)).toBe(false)
-    }
+  const storage = openStore(target)
+  for (const name of names) {
+    await storage.setItem(name, "v")
+    expect(await storage.getItem(name), name.slice(0, 20)).toBe("v")
   }
-  finally {
-    await storage.dispose()
+  const listed = (await listKVKeys(options => storage.listKeys(options), {})).keys
+  expect(listed.toSorted()).toEqual(names.map(normalizeKey).toSorted())
+  for (const name of names) {
+    await storage.removeItem(name)
+    expect(await storage.hasItem(name)).toBe(false)
   }
 }
-
-const eachTarget = (pick: (target: Target) => boolean) => targets.filter(pick).map(target => [target.name, target] as const)
 
 describe("KV keys with edge shapes", () => {
   it("includes values for legacy oversized database keys without allowing direct reads", async () => {
     const place = randomUUID()
     const storage = databaseStorage(place, { $client: libsql })
+    onTestFinished(() => storage.dispose())
     const key = longKey(513)
-    try {
-      await storage.setItem("short", { current: true })
-      await libsql.execute({
-        sql: 'insert into vitehub_kv (namespace, "key", value) values (?, ?, ?)',
-        args: [`model-${place}`, key, '{"legacy":true}'],
-      })
-      await expect(kvListPage(storage, { values: true })).resolves.toEqual({
-        cursor: null,
-        items: [{ key, value: { legacy: true } }, { key: "short", value: { current: true } }],
-      })
-      await expect(storage.getMany(["short", key])).rejects.toMatchObject({ code: "KV_KEY_TOO_LONG" })
-    }
-    finally {
-      await storage.dispose()
-    }
+    await storage.setItem("short", { current: true })
+    await libsql.execute({
+      sql: 'insert into vitehub_kv (namespace, "key", value) values (?, ?, ?)',
+      args: [`model-${place}`, key, '{"legacy":true}'],
+    })
+    await expect(kvListPage(storage, { values: true })).resolves.toEqual({
+      cursor: null,
+      items: [{ key, value: { legacy: true } }, { key: "short", value: { current: true } }],
+    })
+    await expect(storage.getMany(["short", key])).rejects.toMatchObject({ code: "KV_KEY_TOO_LONG" })
   })
 
   it("rejects malformed UTF-16 keys without rejecting valid surrogate pairs", () => {
@@ -586,95 +565,80 @@ describe("KV keys with edge shapes", () => {
     expect(kvKeyError(["😀".repeat(128)])).toBeUndefined()
   })
 
-  it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
-  it.each(eachTarget(() => true))("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
-  it.each(eachTarget(() => true))("%s stores keys of 252 to 512 bytes", (_name, target) => roundTrip(target, [longKey(252), longKey(300), longKey(512), "é".repeat(256), `a:${"b:".repeat(90)}c`]))
-  it.each(eachTarget(() => true))("%s rejects keys above 512 UTF-8 bytes with KV_KEY_TOO_LONG", async (_name, target) => {
-    const storage = target.open(randomUUID())
-    try {
-      for (const name of [longKey(513), longKey(600), "é".repeat(257)]) {
-        const expected = { code: "KV_KEY_TOO_LONG" }
-        await expect(storage.setItem(name, "v")).rejects.toMatchObject(expected)
-        await expect(storage.getItem(name)).rejects.toMatchObject(expected)
-        await expect(storage.hasItem(name)).rejects.toMatchObject(expected)
-        await expect(storage.removeItem(name)).rejects.toMatchObject(expected)
-        await expect(storage.getMany(["ok", name])).rejects.toMatchObject(expected)
-        await expect(storage.setMany([{ key: "ok", value: "v" }, { key: name, value: "v" }])).rejects.toMatchObject(expected)
-        if (storage.expiryItem) await expect(storage.expiryItem(name)).rejects.toMatchObject(expected)
-        if (storage.setIfAbsentItem) await expect(storage.setIfAbsentItem(name, "v")).rejects.toMatchObject(expected)
-        if (storage.incrementItem) await expect(storage.incrementItem(name, undefined, 1)).rejects.toMatchObject(expected)
-        if (storage.getAndDeleteItem) await expect(storage.getAndDeleteItem(name)).rejects.toMatchObject(expected)
-        if (storage.deleteIfEqualsItem) await expect(storage.deleteIfEqualsItem(name, "v")).rejects.toMatchObject(expected)
-        if (target.atomic) {
-          const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, name, { ttl: "30s" })
-          const [lockError] = await lock.acquire()
-          expect(lockError).toMatchObject(expected)
-        }
+  it.each(allTargets)("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
+  it.each(allTargets)("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
+  it.each(allTargets)("%s stores keys of 252 to 512 bytes", (_name, target) => roundTrip(target, [longKey(252), longKey(300), longKey(512), "é".repeat(256), `a:${"b:".repeat(90)}c`]))
+  it.each(allTargets)("%s rejects keys above 512 UTF-8 bytes with KV_KEY_TOO_LONG", async (_name, target) => {
+    const storage = openStore(target)
+    for (const name of [longKey(513), longKey(600), "é".repeat(257)]) {
+      const expected = { code: "KV_KEY_TOO_LONG" }
+      await expect(storage.setItem(name, "v")).rejects.toMatchObject(expected)
+      await expect(storage.getItem(name)).rejects.toMatchObject(expected)
+      await expect(storage.hasItem(name)).rejects.toMatchObject(expected)
+      await expect(storage.removeItem(name)).rejects.toMatchObject(expected)
+      await expect(storage.getMany(["ok", name])).rejects.toMatchObject(expected)
+      await expect(storage.setMany([{ key: "ok", value: "v" }, { key: name, value: "v" }])).rejects.toMatchObject(expected)
+      if (storage.expiryItem) await expect(storage.expiryItem(name)).rejects.toMatchObject(expected)
+      if (storage.setIfAbsentItem) await expect(storage.setIfAbsentItem(name, "v")).rejects.toMatchObject(expected)
+      if (storage.incrementItem) await expect(storage.incrementItem(name, undefined, 1)).rejects.toMatchObject(expected)
+      if (storage.getAndDeleteItem) await expect(storage.getAndDeleteItem(name)).rejects.toMatchObject(expected)
+      if (storage.deleteIfEqualsItem) await expect(storage.deleteIfEqualsItem(name, "v")).rejects.toMatchObject(expected)
+      if (target.atomic) {
+        const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, name, { ttl: "30s" })
+        const [lockError] = await lock.acquire()
+        expect(lockError).toMatchObject(expected)
       }
-      expect(await storage.hasItem("ok")).toBe(false)
     }
-    finally {
-      await storage.dispose()
-    }
+    expect(await storage.hasItem("ok")).toBe(false)
   })
-  it.each(eachTarget(target => target.atomic))("%s supports atomic operations and lock on keys of 252 to 512 bytes", async (_name, target) => {
-    const storage = target.open(randomUUID())
+  it.each(atomicTargets)("%s supports atomic operations and lock on keys of 252 to 512 bytes", async (_name, target) => {
+    const storage = openStore(target)
     const key = longKey(512)
-    try {
-      const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, key, { ttl: "30s" })
-      const [acquireError, acquired] = await lock.acquire()
-      expect(acquireError).toBeUndefined()
-      expect(acquired?.acquired).toBe(true)
-      expect((await listKVKeys(options => storage.listKeys(options), {})).keys).toEqual([key])
-      if (acquired?.acquired) expect(await acquired.release()).toEqual([undefined, true])
-      expect(await storage.hasItem(key)).toBe(false)
+    const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, key, { ttl: "30s" })
+    const [acquireError, acquired] = await lock.acquire()
+    expect(acquireError).toBeUndefined()
+    expect(acquired?.acquired).toBe(true)
+    expect((await listKVKeys(options => storage.listKeys(options), {})).keys).toEqual([key])
+    if (acquired?.acquired) expect(await acquired.release()).toEqual([undefined, true])
+    expect(await storage.hasItem(key)).toBe(false)
 
-      expect(await storage.incrementItem?.(key, 60, 2)).toBe(2)
-      expect(await storage.getAndDeleteItem?.(key)).toBe(2)
-      expect(await storage.hasItem(key)).toBe(false)
+    expect(await storage.incrementItem?.(key, 60, 2)).toBe(2)
+    expect(await storage.getAndDeleteItem?.(key)).toBe(2)
+    expect(await storage.hasItem(key)).toBe(false)
 
-      await storage.setItem(key, "keep", { ttl: 60 })
-      await storage.clear(key.slice(0, 10))
-      expect(await storage.hasItem(key)).toBe(false)
-    }
-    finally {
-      await storage.dispose()
-    }
+    await storage.setItem(key, "keep", { ttl: 60 })
+    await storage.clear(key.slice(0, 10))
+    expect(await storage.hasItem(key)).toBe(false)
   })
-  it.each(eachTarget(() => true))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.each(allTargets)("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
 
   it.each(eachTarget(target => target.name === "database on PGlite" || target.name === "database on libSQL"))("%s preserves BOMs in bulk reads, cursors, and atomic reads", async (_name, target) => {
-    const storage = target.open(randomUUID())
+    const storage = openStore(target)
     const first = `${bom}a`
     const second = `${bom}b`
     const value = `${bom}${bom}value`
     const metadata = { label: value }
-    try {
-      await storage.setItem("a", "!plain")
-      await storage.setItem(first, value, { metadata })
-      await storage.setItem(second, "")
-      expect(await storage.getMany([second, "a", first, "missing"])).toEqual(["", "!plain", value, null])
+    await storage.setItem("a", "!plain")
+    await storage.setItem(first, value, { metadata })
+    await storage.setItem(second, "")
+    expect(await storage.getMany([second, "a", first, "missing"])).toEqual(["", "!plain", value, null])
 
-      const page = await storage.listKeys({ prefix: bom, limit: 1 })
-      expect(page.keys).toEqual([first])
-      expect(page.details?.get(first)?.metadata).toEqual(metadata)
-      expect(page.cursor).toBeDefined()
-      const next = await storage.listKeys({ prefix: bom, limit: 1, cursor: page.cursor })
-      expect(next.keys).toEqual([second])
-      expect(next.cursor).toBeUndefined()
+    const page = await storage.listKeys({ prefix: bom, limit: 1 })
+    expect(page.keys).toEqual([first])
+    expect(page.details?.get(first)?.metadata).toEqual(metadata)
+    expect(page.cursor).toBeDefined()
+    const next = await storage.listKeys({ prefix: bom, limit: 1, cursor: page.cursor })
+    expect(next.keys).toEqual([second])
+    expect(next.cursor).toBeUndefined()
 
-      expect(await storage.getAndDeleteItem?.(first)).toBe(value)
-      expect(await storage.hasItem(first)).toBe(false)
-      expect(await storage.getItem("a")).toBe("!plain")
-    }
-    finally {
-      await storage.dispose()
-    }
+    expect(await storage.getAndDeleteItem?.(first)).toBe(value)
+    expect(await storage.hasItem(first)).toBe(false)
+    expect(await storage.getItem("a")).toBe("!plain")
   })
 })
 
 describe("KV lock", () => {
-  it.each(targets.filter(target => target.atomic).map(target => [target.name, target] as const))("%s gives a lock to one contender, and a stale holder cannot release a newer holder's lock", async (_name, target) => {
+  it.each(atomicTargets)("%s gives a lock to one contender, and a stale holder cannot release a newer holder's lock", async (_name, target) => {
     await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 8 }), fc.integer({ min: 1, max: 30 }), async (contenders, ttl) => {
       const place = randomUUID()
       const stores = [target.open(place), target.open(place)]

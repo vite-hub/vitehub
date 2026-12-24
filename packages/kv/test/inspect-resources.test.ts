@@ -1,21 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { inspectKVResources } from "../src/inspect.ts"
-
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempDir } from "./fixtures/setup.ts"
 
 describe("KV resource inspection", () => {
   it("shows where each namespace id comes from", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-kv-resources-"))
-    directories.push(rootDir)
+    const rootDir = await tempDir("vitehub-kv-resources-")
     await mkdir(join(rootDir, ".vitehub"), { recursive: true })
     await writeFile(join(rootDir, ".vitehub", "provision.json"), JSON.stringify({ cloudflare: { kv: { cache: "ns-state" } } }))
     const options = {
@@ -42,8 +35,7 @@ describe("KV resource inspection", () => {
   })
 
   it("uses the build's host for a store without a driver", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-kv-resources-host-"))
-    directories.push(rootDir)
+    const rootDir = await tempDir("vitehub-kv-resources-host-")
     expect(inspectKVResources({}, rootDir, {})).toEqual([])
     expect(inspectKVResources({}, rootDir, {}, "cloudflare-module")).toMatchObject([{ binding: "KV", definition: "default", kind: "cloudflare-kv-namespace" }])
   })
