@@ -464,7 +464,9 @@ const markdownFrontmatter: ContentPlugin = {
 export function createContentInstance(name: string, input: ContentSourceInput, options: ContentOptions, snapshot?: ContentSnapshotLoader, commits?: ContentSourceCommits): ReturnType<typeof comarkContent> {
   const adapted = contentSource(input)
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
-  const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
+  // A reloaded dev module must walk the glob again even when a shared driver retains the old manifest.
+  const devGlob = globalThis.process?.env?.NODE_ENV === "development" && contentSourceKind(input) === "glob"
+  const cache = options.cache === false ? false : commits || devGlob ? { ...options.cache, driver: memory() }
     : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
   const sourceOptions = options
   const markdown = options.markdown

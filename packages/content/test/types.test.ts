@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { memory } from "comark-content"
+import { glob } from "@vite-hub/source"
 import { expect, it, vi } from "vitest"
 
 import { contentSource, defineContent, defineContentTypesPlugin, generateContentTypes } from "../src/index.ts"
@@ -24,6 +26,26 @@ function deferred() {
   })
   return { promise, resolve }
 }
+
+it("reads renamed glob files and regenerates declarations after a dev reload with a shared cache", async () => {
+  const cwd = await tempDir("content-glob-", process.cwd())
+  const driver = memory()
+  const open = () => defineContent({ access: "public", sources: { docs: glob({ cwd, include: "**/*.md" }) }, cache: { driver } })
+  vi.stubEnv("NODE_ENV", "development")
+  try {
+    await writeFile(join(cwd, "first.md"), "# First")
+    expect(await generateContentTypes(open())).toContain("'/first'")
+    await rename(join(cwd, "first.md"), join(cwd, "second.md"))
+    const content = open()
+    expect((await content.list("docs")).map(row => row.path)).toEqual(["/second"])
+    const declarations = await generateContentTypes(content)
+    expect(declarations).toContain("'/second'")
+    expect(declarations).not.toContain("'/first'")
+  }
+  finally {
+    vi.unstubAllEnvs()
+  }
+})
 
 it("types every Source by name and by document path", async () => {
   const content = defineContent({
