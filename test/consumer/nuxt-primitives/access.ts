@@ -260,7 +260,7 @@ export const access: PrimitiveRow[] = [
     },
     prepare: context => setServerEnv(context, { VITEHUB_SECRET: rootSecret }),
     async probe({ fetch }) {
-      await expectJson(await fetch("/api/primitives/web-push", { method: "POST" }), { key: 87, report: { failed: 0, gone: 0, sent: 0 } })
+      await expectJson(await fetch("/api/primitives/web-push", { method: "POST" }), { key: 87, report: { sent: 0, gone: 0, failed: 0 } })
     },
   },
   {

@@ -144,6 +144,7 @@ function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { ent
   const literal = typeof database.connection?.url === "string" ? database.connection.url.trim() : undefined
   if (literal) return { entries: ["  dbCredentials: {", `    url: ${JSON.stringify(literal)},`, "  },"], preamble: [] }
   const url = literal === undefined ? renderConfigValueExpression(database.connection?.url) : undefined
+  if (database.driver === "supabase") return { entries: [`  dbCredentials: { url: ${url} },`], preamble: [] }
   const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${database.driver ? "{}" : pglite}`
   return {
     entries: [`  ...(${url ? `url ? { dbCredentials: { url } } : ` : ""}${server}),`],
