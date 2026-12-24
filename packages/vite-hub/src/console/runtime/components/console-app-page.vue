@@ -31,7 +31,7 @@ function pageRoute(page: ConsoleSectionPage) {
 <template>
   <ConsoleDashboardSidebar
     v-if="paged"
-    id="console-navigation"
+    id="console-app-navigation"
     v-model:open="sidebarOpen"
     class="vitehub-console__nav"
     :default-size="13"

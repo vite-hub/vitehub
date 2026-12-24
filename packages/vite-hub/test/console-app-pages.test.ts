@@ -16,12 +16,15 @@ const props = { details: shop, entry: "orders", title: "Orders", sectionsBase }
 const stubs = { ConsolePageHeader: true, ConsoleSearch: true, ConsoleState: true }
 
 afterEach(() => {
+  localStorage.removeItem("dashboard-sidebar-console-navigation")
+  localStorage.removeItem("dashboard-sidebar-console-app-navigation")
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   setConsoleProject({ origin: "", base: "" })
 })
 
 it("shows one rail entry per app and its pages in a second sidebar", async () => {
+  localStorage.setItem("dashboard-sidebar-console-navigation", JSON.stringify({ collapsed: true }))
   const page = { icon: "i-lucide-file-text", view: { kind: "console-app" } }
   const app = { icon: "i-lucide-panels-top-left", view: { kind: "console-app", notice: "" } }
   const navigation = parseConsoleNavigation({
@@ -40,7 +43,7 @@ it("shows one rail entry per app and its pages in a second sidebar", async () =>
   const wrapper = autoUnmount(mount({ components: { Rail }, template: `<Rail active="shop" sections-base="${sectionsBase}" /><RouterView />` }, {
     global: {
       plugins: [router],
-      stubs: { ...stubs, ConsoleDashboardSidebar: { template: "<aside><slot /></aside>" }, ConsoleSidebar: { template: "<aside><slot /></aside>" }, ConsoleTooltip: { template: "<slot />" }, Icon: true },
+      stubs: { ...stubs, PrimitiveRailSidebar: { template: "<aside><slot /></aside>" }, ConsoleSidebar: { template: "<aside><slot /></aside>" }, ConsoleTooltip: { template: "<slot />" }, Icon: true },
     },
   }))
   await expect.poll(() => wrapper.find('[role="group"]').exists()).toBe(true)
@@ -49,6 +52,7 @@ it("shows one rail entry per app and its pages in a second sidebar", async () =>
   expect(apps.findAll(".vh-section-letter").map(letter => letter.text())).toEqual(["S"])
   expect(apps.get("img").attributes("src")).toBe("data:image/svg+xml,%3Csvg%2F%3E")
 
+  expect(wrapper.get(".vitehub-console__nav").attributes("data-collapsed")).toBe("false")
   const pages = wrapper.get('nav[aria-label="Shop"]')
   expect(pages.findAll("a").map(link => link.text())).toEqual(["Orders", "Stock"])
   await pages.findAll("a")[1]!.trigger("click")
