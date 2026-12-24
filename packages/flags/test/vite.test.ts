@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { setFlagChoice, useFlags } from "../src/index.ts"
+import { handleFlagsRequest } from "../src/runtime.ts"
 import { hubFlags, renderFlagsInstall } from "../src/vite.ts"
 
 const roots: string[] = []
@@ -28,7 +29,7 @@ it("reports a session store that Auth cannot read as a server error, not as a vi
   roots.push(root)
   const source = (name: string) => JSON.stringify(fileURLToPath(new URL(`../src/${name}`, import.meta.url)))
   writeFileSync(join(root, "auth-definition.mjs"), "export default {}\n")
-  writeFileSync(join(root, "auth.mjs"), "export const withAnonymousAuthorization = () => async () => new Response(\"session store down\", { status: 503 })\n")
+  writeFileSync(join(root, "auth.mjs"), "export const withAnonymousAuthorization = () => async request => request.headers.has(\"authorization\") ? new Response(null, { status: 403 }) : new Response(\"session store down\", { status: 503 })\n")
   writeFileSync(join(root, "databases.mjs"), [
     "import { createClient } from \"@libsql/client\"",
     "import { drizzle } from \"drizzle-orm/libsql\"",
@@ -50,9 +51,15 @@ it("reports a session store that Auth cannot read as a server error, not as a vi
 
   const [error] = await setFlagChoice(request, "newEditor", true)
   expect(error).toMatchObject({ code: "FLAGS_USER_FAILED", status: 503 })
-  expect((error?.cause as Response).status).toBe(503)
+  expect(error?.cause).toMatchObject({ status: 503 })
   await expect(useFlags(request)).resolves.toMatchObject({ newEditor: false })
   expect(log).toHaveBeenCalledWith(expect.stringContaining("could not read the signed-in user"), expect.objectContaining({ code: "FLAGS_USER_FAILED" }))
+  const response = await handleFlagsRequest(new Request("https://app.test/_vitehub/flags"))
+  expect(response.status).toBe(503)
+  expect(await response.json()).toMatchObject({ code: "FLAGS_USER_FAILED" })
+  const refused = new Request("https://app.test/_vitehub/flags", { headers: { authorization: "Bearer invalid" } })
+  expect((await setFlagChoice(refused, "newEditor", true))[0]?.status).toBe(403)
+  expect((await handleFlagsRequest(refused)).status).toBe(403)
   log.mockRestore()
 })
 
