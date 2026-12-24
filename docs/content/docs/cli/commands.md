@@ -139,6 +139,7 @@ Root help shows the first sentence of each description. `vitehub <command> --hel
 | `vitehub content schema` | Available | Content Package | Show the fields and metadata of one collection. Use `--json` to include its JSON Schema. |
 | `vitehub content list` | Available | Content Package | List the documents of one collection with their state, title, and field issues. |
 | `vitehub content get` | Available | Content Package | Print the stored file of one document and its field issues. |
+| `vitehub content tenants` | Available | Content Package | List the tenants that have content and that you may read the drafts of. |
 | `vitehub content status` | Available | Content Package | Show whether each document is draft, published, changed, or deleted, with field issues and schedules. |
 | `vitehub content diff` | Available | Content Package | Print a unified diff of one document from published to draft. |
 | `vitehub content share` | Available | Content Package | Print the page link that opens the draft of one document. |
@@ -147,6 +148,8 @@ Root help shows the first sentence of each description. `vitehub <command> --hel
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content trash` | Available | Content Package | List the documents deleted from the draft and not restored. |
+| `vitehub content purge` | Available | Content Package | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content revert` | Available | Content Package | In a tenant, drop the tenant's change to a base document from the draft, pinned to the draft digest that it read. |
 | `vitehub content rebase` | Available | Content Package | In a tenant, merge the base changes into the tenant's change to a base document. Prints the clashes and saves nothing when both changed the same part. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |

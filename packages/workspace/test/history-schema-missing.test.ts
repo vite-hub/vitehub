@@ -1,5 +1,3 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
@@ -8,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
+import { homeTempBase, tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 
@@ -17,9 +16,7 @@ afterEach(async () => {
 
 describe("Blob + Database Store on SQLite without the history migration", () => {
   it("names the missing history schema", async () => {
-    await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
-    const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-schema-missing-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDir("workspace-schema-missing-", homeTempBase)
     const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
     cleanup.push(() => client.close())
     const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))

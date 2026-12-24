@@ -17,6 +17,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content collections` | List collections and singletons with path, fields, and document count per state. |
 | `vitehub content export <file>` | Create an archive of published collections and referenced Blob files. |
 | `vitehub content load <file>` | Check an archive against this app. Add `--yes` to copy missing files and publish documents. |
+| `vitehub content tenants` | List the tenants that have content and that you may read the drafts of. |
 | `vitehub content schema <collection>` | Print the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. |
 | `vitehub content list <collection>` | List one collection's documents with state, title, and field issue count. |
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
@@ -27,7 +28,9 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
 | `vitehub content rename <collection> <id> <to>` | Move one document and its translations to a new id on the draft. The site keeps the old URL until you publish. |
-| `vitehub content restore <collection> [id] --revision <id>` | Save one document's version from an earlier revision as its draft. |
+| `vitehub content trash [collection]` | List the documents deleted from the draft and not restored. |
+| `vitehub content restore <collection> [id] [--revision <id>]` | Save one document's version from an earlier revision as its draft, or without `--revision` its last version from the trash. |
+| `vitehub content purge [collection] [id] [--older-than <time>]` | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content revert <collection> <id>` | In a tenant, drop the tenant's change to a base document from the draft. |
 | `vitehub content rebase <collection> <id>` | In a tenant, merge the base changes into the tenant's change to a base document. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
@@ -46,7 +49,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
-Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
 
 ## Move published Content
 
@@ -159,14 +162,29 @@ pnpm vitehub content restore posts hello --revision 01JB8Z7Q4M3T5V2X9K6N8P1R0S
 
 `restore` saves the `--revision` version as the draft and publishes nothing. It also brings back a deleted draft. Like `edit`, it fails if the draft changed after the read. Get revision ids from `vitehub content revisions`, with `--ref published` for a published version.
 
+### The trash
+
+`delete` also records the document in the trash, and the record stays after the deletion is published. `trash` lists the records, and `restore` without `--revision` saves the last version of one as the draft:
+
+```bash [Terminal]
+pnpm vitehub content trash
+pnpm vitehub content restore posts hello
+pnpm vitehub content purge posts hello
+pnpm vitehub content purge --older-than 30d
+```
+
+Use `restore posts hello --locale es` to restore only the Spanish version from the trash.
+
+`purge` drops the record for all locales, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
+
 ## Base documents in a tenant
 
-In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the tenant that the request resolves to, or on the base content when it resolves none.
+In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the tenant selected with `--tenant` or the tenant that the request resolves to, or on the base content when it resolves none.
 
 ```bash [Terminal]
 pnpm vitehub content status pages
-pnpm vitehub content rebase pages about
-pnpm vitehub content revert pages about
+pnpm vitehub content rebase pages about --tenant a
+pnpm vitehub content revert pages about --tenant a
 ```
 
 `status` and `list` note `base`, `override`, or `own` for each document, `hidden` for a base document the tenant hides, and `base changed` when the base changed since the tenant's change started. `delete` on a base document hides it for the tenant and asks `Delete? [y/N]` after `Hide pages/about for this tenant on the draft.` `revert` drops the tenant's change or hide, so the draft shows the base document. `rebase` merges the base changes into the tenant's change. When both changed the same field or words, it prints them, saves nothing, and exits 1; `--json` prints the `conflicts` and the `base` digest. To settle them, run `edit pages about --if-base-digest <digest>` and save the text you want. Closing the editor without a change keeps the tenant's text. Both fail if the draft changed after the read.
