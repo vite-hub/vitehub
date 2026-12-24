@@ -4,9 +4,10 @@
  * Each entry of `plugins` is a source: a local directory, a Workspace Source such as `github()`, or `pluginArchive()`.
  * For each Invocation the Capability opens each source, loads the plugin, and gives the Skills of the plugin to the
  * Agent under `.agents/skills/<name>/`, the same location that `mcp()` uses for the Skills of an MCP server. It keeps
- * the loaded plugins for the owners of hooks (`getLoadedPlugins`), connects the MCP servers of the plugins and adds
- * their tools, records the reports of each part that it ignored or could not connect (`getPluginReports`), and sets the
- * inspection state. It closes the MCP clients and server processes when the Invocation ends.
+ * the loaded plugins (`getLoadedPlugins`) and their hooks, which the model Driver runs (`getPluginHooks`), connects the
+ * MCP servers of the plugins and adds their tools, records the reports of each part that it ignored or could not
+ * connect (`getPluginReports`), and sets the inspection state. It closes the MCP clients, server processes and hook
+ * host when the Invocation ends.
  *
  * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
  * pinned stops the definition of the Agent.
@@ -18,6 +19,8 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
+import { createPluginHooks } from "../internal/plugin-hook-host.ts"
+import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
 import { definePluginMcp } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
@@ -131,12 +134,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       setLoadedPlugins(context.context, plugins)
       await mcp.resolve(context)
 
-      const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
-      if (reports.length) {
-        const input = context.input.get()
-        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: [...getPluginReports(input), ...reports] } })
-      }
-      await context.inspection.set({
+      const refreshInspection = async () => await context.inspection.set({
         empty: plugins.length ? "" : "No plugins configured.",
         plugins: plugins.map(plugin => ({
           hookHandlers: plugin.hooks ? Object.values(plugin.hooks.hooks).flat().length : 0,
@@ -151,13 +149,25 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           version: plugin.manifest.version ?? "",
         })),
       })
+      const reports = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
+      const input = context.input.get()
+      const published = [...getPluginReports(input), ...reports]
+      const hooks = createPluginHooks(plugins, async (plugin, report) => {
+        published.push({ ...report, plugin })
+        await refreshInspection()
+      })
+      if (hooks) setPluginHooks(context.context, hooks)
+      if (hooks || reports.length) {
+        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: published } })
+      }
+      await refreshInspection()
     },
     async workspace(context) {
       const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {
-      await mcp.close(context)
+      await Promise.all([mcp.close(context), getPluginHooks(context.context)?.close()])
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })

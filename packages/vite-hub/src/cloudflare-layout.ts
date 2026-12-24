@@ -1,4 +1,5 @@
 import { isPathInside } from "@vite-hub/internal/paths"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { join, relative, resolve } from "node:path"
 
 interface CloudflareLayoutNitro {
@@ -15,13 +16,9 @@ interface CloudflareLayoutNitro {
   }
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 function outputRelativeArgument(outputDir: string, file: string): string {
   const path = relative(outputDir, file).replaceAll("\\", "/")
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
+  return `./${shellArgument(path)}`
 }
 
 /**
