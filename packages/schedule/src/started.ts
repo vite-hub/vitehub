@@ -19,7 +19,7 @@ import type { ScheduleDefinition, StartedSchedule, StartScheduleOptions } from "
 const optionKeys = new Set(["at", "cron", "payload", "timeZone"])
 
 function isString(value: unknown): value is string {
-  return String(value) === value
+  return typeof value === "string"
 }
 
 function isJsonValue(value: unknown, ancestors = new Set<object>()): boolean {
@@ -68,7 +68,7 @@ function isFiveFieldCron(cron: string): boolean {
 function parseOptions(name: string, options: unknown): Result<StartedSchedule, StartedScheduleErrorCode> {
   if (!isPlainObject(options)) return invalid("pass an object with `at` or `cron`.")
   const unknownKey = Object.keys(options).find(key => !optionKeys.has(key))
-  if (unknownKey) return invalid(`\`${unknownKey}\` is not an option.`)
+  if (unknownKey !== undefined) return invalid(`\`${unknownKey}\` is not an option.`)
   const { at, cron, payload, timeZone } = options
   if ((at === undefined) === (cron === undefined)) return invalid("pass `at` for one run or `cron` for a repeating Schedule, not both and not neither.")
 

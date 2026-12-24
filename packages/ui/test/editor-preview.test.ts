@@ -58,6 +58,16 @@ describe("source paths", () => {
     expect(sourceElement(root, "3", "Last paragraph.")?.textContent).toBe("Last paragraph.");
     expect(sourceElement(root, "3")).toBeUndefined();
   });
+
+  it("links no block by text when the same text appears twice", async () => {
+    await mounted({ modelValue: "Continue\n\nContinue\n\nOnly once.\n" });
+    expect(sourcePathOfText(editor.state.doc, "Continue")).toBeUndefined();
+    expect(sourcePathOfText(editor.state.doc, "Only once.")).toBe("2");
+    const root = document.createElement("div");
+    root.innerHTML = '<p data-source-text="">Continue</p><p data-source-text="">Continue</p><p data-source-text="">Only once.</p>';
+    expect(sourceElement(root, "1", "Continue")).toBeUndefined();
+    expect(sourceElement(root, "2", "Only once.")?.textContent).toBe("Only once.");
+  });
 });
 
 describe("source link helpers", () => {

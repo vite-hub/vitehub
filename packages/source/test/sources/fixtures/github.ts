@@ -24,24 +24,25 @@ export function isArchiveRequest(url: unknown) {
 export interface StubGitHubSourceOptions {
   apiStatus?: number
   archiveStatus?: number
+  executable?: string[]
 }
 
-export function createTarGz(files: Record<string, string | Uint8Array>, prefix = "archive-main/") {
+export function createTarGz(files: Record<string, string | Uint8Array>, prefix = "archive-main/", executable: string[] = []) {
   const blocks: Buffer[] = []
   for (const [path, value] of Object.entries(files)) {
     const content = Buffer.from(value)
     const archivePath = `${prefix}${path}`
     const headerPath = needsPaxPath(archivePath) ? writePaxPath(blocks, archivePath) : archivePath
-    writeTarEntry(blocks, headerPath, "0", content)
+    writeTarEntry(blocks, headerPath, "0", content, executable.includes(path))
   }
   blocks.push(Buffer.alloc(1024))
   return gzipSync(Buffer.concat(blocks))
 }
 
-function writeTarEntry(blocks: Buffer[], path: string, type: string, content: Buffer) {
+function writeTarEntry(blocks: Buffer[], path: string, type: string, content: Buffer, executable = false) {
   const header = Buffer.alloc(512)
   header.write(path, 0, 100)
-  header.write("0000644\0", 100, 8)
+  header.write(executable ? "0000755\0" : "0000644\0", 100, 8)
   header.write("0000000\0", 108, 8)
   header.write("0000000\0", 116, 8)
   header.write(`${content.length.toString(8).padStart(11, "0")}\0`, 124, 12)
@@ -91,7 +92,7 @@ export function stubGitHubSource(files: Record<string, string>, options: StubGit
 
     if (requestUrl.startsWith("https://codeload.github.com/")) {
       if (archiveStatus !== 200) return new Response("not found", { status: archiveStatus })
-      return new Response(createTarGz(files))
+      return new Response(createTarGz(files, undefined, typeof options === "number" ? undefined : options.executable))
     }
 
     // The API tarball redirects to a signed codeload URL. Its rate limit is the API limit.
