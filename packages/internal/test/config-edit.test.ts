@@ -367,11 +367,21 @@ describe("insertViteHubConfig", () => {
     expect(result.ok && result.code).toBe("import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({\n  server: { port: 3000 },\n  plugins: [vitehub({ host: \"node\" })],\n})\n")
   })
 
-  it("adds the module tuple to the Nuxt modules", () => {
+  it("adds the module and the vitehub key to a Nuxt config", () => {
     const code = "// https://nuxt.com/docs/api/configuration/nuxt-config\nexport default defineNuxtConfig({\n  compatibilityDate: '2025-07-15',\n  devtools: { enabled: true },\n  modules: [],\n})\n"
     const result = insertViteHubConfig("nuxt.config.ts", code, { host: "vercel" })
-    expect(result.ok && result.code).toBe("import viteHubNuxt from 'vite-hub/nuxt'\n\n// https://nuxt.com/docs/api/configuration/nuxt-config\nexport default defineNuxtConfig({\n  compatibilityDate: '2025-07-15',\n  devtools: { enabled: true },\n  modules: [[viteHubNuxt, { host: 'vercel' }]],\n})\n")
-    expect(result.ok && locateViteHubConfig("nuxt.config.ts", result.code)).toMatchObject({ ok: true, site: { form: "nuxt-module-tuple", keys: { host: { kind: "literal", value: "vercel" } } } })
+    expect(result.ok && result.code).toBe("// https://nuxt.com/docs/api/configuration/nuxt-config\nexport default defineNuxtConfig({\n  compatibilityDate: '2025-07-15',\n  devtools: { enabled: true },\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'vercel' },\n})\n")
+    expect(result.ok && locateViteHubConfig("nuxt.config.ts", result.code)).toMatchObject({ ok: true, site: { form: "nuxt-config-key", keys: { host: { kind: "literal", value: "vercel" } } } })
+  })
+
+  it("adds the modules list and the vitehub key to a Nuxt config without modules", () => {
+    const result = insertViteHubConfig("nuxt.config.ts", "export default defineNuxtConfig({\n  devtools: { enabled: true },\n})\n", { host: "node" })
+    expect(result.ok && result.code).toBe("export default defineNuxtConfig({\n  devtools: { enabled: true },\n  modules: [\"vite-hub/nuxt\"],\n  vitehub: { host: \"node\" },\n})\n")
+  })
+
+  it("leaves existing Nuxt options for manual adoption when the module is missing", () => {
+    const code = "export default defineNuxtConfig({ modules: [], vitehub: { kv: true } })"
+    expect(insertViteHubConfig("nuxt.config.ts", code, { host: "node" })).toMatchObject({ ok: false, reason: "dynamic-options" })
   })
 
   it.each([

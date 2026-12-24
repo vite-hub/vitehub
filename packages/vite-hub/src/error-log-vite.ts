@@ -26,14 +26,32 @@ function reportImport(report: ErrorReportTarget, names: string[]): string[] {
 }
 
 /**
- * Render the Nitro plugin that logs unhandled request errors with their message, stack, status, code, fix, and cause chain.
+ * Render the Nitro plugin that logs unhandled request errors as text: the code, why, fix, docs, status, and request ID, the stack
+ * frames, and the cause chain.
  * h3 logs only the sanitized HTTPError, and Cloudflare Workers serialize it through toJSON(), which drops all of these.
  * The plugin leaves H3 logging in place. Errors that a route throws on purpose, such as a 401, are not logged by this hook.
  * With a `report`, `vite dev` prints the error report as terminal text, with the source lines of the failing frame.
  */
 export function renderErrorLogNitroPlugin(report?: ErrorReportTarget): string {
   return [
-    ...report ? reportImport(report, ["createErrorReport", "renderAnsi"]) : [`import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`],
+    ...report
+      ? reportImport(report, ["createErrorReport", "renderAnsi"])
+      : [
+          `import { formatRuntimeDiagnosticError, normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`,
+          "",
+          "function describe(error) {",
+          "  const lines = []",
+          "  for (let current = error, depth = 0; current !== undefined && depth < 5; current = current?.cause, depth++) {",
+          "    const info = normalizeRuntimeDiagnosticError(current, { includeStack: depth === 0, maxDepth: 0 })",
+          "    lines.push(`${depth === 0 ? \"\" : \"Caused by: \"}${formatRuntimeDiagnosticError(current)}`)",
+          "    const status = info.status ?? info.statusCode",
+          "    if (status !== undefined) lines.push(`status: ${status}`)",
+          "    if (info.requestId) lines.push(`requestId: ${info.requestId}`)",
+          "    if (depth === 0) lines.push(...info.stack?.split(\"\\n\").filter(line => line.trimStart().startsWith(\"at \")) ?? [])",
+          "  }",
+          "  return lines.join(\"\\n\")",
+          "}",
+        ],
     "",
     "export default function viteHubErrorLogPlugin(nitroApp) {",
     `  nitroApp.hooks.hook("error", (error, context) => {`,
@@ -45,7 +63,7 @@ export function renderErrorLogNitroPlugin(report?: ErrorReportTarget): string {
     "    const thrown = error?.unhandled === true && error.cause !== undefined ? error.cause : error",
     report
       ? "    return createErrorReport(thrown, { cwd }).then(report => console.error(`[vitehub] Unhandled error in ${route}\\n${renderAnsi(report, { cwd })}`))"
-      : "    console.error(`[vitehub] Unhandled error in ${route}`, normalizeRuntimeDiagnosticError(thrown, { includeStack: true }))",
+      : "    console.error(`[vitehub] Unhandled error in ${route}\\n${describe(thrown)}`)",
     "  })",
     "}",
     "",

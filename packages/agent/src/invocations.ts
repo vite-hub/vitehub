@@ -1,10 +1,11 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
+import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
-import { createTraceEventLog, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
+import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -14,7 +15,7 @@ import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
-import { namedTruncationAttributes, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
+import { namedTruncationAttributes, serializedObservationsByteLength, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
 import { createAgentStepLog } from "./internal/step-log.ts"
@@ -25,7 +26,8 @@ import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
 import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, AgentRuntimeContext, MaybePromise } from "./types.ts"
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
+import { agentInvocationId, assertInvocationId, boundedIdentity } from "./invocations/identity.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import { isWebhookQueueStop } from "@vite-hub/channels/server/internal"
 
@@ -58,9 +60,10 @@ const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
 const MAX_AGENT_CONFIGURATION_COLLECTION_ITEMS = 8 * 1024
 export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./internal/invocation-observation-stream.ts"
+export { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
-const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
+export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
 export const INVOKER_PROFILE_TRUNCATED_ATTRIBUTE = "agent.invoker.profile.id.truncated"
 const APPENDED_OBSERVATION_ATTRIBUTE = "vitehub.observation.appended"
@@ -275,6 +278,7 @@ export interface AgentInvocationStore {
    * Adds one step to the step log of an Invocation, and returns whether it did. The store adds the step only
    * when `claimId` holds the Invocation and no step has this key. It drops the steps of an Invocation when the
    * status becomes terminal and when the record is deleted. A store without `putStep` and `getSteps` keeps no step log.
+   * Return false for a refusal. Throw if the write could have succeeded but its result is unknown.
    */
   putStep?(id: string, claimId: string, step: AgentInvocationStep): MaybePromise<boolean>
   getSteps?(id: string): MaybePromise<AgentInvocationStep[]>
@@ -1355,21 +1359,6 @@ async function boundedJournalObservation(observation: TraceEventLogEntry, limits
   return boundedObservation(observation, builtIns, limits)
 }
 
-export async function boundedIdentity(value: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  return `sha256_${[...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")}`
-}
-
-function invocationIdentity(runId: string, agentName?: string): string {
-  return JSON.stringify([agentName ?? null, runId])
-}
-
-function assertInvocationId(id: string): void {
-  if (typeof id !== "string" || !id.trim()) {
-    throw agentDiagnostics.AGENT_R0622({ message: "[vitehub] Agent Invocations require a non-empty invocation id." })
-  }
-}
-
 function assertAfterSequence(afterSequence: unknown): void {
   if (afterSequence === undefined || (typeof afterSequence === "number" && Number.isSafeInteger(afterSequence) && afterSequence >= 0)) return
   throw agentDiagnostics.AGENT_R1039({ value: afterSequence })
@@ -1380,11 +1369,6 @@ function observationFilter(options?: AgentInvocationGetOptions): ((observation: 
   const afterSequence = options?.afterSequence
   if (!names && afterSequence === undefined) return
   return observation => (!names || names.has(observation.name)) && (afterSequence === undefined || observation.sequence > afterSequence)
-}
-
-export async function agentInvocationId(runId: string, agentName?: string): Promise<string> {
-  assertInvocationId(runId)
-  return await boundedIdentity(invocationIdentity(runId, agentName))
 }
 
 /** The Invocation ID and Console URL of a run. */
@@ -1831,6 +1815,17 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
+  if (isAppend && record.origin === "otlp" && incomingObservation?.attributes?.["otlp.span.id"]) {
+    if (input.timestamp < record.createdAt) updated.createdAt = updated.startedAt = input.timestamp
+    if (!record.completedAt || input.timestamp > record.completedAt) updated.completedAt = input.timestamp
+    if (incomingObservation.name === "agent.invocation.start") {
+      const agent = incomingObservation.attributes["gen_ai.agent.name"]
+      const session = incomingObservation.attributes["gen_ai.conversation.id"]
+      if (typeof agent === "string" && agent) updated.agentName = agent.slice(0, 512)
+      if (typeof session === "string" && session) updated.threadId = session.slice(0, 512)
+    }
+    if (incomingObservation.name === "agent.invocation.error") updated.status = "failed"
+  }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["channelId", "origin", "threadId"] as const) {
@@ -1880,6 +1875,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
+  const observationBytes = new WeakMap<readonly TraceEventLogEntry[], number>()
   const steps = new Map<string, Map<string, string>>()
   let order: string[] = []
   let cursor = 0
@@ -2013,8 +2009,13 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     update(id, input, claimId) {
       const record = records.get(id)
       if (!record || (claimId && claims.get(id)?.claimId !== claimId)) return
-      const updated = applyAgentInvocationStoreUpdate(record, input)
-      records.set(id, cloneRecord(updated))
+      const budget = {
+        bytes: observationBytes.get(record.observations)
+          ?? (record.observationsTruncated ? undefined : serializedObservationsByteLength(record.observations)),
+      }
+      const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budget)
+      records.set(id, { ...cloneSummary(updated), observations: updated.observations })
+      if (budget.bytes !== undefined) observationBytes.set(updated.observations, budget.bytes)
       if (terminalStatus(updated.status)) steps.delete(id)
       return cloneRecord(updated)
     },
@@ -2570,9 +2571,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const { getSteps, putStep } = store
       let stepsRecorded = false
       const recordStep = async ({ key, value }: AgentInvocationStep) => {
-        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        const result = putStep === undefined || (openStore && !storeReady) ? false : await boundedStore(async () => {
+          try {
+            return await putStep.call(store, recordId, claimId, { key, value })
+          }
+          catch (error) {
+            if (isRuntimeDiagnostic(error) && error.code === "AGENT_INVOCATION_POSTGRES_TABLES_MISSING") return false
+            throw error
+          }
+        })
+        const recorded = result === true
         stepsRecorded ||= recorded
-        return recorded
+        return result === storeOperationTimedOut ? undefined : result
       }
       const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
         ? createAgentStepLog(recordId, event => observe({
@@ -3311,6 +3321,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   }
   const streamSql = chatStreamSqlSource(options.store)
   if (streamSql) registerChatStreamSql(invocations, streamSql)
+  registerAgentInvocationsStore(invocations, options.store)
   return invocations
 }
 

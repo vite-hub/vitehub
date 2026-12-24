@@ -41,6 +41,11 @@ that differs from the linked Worker, set their names explicitly before you
 deploy (for example, set `blob.bucketName` and `queue.namePrefix`). Changing
 a resource name does not migrate its data.
 
+Cloudflare Workflow names do not use the app name. When two apps, or staging
+and production, deploy to one account, set `workflow.namePrefix` in each, or
+the second deploy takes the Workflows of the first. Read
+[Share a Cloudflare account](/docs/workflow/configure#share-a-cloudflare-account).
+
 ## Do not write a Wrangler config
 
 A ViteHub app on Cloudflare does not need its own `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml`. The build writes `.output/server/wrangler.json` with the bindings of your features, and `wrangler deploy` from the app root follows Nitro's redirect to that file. Put each Worker setting in the config that ViteHub reads:

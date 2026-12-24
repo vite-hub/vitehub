@@ -35,6 +35,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
@@ -51,6 +52,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `vite-hub/device` | `@vite-hub/device` |
 | `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
+| `server/flags.ts` | `@vite-hub/flags @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
@@ -58,6 +60,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
@@ -179,7 +182,7 @@ A successful build proves that ViteHub discovered the configured definitions and
 
 Generated files are for inspection and deployment. Application code must not import `.vitehub/**`, provider output directories, or Vite virtual module IDs. Use the public paths in the [import reference](https://vitehub.dev/docs/reference/import-paths).
 
-Nitro output includes `.vitehub/nitro/error-log.mjs`. It logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` with the thrown error's message, stack, status, and cause chain, while the response stays sanitized. Without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`. `vitehub({ observability })` replaces it with evlog.
+Nitro output includes `.vitehub/nitro/error-log.mjs`. It logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` as text: the code, why, fix, and docs of the thrown error, its status, stack frames, and cause chain, while the response stays sanitized. Without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`. `vitehub({ observability })` replaces it with evlog.
 
 `vitehub({ redirects: { host: "example.com", https: true, trailingSlash: "remove" } })` sends every request to one canonical address in one redirect: `301` for `GET` and `HEAD`, `308` for other methods. `trailingSlash` changes page paths only. `vite dev`, the prerender build, and requests that the app sends to itself, such as `useFetch()` during server rendering, never redirect. Local names, IP addresses, and preview hosts such as `*.workers.dev` (add more with `previewHosts`) keep their host and scheme. On Cloudflare, ViteHub sets `assets.run_worker_first` so static files redirect too. Move single pages with Nitro `routeRules`. On Cloudflare, ViteHub also writes their redirects to the static `_redirects` file, after the lines of `public/_redirects`. See [Redirect to one canonical address](https://vitehub.dev/docs/hosts/redirects).
 

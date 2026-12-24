@@ -31,8 +31,7 @@ import {
   startLiveAgentInvocation,
 } from "./agent-invocation.ts"
 import { agentInvocationInputSupport, sendAgentInvocationInput } from "./internal/agent-invocation-control.ts"
-import { agentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
-import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import { agentInvocationCancellationDriver, type AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
 import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
 import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
@@ -63,7 +62,7 @@ import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal,
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
 import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
-import { type Message } from "./messages.ts"
+import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
   agentInvokerInputReplayProvenance,
@@ -90,7 +89,7 @@ import {
   withResponseCleanup,
 } from "./capability-runtime.ts"
 import type { CapabilityCleanupOutcome } from "./capability-runtime.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
 import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
@@ -162,7 +161,6 @@ import type {
   AgentInvocationSnapshot,
   BackedAgentInvocationOptions,
 } from "./agent-invocation.ts"
-import type { StreamEvent } from "./messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResult } from "./trigger-runtime.ts"
 import type {
@@ -307,8 +305,7 @@ import type { AgentInvocationExecutionOptions, AgentInvocationFinishOutcome } fr
 
 export { agentInvocationId } from "./invocations.ts"
 export { agentInvocationRerunInput } from "./invocation-rerun.ts"
-export { invocationPageChanges } from "./invocations/page-changes.ts"
-export type { InvocationPageApproval, InvocationPageChange } from "./invocations/page-changes.ts"
+export { invocationPageChanges, type InvocationPageApproval, type InvocationPageChange } from "./invocations/page-changes.ts"
 
 export type {
   AgentInvocationAnnotationValue,
@@ -330,6 +327,8 @@ export type {
 } from "./invocations.ts"
 export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 export { getAgentInvocations } from "./invocations/app.ts"
+export { ingestOtlpTraces, type OtlpIngestOptions, type OtlpIngestResult } from "./otlp/index.ts"
+export { agentTraceObservationNames, agentTraceSpans, agentTraceSummary, type AgentTraceSpan, type AgentTraceSpanKind, type AgentTraceSummary } from "./traces.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
 export type {
@@ -586,6 +585,7 @@ export type {
   AgentShutdownOptions,
   AgentSourceProvenance,
   AgentToolDefinition,
+  AgentToolPluginProfile,
   AgentToolSchema,
   AgentToolStandardSchema,
   AgentToolTransform,
@@ -629,6 +629,7 @@ export type {
   AgentProviderSealedCredential,
   AgentProviderWorkingDirectoryResolver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriverOptions,
   CodexReasoningEffort,
   GeminiDriverOptions,
@@ -2308,7 +2309,8 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
-    const instructions = [workspaceInstructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
+    const literal = capabilities.registries.instructions.join("\n\n")
+    const instructions = [workspaceInstructions, literal || undefined, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
       // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
@@ -2418,6 +2420,7 @@ async function createAgentInvocationContext<
       // SAFETY: Invocation context stores the capability-resolved input with the caller's CALL_OPTIONS generic.
       input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
       instructions,
+      instructionParts: literal ? { template: [workspaceInstructions, channelInstructions].filter(Boolean).join("\n\n"), literal } : undefined,
       invoker,
       invocationJournal,
       messages: capabilities.messages,
