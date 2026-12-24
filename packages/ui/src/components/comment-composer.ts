@@ -145,7 +145,7 @@ export const CommentComposer = defineComponent({
     const knownPeople = computed(() => [...props.people, ...(comments?.people.value ?? [])]);
     const nameOf = (id: string): string | undefined => {
       const person = knownPeople.value.find((entry) => entry.id === id);
-      return picked.get(id) ?? (person ? displayName(person) : undefined);
+      return picked.get(id) ?? (person ? person.username ?? displayName(person) : undefined);
     };
     const search = (): ((query: string) => Promise<CommentUser[]>) | undefined => {
       if (props.users) return props.users;
@@ -327,7 +327,11 @@ export const CommentComposer = defineComponent({
                       },
                       slots["mention-item"]?.({ active, person }) ?? [
                         h(AvatarStack, { "aria-hidden": "true", people: [toPerson(person)], size: "sm" }),
-                        h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
+                        h("span", { "data-slot": "comment-composer-mention-label" }, [
+                          h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
+                          person.username ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
+                        ]),
+                        person.kind === "agent" ? h("span", { "data-slot": "comment-composer-mention-kind" }, "Agent") : null,
                       ],
                     );
                   }),
