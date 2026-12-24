@@ -128,6 +128,31 @@ afterEach(() => {
 })
 
 describe("Agent telemetry", () => {
+  it("filters driver GenAI content from metadata-only Cloudflare exports", async () => {
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const agent = defineAgent({
+      capabilities: [cloudflareTracing()],
+      driver: {
+        async run(context) {
+          await appendRunEvent(context, "application.content", {
+            "gen_ai.system_instructions": "private instructions",
+            "gen_ai.tool.definitions": "private definitions",
+            "gen_ai.tool.call.arguments": "private arguments",
+            "gen_ai.tool.call.result": "private result",
+            "gen_ai.input.messages": "private input",
+            "gen_ai.output.messages": "private output",
+          })
+          return "ok"
+        },
+      },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-metadata" } }), {})
+    await host.settle()
+    expect(ingest).toHaveBeenCalledOnce()
+    expect(JSON.stringify(ingest.mock.calls)).not.toContain("private")
+  })
+
   it("exports the non-streaming model answer to Cloudflare", async () => {
     const host = hostRuntime()
     const ingest = vi.fn(async (_payload: unknown) => new Response(null))

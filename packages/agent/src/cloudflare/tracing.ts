@@ -117,6 +117,32 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
   return content
 }
 
+function selectedAttribute(key: string, policy: AgentTelemetryContentPolicy) {
+  switch (key) {
+    case "gen_ai.input.messages":
+    case "gen_ai.prompt": return policy.messageInputs
+    case "gen_ai.output.messages":
+    case "gen_ai.completion": return policy.messageOutputs
+    case "gen_ai.system_instructions": return policy.systemInstructions
+    case "gen_ai.tool.definitions": return policy.tools
+    case "gen_ai.tool.call.arguments": return policy.toolInputs
+    case "gen_ai.tool.call.result": return policy.toolOutputs
+    default: return key.startsWith("gen_ai.")
+  }
+}
+
+function exportStatus(span: OpenTelemetrySpanView, attributes: Record<string, unknown>, policy: AgentTelemetryContentPolicy) {
+  const status = span.status
+  if (!policy.errors) return status.message ? { ...status, message: status.message.slice(0, ERROR_MESSAGE_LIMIT) } : status
+  for (const source of [span.attributes, ...(span.events ?? []).map(event => event.attributes)]) {
+    for (const key of ["error.message", "tool.error", "error.stack", "exception.stacktrace"]) {
+      if (source?.[key] !== undefined) attributes[key] = source[key]
+    }
+  }
+  const message = attributes["error.message"] ?? attributes["tool.error"]
+  return status.code === "ERROR" && typeof message === "string" ? { ...status, message } : status
+}
+
 function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy, identity: { agentId?: string, agentName?: string, conversationId?: string }): OpenTelemetrySpanView[] {
   const byId = new Map(spans.map(span => [span.spanId, span]))
   const kept = new Set(spans.filter(span => operationOf(span)).map(span => span.spanId))
@@ -142,14 +168,14 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     if (!operation) return []
     const source = span.attributes ?? {}
     const approval = span.name.startsWith("agent.approval")
-    const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.")))
+    const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => selectedAttribute(key, policy)))
     const parent = keptParent(span)
     const callId = source["gen_ai.tool.call.id"]
     const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
     Object.assign(attributes, chats.get(span.spanId))
     attributes["gen_ai.operation.name"] = operation
-    if (source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
-    if (source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
+    if (policy.toolInputs && source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
+    if (policy.toolOutputs && source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
     if (operation !== "execute_tool") {
       attributes["gen_ai.agent.name"] = identity.agentName
       attributes["gen_ai.agent.id"] = identity.agentId
@@ -160,13 +186,14 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     const name = operation === "invoke_agent"
       ? [operation, identity.agentName].filter(Boolean).join(" ")
       : approval ? `tool_approval ${typeof tool === "string" ? tool : ""}`.trim() : span.name
+    const status = exportStatus(span, attributes, policy)
     const { events: _events, ...rest } = span
     return [{
       ...rest,
       attributes: Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined)),
       name,
       parentSpanId: toolParent ?? parent,
-      status: span.status.message ? { ...span.status, message: span.status.message.slice(0, ERROR_MESSAGE_LIMIT) } : span.status,
+      status,
     }]
   })
 }

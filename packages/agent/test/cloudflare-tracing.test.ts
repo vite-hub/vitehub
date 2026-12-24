@@ -67,6 +67,8 @@ describe("cloudflareTracing", () => {
     expect(ingest).toHaveBeenCalledTimes(1)
     const spans = sentSpans(ingest)
     expect(spans.map(item => item.name)).toEqual(["invoke_agent booking-agent", "chat gpt-5", "execute_tool lookup", "tool_approval lookup"])
+    expect(attributeValue(spans[2]!, "gen_ai.tool.call.arguments")).toBeUndefined()
+    expect(attributeValue(spans[2]!, "gen_ai.tool.call.result")).toBeUndefined()
     expect(spans[3]!.parentSpanId).toBe("00000000000000a1")
     for (const item of spans.slice(0, 2)) {
       expect(attributeValue(item, "gen_ai.agent.name")).toBe("booking-agent")
@@ -93,9 +95,24 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(sentSpans(ingest)[1]!, "gen_ai.tool.call.result")).toBe('{"id":"9007199254740993","self":"[Circular]"}')
   })
 
+  it("keeps selected tool errors and their full stack", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const message = "failure".repeat(100)
+    const failed = {
+      ...toolSpan,
+      events: [{ name: "agent.tool.error", time: toolSpan.endTime, attributes: { "tool.error": message, "error.stack": "full stack" } }],
+      status: { code: "ERROR" as const },
+    }
+    await exporterOf({ content: { errors: true } })(tracesContext([runSpan, failed], { OTLP: { ingest } }))
+    const tool = sentSpans(ingest)[1]!
+    expect(tool).toMatchObject({ status: { code: 2, message } })
+    expect(attributeValue(tool, "error.stack")).toBe("full stack")
+    expect(attributeValue(tool, "gen_ai.tool.call.arguments")).toBeUndefined()
+  })
+
   it("maps tool content and takes the conversation id from the option", async () => {
     const ingest = vi.fn(async () => new Response(null, { status: 200 }))
-    await exporterOf({ binding: "TRACES", conversationId: "conversation-9" })(tracesContext([runSpan, toolSpan], { TRACES: { ingest } }))
+    await exporterOf({ binding: "TRACES", content: { toolCalls: true }, conversationId: "conversation-9" })(tracesContext([runSpan, toolSpan], { TRACES: { ingest } }))
 
     const [run, tool] = sentSpans(ingest)
     expect(attributeValue(run!, "gen_ai.conversation.id")).toBe("conversation-9")
