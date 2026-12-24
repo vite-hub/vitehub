@@ -167,4 +167,8 @@ Track custom browser events, see what the browser route refuses, and wire other 
 :::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/analytics/hosts"}
 Check country headers, waitUntil, driver capabilities, and PostHog keys.
 :::
+
+:::card{title="Console, Agents and dashboards" icon="i-lucide-chart-line" to="/docs/analytics/console"}
+Read reports in the Console, build a Console app dashboard, and query events from Agents, CLI, or MCP.
+:::
 ::

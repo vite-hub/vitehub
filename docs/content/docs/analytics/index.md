@@ -41,6 +41,7 @@ See [Limits and errors](/docs/analytics/limits-and-errors).
 - [Record your first event](/docs/analytics/get-started)
 - [Configure drivers and retention](/docs/analytics/configure)
 - [Read the server API](/docs/analytics/server-api)
+- [Inspect reports in the Console, Agents, and dashboards](/docs/analytics/console)
 
 ::agent-only
 Enable Analytics with `analytics: true` in `vitehub()` or `vitehub: { analytics: true }` in `nuxt.config.ts`, after installing `@vite-hub/analytics`. The default `database` driver adds `vitehub_analytics_events` and `vitehub_analytics_salts` to the default Database and enables `database` when unset. Run `vitehub database generate` and `vitehub database migrate` before starting or deploying. Setting `database: false` with the `database` driver (or `kv: false` with `driver: "kv"`) fails with `VITE_HUB_ANALYTICS_STORE_OFF`.

@@ -22,6 +22,7 @@ const ConsoleSite = () => import("../components/console-site.vue");
 const ConsoleMcpClient = () => import("../components/console-mcp-client.vue");
 const ConsoleSkills = () => import("../components/console-skills.vue");
 const ConsoleSetup = () => import("../components/console-setup.vue");
+const ConsoleAnalytics = () => import("../components/console-analytics.vue");
 const ConsoleWebhooks = () => import("../components/console-webhooks.vue");
 import {
   consoleDatabasesSchemaPath,
@@ -405,9 +406,9 @@ function addContributedRoutes(navigation) {
       }
       continue;
     }
-    if (details.view.kind === "webhooks") {
-      router.addRoute({
-        component: ConsoleWebhooks,
+    if (details.view.kind === "webhooks" || details.view.kind === "analytics") {
+      addRoute({
+        component: details.view.kind === "analytics" ? ConsoleAnalytics : ConsoleWebhooks,
         name,
         path: `/${section}`,
         meta: { consoleSection: section, title: `${details.label} · ViteHub Console` },
