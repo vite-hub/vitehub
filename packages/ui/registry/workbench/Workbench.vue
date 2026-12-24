@@ -74,7 +74,7 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSu
   >
     <div data-slot="workbench-main">
       <div
-        v-if="v.hosted.length"
+        v-if="v.homed"
         ref="columns"
         data-slot="workbench-columns"
         tabindex="-1"
@@ -213,7 +213,7 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSu
         </aside>
       </template>
 
-      <div data-slot="workbench-panel-header" :data-empty="v.hosted.length && !v.dockedTabs.length ? '' : undefined">
+      <div data-slot="workbench-panel-header" :data-empty="v.homed && !v.dockedTabs.length ? '' : undefined">
         <WorkbenchTabs :tabs="v.tabItems(v.dockedTabs)" :active="v.active" :closable="v.closable" :draggable="!v.narrow" @close="closeSurface" @drag="core.startTabDrag" />
         <button v-if="$slots.launcher" type="button" data-slot="workbench-new-tab" aria-label="Open a surface" @click="core.setActive(null)">
           <Plus aria-hidden="true" />
@@ -225,7 +225,7 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSu
         <div data-slot="workbench-controls">
           <slot name="panel-controls" />
           <WorkbenchMenu
-            v-if="v.hosted.length && v.dockedActive && v.moves(v.dockedActive).length"
+            v-if="v.homed && v.dockedActive && v.moves(v.dockedActive).length"
             data-slot="workbench-tab-menu"
             data-motion="none"
             :label="`Move ${v.surfaceById.get(v.dockedActive)!.label}`"
@@ -265,10 +265,12 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSu
             <div v-if="v.resizing" data-slot="workbench-resize-shield" />
           </div>
         </template>
-        <Teleport v-if="!v.hosted.length" :to="v.floating.includes(id) ? `#${v.windowBodyId(id)}` : 'body'" :disabled="!v.floating.includes(id)">
-          <slot :name="`surface-${id}`" :surface="v.surfaceById.get(id)!">
-            <slot name="surface" :surface="v.surfaceById.get(id)!" />
-          </slot>
+        <Teleport v-if="!v.homed" :to="v.floating.includes(id) ? `#${v.windowBodyId(id)}` : 'body'" :disabled="!v.floating.includes(id)">
+          <div data-slot="workbench-surface">
+            <slot :name="`surface-${id}`" :surface="v.surfaceById.get(id)!">
+              <slot name="surface" :surface="v.surfaceById.get(id)!" />
+            </slot>
+          </div>
         </Teleport>
       </TabsPanel>
       <div v-if="!v.active && $slots.launcher" data-slot="workbench-panel-body"><slot name="launcher" /></div>

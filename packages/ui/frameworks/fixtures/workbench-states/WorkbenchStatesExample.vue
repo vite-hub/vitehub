@@ -12,6 +12,7 @@ const three: WorkbenchSurface[] = [
 ];
 const one: WorkbenchSurface[] = [{ id: "browser", label: "Browser", icon: Globe }];
 const many: WorkbenchSurface[] = Array.from({ length: 10 }, (_, index) => ({ id: `tab-${index + 1}`, label: `Tab number ${index + 1}`, icon: Star }));
+const rest = ref(three);
 const surface = ref<string | null>("browser");
 const open = ref(true);
 const changes = ref(0);
@@ -71,11 +72,28 @@ const changes = ref(0);
         </template>
       </Workbench>
     </div>
+    <div data-slot="example-float" :style="frame">
+      <Workbench :surfaces="three" floatable default-panel-open default-surface="browser">
+        <main>Editor</main>
+        <template #surface="{ surface: item }">
+          <label>{{ item.label }} <input :data-surface="item.id"></label>
+        </template>
+      </Workbench>
+    </div>
+    <div data-slot="example-stale" :style="frame">
+      <button type="button" data-slot="example-remove" @click="rest = three.filter(item => item.id !== 'outline')">Remove Outline</button>
+      <Workbench :surfaces="rest" home="browser" default-panel-open default-surface="outline">
+        <main>Editor</main>
+        <template #surface="{ surface: item }">
+          <p>{{ item.label }}</p>
+        </template>
+      </Workbench>
+    </div>
     <div data-slot="example-home" :style="frame">
       <Workbench :surfaces="three" home="browser" floatable default-panel-open default-surface="outline">
         <main>Editor</main>
         <template #surface="{ surface: item }">
-          <label>{{ item.label }} <input :data-surface="item.id"></label>
+          <label>{{ item.label }} home surface <input :data-surface="item.id"></label>
         </template>
       </Workbench>
     </div>

@@ -313,7 +313,7 @@ it("default: without home the main area is the default slot and surfaces stay in
   expect(panelTabs(wrapper)).toEqual(["Preview"]);
   expect(wrapper.find('[data-slot="workbench-tab-menu"]').exists()).toBe(false);
   expect(wrapper.find('[data-slot="workbench-panel-header"]').attributes("data-empty")).toBeUndefined();
-  expect(wrapper.get('[role="tabpanel"]').element.firstElementChild).toBe(body("preview"));
+  expect(wrapper.get('[role="tabpanel"] > [data-slot="workbench-surface"]').element.firstElementChild).toBe(body("preview"));
 
   expect(wrapper.vm.putSurface("diff", { kind: "split" })).toBe(false);
   expect(wrapper.vm.putSurface("diff", { kind: "panel" })).toBe(true);

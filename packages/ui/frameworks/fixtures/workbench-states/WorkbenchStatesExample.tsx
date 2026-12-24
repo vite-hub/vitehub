@@ -1,7 +1,7 @@
 import { Globe, History, ListTree, Star } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Workbench } from "../../.generated/react/components/vitehub/workbench/index.ts";
-import type { WorkbenchSurface } from "../../.generated/react/components/vitehub/workbench/index.ts";
+import type { WorkbenchExposed, WorkbenchSurface } from "../../.generated/react/components/vitehub/workbench/index.ts";
 
 const frame = { height: "22rem", contain: "layout", overflow: "hidden" } as const;
 const three: WorkbenchSurface[] = [
@@ -17,6 +17,8 @@ export function WorkbenchStatesExample() {
   const [surface, setSurface] = useState<string | null>("browser");
   const [open, setOpen] = useState(true);
   const [changes, setChanges] = useState(0);
+  const [rest, setRest] = useState(three);
+  const handle = useRef<WorkbenchExposed>(null);
   return (
     <div data-slot="example-workbench-states">
       <div data-slot="example-one" style={frame}>
@@ -66,8 +68,19 @@ export function WorkbenchStatesExample() {
           <main>Editor</main>
         </Workbench>
       </div>
+      <div data-slot="example-float" style={frame}>
+        <Workbench surfaces={three} floatable defaultPanelOpen defaultSurface="browser" renderSurface={({ surface: item }) => <label>{item.label} <input data-surface={item.id} /></label>}>
+          <main>Editor</main>
+        </Workbench>
+      </div>
+      <div data-slot="example-stale" style={frame}>
+        <button type="button" data-slot="example-remove" onClick={() => setRest(three.filter(item => item.id !== "outline"))}>Remove Outline</button>
+        <Workbench ref={handle} surfaces={rest} home="browser" defaultPanelOpen defaultSurface="outline" renderSurface={({ surface: item }) => <p>{item.label}</p>}>
+          <main>Editor</main>
+        </Workbench>
+      </div>
       <div data-slot="example-home" style={frame}>
-        <Workbench surfaces={three} home="browser" floatable defaultPanelOpen defaultSurface="outline" renderSurface={({ surface: item }) => <label>{item.label} <input data-surface={item.id} /></label>}>
+        <Workbench surfaces={three} home="browser" floatable defaultPanelOpen defaultSurface="outline" renderSurface={({ surface: item }) => <label>{`${item.label} home surface`} <input data-surface={item.id} /></label>}>
           <main>Editor</main>
         </Workbench>
       </div>

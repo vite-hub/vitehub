@@ -95,6 +95,7 @@ export interface WorkbenchView<Icon = unknown> {
   tabId: (id: string) => string;
   windowBodyId: (id: string) => string;
   hosted: string[];
+  homed: boolean;
 }
 
 const TAB_THRESHOLD = 10;
@@ -283,9 +284,10 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const home = props.home;
     const homeKnown = known(home);
     const narrow = state.rootWidth > 0 && state.rootWidth < NARROW_WIDTH;
-    const inMain = (id: string) => columnIndex(state.columns, id) >= 0;
-    const mainTabs = columnTabs(state.columns);
-    const shown = shownColumns(state.columns, narrow);
+    const live = setColumns(state.columns, state.columns.columns, columnRules());
+    const inMain = (id: string) => columnIndex(live, id) >= 0;
+    const mainTabs = columnTabs(live);
+    const shown = shownColumns(live, narrow);
     const fallback = () => (props.launcher || homeKnown ? null : surfaces[0]?.id ?? null);
     const panelOpen = props.panelOpen ?? state.localPanelOpen;
     const surfaceId = props.surface !== undefined ? props.surface : state.localActive;
@@ -303,8 +305,8 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const index = (id: string) => surfaces.findIndex(item => item.id === id);
     let hosted = hostedBefore;
     if (withHosted) {
-      const now = homeKnown ? surfaces.map(item => item.id).filter(id => inMain(id) || floating.includes(id) || (panelMounted && visibleTabs.includes(id))) : [];
-      hosted = homeKnown ? [...hostedBefore.filter(id => now.includes(id)), ...now.filter(id => !hostedBefore.includes(id))] : [];
+      const now = surfaces.map(item => item.id).filter(id => inMain(id) || floating.includes(id) || (panelMounted && visibleTabs.includes(id)));
+      hosted = [...hostedBefore.filter(id => now.includes(id)), ...now.filter(id => !hostedBefore.includes(id))];
       hostedBefore = hosted;
     }
     const placed = (id: string): WorkbenchWindow => {
@@ -319,7 +321,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       };
     };
     const moves = (id: string): WorkbenchMove[] => {
-      const column = state.columns.columns[columnIndex(state.columns, id)];
+      const column = live.columns[columnIndex(live, id)];
       const places: { place: WorkbenchPlace; label: string; show: boolean }[] = [
         { place: { kind: "column" }, label: "Move to main", show: !column },
         { place: { kind: "split" }, label: "Move to new column", show: !narrow && column?.tabs.length !== 1 },
@@ -334,9 +336,9 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       surfaceById,
       homeKnown,
       narrow,
-      columns: state.columns.columns,
+      columns: live.columns,
       shown,
-      focused: state.columns.focused,
+      focused: live.focused,
       tabbed: mainTabs.length > 1,
       inMain,
       shownColumn: id => shown.findIndex(column => column.active === id),
@@ -368,6 +370,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       tabId: id => `${host.id}-${index(id)}-tab`,
       windowBodyId: id => `${host.id}-${index(id)}-window`,
       hosted,
+      homed: homeKnown && hosted.length > 0,
     };
   }
 

@@ -116,6 +116,20 @@
   {#if rest[`surface-${item.id}`]}{@render (rest[`surface-${item.id}`] as Snippet<[{ surface: WorkbenchSurface }]>)({ surface: item })}{:else}{@render renderSurface?.({ surface: item })}{/if}
 {/snippet}
 
+{#snippet body(key: string)}
+  <div
+    {@attach keep(key)}
+    data-slot="workbench-surface"
+    role={v.inMain(key) && v.tabbed ? "tabpanel" : undefined}
+    aria-labelledby={v.inMain(key) && v.tabbed ? v.tabId(key) : undefined}
+    data-column={v.shownColumn(key) < 0 ? undefined : v.shownColumn(key)}
+    hidden={v.inMain(key) && v.shownColumn(key) < 0}
+    style:--vh-workbench-column={v.shownColumn(key) < 0 ? undefined : v.shownColumn(key) + 1}
+  >
+    {@render content(v.surfaceById.get(key)!)}
+  </div>
+{/snippet}
+
 {#snippet ghost(item: WorkbenchSurface, x: number, y: number)}
   <div data-slot="workbench-drag-ghost" style:--vh-workbench-ghost-x={`${x}px`} style:--vh-workbench-ghost-y={`${y}px`}>
     <item.icon data-slot="workbench-tab-icon" aria-hidden="true" />
@@ -146,9 +160,7 @@
         <PanelRight aria-hidden="true" />
       </button>
     </header>
-    <div id={v.windowBodyId(key)} data-slot="workbench-window-body" data-window-body={v.windowBody(key)}>
-      {#if !v.hosted.length}{@render content(item)}{/if}
-    </div>
+    <div id={v.windowBodyId(key)} data-slot="workbench-window-body" data-window-body={v.windowBody(key)}></div>
   </section>
 {/snippet}
 
@@ -164,7 +176,7 @@
   style:--vh-workbench-main-min={`${v.mainMinWidth}px`}
 >
   <div data-slot="workbench-main">
-    {#if v.hosted.length}
+    {#if v.homed}
       <div bind:this={columnsEl} data-slot="workbench-columns" tabindex="-1" data-tabbed={v.tabbed ? "" : undefined} style:--vh-workbench-column-count={v.shown.length}>
         {#if v.tabbed}
           {#each v.shown as column, index (column.tabs[0])}
@@ -189,17 +201,7 @@
           {/each}
         {/if}
         {#each v.hosted as key (key)}
-          <div
-            {@attach keep(key)}
-            data-slot="workbench-surface"
-            role={v.inMain(key) && v.tabbed ? "tabpanel" : undefined}
-            aria-labelledby={v.inMain(key) && v.tabbed ? v.tabId(key) : undefined}
-            data-column={v.shownColumn(key) < 0 ? undefined : v.shownColumn(key)}
-            hidden={v.inMain(key) && v.shownColumn(key) < 0}
-            style:--vh-workbench-column={v.shownColumn(key) < 0 ? undefined : v.shownColumn(key) + 1}
-          >
-            {@render content(v.surfaceById.get(key)!)}
-          </div>
+          {@render body(key)}
         {/each}
       </div>
     {/if}
@@ -236,7 +238,7 @@
       {#snippet render({ props: part, state, children: inner })}
         <aside {...part} inert={!v.open} data-slot="workbench-panel" aria-label={v.panelLabel}>{@render inner?.(state)}</aside>
       {/snippet}
-      <div data-slot="workbench-panel-header" data-empty={v.hosted.length && !v.dockedTabs.length ? "" : undefined}>
+      <div data-slot="workbench-panel-header" data-empty={v.homed && !v.dockedTabs.length ? "" : undefined}>
         <WorkbenchTabs tabs={v.tabItems(v.dockedTabs)} active={v.active} closable={v.closable} draggable={!v.narrow} onClose={core.closeSurface} onDrag={core.startTabDrag} />
         {#if launcher}
           <button type="button" data-slot="workbench-new-tab" aria-label="Open a surface" onclick={() => core.setActive(null)}>
@@ -250,7 +252,7 @@
 
         <div data-slot="workbench-controls">
           {@render panelControls?.()}
-          {#if v.hosted.length && v.dockedActive && v.moves(v.dockedActive).length}
+          {#if v.homed && v.dockedActive && v.moves(v.dockedActive).length}
             <WorkbenchMenu data-slot="workbench-tab-menu" data-motion="none" label={`Move ${v.surfaceById.get(v.dockedActive)!.label}`} items={menuItems(v.moves(v.dockedActive))} onSelect={(kind) => core.move(v.dockedActive!, kind)}>
               <Ellipsis aria-hidden="true" />
             </WorkbenchMenu>
@@ -274,7 +276,7 @@
               {#if v.resizing}<div data-slot="workbench-resize-shield"></div>{/if}
             </div>
           {/snippet}
-          {#if !v.hosted.length && !v.floating.includes(key)}{@render content(v.surfaceById.get(key)!)}{/if}
+          {#if !v.homed}{@render body(key)}{/if}
         </TabsPanel>
       {/each}
       {#if !v.active && launcher}<div data-slot="workbench-panel-body">{@render launcher()}</div>{/if}

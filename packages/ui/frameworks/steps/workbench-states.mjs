@@ -83,6 +83,20 @@ export default [
   step("a tab floats into a window and keeps its text", view => view.click(`${part("home")} [data-action="float"]`), view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"] [data-slot="workbench-window-body"]`)),
   step("the window moves with the arrow keys", async (view) => { await view.focus(`${part("home")} [data-slot="workbench-window-grip"]`); await view.keyboard.press("ArrowRight") }, view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"]`)),
   step("a window docks again", view => view.click(`${part("home")} [data-slot="workbench-window"] [data-slot="workbench-panel-toggle"]`), view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"]`, { state: "detached" })),
+  step("a surface without a home keeps its text when it floats", async (view) => {
+    await view.fill(`${part("float")} input[data-surface="browser"]`, "float text")
+    await view.click(`${part("float")} [data-action="float"]`)
+  }, value(`${part("float")} [data-slot="workbench-window-body"] input[data-surface="browser"]`, "float text")),
+  step("and when it docks again", view => view.click(`${part("float")} [data-slot="workbench-window"] [data-slot="workbench-panel-toggle"]`), async (view) => {
+    await view.waitForSelector(`${part("float")} [data-slot="workbench-window"]`, { state: "detached" })
+    await value(`${part("float")} [data-slot="workbench-panel-body"] input[data-surface="browser"]`, "float text")(view)
+  }),
+  step("a surface that leaves the list while it sits in main", async (view) => {
+    await view.click(`${part("stale")} [data-slot="workbench-panel-header"] [data-slot="workbench-tab-menu"]`)
+    await view.click(item("Move to main"))
+    await view.waitForSelector(`${part("stale")} [data-slot="workbench-column-header"]`)
+    await view.click(`${part("stale")} [data-slot="example-remove"]`)
+  }, view => view.waitForSelector(`${part("stale")} [data-slot="workbench-column-header"]`, { state: "detached" })),
   step("a drag still running when the page unmounts", async (view) => {
     const box = await view.locator(tab("home", "Outline")).boundingBox()
     await view.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -90,6 +104,8 @@ export default [
     await view.mouse.move(box.x + box.width / 2 - 120, box.y + 120, { steps: 8 })
   }, view => view.waitForSelector(`${part("home")} [data-slot="workbench"][data-moving]`)),
 ]
+
+export const served = ["Browser home surface"]
 
 export const mobile = [
   step("a tab in a narrow panel is picked", view => view.click(tab("bound", "Browser")), selected("bound", "Browser")),

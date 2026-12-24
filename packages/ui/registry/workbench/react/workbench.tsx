@@ -19,10 +19,11 @@ export type WorkbenchSurface = Contract.WorkbenchSurface<WorkbenchIcon>;
 type SurfaceScope = { surface: WorkbenchSurface };
 type SurfaceSlot = ReactNode | ((scope: SurfaceScope) => ReactNode);
 export type WorkbenchProps = ReactProps<Contract.WorkbenchProps<WorkbenchIcon>, Contract.WorkbenchEmits, Omit<Contract.WorkbenchSlots<WorkbenchIcon>, "surface">>
-  & Omit<ComponentProps<"div">, "children">
+  & Omit<ComponentProps<"div">, "children" | "ref">
   & { renderSurface?: SurfaceSlot; ref?: Ref<Contract.WorkbenchExposed> };
 
 const vars = (values: Record<`--${string}`, string | number | undefined>): CSSProperties => values;
+const never = () => () => {};
 const moveIcons: Record<"column" | "split" | "panel" | "window", WorkbenchIcon> = { column: PanelLeft, split: Columns2, panel: PanelRight, window: PictureInPicture2 };
 
 interface MenuItem {
@@ -124,7 +125,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
     emit: { surface: next => latest.current.onSurfaceChange?.(next), panelOpen: open => latest.current.onPanelOpenChange?.(open) },
   }));
   useSyncExternalStore(core.subscribe, () => core.state, () => core.state);
-  const [mounted, setMounted] = useState(false);
+  const hydrating = useSyncExternalStore(never, () => false, () => true);
   const v = core.view();
   const attrs = Object.fromEntries(Object.entries(rest).filter(([key]) => !key.startsWith("surface-")));
   const surfaceSlots = new Map<string, SurfaceSlot>(Object.entries(rest).filter(([key]) => key.startsWith("surface-")));
@@ -133,14 +134,13 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
   useImperativeHandle(ref, () => ({ openSurface: core.openSurface, closeSurface: core.closeSurface, putSurface: core.putSurface, locateSurface: core.locateSurface, togglePanel: core.togglePanel, floatSurface: core.floatSurface, dockSurface: core.dockSurface }), [core]);
   useEffect(() => {
     core.mount();
-    setMounted(true);
     return core.unmount;
   }, [core]);
   useEffect(() => core.syncSurface(), [core, surface, surfaces]);
   useEffect(() => core.settle(), [core, home, surfaces]);
   useEffect(() => core.sync());
 
-  const hosted = mounted ? v.hosted : [];
+  const hosted = hydrating ? [] : v.hosted;
   const elements = bodies.current;
   const bodyFor = (key: string) => {
     let el = elements.get(key);
@@ -153,6 +153,15 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
     return el;
   };
   const portals = hosted.map(key => createPortal(surfaceContent(v.surfaceById.get(key)!), bodyFor(key), key));
+  const surfaceState = (key: string) => {
+    const shown = v.shownColumn(key);
+    const tabbed = v.inMain(key) && v.tabbed;
+    return { role: tabbed ? "tabpanel" : undefined, "aria-labelledby": tabbed ? v.tabId(key) : undefined, "data-column": shown < 0 ? undefined : String(shown), hidden: v.inMain(key) && shown < 0, column: shown < 0 ? undefined : shown + 1 };
+  };
+  const inline = (key: string) => {
+    const { column, ...state } = surfaceState(key);
+    return <div key={key} data-slot="workbench-surface" {...state} style={column === undefined ? undefined : vars({ "--vh-workbench-column": column })}>{surfaceContent(v.surfaceById.get(key)!)}</div>;
+  };
 
   useLayoutEffect(() => {
     for (const [key, el] of elements) {
@@ -163,15 +172,14 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
     }
     for (const key of hosted) {
       const el = elements.get(key)!;
-      const shown = v.shownColumn(key);
-      const tabbed = v.inMain(key) && v.tabbed;
-      const set = (name: string, value: string | undefined) => (value === undefined ? el.removeAttribute(name) : el.setAttribute(name, value));
-      set("role", tabbed ? "tabpanel" : undefined);
-      set("aria-labelledby", tabbed ? v.tabId(key) : undefined);
-      set("data-column", shown < 0 ? undefined : String(shown));
-      el.hidden = v.inMain(key) && shown < 0;
-      if (shown < 0) el.removeAttribute("style");
-      else el.style.setProperty("--vh-workbench-column", String(shown + 1));
+      const { column, hidden, ...state } = surfaceState(key);
+      for (const [name, value] of Object.entries(state)) {
+        if (value === undefined) el.removeAttribute(name);
+        else el.setAttribute(name, value);
+      }
+      el.hidden = hidden;
+      if (column === undefined) el.removeAttribute("style");
+      else el.style.setProperty("--vh-workbench-column", String(column));
     }
     core.placeSurfaces();
     const columns = columnsEl.current;
@@ -196,7 +204,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
       style={{ ...style, ...vars({ "--vh-workbench-panel-width": `${v.width}px`, "--vh-workbench-panel-min": `${v.minWidth}px`, "--vh-workbench-main-min": `${v.mainMinWidth}px` }) }}
     >
       <div data-slot="workbench-main">
-        {v.hosted.length
+        {v.homed
           ? (
               <div ref={columnsEl} data-slot="workbench-columns" tabIndex={-1} data-tabbed={v.tabbed ? "" : undefined} style={vars({ "--vh-workbench-column-count": v.shown.length })}>
                 {v.tabbed
@@ -222,6 +230,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
                       </Tabs>
                     ))
                   : null}
+                {hydrating ? v.hosted.map(inline) : null}
               </div>
             )
           : null}
@@ -258,7 +267,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
                 <PanelRight aria-hidden="true" />
               </button>
             </header>
-            <div id={v.windowBodyId(key)} data-slot="workbench-window-body" data-window-body={v.windowBody(key)}>{v.hosted.length ? null : surfaceContent(item)}</div>
+            <div id={v.windowBodyId(key)} data-slot="workbench-window-body" data-window-body={v.windowBody(key)} />
           </section>
         );
       })}
@@ -283,7 +292,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
       {v.panelMounted
         ? (
             <Tabs value={v.dockedActive} onValueChange={core.setActive} render={<aside inert={!v.open} data-slot="workbench-panel" aria-label={v.panelLabel} />}>
-              <div data-slot="workbench-panel-header" data-empty={v.hosted.length && !v.dockedTabs.length ? "" : undefined}>
+              <div data-slot="workbench-panel-header" data-empty={v.homed && !v.dockedTabs.length ? "" : undefined}>
                 <WorkbenchTabs tabs={v.tabItems(v.dockedTabs)} active={v.active} closable={v.closable} draggable={!v.narrow} onClose={core.closeSurface} onDrag={core.startTabDrag} />
                 {launcher
                   ? (
@@ -301,7 +310,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
 
                 <div data-slot="workbench-controls">
                   {panelControls}
-                  {v.hosted.length && v.dockedActive && v.moves(v.dockedActive).length
+                  {v.homed && v.dockedActive && v.moves(v.dockedActive).length
                     ? (
                         <WorkbenchMenu data-slot="workbench-tab-menu" data-motion="none" label={`Move ${v.surfaceById.get(v.dockedActive)!.label}`} items={menuItems(v.moves(v.dockedActive))} onSelect={kind => core.move(v.dockedActive!, kind)}>
                           <Ellipsis aria-hidden="true" />
@@ -323,7 +332,7 @@ export function Workbench({ surfaces, home, storageKey, surface, defaultSurface,
 
               {v.visibleTabs.map(key => (
                 <TabsPanel key={key} value={key} keepMounted render={<div data-slot="workbench-panel-body" data-panel-body={v.windowBody(key)} />}>
-                  {v.hosted.length || v.floating.includes(key) ? null : surfaceContent(v.surfaceById.get(key)!)}
+                  {hydrating && !v.homed ? inline(key) : null}
                   {v.resizing ? <div data-slot="workbench-resize-shield" /> : null}
                 </TabsPanel>
               ))}
