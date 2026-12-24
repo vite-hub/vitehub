@@ -10,12 +10,11 @@ import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/c
 import { queueBatchOptionsError, queueDedupeError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
-import { queueRetryPolicy } from "../internal/retries.ts"
+import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
-import type { QueueRetryPolicy } from "../internal/retries.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
 import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 
@@ -191,38 +190,32 @@ class JobMap extends Map<string, StoredJob> {
   readonly byId = new Map<string, Set<StoredJob>>()
   readonly byIdempotency = new Map<string, Set<StoredJob>>()
 
-  private index(job: StoredJob) {
-    this.addTo(this.byId, job.id, job)
-    if (job.idempotencyKey !== undefined) this.addTo(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey), job)
-  }
-
-  private unindex(job: StoredJob) {
-    this.removeFrom(this.byId, job.id, job)
-    if (job.idempotencyKey !== undefined) this.removeFrom(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey), job)
-  }
-
-  private addTo(index: Map<string, Set<StoredJob>>, key: string, job: StoredJob) {
-    const set = index.get(key)
-    if (set) set.add(job)
-    else index.set(key, new Set([job]))
-  }
-
-  private removeFrom(index: Map<string, Set<StoredJob>>, key: string, job: StoredJob) {
-    const set = index.get(key)
-    set?.delete(job)
-    if (set?.size === 0) index.delete(key)
+  private touch(job: StoredJob, add: boolean) {
+    const update = (index: Map<string, Set<StoredJob>>, key: string) => {
+      const set = index.get(key)
+      if (add) {
+        if (set) set.add(job)
+        else index.set(key, new Set([job]))
+      }
+      else {
+        set?.delete(job)
+        if (set?.size === 0) index.delete(key)
+      }
+    }
+    update(this.byId, job.id)
+    if (job.idempotencyKey !== undefined) update(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey))
   }
 
   override set(key: string, job: StoredJob) {
     const previous = super.get(key)
-    if (previous) this.unindex(previous)
-    this.index(job)
+    if (previous) this.touch(previous, false)
+    this.touch(job, true)
     return super.set(key, job)
   }
 
   override delete(key: string) {
     const previous = super.get(key)
-    if (previous) this.unindex(previous)
+    if (previous) this.touch(previous, false)
     return super.delete(key)
   }
 
@@ -292,16 +285,16 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     return result
   }
 
-  async function persist(job: StoredJob, payload: JobPayload) {
-    const target = file(job)
-    await writeFile(`${target}.tmp`, JSON.stringify({ ...job, ...payload }), "utf8")
+  async function writeJsonAtomic(target: string, data: unknown) {
+    await writeFile(`${target}.tmp`, JSON.stringify(data), "utf8")
     await rename(`${target}.tmp`, target)
   }
 
+  const persist = (job: StoredJob, payload: JobPayload) => writeJsonAtomic(file(job), { ...job, ...payload })
+
   async function persistClaims(now: number) {
     for (const [key, claim] of claims) if (claim.until <= now) claims.delete(key)
-    await writeFile(`${claimsFile}.tmp`, JSON.stringify(Object.fromEntries(claims)), "utf8")
-    await rename(`${claimsFile}.tmp`, claimsFile)
+    await writeJsonAtomic(claimsFile, Object.fromEntries(claims))
   }
 
   async function loadClaims() {
@@ -400,10 +393,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
   }
 
-  function retryPolicy(definition: QueueDefinition | undefined): QueueRetryPolicy {
-    const policy = queueRetryPolicy(definition?.retries)
-    return options.retryDelayMs ? { ...policy, delayMs: options.retryDelayMs } : policy
-  }
+  const retryPolicy = (definition: QueueDefinition | undefined) => resolveQueueRetryPolicy(definition, options.retryDelayMs)
 
   async function deliver(job: StoredJob) {
     runningClaims.set(job.key, Date.now())
@@ -425,8 +415,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       try {
         const definition = await options.load(job.queue)
         if (!definition) throw options.missing(job.queue)
-        const limit = Number(definition.concurrency ?? 1)
-        concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
+        concurrency.set(job.queue, normalizeQueueConcurrency(definition.concurrency))
         schedule()
         retryLater = await runQueueJob(definition, { attempts: job.attempts, enqueuedAt: instant(job.enqueuedAt), id: job.id, payload: payload.payload }, job.queue)
         handled = !retryLater
@@ -755,7 +744,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
         payload: normalized.payload,
       }]))
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
+      return [undefined, queueEnqueueReceipts(ids, [normalized])[0]!]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError(engine.rules.rules, queueCapabilities(engine.rules.rules, true), options, items)
@@ -770,7 +759,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
       }
       const [error, ids] = await queueProviderResult("local", "send-batch", () => engine.enqueue(queue, entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
+      return [undefined, queueEnqueueReceipts(ids, entries)]
     },
   }
 }
