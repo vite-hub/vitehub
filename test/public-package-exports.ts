@@ -3,6 +3,7 @@ import { packageInfos, readPackageManifest } from "./utils/repo"
 export type PublicPackageExportKind
   = | "cli"
     | "framework-hook"
+    | "svelte-source"
     | "node-import"
     | "provider-specific"
     | "static-asset"
@@ -60,6 +61,8 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
   ["@vite-hub/agent/invocations/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/agent/state/postgres", { "@vite-hub/database": "runtime", "drizzle-orm": "runtime" }],
+  ["@vite-hub/agent/react", { "@ai-sdk/react": "both", "react": "both" }],
+  ["@vite-hub/agent/svelte", { "@ai-sdk/svelte": "both", "svelte": "both" }],
   ["@vite-hub/agent/ui", { "@json-render/core": "both", "@json-render/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
   ["@vite-hub/agent/ui/vue", { "@json-render/vue": "both", "@ui-sdk/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
   ["@vite-hub/analytics/database", { "drizzle-orm": "both" }],
@@ -100,6 +103,8 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/internal/runtime/hosted-database", { "drizzle-orm": "runtime" }],
   ["vite-hub", { "vite": "both" }],
+  ["vite-hub/agent/react", { "@ai-sdk/react": "both", "react": "both" }],
+  ["vite-hub/agent/svelte", { "@ai-sdk/svelte": "both", "svelte": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
@@ -196,7 +201,8 @@ function exportKind(packageName: string, subpath: string, specifier: string, tar
   if (/(?:^|\/)(?:cloudflare|vercel|netlify|upstash|drivers?|providers?|hosted)(?:\/|-|$)/.test(subpath)) {
     return "provider-specific"
   }
-  if (/(?:^|\/)(?:nuxt|vite|vue)$/.test(subpath)) return "framework-hook"
+  if (/(?:^|\/)svelte$/.test(subpath)) return "svelte-source"
+  if (/(?:^|\/)(?:nuxt|react|vite|vue)$/.test(subpath)) return "framework-hook"
   return "node-import"
 }
 

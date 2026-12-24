@@ -128,7 +128,7 @@ export async function deriveSetupStack(project: SetupProject, status: SetupStatu
     ...options.flatMap(option => ["--option", option]),
     "--framework", status.framework === "nuxt" ? "nuxt" : "vite",
     ...(nuxtNightly ? ["--nuxt-nightly"] : []),
-    "--pm", status.packageManager,
+    ...(project.packageManagerSource === "default" ? [] : ["--pm", status.packageManager]),
     "--yes",
   ]
   if (status.host.name !== "unknown") {
