@@ -182,6 +182,18 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     expect(typeof snapshot.choices.get("newEditor")).toBe("boolean")
   })
 
+  it("removes a deleted user from the users of stored rules and keeps the rule for nobody else", async () => {
+    const store = await install()
+    await setFlagRule("newEditor", { value: true, users: ["ada"] })
+    await setFlagRule("betaSearch", { value: true, users: ["ada", "grace"], roles: ["admin"] })
+    await setFlagRule("listLayout", { value: "grid" })
+    await store.deleteUser("ada")
+    const rules = Object.fromEntries((await store.listRules()).map(row => [row.name, row.rule]))
+    expect(rules).toEqual({ betaSearch: { value: true, users: ["grace"], roles: ["admin"] }, listLayout: { value: "grid" }, newEditor: { value: true, users: [] } })
+    expect((await useFlags({ user: grace })).newEditor).toBe(false)
+    expect((await useFlags({ user: grace })).betaSearch).toBe(true)
+  })
+
   it("lists stale stored rules and removes a user's choices on deletion", async () => {
     const store = await install()
     await store.setRule("oldBanner", { value: true })
@@ -194,6 +206,32 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     expect(cleared?.map(row => row.name)).toEqual(["oldBanner"])
     await store.deleteUser("ada")
     expect((await useFlags({ user: ada })).newEditor).toBe(false)
+  })
+})
+
+describe("deleting a user", () => {
+  it("keeps a rule edit that lands while the user is removed from the rule", async () => {
+    const client = createClient({ url: ":memory:" })
+    await client.executeMultiple(`${flagsTables.join(";\n")};`)
+    const direct = createDrizzleFlagsStore(drizzle({ client }))
+    let raced = false
+    const racing = new Proxy(client, {
+      get(target, key) {
+        if (key !== "execute") return Reflect.get(target, key)
+        return async (statement: Parameters<typeof client.execute>[0]) => {
+          const text = typeof statement === "string" ? statement : statement.sql
+          if (!raced && text.startsWith("update")) {
+            raced = true
+            await direct.setRule("newEditor", { value: true, users: ["ada", "grace"] })
+          }
+          return await target.execute(statement)
+        }
+      },
+    })
+    await direct.setRule("newEditor", { value: true, users: ["ada"] })
+    await createDrizzleFlagsStore(drizzle({ client: racing })).deleteUser("ada")
+    expect(raced).toBe(true)
+    expect((await direct.listRules())[0]?.rule).toEqual({ value: true, users: ["grace"] })
   })
 })
 
