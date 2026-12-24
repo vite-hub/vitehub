@@ -71,6 +71,7 @@ A define function takes one object with its function and the options. The file d
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
+| Flags | `export default defineFlags({ <flag>: { default, values, public, userChoice } })` in `server/flags.ts` |
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 

@@ -3,12 +3,12 @@ import { APIError } from "better-auth"
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api"
 import { organization } from "better-auth/plugins"
 import { getMigrations } from "better-auth/db/migration"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 import { createDatabaseAuthEventStore } from "../src/index.ts"
 import { createBetterAuthOptions, handleAuthRequest } from "../src/internal/server.ts"
-import { eventDatabase } from "./event-helpers.ts"
 import type { BetterAuthPlugin } from "better-auth"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, managedEventDatabase } from "./support/http.ts"
 
 const consentPlugin: BetterAuthPlugin = {
   id: "consent-contract-fixture",
@@ -30,10 +30,8 @@ const consentPlugin: BetterAuthPlugin = {
     }),
   },
 }
-const databases: ReturnType<typeof eventDatabase>[] = []
-afterEach(() => databases.splice(0).forEach(db => db.sqlite.close()))
 it("records actual consent writes and deletion, with no events for denied or rejected requests", async () => {
-  const database = eventDatabase(); databases.push(database)
+  const database = managedEventDatabase()
   const store = createDatabaseAuthEventStore({ db: database.db })
   const definition = defineFixedAuth({
     database: database.sqlite, secret: "auth-events-test-secret-12345678901234567890",
@@ -41,11 +39,11 @@ it("records actual consent writes and deletion, with no events for denied or rej
   })
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations()
   let cookie = ""
-  const request = (path: string, body: object) => handleAuthRequest(definition, new Request(`http://localhost:3000/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000", cookie }, body: JSON.stringify(body) }))
+  const request = (path: string, body: object) => handleAuthRequest(definition, authRequest("http://localhost:3000", path, body, { cookie }))
   const signup = await request("sign-up/email", { name: "Consent", email: "consent@example.com", password: "passwordpassword" })
   expect(signup.status).toBe(200)
   const user = await signup.json() as { user: { id: string } }
-  cookie = signup.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+  cookie = cookieHeader(signup)
   expect((await request("organization/create", { name: "Team", slug: "team" })).status).toBe(200)
   expect((await request("oauth2/consent", { accept: false })).status).toBe(200)
   expect((await store.list({ type: "oauth.consent_granted" })).events).toEqual([])
