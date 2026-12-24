@@ -8,13 +8,13 @@ import { vitehub } from "../src/index.ts"
 import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject, path } from "./support/content-cms.ts"
 
-it("serves the worker, guards the routes, and makes the keys of a built app with Auth under a base path", async () => {
+it("serves the browser client of a built app under a base path, and stops when the session expires", async () => {
   const root = await createProject({
     "index.html": "<!doctype html><html><head><title>Fixture</title></head><body><main>ok</main></body></html>\n",
     "package.json": JSON.stringify({ name: "push-build", private: true, type: "module" }),
-    "server/auth.ts": "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ database: 'memory', emailAndPassword: { enabled: true } })\n",
+    "server/auth.ts": "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ database: 'memory', emailAndPassword: { enabled: true }, session: { expiresIn: 8 } })\n",
     "server/databases/default/migrations/20261224000000_push/migration.sql": `${pushTables.join(";\n--> statement-breakpoint\n")};\n`,
-    "server/routes/send.ts": "import { push } from 'vite-hub/push'\nexport default async () => { const [error, report] = await push.send({ to: { user: 'ada' }, title: 'Hello' }); return Response.json(error?.code ?? report) }\n",
+    "server/routes/send.ts": "import { push } from 'vite-hub/push'\nexport default async (event) => { const [error, report] = await push.send({ to: { user: event.url.searchParams.get('user') }, title: 'Hello' }, { event }); return Response.json(error?.code ?? report) }\n",
   })
   process.chdir(root)
   process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
@@ -46,7 +46,20 @@ it("serves the worker, guards the routes, and makes the keys of a built app with
     const cookie = signUp.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
     const answer = await server.fetch("/docs/_vitehub/push/subscription", { headers: { cookie } })
     expect(await answer.json()).toEqual({ publicKey: expect.stringMatching(/^[\w-]{87}$/) })
-    expect(await (await server.fetch("/docs/send")).json()).toEqual({ failed: 0, gone: 0, sent: 0 })
+
+    const origin = `http://127.0.0.1:${server.port}`
+    const saved = await server.fetch("/docs/_vitehub/push/subscription", {
+      body: JSON.stringify({
+        endpoint: "https://fcm.googleapis.com/fcm/send/expired-session",
+        keys: { auth: "BTBZMqHH6r4Tts7J_aSIgg", p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4" },
+      }),
+      headers: { "content-type": "application/json", cookie, origin },
+      method: "POST",
+    })
+    expect(saved.status).toBe(204)
+    const { user }: { user: { id: string } } = await signUp.json()
+    await new Promise(resolve => setTimeout(resolve, 8500))
+    expect(await (await server.fetch(`/docs/send?user=${user.id}`)).json()).toEqual({ failed: 0, gone: 0, sent: 0 })
   }
   finally {
     await server.close()

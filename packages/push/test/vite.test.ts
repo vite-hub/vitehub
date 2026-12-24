@@ -17,7 +17,7 @@ async function configure(auth: boolean) {
 it("adds the browser routes and ends subscriptions with their session when Auth is on", async () => {
   const { config, directory } = await configure(true)
   for (const path of ["status", "subscription", "worker.js"]) expect(config).toContain(`/_vitehub/push/${path}`)
-  expect(await readFile(join(directory, "plugin.mjs"), "utf8")).toContain("listSessions(user)")
+  expect(await readFile(join(directory, "plugin.mjs"), "utf8")).toContain("onlyActiveSessions: true")
 })
 
 it("adds only the server API without Auth", async () => {

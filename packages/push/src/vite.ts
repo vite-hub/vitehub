@@ -42,7 +42,7 @@ function renderPushPlugin(auth: boolean, imports: PushImports): string {
     `import { seal, unseal } from ${JSON.stringify(imports.env)}`,
     ...auth ? [`import { useAuth } from ${JSON.stringify(imports.auth)}`] : [],
     "",
-    ...auth ? ["const sessions = async (user, event) => (await (await useAuth(event).$context).internalAdapter.listSessions(user)).map(session => session.id)", ""] : [],
+    ...auth ? ["const sessions = async (user, event) => (await (await useAuth(event).$context).internalAdapter.listSessions(user, { onlyActiveSessions: true })).map(session => session.id)", ""] : [],
     `export default app => installAppPush(app, { database: () => useDatabase().db, seal, unseal${auth ? ", sessions" : ""} })`,
     "",
   ].join("\n")
