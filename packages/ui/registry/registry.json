@@ -520,6 +520,12 @@
       "description": "A menu with a group, icons, a shortcut, a checkbox, radio items, a submenu, and a destructive item."
     },
     {
+      "name": "example-workbench",
+      "type": "registry:block",
+      "title": "Workbench example",
+      "description": "Main content beside a panel with three tabs."
+    },
+    {
       "name": "example-tabs",
       "type": "registry:block",
       "title": "Tabs example",
