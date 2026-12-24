@@ -92,6 +92,13 @@ describe("agent trace summary", () => {
     expect(agentTraceSummary(record, spans).line).toBe("support ran 2m 5s, 1 model call, 1 tool call, 1.5M tokens, 1 error")
   })
 
+  it("stops counting time when a run fails or is cancelled", () => {
+    const run = { createdAt: record.createdAt, updatedAt: record.updatedAt }
+    const terminal = "2026-12-19T10:00:01.000Z"
+    expect(agentTraceSummary({ ...run, failedAt: terminal, status: "failed" }, []).durationMs).toBe(1000)
+    expect(agentTraceSummary({ ...run, cancelledAt: terminal, status: "cancelled" }, []).durationMs).toBe(1000)
+  })
+
   it("says a run is running until it finishes", () => {
     expect(agentTraceSummary({ createdAt: record.createdAt, status: "running", updatedAt: record.updatedAt }, []).line).toBe("run is running, 0 model calls, 0 tool calls, 0 tokens, 0 errors")
   })

@@ -79,6 +79,24 @@ describe("traces operations", () => {
     expect(next.value.traces.map((trace: { id: string }) => trace.id)).not.toContain(page.value.traces[0].id)
   })
 
+  it("filters by the root agent and session when a child arrives first", async () => {
+    const traceId = "0af7651916cd43dd8448eb211c80319c"
+    const root = "00000000000000a1"
+    const timing = { startTimeUnixNano: "1700000000000000000", endTimeUnixNano: "1700000001000000000" }
+    const send = async (span: Record<string, unknown>) => result("traces.import", {
+      payload: { resourceSpans: [{ scopeSpans: [{ spans: [{ ...timing, traceId, ...span }] }] }] },
+    })
+    expect((await send({ name: "chat", parentSpanId: root, spanId: "00000000000000a2" })).ok).toBe(true)
+    const attributes = [
+      { key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } },
+      { key: "gen_ai.agent.name", value: { stringValue: "support" } },
+      { key: "gen_ai.conversation.id", value: { stringValue: "session-a" } },
+    ]
+    expect((await send({ attributes, name: "invoke_agent support", spanId: root })).ok).toBe(true)
+    const filtered = await result("traces.list", { agent: "support", session: "session-a" })
+    expect(filtered.value.traces).toMatchObject([{ agent: "support", session: "session-a", id: `otlp_${traceId}` }])
+  })
+
   it("reads one run and its spans in pages", async () => {
     await importCapture()
     const { traces } = (await result("traces.list")).value

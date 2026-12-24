@@ -123,7 +123,7 @@ function formatDuration(milliseconds: number): string {
 
 /** Sums the spans of an Invocation into counts and one line. The same record and spans always give the same line. */
 export function agentTraceSummary(
-  record: Pick<AgentInvocationSummary, "agentName" | "completedAt" | "createdAt" | "startedAt" | "status" | "updatedAt"> & Partial<Pick<AgentInvocationRecord, "id" | "observations">>,
+  record: Pick<AgentInvocationSummary, "agentName" | "cancelledAt" | "completedAt" | "createdAt" | "failedAt" | "startedAt" | "status" | "updatedAt"> & Partial<Pick<AgentInvocationRecord, "id" | "observations">>,
   spans: readonly AgentTraceSpan[],
 ): AgentTraceSummary {
   const chats = spans.filter(span => span.kind === "chat")
@@ -132,7 +132,8 @@ export function agentTraceSummary(
   const errors = spans.filter(span => span.status === "error").length
   const toolCalls = spans.filter(span => span.kind === "tool").length
   const done = record.status === "completed" || record.status === "failed" || record.status === "cancelled"
-  const duration = Date.parse(record.completedAt ?? record.updatedAt) - Date.parse(record.startedAt ?? record.createdAt)
+  const terminal = record.status === "failed" ? record.failedAt : record.status === "cancelled" ? record.cancelledAt : record.completedAt
+  const duration = Date.parse(terminal ?? record.completedAt ?? record.updatedAt) - Date.parse(record.startedAt ?? record.createdAt)
   const durationMs = done && Number.isFinite(duration) && duration >= 0 ? duration : undefined
   const verb = durationMs === undefined ? "is running" : `ran ${formatDuration(durationMs)}`
   const line = `${record.agentName ?? "run"} ${verb}, ${plural(chats.length, "model call")}, ${plural(toolCalls, "tool call")}, ${formatTokens(tokens)} token${tokens === 1 ? "" : "s"}, ${plural(errors, "error")}`
