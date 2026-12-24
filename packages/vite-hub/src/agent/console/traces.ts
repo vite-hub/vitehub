@@ -109,8 +109,8 @@ export async function listConsoleTraceSpans(input: { content?: boolean | undefin
 }
 
 /** Writes the spans of one OTLP/JSON payload into the journal, as the ingest route does. */
-export async function importConsoleTraces(input: { payload: Record<string, unknown> }): Promise<{ acceptedSpans: number, rejectedSpans: number, runIds: string[] }> {
+export async function importConsoleTraces(input: { payload: Record<string, unknown> }): Promise<{ acceptedSpans: number, addedRuns: number, addedSpans: number, rejectedSpans: number, runIds: string[] }> {
   const result = await ingestOtlpTraces(getConsoleInvocations(), input.payload)
   if (!result.ok) throw consoleHttpError(result.code === "too-many-spans" || result.code === "payload-too-large" ? 413 : 400, viteHubErrorDiagnostics.VITE_HUB_TRACE_IMPORT_REJECTED({ reason: result.message }))
-  return { acceptedSpans: result.acceptedSpans, rejectedSpans: result.rejectedSpans, runIds: result.runIds }
+  return { acceptedSpans: result.acceptedSpans, addedRuns: result.addedRuns, addedSpans: result.addedSpans, rejectedSpans: result.rejectedSpans, runIds: result.runIds }
 }

@@ -1830,6 +1830,11 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
+  if (isAppend && record.origin === "otlp" && incomingObservation?.attributes?.["otlp.span.id"]) {
+    if (input.timestamp < record.createdAt) updated.createdAt = updated.startedAt = input.timestamp
+    if (!record.completedAt || input.timestamp > record.completedAt) updated.completedAt = input.timestamp
+    if (incomingObservation.name === "agent.invocation.error") updated.status = "failed"
+  }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["channelId", "origin", "threadId"] as const) {

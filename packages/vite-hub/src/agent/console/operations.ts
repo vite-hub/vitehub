@@ -218,7 +218,7 @@ const tracesImport = defineConsoleOperation({
   kind: "write",
   name: "traces.import",
   run: async input => (await import("./traces.ts")).importConsoleTraces(input),
-  report: output => `Imported ${output.acceptedSpans} spans into ${output.runIds.length} runs.`,
+  report: output => `Added ${output.addedSpans} spans and ${output.addedRuns} runs.`,
   section: "agents",
 })
 

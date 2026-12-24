@@ -87,10 +87,10 @@ describe("vitehub agent traces", () => {
     directories.push(directory)
     const payloads = [{ resourceSpans: [{ id: 1 }] }, { resourceSpans: [{ id: 2 }] }]
     await writeFile(join(directory, "capture.jsonl"), `${payloads.map(payload => JSON.stringify(payload)).join("\n")}\n\n`)
-    const { context, out, sent } = setup({ "traces.import": { acceptedSpans: 3, rejectedSpans: 1, runIds: ["otlp_a"] } })
+    const { context, out, sent } = setup({ "traces.import": { acceptedSpans: 3, addedRuns: 0, addedSpans: 2, rejectedSpans: 1, runIds: ["otlp_a"] } })
     expect(await runAgentTracesCli(["import", join(directory, "capture.jsonl")], { ...context, cwd: directory })).toBe(0)
     expect(sent()).toEqual(payloads.map(payload => ({ input: { payload }, operation: "traces.import" })))
-    expect(out()).toBe("Imported 6 spans into 1 runs (2 spans rejected).\notlp_a\n")
+    expect(out()).toBe("Added 4 spans and 0 runs (2 spans rejected).\notlp_a\n")
   })
 
   it("names the line of a JSONL file that is not a JSON object", async () => {

@@ -6,6 +6,21 @@ const record = { agentName: "support", completedAt: "2026-12-19T10:02:05.000Z", 
 const entry = (name: string, sequence: number, timestamp: string, attributes: Record<string, unknown>) => ({ attributes, name, sequence, timestamp, type: "run" as const })
 
 describe("agent trace spans", () => {
+  it("links native children to the root and preserves their outcomes", () => {
+    const events = [
+      entry("agent.invocation.start", 1, record.createdAt, {}),
+      entry("agent.invocation.child.start", 2, record.createdAt, { "agent.invocation.child.id": "a" }),
+      entry("agent.invocation.child.start", 3, record.createdAt, { "agent.invocation.child.id": "b" }),
+      entry("agent.invocation.child.finish", 4, record.completedAt, { "agent.invocation.child.id": "b", "agent.invocation.child.status": "cancelled" }),
+      entry("agent.invocation.child.finish", 5, record.completedAt, { "agent.invocation.child.id": "a", "agent.invocation.child.status": "failed", "agent.invocation.child.durationMs": 42 }),
+    ]
+    expect(agentTraceSpans(events.filter(event => agentTraceObservationNames.includes(event.name)))).toMatchObject([
+      { id: "agent.invocation" },
+      { durationMs: 42, id: "a", kind: "agent", parentId: "agent.invocation", status: "error" },
+      { id: "b", parentId: "agent.invocation", status: "cancelled" },
+    ])
+  })
+
   it("pairs each native approval decision with its own request", () => {
     const spans = agentTraceSpans([
       entry("agent.approval.request", 1, "2026-12-19T10:00:00.000Z", { "approval.id": "a" }),
@@ -59,6 +74,14 @@ describe("agent trace spans", () => {
 })
 
 describe("agent trace summary", () => {
+  it.each(["finish", "cancelled", "error"])("uses terminal usage once on %s", (suffix) => {
+    const observations = [
+      entry("agent.model.call.finish", 1, record.createdAt, { "gen_ai.usage.input_tokens": 10 }),
+      entry(`agent.invocation.${suffix}`, 2, record.completedAt, { "usage.partial": suffix !== "finish", "usage.record": { usage: { totalTokens: 42 } } }),
+    ]
+    expect(agentTraceSummary({ ...record, id: "run", observations }, agentTraceSpans(observations)).tokens).toBe(42)
+  })
+
   it("writes one line with plural nouns and a short token count", () => {
     const spans = agentTraceSpans([
       entry("agent.model.call.start", 1, "2026-12-19T10:00:00.000Z", { "model.call.id": "g:1" }),

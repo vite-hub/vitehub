@@ -53,6 +53,8 @@ describe("traces operations", () => {
   it("imports the capture, then lists runs with one summary line each", async () => {
     const ids = await importCapture()
     expect(await importCapture()).toEqual(ids)
+    const id = ids.find(value => value.endsWith("328d52"))
+    expect((await result("traces.get", { id })).value.trace.summary.durationMs).toBe(9269)
     const listed = await result("traces.list")
     expect(listed.value.traces.map((trace: { id: string }) => trace.id).sort()).toEqual([...ids].sort())
     for (const trace of listed.value.traces) {

@@ -70,7 +70,7 @@ describe("ingestOtlpTraces", () => {
     expect(chats.some(item => typeof item.attributes?.["gen_ai.usage.input_tokens"] === "number")).toBe(true)
     expect(chats.some(item => typeof item.attributes?.["gen_ai.request.model"] === "string")).toBe(true)
 
-    for (const body of bodies) await ingestOtlpTraces(store, body)
+    for (const body of bodies) expect(await ingestOtlpTraces(store, body)).toMatchObject({ addedRuns: 0, addedSpans: 0 })
     const again = await Promise.all(runIds.map(id => readRun(store, id)))
     expect(again.map(record => record.observations.length)).toEqual(counts)
 
@@ -78,6 +78,18 @@ describe("ingestOtlpTraces", () => {
     for (const forbidden of ["user.email", "user.id", "user.account_uuid", "organization.id", "user_prompt", "full_command"]) {
       expect(stored).not.toContain(forbidden)
     }
+  })
+
+  it("merges the time range and a failed root when the child arrives first", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const root = "00000000000000a1"
+    const child = span({ name: "chat", parent: root, spanId: "00000000000000a2" })
+    expect(await ingestOtlpTraces(store, payload([child]))).toMatchObject({ addedRuns: 1, addedSpans: 1 })
+    const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
+    expect(await ingestOtlpTraces(store, payload([child, parent]))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
+    const run = await readRun(store, `otlp_${traceId}`)
+    expect(run.status).toBe("failed")
+    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(4500)
   })
 
   it("normalizes GenAI semantic convention spans", async () => {
