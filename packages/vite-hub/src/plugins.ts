@@ -3,7 +3,7 @@ import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cac
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import frameworkPackageManifest from "../package.json" with { type: "json" }
@@ -46,6 +46,7 @@ import { agentTurnQueueOffVitePlugin } from "./agent-turn-queue-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
 import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
+import { installCloudflareLayout } from "./cloudflare-layout.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
@@ -941,15 +942,6 @@ function configureCloudflarePrerender(config: Record<string, unknown>): void {
   config.rollupConfig = rollupConfig
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
-function outputRelativeArgument(outputDir: string, file: string): string {
-  const path = relative(outputDir, file).replaceAll("\\", "/")
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
-}
-
 type ResolvedBuildConfig = {
   alias: ViteAlias[]
   conditions: string[]
@@ -985,10 +977,10 @@ function deploymentNitroModule(
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
       beforeEach: (callback: (event: { name: string }) => void) => void
-      hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
+      hookOnce: (name: "compiled" | "build:before", callback: () => Promise<void> | void) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, publicDir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
     let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
@@ -1002,10 +994,7 @@ function deploymentNitroModule(
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
-    }
-    if (plan.host === "cloudflare" && nitro.options.cloudflare?.deployConfig !== false && !isDeployCommandOwned()) {
-      const config = outputRelativeArgument(nitro.options.output.dir, join(nitro.options.output.serverDir, "wrangler.json"))
-      nitro.options.commands.deploy = `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
+      installCloudflareLayout(nitro, { directory: plan.output.directory, ownsDeploy: isDeployCommandOwned, sandboxTask: sandboxTaskRequested })
     }
     let serverPackages: DenoServerPackages | undefined
     if (plan.output.packaging === "deno-node-modules") {
@@ -1189,6 +1178,9 @@ function deploymentPlugins(
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
           for (const service of requestedServices) assertHostService(plan, service)
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          if (building && plan.host === "aws-lambda" && options.schedule) {
+            throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: "[vitehub] ViteHub cannot wake Schedules on AWS Lambda. Disable Schedule or use a host with a Schedule driver." })
+          }
           const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,

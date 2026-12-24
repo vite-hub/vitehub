@@ -2351,6 +2351,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      aws4fetch:
+        specifier: catalog:storage
+        version: 1.0.20
       jose:
         specifier: catalog:auth
         version: 6.3.1
@@ -3533,6 +3536,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      '@vite-hub/workspace':
+        specifier: workspace:*
+        version: link:../workspace
       '@vitejs/plugin-vue':
         specifier: ^6.0.11
         version: 6.0.11(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.47(typescript@6.0.3))
@@ -6359,6 +6365,9 @@ importers:
         specifier: ^5.10.1
         version: 5.10.1(cbbd691aced59dabd26d573fbbb7bfbc)
     devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -6382,14 +6391,14 @@ importers:
         version: link:../../../packages/vite-hub
     devDependencies:
       '@types/node':
-        specifier: ^24.19.2
-        version: 24.19.2
+        specifier: ^24.19.5
+        version: 24.19.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
 
   test/fixtures/nuxt-ui-host:
     devDependencies:

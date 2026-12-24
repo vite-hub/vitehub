@@ -45,6 +45,11 @@
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
     },
+    "./aws": {
+      "types": "./dist/aws.d.ts",
+      "import": "./dist/aws.js",
+      "default": "./dist/aws.js"
+    },
     "./bluesky": {
       "types": "./dist/bluesky.d.ts",
       "import": "./dist/bluesky.js",
@@ -64,6 +69,11 @@
       "types": "./dist/google.d.ts",
       "import": "./dist/google.js",
       "default": "./dist/google.js"
+    },
+    "./google-cloud": {
+      "types": "./dist/google-cloud.d.ts",
+      "import": "./dist/google-cloud.js",
+      "default": "./dist/google-cloud.js"
     },
     "./operations": {
       "types": "./dist/operations.d.ts",
@@ -93,6 +103,7 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/env": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
+    "aws4fetch": "catalog:storage",
     "jose": "catalog:auth",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
