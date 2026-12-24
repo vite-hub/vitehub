@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -109,8 +110,7 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
         const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
         const dialect = await resolveDefaultDialect(context, root, serverDirs)
         const typesFile = resolve(root, ".vitehub/quotas.d.ts")
-        await mkdir(dirname(typesFile), { recursive: true })
-        await writeFile(typesFile, renderQuotasTypes(typesFile, file, dialect, imports.types))
+        await writeFileIfChanged(typesFile, renderQuotasTypes(typesFile, file, dialect, imports.types))
         return [{
           definition: { export: dialect === "postgresql" ? "quotasPostgresSchema" : "quotasSchema", module: imports.database },
           dialect,
@@ -134,9 +134,8 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
           return
         }
         if (!options.database) throw quotasErrors.QUOTAS_DATABASE_MISSING()
-        await mkdir(directory, { recursive: true })
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(plugin, renderQuotasPlugin(file, imports))
+        await writeFileIfChanged(plugin, renderQuotasPlugin(file, imports))
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
