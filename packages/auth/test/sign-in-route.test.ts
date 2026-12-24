@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
+import { cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
 const db: Record<string, Record<string, unknown>[]> = {}
@@ -27,19 +28,15 @@ function get(path: string, headers: Record<string, string> = {}): Promise<Respon
 }
 
 async function signUp(base = "/"): Promise<string> {
-  Object.assign(db, { account: [], session: [], user: [], verification: [] })
-  const response = await handleAuthRequest(definition, new Request(`${origin}${base}api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  Object.assign(db, memoryTables())
+  const response = await handleAuthRequest(definition, signUpRequest(`${origin}${base.replace(/\/$/, "")}`))
   expect(response.status).toBe(200)
-  return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(pair => !pair?.endsWith("=")).join("; ")
+  return cookieHeader(response)
 }
 
 describe("GET <basePath>/sign-in", () => {
   it("starts access.signIn and comes back to ?redirect=", async () => {
-    Object.assign(db, { account: [], session: [], user: [], verification: [] })
+    Object.assign(db, memoryTables())
     const response = await get("/api/auth/sign-in?redirect=%2Fdocs%3Ftab%3Dexamples")
 
     expect(response.status).toBe(302)
@@ -50,7 +47,7 @@ describe("GET <basePath>/sign-in", () => {
   })
 
   it("uses access.afterSignIn without ?redirect=", async () => {
-    Object.assign(db, { account: [], session: [], user: [], verification: [] })
+    Object.assign(db, memoryTables())
     expect((await get("/api/auth/sign-in")).status).toBe(302)
     expect(JSON.stringify(db.verification)).toContain(String.raw`\"callbackURL\":\"/home\"`)
   })
@@ -97,7 +94,7 @@ describe("GET <basePath>/sign-in", () => {
   it("counts sign-ins per client address that the host reports", async () => {
     vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
     vi.stubEnv("NODE_ENV", "")
-    Object.assign(db, { account: [], session: [], user: [], verification: [] })
+    Object.assign(db, memoryTables())
     const statuses: number[] = []
     for (let index = 1; index <= 6; index++) {
       const request = Object.assign(new Request(`${origin}/api/auth/sign-in`, { headers: { accept: "text/html" } }), { context: { clientAddress: `198.51.100.${index}` } })

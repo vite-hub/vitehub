@@ -149,6 +149,24 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       await page.close()
     })
 
+    test("distinguishes people and agents with the same name by username", async () => {
+      const { page, errors } = await open("cards&handles")
+      const field = page.getByLabel("New comment", { exact: true }).locator("textarea")
+      await field.fill("@an")
+      const options = page.getByRole("option")
+      await options.nth(2).waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      await shot(page, "mention-handles")
+      assert.match(await options.nth(2).innerText(), /@ana-review\s*Agent/)
+      await options.nth(2).click()
+      assert.equal((await field.inputValue()).trim(), "@ana-review")
+      await field.press("Enter")
+      await page.waitForFunction(() => document.body.dataset.sent === "@ana-review")
+      assert.equal(await page.locator("body").getAttribute("data-mentions"), '["agent"]')
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
     test("sends pasted text without a mention that the paste replaced", async () => {
       const { page, errors } = await open("cards")
       const field = page.getByLabel("New comment", { exact: true }).locator("textarea")

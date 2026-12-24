@@ -8,27 +8,26 @@ vi.mock("#vitehub/auth/definition", () => ({
   get default() { return definition.current },
 }))
 
-import authRoute, { resetAuth } from "../src/internal/server.ts"
+import { defineAuth } from "../src/definition.ts"
+import authRoute, { requireAuth, resetAuth, signOut, useAuth } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest as createAuthRequest, cookieHeader, memoryTables } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 const credentials = { email: "owner@example.com", password: "correct-horse-battery" }
 
 function useDefinition(runtime: { secret?: string } = { secret }): void {
-  const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
   definition.current = defineFixedAuth({
     emailAndPassword: { enabled: true },
-    database: memoryAdapter(db),
+    database: memoryAdapter(memoryTables()),
     ...runtime,
   })
 }
 
 function authRequest(path: string, body?: unknown, headers: Record<string, string> = {}): Request {
-  return new Request(`${origin}/api/auth/${path}`, body === undefined
-    ? { headers }
-    : { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" })
+  return createAuthRequest(origin, path, body, headers)
 }
 
 function nitroRequest(request: Request, env?: Record<string, unknown>): Request {
@@ -51,7 +50,7 @@ describe("Auth route", () => {
     expect((await authRoute.fetch(authRequest("sign-up/email", { ...credentials, name: "Owner" }))).status).toBe(200)
     const signIn = await authRoute.fetch(authRequest("sign-in/email", credentials))
     expect(signIn.status).toBe(200)
-    const cookie = signIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signIn)
 
     expect(await (await authRoute.fetch(authRequest("get-session"))).json()).toBeNull()
     expect(await (await authRoute.fetch(authRequest("get-session", undefined, { cookie }))).json()).toMatchObject({ user: { email: credentials.email } })
@@ -68,7 +67,7 @@ describe("Auth route", () => {
     ))
 
     expect(response.status).toBe(200)
-    const cookie = response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(response)
     const session = await authRoute.fetch(nitroRequest(authRequest("get-session", undefined, { cookie }), env))
     expect(await session.json()).toMatchObject({ user: { email: credentials.email } })
 
@@ -92,5 +91,41 @@ describe("Auth route", () => {
     for (let index = 0; index < 4; index++) statuses.push((await send("198.51.100.201")).status)
     expect(statuses).toEqual([401, 401, 401, 429])
     expect((await send("198.51.100.202")).status).toBe(401)
+  })
+})
+
+describe("a session on https with a plain Auth Definition", () => {
+  let clients = 0
+
+  async function signUpOnColdInstance(): Promise<string> {
+    vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
+    vi.stubEnv("BETTER_AUTH_SECRET", secret)
+    definition.current = defineAuth({ database: "memory", emailAndPassword: { enabled: true } })
+    const signUp = Object.assign(authRequest("sign-up/email", { ...credentials, name: "Owner" }), { context: { clientAddress: `198.51.100.${++clients}` } })
+    const response = await authRoute.fetch(nitroRequest(signUp))
+    expect(response.status).toBe(200)
+    const cookie = cookieHeader(response)
+    expect(cookie).toContain("__Secure-better-auth.session_token=")
+    resetAuth()
+    return cookie
+  }
+
+  it("is found by useAuth(request) on an instance that has served no Auth request", async () => {
+    const request = new Request(`${origin}/account`, { headers: { cookie: await signUpOnColdInstance() } })
+    const session = await useAuth(request).api.getSession({ headers: request.headers })
+    expect(session?.user.name).toBe("Owner")
+  })
+
+  it("is found by useAuth(event) in a server route", async () => {
+    const request = new Request(`${origin}/api/me`, { headers: { cookie: await signUpOnColdInstance() } })
+    const session = await useAuth(requestEvent(request)).api.getSession({ headers: request.headers })
+    expect(session?.user.name).toBe("Owner")
+  })
+
+  it("is ended by signOut()", async () => {
+    const cookie = await signUpOnColdInstance()
+    await signOut(new Request(`${origin}/logout`, { headers: { cookie }, method: "POST" }))
+    resetAuth()
+    await expect(requireAuth(new Request(`${origin}/account`, { headers: { cookie } }))).rejects.toMatchObject({ status: 401 })
   })
 })

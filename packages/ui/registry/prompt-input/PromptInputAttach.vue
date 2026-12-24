@@ -2,6 +2,7 @@
 import { Plus } from "@lucide/vue";
 import { onScopeDispose, useAttrs, useTemplateRef } from "vue";
 import { usePromptInput } from "./context.ts";
+import { openFilePicker } from "./core.ts";
 import type { PromptInputAttachProps, PromptInputAttachSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
@@ -15,9 +16,7 @@ const locked = () => disabled || (context?.disabled.value ?? true);
 
 function openPicker(event: MouseEvent) {
   const field = input.value;
-  if (!field || locked()) return;
-  if (event.isTrusted && typeof field.showPicker === "function") field.showPicker();
-  else field.click();
+  if (field && !locked()) openFilePicker(field, event.isTrusted);
 }
 
 async function onChange(event: Event) {
