@@ -103,8 +103,11 @@ export function otlpConversationId(span: OtlpSpan): string | undefined {
 }
 
 export function otlpAgentName(span: OtlpSpan): string | undefined {
-  const value = firstOf(span.attributes, aliases.agentName) ?? span.resource["service.name"]
-  return typeof value === "string" && value ? value : undefined
+  return normalizedAgentName(firstOf(span.attributes, aliases.agentName)) ?? normalizedAgentName(span.resource["service.name"])
+}
+
+export function normalizedAgentName(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim().slice(0, 512).trimEnd() || undefined : undefined
 }
 
 export function normalizeOtlpSpan(span: OtlpSpan, policy: AgentTelemetryContentPolicy): NormalizedOtlpSpan {

@@ -102,7 +102,7 @@ describe("ingestOtlpTraces", () => {
 
   it.each([true, false])("uses the full trace interval and keeps partial calls with root first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
-    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })], { "service.name": "writer" })
+    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })], { "service.name": " writer " })
     const calls = payload([
       span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } }),
       span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b3", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 7 } }),
@@ -121,7 +121,7 @@ describe("ingestOtlpTraces", () => {
 
   it.each([true, false])("uses the root name for the pi fallback when root arrives first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
-    const root = payload([span({ name: "invoke_agent writer", spanId: "00000000000000b1", attributes: { "gen_ai.operation.name": "invoke_agent" } })], { "service.name": "writer" })
+    const root = payload([span({ name: "invoke_agent writer", spanId: "00000000000000b1", attributes: { "gen_ai.operation.name": "invoke_agent" } })], { "service.name": " writer " })
     const child = payload([span({ name: "chat", spanId: "00000000000000b2", attributes: { "gen_ai.operation.name": "chat" } })], { "service.name": "pi" })
     for (const batch of rootFirst ? [root, child] : [child, root]) await ingestOtlpTraces(store, batch)
     expect(await readRun(store, `otlp_${traceId}`)).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "otlp" } })
@@ -136,7 +136,7 @@ describe("ingestOtlpTraces", () => {
 
   it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
-    const root = payload([span({ name: "ai.generateText", attributes: { "gen_ai.agent.name": "writer" }, spanId: "00000000000000b1", status: { code: 2 } })])
+    const root = payload([span({ name: "ai.generateText", attributes: { "gen_ai.agent.name": " writer " }, spanId: "00000000000000b1", status: { code: 2 } })])
     const chat = payload([span({
       attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 },
       name: "ai.generateText.doGenerate",

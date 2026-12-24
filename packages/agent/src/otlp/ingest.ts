@@ -47,7 +47,7 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
   const rootName = root && otlpAgentName(span)
   const common = {
     ...attributes,
-    ...(rootName ? { "gen_ai.agent.name": rootName.slice(0, 512) } : {}),
+    ...(rootName ? { "gen_ai.agent.name": rootName } : {}),
     "agent.invocation.id": runId,
     "agent.run.id": runId,
     ...(root ? {} : { "step.id": span.spanId }),
@@ -98,7 +98,7 @@ export async function ingestOtlpTraces(
     const threadId = spans.map(otlpConversationId).find(id => id !== undefined)
     const harness = otlpHarness(spans, agentName)
     const record: Omit<AgentInvocationRecord, "cursor"> = {
-      ...(agentName ? { agentName: agentName.slice(0, 512) } : {}),
+      ...(agentName ? { agentName } : {}),
       annotations: { "otlp.harness": harness },
       completedAt: updatedAt,
       createdAt,

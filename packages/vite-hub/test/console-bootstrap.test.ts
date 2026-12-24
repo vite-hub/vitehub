@@ -2,7 +2,8 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { sessionAgentScope, sessionFilterGroups } from "../src/console/runtime/components/console-session-filters.ts";
 import { readFileSync } from "node:fs";
 
-import { useAgentInvocations } from "../../agent/src/invocations-vue";
+import { routableAgentName } from "../src/console/runtime/console-route.ts";
+import { useAgentInvocation, useAgentInvocations } from "../../agent/src/invocations-vue";
 import {
   refreshCapabilityFilteredInvocations,
   useConsoleSessionBootstrap,
@@ -236,25 +237,46 @@ it("restores session scope on back and forward navigation", async () => {
 it("keeps a copied invocation link when a late OTLP root changes the Agent", async () => {
   const start = consolePage.indexOf("watch(\n  [selectedAgentName, () => detail.invocation.value");
   const source = consolePage.slice(start, consolePage.indexOf("watch(selectedInvocationId", start));
-  const invocation = ref({ id: "otlp_trace", agentName: "demo", origin: "otlp" });
-  const selected = ref(invocation.value.id);
+  const selected = ref("otlp_trace");
+  const summary = { id: selected.value, agentName: "demo", origin: "otlp", status: "completed", createdAt: "t", updatedAt: "t", traceId: "trace", cursor: "1" };
+  const request = vi.fn()
+    .mockResolvedValueOnce({ invocation: summary, observations: [] })
+    .mockResolvedValueOnce({ invocation: { ...summary, agentName: "writer", status: "failed" }, observations: [] });
+  const poll = consolePage.slice(consolePage.indexOf("const detailPollInterval"), consolePage.indexOf("const detail = useAgentInvocation"));
+  const statusWatch = consolePage.slice(consolePage.indexOf("watch(\n  [() => detail.invocation.value?.id"), consolePage.indexOf("watch(\n  isUsageRoute,", consolePage.indexOf("const detail = useAgentInvocation")));
   const agent = ref("demo");
   const route = { name: "vitehub-console-invocation", query: { scope: "all", origin: "otlp" } };
   const router = { replace: vi.fn() };
   const scope = effectScope();
+  vi.useFakeTimers();
   try {
-    scope.run(() => new Function("watch", "selectedAgentName", "detail", "isUsageRoute", "selectedInvocationId", "router", "route", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", "routeAgent", "routeInvocation", source)(
-      watch, agent, { invocation }, ref(false), selected, router, route, (_name: unknown, target: string) => target, (name: string) => name, () => route.query, ref("demo"), ref("otlp_trace"),
+    const status = ref();
+    const detail = scope.run(() => {
+      const pollInterval = new Function("computed", "sessionPollingEnabled", "selectedInvocationId", "selectedDetailError", "selectedDetailStatus", poll + "return detailPollInterval;")(
+        computed, ref(true), selected, ref(), status,
+      );
+      const resource = useAgentInvocation(selected, { request, pollInterval, immediate: false });
+      new Function("watch", "detail", "selectedDetailStatus", statusWatch)(watch, resource, status);
+      return resource;
+    })!;
+    await detail.refresh();
+    await nextTick();
+    expect(status.value.status).toBe("completed");
+    scope.run(() => new Function("watch", "selectedAgentName", "detail", "isUsageRoute", "selectedInvocationId", "router", "route", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", "routeAgent", "routeInvocation", "routableAgentName", source)(
+      watch, agent, detail, ref(false), selected, router, route, (_name: unknown, target: string) => target, (name: string) => name, () => route.query, ref("demo"), ref("otlp_trace"), routableAgentName,
     ));
     agent.value = "other";
     await nextTick();
     expect(router.replace).not.toHaveBeenCalled();
     agent.value = "demo";
-    invocation.value = { ...invocation.value, agentName: "writer" };
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(detail.invocation.value?.status).toBe("failed");
+    expect(routableAgentName(" writer ")).toBeUndefined();
     await nextTick();
     expect(selected.value).toBe("otlp_trace");
     expect(router.replace).toHaveBeenCalledExactlyOnceWith({ ...route, params: { agent: "writer", invocation: "otlp_trace" } });
   } finally {
+    vi.useRealTimers();
     scope.stop();
   }
 });

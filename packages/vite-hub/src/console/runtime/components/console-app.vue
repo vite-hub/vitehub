@@ -30,6 +30,7 @@ import type {
   AgentInvocationView,
 } from "./invocation";
 import {
+  routableAgentName,
   decodeAgentRouteParam,
   encodeAgentRouteParam,
   resolveConsoleRouteName,
@@ -240,7 +241,10 @@ const selectedSummary = computed(() =>
 );
 const deletedInvocations = createConsoleInvocationDeletion();
 const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
-const firstMatchingInvocation = computed(() => list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id)));
+const firstMatchingInvocation = computed(() => {
+  const first = list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id));
+  return first?.origin === "otlp" && !routableAgentName(first.agentName) ? { ...first, agentName: undefined } : first;
+});
 const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);
 const bootstrapNames = computed(() => {
   const first = firstMatchingInvocation.value;
@@ -257,6 +261,7 @@ const { selectAgentName } = useConsoleSessionBootstrap({
   selectedAgentName,
 });
 const selectedDetailStatus = ref<{
+  origin?: string;
   id: string;
   status: AgentInvocationListItem["status"];
 }>();
@@ -273,6 +278,7 @@ const detailPollInterval = computed(() => {
     return isRetryableConsoleRequestError(selectedDetailError.value) ? 3_000 : false;
   }
   const detailStatus = selectedDetailStatus.value;
+  if (detailStatus?.id === selectedInvocationId.value && detailStatus.origin === "otlp") return 3_000;
   const status = detailStatus?.id === selectedInvocationId.value ? detailStatus.status : undefined;
   return status === "completed" || status === "failed" || status === "cancelled" ? false : 3_000;
 });
@@ -402,7 +408,7 @@ const invocationView = computed<AgentInvocationView | undefined>(() => {
 });
 const selectedDisplay = computed(() => invocationView.value ?? selectedSummary.value);
 const selectedRefreshable = computed(() =>
-  selectedDisplay.value?.status === "pending" || selectedDisplay.value?.status === "running",
+  selectedDisplay.value?.origin === "otlp" || selectedDisplay.value?.status === "pending" || selectedDisplay.value?.status === "running",
 );
 const selectedActions = computed(() => {
   const invocation = invocationView.value;
@@ -597,7 +603,7 @@ function agentsLocation(invocation?: string) {
 async function selectInvocation(
   invocation: Pick<AgentInvocationListItem, "agent" | "id" | "origin">,
 ): Promise<void> {
-  const agentName = invocation.agent?.trim() || (invocation.origin === "otlp" ? undefined : selectedAgentName.value);
+  const agentName = invocation.origin === "otlp" ? routableAgentName(invocation.agent) : invocation.agent?.trim() || selectedAgentName.value;
   if (!agentName && invocation.origin !== "otlp") return;
   sessionsOpen.value = false;
   if (!agentName) {
@@ -994,10 +1000,15 @@ watch(
     if (usageRoute || !agentName || !invocation || invocation.id !== selectedInvocationId.value) return;
     if (routeAgent.value !== agentName || routeInvocation.value !== invocation.id) return;
     if (invocation.agentName === agentName) return;
-    if (invocation.origin === "otlp" && invocation.agentName) {
+    if (invocation.origin === "otlp") {
+      const target = routableAgentName(invocation.agentName);
+      if (!target) {
+        await router.replace(agentsLocation(invocation.id));
+        return;
+      }
       await router.replace({
         name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"),
-        params: { agent: encodeAgentRouteParam(invocation.agentName), invocation: invocation.id },
+        params: { agent: encodeAgentRouteParam(target), invocation: invocation.id },
         query: route.query,
       });
       return;
@@ -1026,7 +1037,7 @@ watch(selectedInvocationId, () => {
 watch(
   [() => detail.invocation.value?.id, () => detail.invocation.value?.status],
   ([id, status]) => {
-    selectedDetailStatus.value = id && status ? { id, status } : undefined;
+    selectedDetailStatus.value = id && status ? { id, status, origin: detail.invocation.value?.origin } : undefined;
   },
 );
 

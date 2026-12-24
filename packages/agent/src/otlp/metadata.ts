@@ -1,5 +1,5 @@
 import type { AgentInvocationRecord, AgentInvocationStoreUpdateInput } from "../invocations.ts"
-import type { OtlpHarness } from "./dialects.ts"
+import { normalizedAgentName, type OtlpHarness } from "./dialects.ts"
 
 export function reconcileOtlpMetadata(
   updated: AgentInvocationRecord,
@@ -7,10 +7,10 @@ export function reconcileOtlpMetadata(
   otlpHarness: OtlpHarness,
   fallbackName?: string,
 ) {
-  if (!updated.agentName && fallbackName) updated.agentName = fallbackName.slice(0, 512)
-  const rootName = incoming.attributes?.["gen_ai.agent.name"]
-  if (incoming.name === "agent.invocation.start" && typeof rootName === "string" && rootName) {
-    updated.agentName = rootName.slice(0, 512)
+  if (!updated.agentName && fallbackName) updated.agentName = normalizedAgentName(fallbackName)
+  const rootName = normalizedAgentName(incoming.attributes?.["gen_ai.agent.name"])
+  if (incoming.name === "agent.invocation.start" && rootName) {
+    updated.agentName = rootName
   }
   const evidence = [updated.annotations?.["otlp.harness"], otlpHarness]
   const harness = evidence.includes("claude-code") ? "claude-code"
