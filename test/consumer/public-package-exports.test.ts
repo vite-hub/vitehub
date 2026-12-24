@@ -433,7 +433,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, "mixed")].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -505,7 +505,9 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, peers: "required" | "mixed" = "required") {
+  // Mixed fixtures omit one external peer. Supply transitive workspace peers from tarballs
+  // so pnpm never needs a freshly published registry version to satisfy them.
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -520,12 +522,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        peers === "mixed" || !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        peers === "mixed" || !packedManifest.peerDependenciesMeta?.[name]?.optional,
       ),
     ]
     for (const dependency of dependencies) {
@@ -805,6 +807,14 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("uses the packed Shell peer of Workspace in mixed Agent fixtures", async () => {
+    const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
+    const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "mixed")
+    expect(dependencies.has("@vite-hub/shell")).toBe(true)
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(absent.has("@vite-hub/shell")).toBe(false)
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
