@@ -79,6 +79,7 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
   let longPath: string | undefined
+  let pendingHeader = false
   for (let offset = 0; offset < bytes.length;) {
     if (offset + blockSize > bytes.length) {
       if (bytes.subarray(offset).some(byte => byte !== 0)) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry header" })
@@ -112,9 +113,11 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
         path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
       })
     }
-    if (type !== "x" && type !== "L") longPath = undefined
+    pendingHeader = type === "x" || type === "L"
+    if (!pendingHeader) longPath = undefined
     offset += blockSize + Math.ceil(size / blockSize) * blockSize
   }
+  if (pendingHeader) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
   return files
 }
 

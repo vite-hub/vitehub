@@ -19,6 +19,15 @@ it.each(["L", "x"])("reads a %s path for only the next file", async (type) => {
   expect(files.map(file => file.path)).toEqual([path, "plugin.json"])
 })
 
+it.each(["L", "x"])("rejects a %s header without a following entry", async (type) => {
+  const header = type === "L" ? "file\0" : "13 path=file\n"
+  const bytes = tar([tarEntry("header", new TextEncoder().encode(header))!])
+  bytes[156] = type.charCodeAt(0)
+  for (const archive of [bytes.slice(0, 1024), bytes]) {
+    await expect(readTarGzip(new Uint8Array(gzipSync(archive)))).rejects.toThrow("Invalid tar extended header.")
+  }
+})
+
 it("normalizes dot segments before stripping the shared archive wrapper", () => {
   const files = ["./package/plugin.json", "./package/skills/a/SKILL.md"].map(path => ({ path, bytes: new Uint8Array(), mode: 0o644 }))
   expect(unwrapTarFiles(files).map(file => file.path)).toEqual(["plugin.json", "skills/a/SKILL.md"])
