@@ -15,6 +15,7 @@ export interface GitHubSourceOptions {
 }
 
 export interface GitHubFile<TKey extends string = string> {
+  executable?: boolean
   content?: Uint8Array
   key: TKey
   path: string
@@ -23,6 +24,7 @@ export interface GitHubFile<TKey extends string = string> {
 }
 
 export interface GitHubArchiveFile {
+  executable?: boolean
   content: Uint8Array
   path: string
 }
