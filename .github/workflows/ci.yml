@@ -1553,9 +1553,6 @@ jobs:
       - name: Netlify end-to-end
         run: vp run e2e:netlify
 
-  # Publishes the pkg.pr.new previews after the ci gate passes, so a red pull request does not spend a runner on it.
-  # Branch protection requires this job's name. When the gate fails, this job reports skipped.
-  # Fork pull requests get no preview, as before this job moved here from a push workflow.
   publish-preview:
     name: publish preview packages
     # It does not wait for ci: that wait cost a second runner queue, and both checks are required.
@@ -1564,15 +1561,37 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # On main, a new push waits for the running publish instead of cancelling it.
-    # GitHub keeps only the newest pending run, so main always gets a preview.
+    permissions:
+      contents: read
+      actions: read
+    # The release dispatch and the pull request publish the same immutable commit.
+    # Serialize them by head SHA. Keep the queue per ref for other branches.
     concurrency:
-      group: pkg-pr-new-${{ github.ref }}
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: pkg-pr-new-${{ startsWith(github.head_ref || github.ref_name, 'release/v') && (github.event.pull_request.head.sha || github.sha) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.head_ref || github.ref_name, 'release/v') }}
     env:
-      # A pull request run checks out its merge commit. The preview is the pull request head, as pkg.pr.new names it.
       PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
+      - name: Find a successful release preview
+        id: preview
+        if: startsWith(github.head_ref || github.ref_name, 'release/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        shell: bash
+        run: |
+          runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PREVIEW_SHA&per_page=100" |
+            jq -r '.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.RELEASE_BRANCH) | .id')"
+          while read -r run; do
+            [[ -n "$run" ]] || continue
+            published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" |
+              jq -r '.jobs[] | select(.name == "publish preview packages" and .conclusion == "success") | .html_url')"
+            if [[ -n "$published" ]]; then
+              echo "Preview for $PREVIEW_SHA already published by $published"
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$runs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1592,6 +1611,7 @@ jobs:
           node .github/scripts/preview-packages.mjs "$PREVIEW_SHA" "$published_version"
 
       - name: Publish preview packages
+        if: steps.preview.outputs.published != 'true'
         run: |
           corepack enable pnpm
           ./node_modules/.bin/pkg-pr-new publish './packages/*' --pnpm --packageManager=pnpm
