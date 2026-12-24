@@ -35,6 +35,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
@@ -51,6 +52,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `vite-hub/device` | `@vite-hub/device` |
 | `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
+| `server/flags.ts` | `@vite-hub/flags @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
@@ -58,6 +60,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
@@ -84,7 +87,7 @@ You need Node.js 24.15 or newer, Vite 8 or newer, and an ESM package with `"type
 
 ## Configure ViteHub
 
-Choose one built-in deployment host. Application routes and feature imports stay unchanged when the target changes. When you omit `host`, ViteHub detects it from `VITEHUB_HOST`, then `NITRO_PRESET` or `SERVER_PRESET`, then the build variables of Cloudflare Workers Builds (`WORKERS_CI`), Netlify (`NETLIFY`), Vercel (`NOW_BUILDER`, `VERCEL`, `VERCEL_ENV`), and Deno Deploy (`DENO_DEPLOY`, `DENO_DEPLOYMENT_ID`). Without any of them, it builds for `node`. `detectHost()` from `vite-hub` returns the same detected host, or `undefined`, so a config can choose host-specific options.
+Choose one built-in deployment host. Application routes and feature imports stay unchanged when the target changes. When you omit `host`, ViteHub detects it from `VITEHUB_HOST`, then `NITRO_PRESET` or `SERVER_PRESET`, then the host variables of Cloudflare Workers Builds (`WORKERS_CI`), Netlify (`NETLIFY`), Vercel (`NOW_BUILDER`, `VERCEL`, `VERCEL_ENV`), Deno Deploy (`DENO_DEPLOY`, `DENO_DEPLOYMENT_ID`), and AWS Lambda (`AWS_LAMBDA_FUNCTION_NAME`). Generic AWS variables such as `AWS_REGION` do not select `aws-lambda`. Without any of them, it builds for `node`. `detectHost()` from `vite-hub` returns the same detected host, or `undefined`, so a config can choose host-specific options.
 
 ```ts
 // vite.config.ts
@@ -124,7 +127,7 @@ and a fresh memo cache. Without a real host lifetime API, await the
 returned `flushWaitUntil()` before responding. See the
 [Runtime Context guide](https://vitehub.dev/docs/reference/context).
 
-The public hosts are `cloudflare`, `netlify`, `vercel`, `deno`, and `node`. Each resolves once to a host, runtime, Nitro output, packaging policy, and service adapters. The build fails when `nitro.preset`, `NITRO_PRESET`, `SERVER_PRESET`, or `VITEHUB_HOST` selects a different host than `host`. In Nuxt, without `host`, the host comes from `nitro.preset` when it names one, such as `cloudflare-module`. `vitehub deploy --host <host>` is the exception: it builds with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, and that host wins over `host`.
+The public hosts are `aws-lambda`, `cloudflare`, `netlify`, `vercel`, `deno`, and `node`. Each resolves once to a host, runtime, Nitro output, packaging policy, and service adapters. The build fails when `nitro.preset`, `NITRO_PRESET`, `SERVER_PRESET`, or `VITEHUB_HOST` selects a different host than `host`. In Nuxt, without `host`, the host comes from `nitro.preset` when it names one, such as `cloudflare-module` or `aws-lambda`. `vitehub deploy --host <host>` is the exception on hosts that `vitehub deploy` supports: it builds with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, and that host wins over `host`.
 
 ViteHub derives one deployment identity from the nearest `package.json` name, falling back to the Vite root directory name. Set `name` to pin the identity explicitly. Cloudflare Workers Builds supplies its connected Worker through `WRANGLER_CI_OVERRIDE_NAME`; the Cloudflare host uses it after explicit `name` and fails when the two resolve to different values because the connected Worker remains the deployment target. Cloudflare uses the resolved identity for the default Worker, Blob bucket, Queue prefix, Rate Limit namespace, Sandbox, and Container names. Explicit Wrangler Worker names remain authoritative outside Workers Builds, while explicit Blob bucket, driver, and store options still win. The Workers Builds fallback derives deterministic names but does not provision the corresponding R2 bucket or Queue.
 
@@ -162,11 +165,13 @@ On the Deno host, `schedule: true` writes static Schedules as `Deno.cron` regist
 
 The Deno host emits `.output/deno.json`, stages under `.output/node_modules` the packages that the server bundle keeps external and the Linux glibc binaries that bundled packages load at runtime, such as libSQL's native module, and writes `.output/deploy.mjs`, a non-interactive create-or-update runner used by the `node ./deploy.mjs` command in `.output/nitro.json`; set `DENO_DEPLOY_ORG` before deployment. The runner uses the resolved deployment identity as its app name, with `DENO_DEPLOY_APP` as an optional override, and uploads node modules when it creates or updates an app. The Node host emits a plain Node server artifact suitable for a VPS or container image; Docker is not a host.
 
+The `aws-lambda` host emits a Nitro `aws-lambda` bundle at `.output/server/index.mjs` for AWS Lambda on Node 24. It builds function output only and adds no new AWS drivers: Blob uses the existing `s3` driver with the default AWS SDK credential chain (the Lambda execution role), while Schedule, Queue, Rate Limit, Realtime, Sandbox, and Daemon fail the build when enabled. Compress returns uncompressed responses with weak ETags in `auto` and `off` modes, rejects `mode: "always"` with `COMPRESS_ENCODINGS_UNSUPPORTED`, and disables static precompression. `vitehub link` and `vitehub deploy` do not support AWS Lambda. See [AWS Lambda](https://vitehub.dev/docs/hosts#aws-lambda).
+
 Literal package calls through `createRequire` are staged when they survive tree shaking and their resolution base is an absolute path, a file URL, `import.meta.url`, or a static `new URL(..., import.meta.url)`. For a base computed at runtime, import the package or mark it external so the build can stage it.
 
 ## Build, inspect, and deploy
 
-The host tells ViteHub which integrations and Provider Output to generate. Depending on the host and enabled features, a build can write Runtime Registries under `.vitehub`, Cloudflare Worker output and `wrangler.json` under `dist`, Vercel Build Output under `.vercel/output`, Netlify functions under `.netlify/v1`, or Node and Deno artifacts under `.output`.
+The host tells ViteHub which integrations and Provider Output to generate. Depending on the host and enabled features, a build can write Runtime Registries under `.vitehub`, Cloudflare Worker output and `wrangler.json` under `dist`, Vercel Build Output under `.vercel/output`, Netlify functions under `.netlify/v1`, or Node, Deno, and AWS Lambda artifacts under `.output`.
 
 Nuxt's Cloudflare preset enables Nitro deployment configuration by default and
 writes `.output/server/wrangler.json`. Set `nitro.cloudflare.deployConfig: false`
@@ -179,7 +184,7 @@ A successful build proves that ViteHub discovered the configured definitions and
 
 Generated files are for inspection and deployment. Application code must not import `.vitehub/**`, provider output directories, or Vite virtual module IDs. Use the public paths in the [import reference](https://vitehub.dev/docs/reference/import-paths).
 
-Nitro output includes `.vitehub/nitro/error-log.mjs`. It logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` with the thrown error's message, stack, status, and cause chain, while the response stays sanitized. Without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`. `vitehub({ observability })` replaces it with evlog.
+Nitro output includes `.vitehub/nitro/error-log.mjs`. It logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` as text: the code, why, fix, and docs of the thrown error, its status, stack frames, and cause chain, while the response stays sanitized. Without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`. `vitehub({ observability })` replaces it with evlog.
 
 `vitehub({ redirects: { host: "example.com", https: true, trailingSlash: "remove" } })` sends every request to one canonical address in one redirect: `301` for `GET` and `HEAD`, `308` for other methods. `trailingSlash` changes page paths only. `vite dev`, the prerender build, and requests that the app sends to itself, such as `useFetch()` during server rendering, never redirect. Local names, IP addresses, and preview hosts such as `*.workers.dev` (add more with `previewHosts`) keep their host and scheme. On Cloudflare, ViteHub sets `assets.run_worker_first` so static files redirect too. Move single pages with Nitro `routeRules`. On Cloudflare, ViteHub also writes their redirects to the static `_redirects` file, after the lines of `public/_redirects`. See [Redirect to one canonical address](https://vitehub.dev/docs/hosts/redirects).
 

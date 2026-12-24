@@ -46,6 +46,16 @@ describe("locale matching", () => {
     expect(matchLocale(["fr", "*"], config.locales)).toBeUndefined()
   })
 
+  it("skips language negotiation when the cookie matches", () => {
+    const reads: string[] = []
+    const locale = resolveRequestLocale({ get(name) {
+      reads.push(name)
+      return name === "cookie" ? "locale=es" : null
+    } }, config)
+    expect(locale).toBe("es")
+    expect(reads).toEqual(["cookie"])
+  })
+
   it("reads the cookie before the browser languages", () => {
     const headers = (values: Record<string, string>) => new Headers(values)
     expect(resolveRequestLocale(headers({ "accept-language": "es" }), config)).toBe("es")

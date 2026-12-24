@@ -494,7 +494,7 @@ async function runCapabilities(args: string[], context: InspectContext): Promise
 /** Built-in namespace that renders package-owned inspection data. */
 export function createInspectNamespace(plugins: readonly unknown[], operations: readonly AnyOperation[] = [], handlers: readonly unknown[] = []): ViteHubCliCommandNamespace {
   return {
-    description: "Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
+    description: "Inspect what ViteHub resolves for this app. It shows the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
     features: [
       {
         description: "Show what the driver of each primitive can do, with the reason for each missing capability.",

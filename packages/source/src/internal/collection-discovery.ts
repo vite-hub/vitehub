@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises"
 import { basename, extname, join, relative, resolve } from "node:path"
 
 import { argumentExpression, exportNames, findCalls, objectProperties, scanModule, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
+import { fileErrorCode } from "@vite-hub/internal/source-files"
 
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -116,7 +117,7 @@ export async function collectCollectionFiles(directory: string): Promise<string[
     entries = await readdir(directory, { withFileTypes: true })
   }
   catch (error) {
-    if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return []
+    if (fileErrorCode(error) === "ENOENT") return []
     throw error
   }
   const files: string[] = []
