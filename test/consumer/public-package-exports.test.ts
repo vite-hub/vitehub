@@ -623,7 +623,7 @@ async function assertResolution(appDir: string, specifiers: readonly string[], e
     "})",
     "process.stdout.write(JSON.stringify(resolved))",
   ].join("\n")
-  const { stdout } = await run(process.execPath, ["--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
+  const { stdout } = await run(process.execPath, ["--conditions=svelte", "--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
   expect(JSON.parse(stdout)).toEqual(specifiers.map(() => expected))
 }
 
@@ -812,6 +812,10 @@ describe("published declaration diagnostics", () => {
       const version = await installedVersion(doctor.resolve(`${dependency}/package.json`))
       expect(config).toContain(`"vite-doctor>${dependency}": "${version}"`)
     }
+  })
+
+  it("resolves the Svelte SDK under its framework condition", async () => {
+    await assertResolution(join(repoRoot, "packages/agent"), ["@ai-sdk/svelte"], true)
   })
 
   it("probes optional peers that only export subpaths", async () => {
