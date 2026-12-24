@@ -39,18 +39,36 @@ describe("localBrowser", () => {
     await expect(provider.open({ idleTimeout: "2m" })).rejects.toThrow("configure an idle timeout for a local Chromium")
   })
 
+  it("uses the debugging port Chromium binds for this profile", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chromium")
+    const path = `/devtools/browser/${crypto.randomUUID()}`
+    await writeFile(executablePath, [
+      "#!/usr/bin/env node",
+      'import { writeFileSync } from "node:fs"',
+      'import { join } from "node:path"',
+      'if (!process.argv.includes("--remote-debugging-port=0")) process.exit(1)',
+      'const profile = process.argv.find(arg => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length)',
+      `writeFileSync(join(profile, "DevToolsActivePort"), "43210\\n${path}")`,
+      "setInterval(() => {}, 1000)",
+      "",
+    ].join("\n"))
+    await chmod(executablePath, 0o755)
+    const session = await localBrowser({ executablePath }).open()
+    try {
+      expect(session.connection.endpoint).toBe(`ws://127.0.0.1:43210${path}`)
+    }
+    finally {
+      await session.close()
+    }
+  })
+
   it("applies startupTimeout while the Chromium endpoint is unresponsive", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
     tempDirectories.push(root)
     const executablePath = join(root, "unresponsive-browser")
-    await writeFile(executablePath, [
-      "#!/usr/bin/env node",
-      'import { createServer } from "node:http"',
-      'const argument = process.argv.find(value => value.startsWith("--remote-debugging-port="))',
-      'const port = Number(argument?.slice("--remote-debugging-port=".length))',
-      'createServer(() => {}).listen(port, "127.0.0.1")',
-      "",
-    ].join("\n"))
+    await writeFile(executablePath, "#!/usr/bin/env node\nsetInterval(() => {}, 1000)\n")
     await chmod(executablePath, 0o755)
     const provider = localBrowser({ executablePath, startupTimeout: "100ms" })
 

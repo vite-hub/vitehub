@@ -88,6 +88,7 @@ const packageEntries = [
 
 const bundledInternal: Record<string, string[]> = {
   agent: ["@sqlite.org/sqlite-wasm", "@valibot/to-json-schema", "@vercel/nft"],
+  analytics: ["@valibot/to-json-schema"],
   blob: ["@valibot/to-json-schema"],
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema"],

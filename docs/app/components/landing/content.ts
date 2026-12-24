@@ -345,6 +345,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-logs",
   },
   {
+    id: "analytics",
+    name: "Analytics",
+    description: "Page views and events",
+    text: "Count visits and app events",
+    to: "/docs/analytics",
+    icon: "i-vitehub-analytics",
+  },
+  {
     id: "content",
     name: "Content",
     description: "Parse and search",
@@ -528,7 +536,7 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
   { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
-  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms"] },
+  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms", "analytics"] },
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },

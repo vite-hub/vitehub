@@ -18,7 +18,7 @@ import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNames
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
-import { captureMarked, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { captureMarked, markerAvailable, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
 import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
@@ -1022,7 +1022,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function toolbar(): VNode {
     void tick.value
-    if (appTools && marking.value) return markerToolbar()
+    if (appTools && markerAvailable && marking.value) return markerToolbar()
     const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
     const avatars = people.slice(0, 5).map(({ person, tabs }) =>
       h("span", { class: "avatar", key: person.id, title: tabs > 1 ? `${person.name} · ${tabs} tabs` : person.name, style: { background: person.color } }, person.image ? h("img", { src: person.image, alt: "" }) : initials(person.name)))
