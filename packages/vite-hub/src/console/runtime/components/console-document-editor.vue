@@ -2094,7 +2094,7 @@ const menuItems = computed(() => [[
           </template>
 
           <template #title>
-            <h1 v-if="single || mode === 'source'" data-slot="document-header-title">{{ single ? collection.label : title }}</h1>
+            <h1 v-if="single || mode === 'source'" data-slot="document-header-title" :data-export-omit="!single && titleField ? true : undefined">{{ single ? collection.label : title }}</h1>
             <div v-else-if="titleField">
               <label :for="`field-${titleField.name}`" class="sr-only">{{ titleField.label }}</label>
               <textarea
@@ -2464,7 +2464,7 @@ const menuItems = computed(() => [[
     </template>
 
     <template #surface-outline>
-      <ConsoleDocumentOutline :outline="outline" @select="showOutlineEntry" />
+      <ConsoleDocumentOutline data-export-omit :outline="outline" @select="showOutlineEntry" />
     </template>
 
     <template #surface-history>

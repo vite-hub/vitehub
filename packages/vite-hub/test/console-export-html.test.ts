@@ -5,6 +5,8 @@ import { consoleExportItem } from "../src/console/runtime/client/download"
 it("omits editable drafts and starts a scrolled Logs snapshot at the first mounted row", async () => {
   document.body.innerHTML = `<main class="vitehub-console">
     <textarea>private-draft</textarea>
+    <h1 data-export-omit>private-title</h1>
+    <nav aria-label="Outline" data-export-omit><button>private-heading</button></nav>
     <div contenteditable="true"><p>private-body<img alt="private-image"></p></div>
     <div contenteditable="false">Published</div>
     <section style="height: 300px; overflow: auto">

@@ -50,7 +50,7 @@ function copyElement(source: Element, copy: Document): Element {
   for (const child of source.childNodes) {
     if (child instanceof Text) element.append(child.data)
     if (!(child instanceof Element)) continue
-    if (child.matches("script, style, link, meta, base, template, iframe, object, embed, [hidden], input[type=hidden], input[type=password], noscript, animate, set")) continue
+    if (child.matches("script, style, link, meta, base, template, [data-export-omit], iframe, object, embed, [hidden], input[type=hidden], input[type=password], noscript, animate, set")) continue
     if (getComputedStyle(child).display !== "none") element.append(copyElement(child, copy))
   }
   return element
