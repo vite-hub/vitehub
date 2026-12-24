@@ -50,9 +50,9 @@ for (const [name, expressions] of Object.entries(cases)) {
   rows.push({
     name,
     "cron-schedule p50": before[15].toFixed(3),
-    "@onmax/cron p50": after[15].toFixed(3),
+    "@vite-hub/cron p50": after[15].toFixed(3),
     "cron-schedule p95": before[29].toFixed(3),
-    "@onmax/cron p95": after[29].toFixed(3),
+    "@vite-hub/cron p95": after[29].toFixed(3),
     "p50 speedup": (before[15] / after[15]).toFixed(2) + "x",
   })
 }
