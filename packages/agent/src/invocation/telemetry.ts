@@ -3,7 +3,7 @@
  * Live exports go in batches. A Capability that does not allow content gets no inputs, instructions or outputs.
  * An export failure is logged and does not fail the Invocation.
  */
-import { driverMessageKeys, driverMessages } from "./telemetry-messages.ts"
+import { driverMessageKeys, driverMessages, selectedHistoryMessage } from "./telemetry-messages.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import {
@@ -272,7 +272,7 @@ function agentTelemetryMessagesForContent(
   const selected = value.filter((message) => {
     const contentClass = agentTelemetryMessageContentClass(message)
     return contentClass !== undefined && policy[contentClass]
-  })
+  }).map(message => selectedHistoryMessage(message, policy)).filter(Boolean)
   return selected.length ? selected : undefined
 }
 
@@ -295,10 +295,8 @@ function agentTelemetryAttributeForContent(
     return messages ? { selected: true, value: messages } : undefined
   }
   if (key === "input.trigger.message" || (key === "input.message" && typeof value !== "string")) {
-    const contentClass = agentTelemetryMessageContentClass(value)
-    return contentClass !== undefined && policy[contentClass]
-      ? { selected: true, value }
-      : undefined
+    const message = agentTelemetryMessagesForContent([value], policy)?.[0]
+    return message ? { selected: true, value: message } : undefined
   }
   return allowedAgentTelemetryContent(key, policy) ? { selected: true, value } : undefined
 }

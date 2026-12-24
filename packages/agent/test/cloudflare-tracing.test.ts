@@ -136,6 +136,22 @@ describe("cloudflareTracing", () => {
     for (const key of ["gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion"]) expect(attributeValue(sentSpans(ingest)[1]!, key)).toContain("answer")
   })
 
+  it("keeps structured chat messages when the run also has a prompt and result", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const run = {
+      ...runSpan,
+      attributes: { ...runSpan.attributes, "result.text": "plain answer" },
+      events: [{ name: "start", time: runSpan.startTime, attributes: { "input.prompt": "plain question" } }],
+    }
+    const input = JSON.stringify([{ role: "user", parts: [{ type: "text", content: "history" }] }])
+    const output = JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", name: "lookup" }] }])
+    const chat = { ...chatSpan, attributes: { ...chatSpan.attributes, "gen_ai.input.messages": input, "gen_ai.output.messages": output } }
+    await exporterOf({ content: true })(tracesContext([run, chat], { OTLP: { ingest } }))
+    const sent = sentSpans(ingest)[1]!
+    expect(attributeValue(sent, "gen_ai.input.messages")).toBe(input)
+    expect(attributeValue(sent, "gen_ai.output.messages")).toBe(output)
+  })
+
   it("uses the complete final answer over partial stream deltas", async () => {
     const ingest = vi.fn(async () => new Response(null))
     const run = {

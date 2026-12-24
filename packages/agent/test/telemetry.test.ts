@@ -1009,6 +1009,29 @@ describe("Agent telemetry", () => {
       .toBe(configuration(inputs).fingerprint)
   })
 
+  it.each([false, true])("filters tool payloads in invocation history and trigger messages (live=%s)", async (live) => {
+    const exporter = vi.fn()
+    const host = hostRuntime()
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "history", telemetry: { live, content: { messages: true }, exporter } })],
+      driver: { run: () => "reply" },
+    })
+    await runAgentWithContext(agent, host.context({ run: { messageId: "previous", runId: "history" } }), { messages: [
+      { id: "previous", role: "assistant", parts: [
+        { type: "text", text: "previous reply" },
+        { type: "tool-call", name: "lookup", id: "one", state: "running", input: "private input" },
+        { type: "tool-result", name: "lookup", id: "one", state: "failed", error: "private failure", output: "private output" },
+      ] },
+      { id: "next", role: "user", parts: [{ type: "text", text: "next turn" }] },
+    ] })
+    await host.settle()
+    const payload = JSON.stringify(exporter.mock.calls.filter(([event]) => event.signal === (live ? "logs" : "traces")))
+    expect(payload).toContain("input.trigger.message")
+    expect(payload).toContain("previous reply")
+    expect(payload).toContain("next turn")
+    expect(payload).not.toContain("private")
+  })
+
   it.each(["system", "assistant"] as const)("requires the role's content opt-in for a %s trigger message", async (role) => {
     const inputs = vi.fn()
     const permitted = vi.fn()

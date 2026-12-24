@@ -149,7 +149,7 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     const parent = keptParent(span)
     const callId = source["gen_ai.tool.call.id"]
     const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
-    Object.assign(attributes, chats.get(span.spanId))
+    for (const [key, value] of Object.entries(chats.get(span.spanId) ?? {})) attributes[key] ??= value
     attributes["gen_ai.operation.name"] = operation
     if (policy.toolInputs && source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
     if (policy.toolOutputs && source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])

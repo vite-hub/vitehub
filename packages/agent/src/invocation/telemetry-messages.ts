@@ -34,6 +34,23 @@ function historyPart(part: unknown, policy: AgentTelemetryContentPolicy) {
   return selected
 }
 
+export function selectedHistoryMessage(message: unknown, policy: AgentTelemetryContentPolicy) {
+  if (!isRuntimeRecord(message)) return
+  if (message.role === "tool" && !policy.toolOutputs) return
+  if (policy.toolInputs && policy.toolOutputs && policy.errors) return message
+  const selectParts = (parts: unknown[]) => parts.flatMap((part): unknown[] => {
+    if (!isRuntimeRecord(part) || typeof part.type !== "string") return []
+    if (part.type === "error" && !policy.errors) return []
+    if (part.type.includes("tool") || part.type === "approval-request") return [historyPart(part, policy)]
+    return [part]
+  })
+  return {
+    ...message,
+    ...(Array.isArray(message.parts) ? { parts: selectParts(message.parts) } : {}),
+    ...(Array.isArray(message.content) ? { content: selectParts(message.content) } : {}),
+  }
+}
+
 export function inputMessages(input: unknown, policy: AgentTelemetryContentPolicy) {
   if (typeof input === "string") return [textMessage("user", input)]
   if (!Array.isArray(input)) return []
