@@ -554,6 +554,12 @@ describe("defineFlags", () => {
     expect(() => defineFlags({ beta: { default: "yes" as never } })).toThrow(/true, false, or a function/)
     expect(() => defineFlags({ "new-editor": { default: false } })).toThrow(/JavaScript name/)
   })
+
+  it("refuses a public or userChoice that is not a boolean, also with a function default", () => {
+    expect(() => defineFlags({ beta: { default: false, public: true, userChoice: "false" as never } })).toThrow(/`userChoice` of the flag beta must be true or false/)
+    expect(() => defineFlags({ beta: { default: () => false, public: "true" as never } })).toThrow(/`public` of the flag beta must be true or false/)
+    expect(() => defineFlags({ beta: { default: false, public: true, userChoice: false } })).not.toThrow()
+  })
 })
 
 describe("percent", () => {
