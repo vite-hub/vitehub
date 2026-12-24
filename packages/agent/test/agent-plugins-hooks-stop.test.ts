@@ -64,3 +64,13 @@ it.each([false, true])("limits consecutive continuations and preserves usage wit
   expect(finished.mock.calls[0]?.[0]?.calls).toHaveLength(5)
   expect(await plugin.inputs("Stop")).toHaveLength(5)
 })
+
+it("keeps the original and reminder continuations through channel selection", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check the units." })` })
+  const { agent, finished } = hookedAgent(plugin.root, {}, undefined, true, true)
+  const [error, result] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(await ai.calls()).toHaveLength(4)
+  expect(result?.usageRecord?.calls).toHaveLength(4)
+  expect(finished.mock.calls[0]?.[0]?.calls).toHaveLength(4)
+})

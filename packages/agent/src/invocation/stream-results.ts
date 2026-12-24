@@ -7,6 +7,7 @@
 import type { AgentToolStepItem, AgentRunResult, AgentUsageRecord, AgentUsage, MaybePromise, AgentToolSet } from "../types.ts"
 import type { AgentMessagePhase, StreamEvent } from "../messages.ts"
 import {
+  combineCallRecords,
   toAgentStreamEvent,
   isAsyncIterable,
   toAgentRunResult,
@@ -525,4 +526,11 @@ export function withStreamedResult(
       }
     })(),
   }
+}
+
+export async function includeReminderUsage(previous: AgentUsageRecord | undefined, current: unknown) {
+  if (!previous) return current
+  const latest = await resolveAgentUsageRecord(current)
+  const calls = [previous, ...(latest ? [latest] : [])].flatMap(record => record.calls?.length ? record.calls : [record])
+  return resultWithResolvedUsageRecord(current, combineCallRecords(calls))
 }

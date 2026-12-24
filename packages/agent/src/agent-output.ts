@@ -9,7 +9,7 @@ import { isAsyncIterable } from "./internal/stream-result.ts"
 import { finalChannelOutputSelectedSymbol } from "./internal/final-channel-output.ts"
 import { gatewayAuthenticationRunError } from "./run-errors.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
-import { decimalStringFromNumber, materializeAgentUsageCost } from "./internal/usage-pricing.ts"
+import { aggregateAgentUsageCosts, decimalStringFromNumber, materializeAgentUsageCost } from "./internal/usage-pricing.ts"
 
 import type { AgentActivity, AgentMessagePhase, StreamEvent } from "./messages.ts"
 import type { AgentRunMetadata, AgentRunResult, AgentToolDefinition, AgentUsage, AgentUsageRecord } from "./types.ts"
@@ -603,6 +603,43 @@ function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?:
 async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
   if (!isRuntimeRecord(result)) return
   return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
+}
+
+export function sumCallUsage(usages: unknown[]) {
+  if (usages.length < 2) return usages[0]
+  const add = (left: unknown, right: unknown): unknown => {
+    if (typeof left === "number" || typeof right === "number") {
+      return (typeof left === "number" ? left : 0) + (typeof right === "number" ? right : 0)
+    }
+    if (!left || typeof left !== "object") return right
+    if (!right || typeof right !== "object") return left
+    const leftRecord = Object.fromEntries(Object.entries(left))
+    const rightRecord = Object.fromEntries(Object.entries(right))
+    return Object.fromEntries([...new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])]
+      .map(key => [key, add(leftRecord[key], rightRecord[key])]))
+  }
+  return usages.reduce(add)
+}
+
+export function combineCallRecords(records: AgentUsageRecord[], usage: unknown = sumCallUsage(records.map(record => record.usage))): AgentUsageRecord | undefined {
+  if (!records.length) return
+  if (records.length === 1) return records[0]
+  const shared = <K extends "credentialSource" | "model" | "provider" | "transport">(key: K): AgentUsageRecord[K] | undefined => {
+    const value = records[0]![key]
+    return records.every(record => JSON.stringify(record[key]) === JSON.stringify(value)) ? value : undefined
+  }
+  const costs = records.flatMap(record => record.cost ? [record.cost] : [])
+  const cost = costs.length === records.length ? aggregateAgentUsageCosts(costs) : undefined
+  return {
+    calls: records,
+    ...(cost ? { cost } : {}),
+    ...(shared("credentialSource") ? { credentialSource: shared("credentialSource") } : {}),
+    ...(shared("model") ? { model: shared("model") } : {}),
+    ...(shared("provider") ? { provider: shared("provider") } : {}),
+    ...(shared("transport") ? { transport: shared("transport") } : {}),
+    // SAFETY: Each caller supplies AI SDK usage or sums the numeric fields of Agent usage records.
+    usage: usage as AgentUsageRecord["usage"],
+  }
 }
 
 export async function resolveAgentUsageRecord(value: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {

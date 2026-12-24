@@ -16,8 +16,7 @@ import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
-import { agentToolStreamDefaults, resolveAgentUsageRecord } from "./agent-output.ts"
-import { aggregateAgentUsageCosts } from "./internal/usage-pricing.ts"
+import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage } from "./agent-output.ts"
 import { emulatedGateway, isModelEmulationRequested, languageModelRoute, resolveModelEmulation } from "./internal/agent-emulation.ts"
 import { emulatedModelOverride, materializeAgentModel } from "./internal/agent-model.ts"
 import { chatgptLanguageModel } from "./internal/chatgpt-model.ts"
@@ -591,8 +590,17 @@ async function synthesizeWorkspaceFallbackFromEvidence(
 function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
   const evidence: string[] = []
   const seen = new Set<string>()
+  let previous: string[] = []
+  function prioritized() {
+    return [...evidence, ...previous.filter(text => !seen.has(text))].slice(0, maxToolResults)
+  }
 
   return {
+    startContinuation() {
+      previous = prioritized()
+      evidence.length = 0
+      seen.clear()
+    },
     collect(event: unknown) {
       for (const output of collectToolResultOutputs(event)) {
         if (evidence.length >= maxToolResults) break
@@ -603,7 +611,7 @@ function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
       }
     },
     evidence() {
-      return evidence.slice()
+      return prioritized()
     },
   }
 }
@@ -1039,19 +1047,7 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
 
 async function combinedCapturedUsage(captures: ReturnType<typeof createUsageCapture>[]): Promise<unknown> {
   const usages = await Promise.all(captures.flatMap(capture => capture.usage ? [capture.usage] : []))
-  if (usages.length < 2) return usages[0]
-  const add = (left: unknown, right: unknown): unknown => {
-    if (typeof left === "number" || typeof right === "number") {
-      return (typeof left === "number" ? left : 0) + (typeof right === "number" ? right : 0)
-    }
-    if (!left || typeof left !== "object") return right
-    if (!right || typeof right !== "object") return left
-    const leftRecord = left as Record<string, unknown>
-    const rightRecord = right as Record<string, unknown>
-    return Object.fromEntries([...new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])]
-      .map(key => [key, add(leftRecord[key], rightRecord[key])]))
-  }
-  return usages.reduce(add)
+  return sumCallUsage(usages)
 }
 
 function withCapturedUsage(result: unknown, captures: ReturnType<typeof createUsageCapture> | ReturnType<typeof createUsageCapture>[]): unknown {
@@ -1096,23 +1092,7 @@ async function combinedUsageRecord(
   const records = (await Promise.all(calls.map(({ capture, result }) => resolveAgentUsageRecord(
     result === undefined ? capture.usageSource : withCapturedUsage(result, capture),
   )))).filter((record): record is AgentUsageRecord => Boolean(record))
-  if (!records.length) return
-  if (records.length === 1) return records[0]
-  const shared = <K extends "credentialSource" | "model" | "provider" | "transport">(key: K): AgentUsageRecord[K] | undefined => {
-    const value = records[0]![key]
-    return records.every(record => JSON.stringify(record[key]) === JSON.stringify(value)) ? value : undefined
-  }
-  const costs = records.flatMap(record => record.cost ? [record.cost] : [])
-  const cost = costs.length === records.length ? aggregateAgentUsageCosts(costs) : undefined
-  return {
-    calls: records,
-    ...(cost ? { cost } : {}),
-    ...(shared("credentialSource") ? { credentialSource: shared("credentialSource") } : {}),
-    ...(shared("model") ? { model: shared("model") } : {}),
-    ...(shared("provider") ? { provider: shared("provider") } : {}),
-    ...(shared("transport") ? { transport: shared("transport") } : {}),
-    usage: await usage as AgentUsageRecord["usage"],
-  }
+  return combineCallRecords(records, await usage)
 }
 
 function readModelString(value: unknown, ...keys: string[]): string | undefined {
@@ -1787,6 +1767,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         generated = await generate(originalCallInput)
         originalGenerated = generated
         if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, async (input) => {
+          fallbackCapture?.startContinuation()
           const capture = createUsageCapture(context.executionBudget)
           const call = trackCall(capture)
           const result = await generate({ ...input, ...generationCallbacks(capture) })
@@ -1811,8 +1792,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-          ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+        const synthesized = generated !== originalGenerated && fallbackCapture
+          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          : await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+            ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {

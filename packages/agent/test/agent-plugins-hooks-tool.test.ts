@@ -15,6 +15,7 @@ beforeAll(async () => {
   ai = await emulateModels({
     rules: [
       { id: "fallback", match: { textContains: "Workspace tool results:" }, reply: [{ type: "text", text: "Summarized." }] },
+      { id: "corrected", match: { textContains: "Check again." }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "London" } }] },
       { id: "call", match: { hasToolResult: false }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "Paris" } }] },
       { id: "answer", match: { hasToolResult: true }, reply: [{ type: "text", text: "Answered." }] },
     ],
@@ -124,4 +125,15 @@ it.each(["generate", "stream"])("uses reviewed input and hook context for the la
   expect(fallback).toContain("Weather in Paris?")
   expect(fallback).not.toContain("UNREVIEWED_PROMPT")
   for (const marker of ["SESSION_CONTEXT", "PROMPT_CONTEXT", "TOOL_CONTEXT"]) expect(fallback).toContain(marker)
+})
+
+it("uses the corrected lookup when the continuation fills the fallback limit", async () => {
+  plugin = await hookedPlugin({ Stop: 'print({ decision: "continue", reason: "Check again." })' })
+  const { agent } = hookedAgent(plugin.root, {}, 2, false, false, 1)
+  const [error, result] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(result?.text).toBe("Summarized.")
+  const fallback = JSON.stringify((await ai.calls()).find(call => call.matched?.id === "fallback"))
+  expect(fallback).toContain("London")
+  expect(fallback).not.toContain("Paris")
 })
