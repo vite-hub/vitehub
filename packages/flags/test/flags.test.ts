@@ -18,6 +18,8 @@ import { flagsOperations } from "../src/operations.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
 import { createFlagsState } from "../src/vue.ts"
 
+import type { InStatement } from "@libsql/client"
+
 import type { FlagsStore } from "../src/database.ts"
 
 const definition = defineFlags({
@@ -218,7 +220,7 @@ describe("deleting a user", () => {
     const racing = new Proxy(client, {
       get(target, key) {
         if (key !== "execute") return Reflect.get(target, key)
-        return async (statement: Parameters<typeof client.execute>[0]) => {
+        return async (statement: InStatement) => {
           const text = typeof statement === "string" ? statement : statement.sql
           if (!raced && text.startsWith("update")) {
             raced = true
