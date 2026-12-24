@@ -32,7 +32,6 @@ type Props = Omit<ComponentProps<typeof MarkdownDocument>, "components" | "value
 
 type BodyProps = Omit<Props, "options" | "plugins" | "value"> & { source: ParsedDocument | Promise<ParsedDocument> };
 
-// `use` suspends this part alone, so the state of MarkdownString survives and the first parse is not repeated.
 function Body({ source, ...rest }: BodyProps) {
   const document = source instanceof Promise ? use(source) : source;
   return <MarkdownDocument {...rest} value={document} />;

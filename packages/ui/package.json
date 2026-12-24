@@ -92,15 +92,15 @@
       "import": "./dist/markdown.js",
       "default": "./dist/markdown.js"
     },
-    "./markdown/core": {
-      "types": "./dist/markdown/core.d.ts",
-      "import": "./dist/markdown/core.js",
-      "default": "./dist/markdown/core.js"
-    },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
+    },
+    "./markdown/core": {
+      "types": "./dist/markdown/core.d.ts",
+      "import": "./dist/markdown/core.js",
+      "default": "./dist/markdown/core.js"
     },
     "./message-parts": {
       "types": "./dist/message-parts.d.ts",
