@@ -7,8 +7,12 @@
     "moduleResolution": "bundler",
     "noEmit": true,
     "paths": {
+      "#vitehub/auth/abilities": ["../../auth/test/fixtures/abilities.ts"],
+      "#vitehub/auth/client": ["../../auth/src/runtime/empty-client.ts"],
       "#vitehub/agent/provider-agent": ["../src/provider-agent.ts"],
       "#vitehub/agent/registry": ["../src/runtime/registry.ts"],
+      "better-auth": ["../../auth/node_modules/better-auth/dist/index.d.mts"],
+      "better-auth/client/plugins": ["../../auth/node_modules/better-auth/dist/client/plugins/index.d.mts"],
       "@ai-sdk/react": ["./node_modules/@ai-sdk/react"],
       "@ai-sdk/svelte": ["./node_modules/@ai-sdk/svelte"],
       "@ai-sdk/vue": ["./node_modules/@ai-sdk/vue"],
@@ -25,5 +29,5 @@
     "types": ["node", "svelte"],
     "verbatimModuleSyntax": true
   },
-  "include": ["*.ts", "*.tsx", "../src/react.ts", "../src/svelte.svelte.ts", "../src/vue.ts"]
+  "include": ["*.ts", "*.tsx", "../src/react.ts", "../src/svelte.svelte.ts", "../src/vue.ts", "../../auth/src/react.ts", "../../auth/src/svelte.svelte.ts", "../../auth/src/AuthPermission.svelte.d.ts"]
 }

@@ -981,3 +981,14 @@ describe("resolveDBViteConfig", () => {
     })
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .database.ts to its framework", async () => {
+    const rootDir = await createTempProject()
+    await mkdir(join(rootDir, "app", "routes"), { recursive: true })
+    await writeFile(join(rootDir, "app", "routes", "admin.database.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await writeDefinition(rootDir, "src/analytics.database.ts", "events")
+
+    expect(discoverDatabaseDefinitions(rootDir).map(definition => definition.name)).toEqual(["analytics"])
+  })
+})

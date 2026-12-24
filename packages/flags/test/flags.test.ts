@@ -328,6 +328,16 @@ describe("readPublicFlags", () => {
   })
 })
 
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<Response>((accept, fail) => {
+    resolve = accept
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
 describe("createFlagsState", () => {
   it("keeps the answer of the latest request when an older one answers last", async () => {
     const answers: Array<(flags: Record<string, boolean>) => void> = []
@@ -354,6 +364,57 @@ describe("createFlagsState", () => {
     await pending
     expect(state.values).toEqual({})
     expect(state.personal).toBe(false)
+  })
+
+  it("keeps both choices when the second PUT commits first", async () => {
+    const answers: Array<{ init: RequestInit | undefined, resolve: (response: Response) => void }> = []
+    const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push({ init, resolve }))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const first = state.choose("newEditor", true)
+    const second = state.choose("listLayout", "grid")
+    answers[1]!.resolve(Response.json({ flags: { newEditor: false, listLayout: "grid" }, signedIn: true }))
+    await second
+    answers[0]!.resolve(Response.json({ flags: { newEditor: true, listLayout: "grid" }, signedIn: true }))
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    expect(answers[2]!.init?.method).toBeUndefined()
+    answers[2]!.resolve(Response.json({ flags: { newEditor: true, listLayout: "grid" }, signedIn: true }))
+    expect(await first).toEqual([undefined, { flag: "newEditor", value: true }])
+    expect(state.values).toEqual({ newEditor: true, listLayout: "grid" })
+  })
+
+  it("reconciles overlapping choices when the older snapshot arrives last in request order", async () => {
+    const second = pendingResponse()
+    const flags = { newEditor: true, listLayout: "grid" }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ flags, signedIn: true }))
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce(Response.json({ flags, signedIn: true }))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const first = state.choose("newEditor", true)
+    const last = state.choose("listLayout", "grid")
+    await first
+    second.resolve(Response.json({ flags: { newEditor: false, listLayout: "grid" }, signedIn: true }))
+    await last
+    expect(state.values).toEqual(flags)
+  })
+
+  it("returns a stored choice even when reconciliation fails", async () => {
+    const pending = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ flags: {}, signedIn: true }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const choice = state.choose("newEditor", true)
+    await state.refresh()
+    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      pending.resolve(Response.json({ flags: { newEditor: true }, signedIn: true }))
+      expect(await choice).toEqual([undefined, { flag: "newEditor", value: true }])
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: "FLAGS_REQUEST_FAILED" }))
+    }
+    finally {
+      report.mockRestore()
+    }
   })
 
   it("applies a refresh that answers after a refused choice", async () => {
@@ -415,6 +476,76 @@ describe("flags in Vue without a provided state", () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
     expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/flags", expect.anything())
   })
+
+  it.each([true, false])("preserves a newer user read when an old refresh fails (already loaded: %s)", async (loaded) => {
+    vi.stubGlobal("window", {})
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const old = pendingResponse()
+    const next = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const state = vue.createFlagsState({ url: "/_vitehub/flags", fetch })
+    const refresh = vue.refreshFlags()
+    const switched = state.switchUser()
+    const answer = Response.json({ flags: { newEditor: true }, signedIn: true })
+    if (loaded) {
+      next.resolve(answer)
+      await switched
+    }
+    old.reject(new TypeError("Failed to fetch"))
+    await expect(refresh).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    if (!loaded) next.resolve(answer)
+    await switched
+    expect(state.values).toEqual({ newEditor: true })
+  })
+
+  it("reads again when a choice commits after a failed refresh and a subsequent read", async () => {
+    vi.stubGlobal("window", {})
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const pending = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ flags: { newEditor: false }, signedIn: true }))
+      .mockResolvedValueOnce(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    const state = vue.createFlagsState({ url: "/_vitehub/flags", fetch })
+    const choice = state.choose("newEditor", true)
+    await expect(vue.refreshFlags()).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    await state.refresh()
+    pending.resolve(Response.json({ flags: { newEditor: true, stale: true }, signedIn: true }))
+    await choice
+    expect(state.values).toEqual({ newEditor: true })
+  })
+
+  it("drops the previous user's values when refreshFlags() fails after sign-out", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer))))
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const flags = vue.useFlags()
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await vi.waitFor(() => expect(flags).toEqual({ newEditor: true }))
+    const refreshed = vue.refreshFlags()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(refreshed).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    expect(vue.useFlags()).toEqual({})
+  })
+
+  it("does not apply an answer that started before a failed refreshFlags()", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer))))
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const flags = vue.useFlags()
+    const refreshed = vue.refreshFlags()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(refreshed).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(flags).toEqual({})
+  })
 })
 
 describe("defineFlags", () => {
@@ -422,6 +553,12 @@ describe("defineFlags", () => {
     expect(() => defineFlags({ layout: { values: ["a", "b"], default: "c" as "a" } })).toThrow(/one of its values/)
     expect(() => defineFlags({ beta: { default: "yes" as never } })).toThrow(/true, false, or a function/)
     expect(() => defineFlags({ "new-editor": { default: false } })).toThrow(/JavaScript name/)
+  })
+
+  it("refuses a public or userChoice that is not a boolean, also with a function default", () => {
+    expect(() => defineFlags({ beta: { default: false, public: true, userChoice: "false" as never } })).toThrow(/`userChoice` of the flag beta must be true or false/)
+    expect(() => defineFlags({ beta: { default: () => false, public: "true" as never } })).toThrow(/`public` of the flag beta must be true or false/)
+    expect(() => defineFlags({ beta: { default: false, public: true, userChoice: false } })).not.toThrow()
   })
 })
 

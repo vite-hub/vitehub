@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url"
 
 import { isAbsolute } from "pathe"
 
-import { isPlainObject } from "./object.ts"
+import { isObject, isPlainObject } from "./object.ts"
 
 /** Module and export that hold a contributed Definition. */
 export interface ContributionDefinition {
@@ -94,12 +94,12 @@ function isThenable(value: Record<string, unknown>): value is Record<string, unk
 }
 
 async function flattenPlugins(value: unknown, plugins: object[], seen: Set<unknown>): Promise<void> {
+  if (!isObject(value) || seen.has(value)) return
+  seen.add(value)
   if (Array.isArray(value)) {
     for (const item of value) await flattenPlugins(item, plugins, seen)
     return
   }
-  if (!isPlainObject(value) || seen.has(value)) return
-  seen.add(value)
   if (isThenable(value)) {
     await flattenPlugins(await value, plugins, seen)
     return

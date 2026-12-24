@@ -24,6 +24,10 @@ function checkFlag(name: string, flag: unknown): void {
   if (typeof flag !== "object" || flag === null) invalid(`The flag ${name} must be an object with a \`default\`.`)
   const rawValues: unknown = Reflect.get(flag, "values")
   const values = rawValues === undefined ? undefined : checkValues(name, rawValues)
+  for (const key of ["public", "userChoice"]) {
+    const value: unknown = Reflect.get(flag, key)
+    if (value !== undefined && typeof value !== "boolean") invalid(`The \`${key}\` of the flag ${name} must be true or false.`)
+  }
   const fallback: unknown = Reflect.get(flag, "default")
   if (typeof fallback === "function") return
   if (values === undefined ? typeof fallback !== "boolean" : typeof fallback !== "string" || !values.includes(fallback)) {

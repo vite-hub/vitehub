@@ -1,5 +1,6 @@
 import { ConsoleRequestError, requestConsole } from "./request"
 import { consoleQueryText } from "./route-query"
+import { consoleTenant } from "./tenant"
 import { dayLabel } from "./format"
 import { openSiteAction } from "./site-link"
 
@@ -20,6 +21,16 @@ export interface ConsoleDocumentSchedule {
   failure?: string
   id: string
   status: ConsoleDocumentScheduleStatus
+}
+
+/** Mirrors `ViteHubConsoleDocumentTrashEntry`. */
+export interface ConsoleDocumentTrashEntry {
+  author?: string
+  collection: string
+  id: string
+  locale?: string
+  published: boolean
+  removedAt: string
 }
 
 export interface ConsoleDocumentScheduled extends ConsoleDocumentSchedule {
@@ -273,6 +284,8 @@ interface ConsoleDocumentActionResults {
   remove: null
   rename: ConsoleDocument
   restore: ConsoleDocument
+  purge: null
+  trash: { entries: ConsoleDocumentTrashEntry[] }
   revisions: { cursor?: string, revisions: ConsoleDocumentRevision[] }
   save: ConsoleDocument
   schedule: ConsoleDocumentScheduled
@@ -303,6 +316,12 @@ export interface ConsoleDocumentsClient {
   /** Moves a document and its translations to the id `to` on the draft. A taken `to` fails with `CONTENT_RENAME_TARGET_EXISTS`. */
   rename(collection: string, id: string, to: string, ifDigest: string, session?: string): Promise<ConsoleDocument>
   restore(collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean): Promise<ConsoleDocument>
+  /** Lists the deleted documents of every readable collection, or of one. */
+  trash(collection?: string): Promise<ConsoleDocumentTrashEntry[]>
+  /** Restores the last version of a deleted document from the trash as its draft. */
+  restoreFromTrash(collection: string, id: string, locale?: string): Promise<ConsoleDocument>
+  /** Drops the trash record of a deleted document for good. The revisions keep the text. */
+  purge(collection: string, id: string): Promise<null>
   revisions(collection: string, id: string, cursor?: string): Promise<{ cursor?: string, revisions: ConsoleDocumentRevision[] }>
   /**
    * `session` is this tab's token, so its own edit lease does not block the save. `ifPublishedDigest` names the version
@@ -325,11 +344,13 @@ const localizedActions: ReadonlySet<keyof ConsoleDocumentActionResults> = new Se
 /**
  * Calls the owner document actions of one document editor section. With `locale`, the actions on one document read and
  * write that locale of a collection with locales, and `publish` publishes it. `schedule` stays on the source locale.
+ * Each action runs in the tenant picked when the client was created.
  */
 export function createConsoleDocumentsClient(base: string, section: string, locale?: string): ConsoleDocumentsClient {
+  const tenant = consoleTenant(section)
   async function call<TAction extends keyof ConsoleDocumentActionResults>(action: TAction, input: Record<string, unknown>, signal?: AbortSignal, keepalive?: boolean): Promise<ConsoleDocumentActionResults[TAction]> {
-    const body = locale && localizedActions.has(action) ? { ...input, locale } : input
-    const options: Parameters<typeof requestConsole>[1] = { body, method: "POST", query: { action, section } }
+    const body = locale && localizedActions.has(action) ? { locale, ...input } : input
+    const options: Parameters<typeof requestConsole>[1] = { body, method: "POST", query: { action, section, tenant } }
     if (signal) options.signal = signal
     if (keepalive) options.keepalive = true
     const value = await requestConsole(base, options)
@@ -355,6 +376,9 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
       call("revisions", cursor ? { collection, cursor, id } : { collection, id }),
     restore: (collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean) =>
       call("restore", { collection, id, ifDigest, revision, ...(session ? { session } : {}), ...(live ? { live } : {}) }),
+    trash: async (collection?: string) => (await call("trash", collection ? { collection } : {})).entries,
+    restoreFromTrash: (collection: string, id: string, entryLocale?: string) => call("restore", { collection, id, ifDigest: null, ...(entryLocale ? { locale: entryLocale } : {}) }),
+    purge: (collection: string, id: string) => call("purge", { collection, id }),
     schedule: (collection: string, at: string, expect: readonly ConsoleDocumentPublishExpectation[]) =>
       call("schedule", { at, collection, expect: expect.map(({ digest, id }) => ({ digest, id })) }),
     unschedule: (collection: string, schedule: string) => call("unschedule", { collection, schedule }),

@@ -297,6 +297,29 @@ describe("agent discovery", () => {
     ])
   })
 
+  it("leaves a route file that ends in .agent.ts to its framework", async () => {
+    const root = await createTempRoot("vitehub-agent-route-file-")
+    await mkdir(join(root, "app", "routes"), { recursive: true })
+    await mkdir(join(root, "src"), { recursive: true })
+    await writeFile(join(root, "app", "routes", "api.agent.ts"), "export async function action() {\n  return Response.json({ default: 1 })\n}\n", "utf8")
+    await writeFile(join(root, "src", "triager.agent.ts"), "export default defineAgent({})\n", "utf8")
+    await writeFile(join(root, "src", "shared.agent.ts"), "export { default } from \"./triager.agent.ts\"\n", "utf8")
+
+    expect(discoverAgentDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["shared", "triager"])
+  })
+
+  it("applies the Agent name limit only to suffix Definitions", async () => {
+    const rootDir = await createTempRoot("vitehub-agent-long-route-")
+    const directory = join(rootDir, "app", "routes", ...Array<string>(6).fill("a".repeat(90)))
+    await mkdir(directory, { recursive: true })
+    const file = join(directory, "api.agent.ts")
+    await writeFile(file, 'export function loader() { return "Use defineAgent()" }')
+    expect(discoverAgentDefinitions({ rootDir })).toEqual([])
+
+    await writeFile(file, "export default {}")
+    expect(() => discoverAgentDefinitions({ rootDir })).toThrow("Agent names cannot exceed 512 characters.")
+  })
+
   it("normalizes file-derived Agent identities", async () => {
     const root = await createTempRoot("vitehub-agent-normalized-name-")
     await writeFileAt(root, "review .agent.ts", "export default {}")
