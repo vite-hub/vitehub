@@ -2219,7 +2219,6 @@ const menuItems = computed(() => [[
 
             <ConsoleSchemaForm
               v-if="mode === 'rich' && hasBody && primaryMetaFields.length"
-              data-export-omit
               v-model="draft.data"
               :schema="collection.schema"
               :only="primaryMetaFields"
@@ -2308,7 +2307,6 @@ const menuItems = computed(() => [[
 
             <ConsoleSchemaForm
               v-if="hasBody && secondaryMetaFields.length"
-              data-export-omit
               v-model="draft.data"
               class="mt-1"
               :schema="collection.schema"
@@ -2333,7 +2331,6 @@ const menuItems = computed(() => [[
               </template>
               <ConsoleSchemaForm
                 v-if="!hasBody"
-                data-export-omit
                 v-show="showBody"
                 v-model="draft.data"
                 :schema="collection.schema"
