@@ -87,15 +87,15 @@ describe("useSchedule()", () => {
     vi.restoreAllMocks()
   })
 
-  it("reports the capabilities of the host and refuses start where it has none", async () => {
+  it.each([["deno", "Deno.cron"], ["aws-lambda", "AWS Lambda"]])("reports capabilities and refuses start on %s", async (host, reason) => {
     installReminder()
     expect(inspectCapabilities(useSchedule("reminder").capabilities)?.driver).toBe("process")
-    vi.stubEnv("VITEHUB_HOST", "deno")
+    vi.stubEnv("VITEHUB_HOST", host)
     const reminder = useSchedule("reminder")
     expect(reminder.capabilities).toMatchObject({ start: false })
     const [error] = await reminder.start({ at: new Date() })
-    expect(error).toMatchObject({ code: "SCHEDULE_OPERATION_UNSUPPORTED", data: { driver: "deno", operation: "start" } })
-    expect(error?.why).toContain("Deno.cron")
+    expect(error).toMatchObject({ code: "SCHEDULE_OPERATION_UNSUPPORTED", data: { driver: host, operation: "start" } })
+    expect(error?.why).toContain(reason)
     for (const call of [reminder.get("x"), reminder.list(), reminder.cancel("x")]) expect((await call)[0]?.code).toBe("SCHEDULE_OPERATION_UNSUPPORTED")
   })
 
