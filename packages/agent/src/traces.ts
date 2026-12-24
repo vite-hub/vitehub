@@ -94,7 +94,8 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
       continue
     }
     const outcome = child ? attributes["agent.invocation.child.status"] : undefined
-    span.status = suffix === "error" || outcome === "failed" ? "error" : suffix === "cancelled" || outcome === "cancelled" ? "cancelled" : "ok"
+    const toolFailed = kind === "tool" && (span.status === "error" || text(attributes["tool.error"]) !== undefined)
+    span.status = toolFailed || suffix === "error" || outcome === "failed" ? "error" : suffix === "cancelled" || outcome === "cancelled" ? "cancelled" : "ok"
     const recorded = child ? count(attributes["agent.invocation.child.durationMs"]) : kind === "tool" ? count(attributes["tool.durationMs"]) : undefined
     const duration = recorded ?? (previous ? Date.parse(observation.timestamp) - Date.parse(span.startedAt) : undefined)
     if (duration !== undefined && Number.isFinite(duration) && duration >= 0) span.durationMs = duration

@@ -12,7 +12,9 @@ describe("agent trace spans", () => {
       entry("agent.tool.finish", 2, record.completedAt, { "step.id": "a", "tool.durationMs": 12 }),
       entry("agent.tool.error", 3, record.completedAt, { "step.id": "b", "tool.durationMs": 34 }),
       entry("agent.tool.finish", 4, record.completedAt, { "step.id": "c" }),
+      entry("agent.tool.finish", 5, record.completedAt, { "step.id": "b", "tool.durationMs": 34 }),
     ])
+    expect(spans[1]?.status).toBe("error")
     expect(spans.map(span => span.durationMs)).toEqual([12, 34, undefined])
   })
 
