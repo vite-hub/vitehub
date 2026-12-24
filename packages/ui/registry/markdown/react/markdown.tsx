@@ -33,6 +33,7 @@ function lazyPart(Part: ComponentType<any>): ComponentType<any> {
 }
 
 const parts = { pre: lazyPart(CodeBlock), img: lazyPart(Image) };
+// SAFETY: comark-ui/react/lazy maps tag names to React components, and the one added entry is a component too.
 const base = { ...lazyComponents, "typeset-styles": DocumentStyles } as Record<string, ComponentType<any>>;
 
 export function Markdown({ value = "", components, plugins, options, streaming = false, className, ...rest }: MarkdownProps) {

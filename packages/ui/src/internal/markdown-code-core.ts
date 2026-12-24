@@ -49,6 +49,7 @@ function classesOf(node: ElementNode): string[] {
 }
 
 function childrenOf(node: ElementNode): Node[] {
+  // SAFETY: Comark serializes an element as [tag, props, ...children], so everything after the first two entries is a node.
   return node.slice(2) as Node[];
 }
 

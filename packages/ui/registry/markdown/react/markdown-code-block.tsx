@@ -23,6 +23,7 @@ function styleOf(value: string): CSSProperties {
     const name = declaration.slice(0, at).trim();
     style[name.startsWith("--") ? name : name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] = declaration.slice(at + 1).trim();
   }
+  // SAFETY: Every key is a custom property or a camelCased CSS name, and every value is a string, which is what CSSProperties holds.
   return style as CSSProperties;
 }
 
@@ -47,6 +48,7 @@ function itemsOf(items: MarkdownCodeView["items"]): ReactNode[] {
 }
 
 export default function MarkdownCodeBlock({ language, filename, numbers, wrap = false, frame, __node }: MarkdownCodeBlockProps) {
+  // SAFETY: Comark serializes an element as [tag, props, ...children], so everything after the first two entries is a node.
   const { items, copied, start } = markdownCodeView(Array.isArray(__node) ? (__node.slice(2) as MarkdownNode[]) : []);
   const title = filename || (frame === "terminal" ? "" : language) || "";
   const copy = <CodeBlockCopyButton value={() => copied} copyLabel="Copy code" />;
