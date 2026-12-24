@@ -29,7 +29,7 @@ describe("ViteHub UI Nuxt module", () => {
     onTestFinished(() => nuxt.close());
     const inlinePatterns: RegExp[] = [];
     nuxt.hook("nitro:config", (config) => {
-      if (Array.isArray(config.noExternals)) {
+      if ("noExternals" in config && Array.isArray(config.noExternals)) {
         for (const entry of config.noExternals)
           if (entry instanceof RegExp) inlinePatterns.push(entry);
       }
