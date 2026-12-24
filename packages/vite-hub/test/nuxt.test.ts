@@ -3954,13 +3954,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect.objectContaining({
         nitro: expect.objectContaining({ preset: "cloudflare_module" }),
         resolve: {
-          alias: [
-            { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
-            { find: "~", replacement: `${tmp}/vitehub-nuxt/app` },
-            { find: "#vitehub/env/public", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs` },
-            { find: "#vitehub/env/server", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs` },
-            { find: "#vitehub/env/description", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs` },
-          ],
+          alias: {
+            "~": `${tmp}/vitehub-nuxt/app`,
+            "#vitehub/env/public": `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs`,
+            "#vitehub/env/server": `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs`,
+            "#vitehub/env/description": `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`,
+          },
         },
         root: `${tmp}/vitehub-nuxt`,
       }),
@@ -5342,6 +5341,29 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       src: resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"),
       mode: "client",
     })
+  })
+
+  it("auto-imports the Flags server helpers only with server/flags.ts, and restarts the dev server when the file comes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-flags-"))
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ host: "node" }, app.nuxt)
+      const config: { imports: { imports: Array<{ from: string, name: string }> } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, flags: config.imports.imports.filter(entry => entry.from === "vite-hub/flags").map(entry => entry.name) }
+    }
+
+    const development = await setup(true)
+    expect(development.flags).toEqual([])
+    await development.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(development.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await mkdir(resolve(root, "server"), { recursive: true })
+    await writeFile(resolve(root, "server/flags.ts"), "export default {}\n")
+    await development.app.runBuilderWatchHook(resolve(root, "server/flags.ts"), "add")
+    expect(development.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup(false)).flags).toEqual(["setFlagChoice", "useFlags"])
   })
 
   it("restarts the dev server when a Sync definition comes or goes, also before server/sync/ exists", async () => {

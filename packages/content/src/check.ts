@@ -141,7 +141,8 @@ export async function parseContentDocuments(name: string, input: ContentSourceIn
     return { manifest: await instance.manifest(), items }
   }
   catch (error) {
-    return error instanceof Error ? error.message : String(error)
+    const reason = Reflect.get(Object(error), "code") === "CONTENT_R0060" ? Reflect.get(Object(error), "cause") : error
+    return reason instanceof Error ? reason.message : String(reason)
   }
   finally {
     await instance.dispose()
@@ -298,8 +299,9 @@ function seoValue(data: Record<string, unknown>, key: string): unknown {
 
 function withTemplate(title: string | undefined, template: string | undefined): string | undefined {
   if (!title || !template?.includes("%s")) return title
-  const around = template.replace("%s", "").trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
-  return around && title.toLowerCase().includes(around.toLowerCase()) ? title : template.replace("%s", title)
+  const parts = template.split("%s")
+  const around = parts.length === 2 && parts.join("").trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+  return around && title.toLowerCase().includes(around.toLowerCase()) ? title : parts.join(title)
 }
 
 function pageUrl(item: ContentFile, pattern: ContentDocumentUrl | undefined): string | null {

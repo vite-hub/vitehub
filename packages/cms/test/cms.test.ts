@@ -325,7 +325,12 @@ describe("hubCms()", () => {
       { label: "Store", value: "blob-database" },
       { label: "Workspace", value: "content" },
       { label: "Access", value: "No policy (all actions denied)" },
+      { label: "Tenants", value: "None" },
     ] }])
+    const byId = await inspect(storeContent.replace("collections: {}", "collections: {}, tenants: true"))
+    expect(byId.fields[0]?.fields).toContainEqual({ label: "Tenants", value: "By id, with content.tenant(id)" })
+    const resolved = await inspect(storeContent.replace("collections: {}", "collections: {}, tenants: { resolve: ({ request }) => new URL(request.url).hostname }"))
+    expect(resolved.fields[0]?.fields).toContainEqual({ label: "Tenants", value: "From each request, with tenants.resolve" })
     const own = await inspect(storeContent.replace("collections: {}", "collections: {}, authorize: cmsContentAuthorize"))
     expect(own.fields[0]?.fields).toContainEqual({ label: "Access", value: "The app's defineContent({ authorize })" })
     const undefinedPolicy = await inspect(storeContent.replace("collections: {}", "collections: {}, authorize: undefined"))
@@ -337,6 +342,7 @@ describe("hubCms()", () => {
     const spread = "const shared = { authorize: () => false }\n" + storeContent
     const spreadPolicy = await inspect(spread.replace("collections: {}", "collections: {}, ...shared, store: {}"))
     expect(spreadPolicy.fields[0]?.fields).toContainEqual({ label: "Access", value: "Indeterminate (object spread may supply authorize)" })
+    expect(spreadPolicy.fields[0]?.fields).toContainEqual({ label: "Tenants", value: "Indeterminate (object spread may supply tenants)" })
     const overriddenSpread = await inspect(spread.replace("collections: {}", "collections: {}, ...shared, store: {}, authorize: undefined"))
     expect(overriddenSpread.fields[0]?.fields).toContainEqual({ label: "Access", value: "No policy (all actions denied)" })
     const plain = await inspect("import { defineContent } from 'vite-hub/content'\nexport default defineContent({ workspace: 'site' })\n")

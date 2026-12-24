@@ -3,6 +3,10 @@ export interface CommentUser {
   id: string
   /** Shown when there is one, else the `id`. */
   name?: string
+  /** Public mention name without `@`. When absent, mentions use the display name or id. */
+  username?: string
+  /** Distinguishes an agent in a directory of people and agents. */
+  kind?: "agent" | "user"
   image?: string
   /**
    * True for a guest that named itself in the browser. Its id starts with `guest:`. Show the name, never trust it:
@@ -177,6 +181,8 @@ export interface CommentMessage {
   actor?: CommentActor
   /** Ids of the users mentioned in `body`. */
   mentions: string[]
+  /** Names as written at send time, keyed by recipient id. Older messages used display names. */
+  mentionNames?: Record<string, string>
   /** Keys of the files that `comments.upload` stored, or that app code stored itself. */
   attachments: string[]
   /** Milliseconds since the epoch. */

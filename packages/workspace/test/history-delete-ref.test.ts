@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
-import { homedir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -16,6 +15,7 @@ import { createFakeGitHub } from "./fake-github.ts"
 import { blobError } from "../../blob/src/errors.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
+import { homeTempBase, tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -32,9 +32,7 @@ afterEach(async () => {
 })
 
 async function historyDatabase() {
-  await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
-  const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-delete-ref-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const root = await tempDir("workspace-delete-ref-", homeTempBase)
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
   cleanup.push(() => client.close())
   const database = drizzle({ client })

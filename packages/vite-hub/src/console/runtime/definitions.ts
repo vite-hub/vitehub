@@ -114,6 +114,7 @@ export type ConsoleSectionView =
   | { kind: "console-app", notice: string }
   | { kind: "auth-management"; notice: string }
   | { kind: "webhooks", notice: string, personalOnly?: boolean, personalReadOnly?: boolean }
+  | { kind: "analytics", notice: string }
   | { kind: "definition-catalog", notice: string }
   | { kind: "workspace-browser", notice: string }
   | { columns: readonly ConsoleRecordColumn[], kind: "record-table", notice: string }
@@ -191,7 +192,7 @@ function parseConsoleDocumentComponents(value: unknown): ConsoleDocumentComponen
 }
 
 /** A view that the Console renders for a section page. It mirrors `ViteHubConsoleSectionPageView`. */
-export type ConsoleSectionPageView = { kind: "console-app" } | { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "media-library" }
+export type ConsoleSectionPageView = { kind: "console-app" } | { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "document-trash" } | { kind: "media-library" }
 
 /**
  * A page next to the main view of a section. It mirrors `ViteHubConsoleSectionPage` after the host dropped the pages
@@ -223,9 +224,10 @@ export type ConsoleSectionContent =
   | { kind: "operation-view" }
   | { kind: "auth-management" }
   | { kind: "webhooks" }
+  | { kind: "analytics" }
   | { definitions: readonly ConsoleDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ConsoleRecord[] }
-  | { collections: readonly ConsoleDocumentCollection[], kind: "document-editor", setup?: ConsoleDocumentSetup }
+  | { collections: readonly ConsoleDocumentCollection[], kind: "document-editor", setup?: ConsoleDocumentSetup, tenants?: readonly string[] }
 
 /** A fix that the owner names for a feature the project lacks. It mirrors `ViteHubConsoleDocumentHint`. */
 export interface ConsoleDocumentHint {
@@ -365,6 +367,7 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
   }
   if (
     view.kind === "console-app" ||
+    view.kind === "analytics" ||
     view.kind === "auth-management" ||
     view.kind === "definition-catalog" ||
     view.kind === "document-editor" ||
@@ -381,7 +384,7 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
   return { columns, kind: "record-table", notice: view.notice }
 }
 
-const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["console-app", "document-dashboard", "document-settings", "media-library"])
+const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["console-app", "document-dashboard", "document-settings", "document-trash", "media-library"])
 const pageIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 function parseConsoleSectionPages(value: unknown, kind: ConsoleSectionView["kind"]): ConsoleSectionPage[] {
@@ -531,10 +534,12 @@ export function parseConsoleSectionContent(value: unknown, section: string): Con
   if (source?.section !== section) return undefined
   if (source.kind === "auth-management") return { kind: "auth-management" };
   if (source.kind === "webhooks") return { kind: "webhooks" }
+  if (source.kind === "analytics") return { kind: "analytics" }
   if (source.kind === "document-editor") {
     if (!Array.isArray(source.collections)) return undefined
     const setup = parseConsoleDocumentSetup(source.setup)
-    return setup ? { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor", setup } : { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor" }
+    const tenants = Array.isArray(source.tenants) && source.tenants.length && source.tenants.every(text) ? [...source.tenants] : undefined
+    return { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor", ...setup ? { setup } : {}, ...tenants ? { tenants } : {} }
   }
   if (source.kind === "console-app") return { kind: "console-app" }
   if (source.kind === "operation-view") return { kind: "operation-view" }

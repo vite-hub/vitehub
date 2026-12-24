@@ -1,9 +1,6 @@
-import type { ChoicesInputSource } from "../../src/headless/choices-input.ts";
-
 export type FilterSearchSize = "xs" | "sm" | "md" | "lg";
 
-export interface FilterSearchProps {
-  choices: ChoicesInputSource;
+export interface FilterSearchOptions {
   label?: string;
   clearLabel?: string;
   placeholder?: string;

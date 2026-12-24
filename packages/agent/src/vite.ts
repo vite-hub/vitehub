@@ -106,7 +106,7 @@ import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { CloudflareAgentStateMigration, CloudflareAgentStateRollupTarget, CloudflareAgentStateTarget } from "./cloudflare.ts"
 import type { AgentOptions, AgentSqlStateProviderOptions, DiscoveredAgentDefinition, ResolvedAgentModuleOptions } from "./types.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { chatgptWithoutConnectionsSource, standaloneChannelDriverSource } from "./generated-sources.injected.ts"
+import { chatgptWithoutConnectionsSource, excludedGatewayProviderSources, standaloneChannelDriverSource } from "./generated-sources.injected.ts"
 
 interface AgentCliContributingPlugin {
   vitehub?: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
@@ -249,6 +249,7 @@ const optionalNetlifyAgentBundleExternals = [
   "vitest/*",
 ]
 
+const excludedGatewayProviderPrefix = "\0vitehub-agent:excluded-gateway-provider:"
 const chatgptModelProvider = "@ai-sdk/openai"
 const chatgptModelProviderWithoutConnections = "\0vitehub-agent:chatgpt-model-provider-without-connections"
 
@@ -258,12 +259,17 @@ function isAgentModule(importer: string | undefined): boolean {
   return normalized.includes("/node_modules/@vite-hub/agent/") || normalized.startsWith(agentPackageRoot)
 }
 
+function isGatewaysModule(importer: string | undefined): boolean {
+  if (!importer) return false
+  const normalized = importer.replace(/\\/g, "/")
+  return normalized.includes("/node_modules/@vite-hub/gateways/") || normalized.startsWith(gatewaysPackageRoot)
+}
+
 function isAgentPackageImporter(importer: string | undefined): boolean {
   if (!importer) return false
   const normalized = importer.replace(/\\/g, "/")
   return isAgentModule(importer)
-    || normalized.includes("/node_modules/@vite-hub/gateways/")
-    || normalized.startsWith(gatewaysPackageRoot)
+    || isGatewaysModule(importer)
     || normalized.includes("/node_modules/@vite-hub/channels/")
     || normalized.startsWith(channelsPackageRoot)
 }
@@ -706,6 +712,10 @@ type GeneratedLibsqlAgentStateOptions = Pick<AgentSqlStateProviderOptions, "jour
 }
 
 const defaultLocalAgentStateUrl = "file:.vitehub/data/agent-state.sqlite"
+
+function isFrameworkHostPassThrough(handler: Record<string, unknown>): boolean {
+  return typeof handler.handler === "string" && /[\\/]\.vitehub[\\/]framework[\\/]pass\.ts$/.test(handler.handler)
+}
 
 function readStringField(value: unknown, field: "host" | "preset"): string | undefined {
   return isRuntimeRecord(value) && typeof value[field] === "string" ? value[field] : undefined
@@ -3134,7 +3144,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     },
     resolveId: {
       order: "pre",
-      filter: { id: /^(?:@vite-hub\/kv|@ai-sdk\/openai|advocaat)$/ },
+      filter: { id: /^(?:@vite-hub\/kv|@ai-sdk\/(?:openai(?:-compatible)?|anthropic)|advocaat)$/ },
       async handler(source, importer, options) {
         if (source === "@vite-hub/kv" && isAgentPackageImporter(importer)) {
           if (!resolved?.plugins.some(plugin => plugin.name === "@vite-hub/kv/vite")) return { external: true, id: source }
@@ -3145,6 +3155,11 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           if (resolved && !connections) return chatgptModelProviderWithoutConnections
           return
         }
+        const providers = agent?.models?.providers
+        if (resolved?.command === "build" && providers && excludedGatewayProviderSources.has(source) && isGatewaysModule(importer)) {
+          if (!providers.some(name => source === `@ai-sdk/${name}`)) return excludedGatewayProviderPrefix + source
+          return
+        }
         if (source !== optionalAskDriverPeer || !isAgentPackageImporter(importer)) return
         return await this.resolve(source, importer, { ...options, skipSelf: true }) ?? { external: true, id: source }
       },
@@ -3153,6 +3168,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (id === chatgptModelProviderWithoutConnections) {
         return chatgptWithoutConnectionsSource
       }
+      if (id.startsWith(excludedGatewayProviderPrefix)) return excludedGatewayProviderSources.get(id.slice(excludedGatewayProviderPrefix.length))
       return packageLoading.load(id, this.environment?.name)
     },
     async configureServer(server) {
@@ -3524,7 +3540,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         : cloneNitroConfig((config as { nitro?: unknown }).nitro)
       if (resolved && hasHostedAgents && !denoOutput && Object.keys(webhookAliases).length) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).filter(handler => !isFrameworkHostPassThrough(handler)).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         for (const [path, target] of Object.entries(webhookAliases)) {
           if (typeof target?.agent !== "string" || !target.agent.trim() || typeof target?.webhook !== "string" || !target.webhook.trim()) {
             throw agentDiagnostics.AGENT_WEBHOOK_ALIAS_TARGET_INVALID()
@@ -3535,7 +3551,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       if (installPreparation && resolved && resolved.preparation) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).filter(handler => !isFrameworkHostPassThrough(handler)).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         const preparationHandler = nitroHandlers.find(handler => handler.handler === join(generatedRoot, generatedAgentPreparationHandler))!
         preparationHandler.route = validateAgentStaticRoute(preparationHandler.route, [
           ...routes,
@@ -3545,7 +3561,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       if (devNitroHandlers.length) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).filter(handler => !isFrameworkHostPassThrough(handler)).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         for (const handler of devNitroHandlers) {
           handler.route = validateAgentStaticRoute(handler.route, [
             ...routes,

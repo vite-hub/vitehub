@@ -25,12 +25,14 @@ import type {
   ResolvedVercelBlobStoreConfig,
   GcsBlobStoreConfig,
   S3BlobStoreConfig,
+  SupabaseBlobStoreConfig,
   VercelBlobStoreConfig,
   BlobServeOptions,
 } from "./types.ts"
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { readBlobDownloadTimeout } from "./internal/download-timeout.ts"
+import { assertAzureIdentityOptions } from "./internal/azure-identity-options.ts"
 import { KEYLESS_S3_MAX_EXPIRES_IN } from "./internal/keyless-store.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 import { assertSeparateStoreLocations } from "./store-locations.ts"
@@ -64,9 +66,9 @@ interface BlobDriverOptions {
   secrets: Record<string, string>
 }
 
-const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> = {
+const BLOB_DRIVER_OPTIONS: Record<ResolvedBlobStoreConfig["driver"], BlobDriverOptions> = {
   azure: {
-    options: ["accountName", "container", "endpoint", "publicBaseUrl"],
+    options: ["accountName", "clientId", "container", "endpoint", "publicBaseUrl", "tenantId"],
     secrets: { accountKey: "AZURE_STORAGE_KEY", connectionString: "AZURE_STORAGE_CONNECTION_STRING", sasToken: "AZURE_STORAGE_SAS_TOKEN" },
   },
   "cloudflare": { ...S3_COMPATIBLE_OPTIONS("R2"), options: ["accountId", "binding", "bucketName", "jurisdiction", "publicBaseUrl"] },
@@ -143,7 +145,7 @@ function hideConfiguredSecrets(
   }
   if (!Object.keys(secretEnv).length) return store
   // SAFETY: Only string options of the same driver changed to the mask, so the store keeps its driver-specific shape.
-  return { ...hidden, secretEnv } as ResolvedBlobStoreConfig
+  return { ...hidden, secretEnv: { ...store.secretEnv, ...secretEnv } } as ResolvedBlobStoreConfig
 }
 
 /** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_RUNTIME_ENV_MISSING`. */
@@ -320,6 +322,27 @@ export function hasS3BlobEnv(env: Record<string, string | undefined>): boolean {
   return resolveS3EnvStore(env) !== undefined
 }
 
+function resolveSupabaseStore(store: SupabaseBlobStoreConfig, env: Record<string, string | undefined>, path: string): S3BlobStoreConfig & ResolvedBlobStoreSecrets {
+  const project = readEnv(env, "SUPABASE_URL")?.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co\/?$/)?.[1]
+  const endpoint = trimmed(store.endpoint) ?? readEnv(env, "SUPABASE_S3_ENDPOINT") ?? (project && `https://${project}.storage.supabase.co/storage/v1/s3`)
+  const region = trimmed(store.region) ?? readEnv(env, "SUPABASE_S3_REGION")
+  const bucket = trimmed(store.bucket)
+  const invalid = (setting: string) => blobErrorDiagnostics.BLOB_SUPABASE_CONFIG_INVALID({ message: `${path} needs a Supabase Storage ${setting}.` })
+  if (!bucket) throw invalid("bucket")
+  if (!endpoint || !URL.canParse(endpoint) || !/^https?:/.test(endpoint)) throw invalid("S3 endpoint (SUPABASE_S3_ENDPOINT)")
+  if (!region) throw invalid("region (SUPABASE_S3_REGION)")
+  return {
+    ...store,
+    bucket,
+    credentials: { accessKeyId: MASKED_BLOB_RUNTIME_VALUE, secretAccessKey: MASKED_BLOB_RUNTIME_VALUE },
+    driver: "s3",
+    endpoint,
+    forcePathStyle: true,
+    region,
+    secretEnv: { "credentials.accessKeyId": "SUPABASE_S3_ACCESS_KEY_ID", "credentials.secretAccessKey": "SUPABASE_S3_SECRET_ACCESS_KEY" },
+  }
+}
+
 function assertS3CredentialsShape(store: S3BlobStoreConfig, path: string): void {
   for (const option of ["accessKeyId", "secretAccessKey", "sessionToken"]) {
     if (!Object.hasOwn(store, option)) continue
@@ -371,6 +394,8 @@ function resolveExplicitStore(
       return resolveNetlifyStore(store)
     case "vercel":
       return resolveVercelStore(store, env, served, path)
+    case "supabase":
+      return resolveSupabaseStore(store, env, path)
     case "s3":
       assertS3CredentialsShape(store, path)
       assertKeylessOptions(store, path)
@@ -379,6 +404,7 @@ function resolveExplicitStore(
       assertKeylessOptions(store, path)
       return store
     case "azure":
+      assertAzureIdentityOptions(store, path)
       return store
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
@@ -389,13 +415,14 @@ function resolveExplicitStore(
 }
 
 const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = {
-  "azure": ["accountKey", "accountName", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "sasToken"],
+  "azure": ["accountKey", "accountName", "clientId", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "managedIdentity", "publicBaseUrl", "sasToken", "tenantId"],
   "cloudflare": ["accessKeyId", "accountId", "binding", "bucketName", "defaultUrlExpiresIn", "jurisdiction", "publicBaseUrl", "secretAccessKey"],
   "fs": ["base", "urlBaseUrl"],
   "gcs": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "keyFilename", "projectId", "publicBaseUrl", "serviceAccount", "workloadIdentityProvider"],
   "minio": ["accessKeyId", "bucket", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "secretAccessKey"],
   "netlify-blobs": ["consistency", "deployScoped", "name", "siteID", "token"],
   "s3": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "roleArn"],
+  "supabase": ["bucket", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "region"],
   "vercel": ["access", "allowOverwrite", "downloadTimeout", "token"],
 }
 
@@ -662,6 +689,17 @@ export function normalizeBlobOptions(
   }
 
   return inferred("fs", () => resolveFsStore({}, env))
+}
+
+/**
+ * The stores that a build reads while a framework prerenders in plain Node: a filesystem store as the app set it, and
+ * the local folder in place of a hosted store. A build never calls a hosted store.
+ */
+export function prerenderBlobOptions(config: ResolvedBlobModuleOptions, env: Record<string, string | undefined> = process.env): ResolvedBlobModuleOptions {
+  const local = (store: ResolvedBlobStoreConfig, name?: string) => store.driver === "fs" ? store : resolveFsStore({}, env, name)
+  const stores = config.stores && Object.fromEntries(Object.entries(config.stores).map(([name, store]) => [name, local(store, name)]))
+  if (stores) assertSeparateStoreLocations(stores, env, MASKED_BLOB_RUNTIME_VALUE)
+  return { ...config, store: local(config.store), ...(stores ? { stores } : {}) }
 }
 
 export function warnVercelBlobFallback(
