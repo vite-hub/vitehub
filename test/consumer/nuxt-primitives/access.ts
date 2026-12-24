@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
+import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
@@ -170,6 +171,24 @@ export const access: PrimitiveRow[] = [
         text: true,
         to: true,
       })
+    },
+  },
+  {
+    id: "flags",
+    packages: ["@vite-hub/flags", "@vite-hub/database"],
+    files: {
+      "server/flags.ts": `
+        import { defineFlags } from "vite-hub/flags"
+
+        export default defineFlags({
+          newEditor: { default: true, public: true },
+          fastImport: { default: true },
+        })
+      `,
+      "server/databases/default/migrations/20261125000059_primitive_flags/migration.sql": migration(flagsTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/_vitehub/flags"), { flags: { newEditor: true }, signedIn: false })
     },
   },
   {
