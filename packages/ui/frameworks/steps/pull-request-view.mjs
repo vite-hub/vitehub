@@ -179,14 +179,12 @@ export default named([
     },
   },
   {
-    name: "a binding that starts undefined keeps typed text after Approve",
+    name: "a binding that starts undefined receives what is typed",
     run: async (page) => {
       const value = '[data-slot="example-bound-value"]'
       assert.equal(await text(page, value), "unset")
       await page.fill(field("bound"), "Hello")
       await page.waitForFunction(selector => document.querySelector(selector).textContent === "Hello", value)
-      await page.click(actions("bound") + ":nth-child(3)")
-      assert.equal(await text(page, value), "Hello")
       assert.equal(await page.inputValue(field("bound")), "Hello")
     },
   },

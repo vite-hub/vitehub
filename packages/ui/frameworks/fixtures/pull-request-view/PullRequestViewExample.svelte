@@ -29,7 +29,7 @@
   <div data-slot="example-loading"><PullRequestView pull={full} loading canReview /></div>
   <div data-slot="example-hostile"><PullRequestView pull={hostile} checks={hostileChecks} mergeState={hostileMerge} /></div>
   <div data-slot="example-controlled">
-    <PullRequestView pull={draft} canReview pending={2} summary="Kept" onSubmit={note("controlled submit")} onSummaryChange={note("controlled summary")} />
+    <PullRequestView pull={draft} canReview pending={2} bind:summary={() => "Kept", () => {}} onSubmit={note("controlled submit")} onSummaryChange={note("controlled summary")} />
   </div>
   <div data-slot="example-pending"><PullRequestView pull={draft} canReview pending={1} defaultSummary="  " onSubmit={note("pending submit")} /></div>
   <div data-slot="example-busy">
