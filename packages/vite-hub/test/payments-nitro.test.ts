@@ -102,9 +102,10 @@ it("takes a payment on the local driver, applies signed Stripe events once, and 
       const response = await fetchDev("/buy", { body: JSON.stringify({ order: id }), headers: { "content-type": "application/json" }, method: "POST" })
       expect(response.status, await response.clone().text()).toBe(200)
       const checkout = await response.json() as { session: string, url: string }
-      expect(checkout.url.startsWith(`/_vitehub/payments/local/${checkout.session}?`)).toBe(true)
+      const local = new URL(checkout.url)
+      expect(`${local.origin}${local.pathname}`).toBe(`http://shop.test/_vitehub/payments/local/${checkout.session}`)
       sessions[id] = checkout.session
-      urls[id] = checkout.url
+      urls[id] = `${local.pathname}${local.search}`
     }
 
     const page = await fetchDev(urls.book)

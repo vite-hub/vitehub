@@ -270,7 +270,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
         user: sql`case when ${t.forgottenAt} is null then ${payer.user} end`,
         updatedAt: now,
       })
-        .where(and(eq(t.order, order), eq(t.checkoutAttempt, attempt), eq(t.status, "open"), or(isNull(t.session), eq(t.session, session.id)))).returning({ order: t.order }))
+        .where(and(eq(t.order, order), eq(t.checkoutAttempt, attempt), eq(t.status, "open"), isNull(t.session))).returning({ order: t.order }))
     }),
     processing: (session, now) => guarded("mark a payment as processing", async () => {
       const t = table()
