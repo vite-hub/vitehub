@@ -339,7 +339,9 @@ function revealBlock(page = shownDocument()): void {
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
   const candidates = Array.from(page.querySelectorAll<HTMLElement>("[data-content-field]")).filter(item => item.getClientRects().length);
   for (const text of props.block.text) {
-    const target = candidates.find(item => normalize(item.textContent) === normalize(text));
+    const wanted = normalize(text);
+    const matches = candidates.filter(item => normalize(item.textContent) === wanted);
+    const target = matches.length === 1 ? matches[0] : undefined;
     if (!target) continue;
     revealed = props.block;
     target.scrollIntoView({ block: "center" });

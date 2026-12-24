@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path"
 
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff"
 
-import { findViteHubDevServerUrl, hasCliJsonFlag, readCliCommandArgs, readCliOptionValue } from "@vite-hub/internal/cli"
+import { askOnTerminal, findViteHubDevServerUrl, hasCliJsonFlag, readCliCommandArgs, readCliOptionValue } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -600,10 +600,11 @@ async function runInfer(parsed: ParsedContentArgs, context: ContentCliContext): 
   }
 }
 
-function failureOf(error: unknown): ContentCliFailure {
+function failureOf(error: unknown, includeDetails = false): ContentCliFailure {
   const failure: ContentCliFailure = { message: error instanceof Error ? error.message : String(error) }
   if (isRecord(error) && String(error.code) === error.code) failure.code = error.code
   if (isRecord(error) && String(error.fix) === error.fix) failure.fix = error.fix
+  if (includeDetails && isRecord(error) && error.details !== undefined) failure.details = error.details
   return failure
 }
 
@@ -730,14 +731,7 @@ function writePublishFailure(parsed: Pick<ParsedContentArgs, "json">, context: C
 
 async function defaultConfirm(question: string): Promise<boolean | undefined> {
   if (!process.stdin.isTTY) return
-  const { createInterface } = await import("node:readline/promises")
-  const readline = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/i.test((await readline.question(question)).trim())
-  }
-  finally {
-    readline.close()
-  }
+  return await askOnTerminal(question)
 }
 
 function defaultEditor(env: NodeJS.ProcessEnv): ((file: string) => Promise<void>) | undefined {
@@ -893,9 +887,20 @@ function writeSaveFailure(parsed: Pick<ParsedContentArgs, "json">, context: Cont
   return 1
 }
 
+function documentTarget(parsed: ParsedContentArgs): { collection: string, id?: string } {
+  return { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
+}
+
+function writeFlags(parsed: ParsedContentArgs): { lease?: "override", message?: string } {
+  return {
+    ...(parsed.message === undefined ? {} : { message: parsed.message }),
+    ...(parsed.overrideLease ? { lease: "override" as const } : {}),
+  }
+}
+
 async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall, options: ContentCliOptions): Promise<number> {
-  const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
-  const save = { ...target, ...(parsed.message === undefined ? {} : { message: parsed.message }), ...(parsed.overrideLease ? { lease: "override" as const } : {}) }
+  const target = documentTarget(parsed)
+  const save = { ...target, ...writeFlags(parsed) }
   let text: string
   let ifDigest: string | null | undefined
   let document = `${target.collection}${target.id === undefined ? "" : `/${target.id}`}`
@@ -962,19 +967,14 @@ async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, ca
 }
 
 async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall, options: ContentCliOptions): Promise<number> {
-  const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
+  const target = documentTarget(parsed)
   const shown = await call("show", target)
   if (shown.failure) return writeFailure(parsed, context, shown.failure)
   const document = `${shown.result.collection}/${shown.result.id}`
   if (!parsed.yes && !parsed.json) context.stderr.write(`Delete ${document} from the draft. The next publish deletes it from the site.\n`)
   const declined = await confirmWrite(parsed, context, options, "Delete")
   if (declined !== undefined) return declined
-  const removed = await call("remove", {
-    ...target,
-    ifDigest: shown.result.digest,
-    ...(parsed.message === undefined ? {} : { message: parsed.message }),
-    ...(parsed.overrideLease ? { lease: "override" } : {}),
-  })
+  const removed = await call("remove", { ...target, ifDigest: shown.result.digest, ...writeFlags(parsed) })
   if (removed.failure) return writeSaveFailure(parsed, context, removed.failure, document, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(removed.result, null, 2)}\n`)
   else context.stdout.write(`Deleted ${document} from the draft. Publish to delete it from the site.\n`)
@@ -985,14 +985,7 @@ async function runRename(parsed: ParsedContentArgs, context: ContentCliContext, 
   const shown = await call("show", { collection: parsed.collection, id: parsed.id })
   if (shown.failure) return writeFailure(parsed, context, shown.failure)
   const from = `${shown.result.collection}/${shown.result.id}`
-  const renamed = await call("rename", {
-    collection: shown.result.collection,
-    id: shown.result.id,
-    ifDigest: shown.result.digest,
-    to: parsed.to,
-    ...(parsed.message === undefined ? {} : { message: parsed.message }),
-    ...(parsed.overrideLease ? { lease: "override" } : {}),
-  })
+  const renamed = await call("rename", { collection: shown.result.collection, id: shown.result.id, ifDigest: shown.result.digest, to: parsed.to, ...writeFlags(parsed) })
   if (renamed.failure) return writeSaveFailure(parsed, context, renamed.failure, from, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(renamed.result, null, 2)}\n`)
   else context.stdout.write(`Renamed ${from} to ${renamed.result.collection}/${renamed.result.id} on the draft. The site keeps the old URL until you publish.\n`)
@@ -1000,17 +993,15 @@ async function runRename(parsed: ParsedContentArgs, context: ContentCliContext, 
 }
 
 async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
-  const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
+  const target = documentTarget(parsed)
   const shown = parsed.revision === undefined ? undefined : await call("show", { ...target, create: true })
   if (shown?.failure) return writeFailure(parsed, context, shown.failure)
   const document = shown?.result ? `${shown.result.collection}/${shown.result.id}` : `${target.collection}/${target.id ?? ""}`
   const restored = await call("restore", {
     ...target,
     ...(parsed.locale === undefined ? {} : { locale: parsed.locale }),
-    ...(shown?.result ? { ifDigest: shown.result.digest } : {}),
-    ...(parsed.revision === undefined ? {} : { revision: parsed.revision }),
-    ...(parsed.message === undefined ? {} : { message: parsed.message }),
-    ...(parsed.overrideLease ? { lease: "override" } : {}),
+    ...(shown?.result ? { ifDigest: shown.result.digest, revision: parsed.revision } : {}),
+    ...writeFlags(parsed),
   })
   if (restored.failure) return writeSaveFailure(parsed, context, restored.failure, document, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(restored.result, null, 2)}\n`)
@@ -1041,9 +1032,7 @@ async function runPreviewComment(parsed: ParsedContentArgs, context: ContentCliC
     posted = await postContentPreviewComment(body, { repo: result.repo, pull: result.pull.number, token, fetch: context.fetch ?? globalThis.fetch })
   }
   catch (error) {
-    const code: unknown = Reflect.get(Object(error), "code")
-    const fix: unknown = Reflect.get(Object(error), "fix")
-    return writeFailure(parsed, context, { message: error instanceof Error ? error.message : String(error), ...(String(code) === code ? { code } : {}), ...(String(fix) === fix ? { fix } : {}) })
+    return writeFailure(parsed, context, failureOf(error))
   }
   if (parsed.json) context.stdout.write(`${JSON.stringify({ ...result, comment: body, posted }, null, 2)}\n`)
   else context.stdout.write(`${posted.action === "updated" ? "Updated" : "Created"} the preview comment with ${plural(result.pages.length, "page")}: ${posted.url}\n`)
@@ -1065,12 +1054,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     parsed = parseArgs(command, args)
   }
   catch (error) {
-    if (hasCliJsonFlag(args)) {
-      const failure: ContentCliFailure = { message: error instanceof Error ? error.message : String(error) }
-      if (isRecord(error) && String(error.code) === error.code) failure.code = error.code
-      if (isRecord(error) && error.details !== undefined) failure.details = error.details
-      return writeFailure({ json: true }, context, failure)
-    }
+    if (hasCliJsonFlag(args)) return writeFailure({ json: true }, context, failureOf(error, true))
     context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
     writeUsage(command, context.stderr)
     return 1
@@ -1104,6 +1088,17 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     return { result: result.output as ContentDevResults[TOperation] }
   }
   const print = (result: unknown) => context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  const callAndPrint = async <TOperation extends ContentDevOperation>(
+    operation: TOperation,
+    input: ContentDevRequestOptions,
+    render: (result: ContentDevResults[TOperation]) => void,
+  ): Promise<number> => {
+    const { failure, result } = await call(operation, input)
+    if (failure) return writeFailure(parsed, context, failure)
+    if (parsed.json) print(result)
+    else render(result)
+    return 0
+  }
   switch (command.name) {
     case "export":
     case "load": {
@@ -1144,13 +1139,6 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (failure) return writeFailure(parsed, context, failure)
       return writeCheck(result, parsed, context)
     }
-    case "head": {
-      const { failure, result } = await call("head", parsed.source === undefined ? {} : { source: parsed.source })
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeHeads(result, context)
-      return 0
-    }
     case "diff": {
       const { failure, result } = await call("diff", requestBody(parsed))
       if (failure) return writeFailure(parsed, context, failure)
@@ -1160,102 +1148,41 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       else context.stdout.write(patch)
       return 0
     }
-    case "share": {
-      const { failure, result } = await call("share", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else context.stdout.write(`${result.url}\n`)
-      return 0
-    }
-    case "get": {
-      const { failure, result } = await call("show", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else {
+    case "head":
+      return await callAndPrint("head", parsed.source === undefined ? {} : { source: parsed.source }, result => writeHeads(result, context))
+    case "share":
+      return await callAndPrint("share", requestBody(parsed), result => context.stdout.write(`${result.url}\n`))
+    case "get":
+      return await callAndPrint("show", requestBody(parsed), (result) => {
         context.stdout.write(result.text)
         if (result.issues?.length) {
           context.stderr.write([`${result.collection}/${result.id} has ${plural(result.issues.length, "field issue")} on ${result.ref}:`, ...issueLines(result.issues), ""].join("\n"))
         }
-      }
-      return 0
-    }
-    case "unschedule": {
-      const { failure, result } = await call("unschedule", { schedule: parsed.schedule })
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else context.stdout.write(`Removed schedule ${result.schedule}. Nothing it named was published.\n`)
-      return 0
-    }
-    case "sitemap": {
-      const { failure, result } = await call("sitemap", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeSitemap(result, parsed, context)
-      return 0
-    }
-    case "schema": {
-      const { failure, result } = await call("schema", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeSchema(result, context)
-      return 0
-    }
-    case "collections": {
-      const { failure, result } = await call("collections", {})
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeCollections(result, context)
-      return 0
-    }
-    case "tenants": {
-      const { failure, result } = await call("tenants", {})
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else for (const tenant of result.tenants) context.stdout.write(`${tenant}\n`)
-      return 0
-    }
-    case "list": {
-      const { failure, result } = await call("list", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeList(result, context)
-      return 0
-    }
-    case "status": {
-      const { failure, result } = await call("status", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeStatus(result, context)
-      return 0
-    }
-    case "revisions": {
-      const { failure, result } = await call("revisions", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeRevisions(result, context)
-      return 0
-    }
-    case "trash": {
-      const { failure, result } = await call("trash", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeTrash(result, context)
-      return 0
-    }
-    case "purge": {
-      const { failure, result } = await call("purge", { ...requestBody(parsed), ...(parsed.olderThan === undefined ? {} : { olderThan: parsed.olderThan }) })
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writePurged(result, context)
-      return 0
-    }
-    case "scheduled": {
-      const { failure, result } = await call("schedules", requestBody(parsed))
-      if (failure) return writeFailure(parsed, context, failure)
-      if (parsed.json) print(result)
-      else writeSchedules(result, context)
-      return 0
-    }
+      })
+    case "unschedule":
+      return await callAndPrint("unschedule", { schedule: parsed.schedule }, result => context.stdout.write(`Removed schedule ${result.schedule}. Nothing it named was published.\n`))
+    case "sitemap":
+      return await callAndPrint("sitemap", requestBody(parsed), result => writeSitemap(result, parsed, context))
+    case "schema":
+      return await callAndPrint("schema", requestBody(parsed), result => writeSchema(result, context))
+    case "collections":
+      return await callAndPrint("collections", {}, result => writeCollections(result, context))
+    case "tenants":
+      return await callAndPrint("tenants", {}, (result) => {
+        for (const tenant of result.tenants) context.stdout.write(`${tenant}\n`)
+      })
+    case "list":
+      return await callAndPrint("list", requestBody(parsed), result => writeList(result, context))
+    case "status":
+      return await callAndPrint("status", requestBody(parsed), result => writeStatus(result, context))
+    case "revisions":
+      return await callAndPrint("revisions", requestBody(parsed), result => writeRevisions(result, context))
+    case "trash":
+      return await callAndPrint("trash", requestBody(parsed), result => writeTrash(result, context))
+    case "purge":
+      return await callAndPrint("purge", { ...requestBody(parsed), ...(parsed.olderThan === undefined ? {} : { olderThan: parsed.olderThan }) }, result => writePurged(result, context))
+    case "scheduled":
+      return await callAndPrint("schedules", requestBody(parsed), result => writeSchedules(result, context))
   }
 }
 

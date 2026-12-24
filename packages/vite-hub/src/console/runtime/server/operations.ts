@@ -106,11 +106,11 @@ const definitionsList = defineConsoleOperation({
 
 const projectGet = defineConsoleOperation({
   description: "Read the project: its name, the vite-hub version, the time and Git commit of its production build, its open Comments threads, and the sections and operations that this access may use.",
-  input: v.strictObject({}),
+  input: v.strictObject({ reference: v.optional(v.boolean()) }),
   kind: "read",
   mcp: { catalog: true },
   name: "project.get",
-  run: async (_input, ctx) => (await import("./project.ts")).readConsoleProject(ctx, { navigation: ctx.caller === "ui" }),
+  run: async ({ reference }, ctx) => (await import("./project.ts")).readConsoleProject(ctx, { navigation: ctx.caller === "ui", ...(reference ? { reference } : {}) }),
   section: false,
 })
 

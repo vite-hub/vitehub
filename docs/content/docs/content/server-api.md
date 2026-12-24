@@ -111,7 +111,7 @@ export const getPost = defineCachedFunction(
 
 `content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
 
-Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (id: string) => `${content.tenants.current() ?? ""}:${id}` ``.
+Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (id: string) => `${content.tenants.current() ?? ""}:${id}` ``. For a page cached by a route rule, name that header in the rule: `cache: { varies: ["x-tenant"] }`.
 
 ### Types
 
@@ -163,7 +163,9 @@ export default defineEventHandler(async (event) => {
 | `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
-| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
+| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/configure#base-documents-in-every-tenant) for that tenant instead. |
+| `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/configure#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
+| `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts, base }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
 | `posts.trash()`, `content.trash()` | Documents removed from `draft` and not back on it, as `{ collection, id, locale?, path, revision, removedAt, published, metadata? }`, sorted by path, also after the deletion is published. `content.trash()` lists every collection. The list has no pages, so call `purgeTrash()` regularly. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. |
@@ -171,7 +173,7 @@ export default defineEventHandler(async (event) => {
 | `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
 | `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
 | `content.restore`, `content.trash`, `content.purge` operations | The [CLI](/docs/content/cli#the-trash), MCP, and agents call them. `content.trash` takes an optional `collection`, and `content.restore` takes an optional `revision`. `content.purge` takes a `collection` and an `id`, or `olderThan`, and is refused without the permission to publish. Each takes an optional `tenant`. |
-| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
+| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. In a tenant, each document of a collection with `tenants: 'override'` also has `origin` and `hidden`, and a base document has `base: { digest, changed }`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
 | `posts.routable`, `posts.seo` | Whether documents have a [`url`](/docs/content/seo#document-urls), and the name of the `seo()` field, if any. |
@@ -287,6 +289,7 @@ await posts.remove('old-post')
 | --- | --- |
 | `ifDigest` | The `draft` digest you edited. `null` requires that the document does not exist yet. Omit it to overwrite the draft. |
 | `ifPublishedDigest` | The `published` digest you reviewed, or `null` if absent. On the GitHub store, it replaces the document's publish base after you reapply your edit to the published version. A changed published ref refuses the save. `ifDigest` still protects the draft on its own. |
+| `ifBaseDigest` | In a tenant, the digest of the [base document](/docs/cms/configure#base-documents-in-every-tenant) you reviewed, such as the `base` of a `rebase()` conflict. The save records it as the base of the override. A changed base document refuses the save. |
 | `message` | Revision message. Defaults to one such as `Save posts/hello`. |
 | `metadata` | JSON-safe revision metadata, such as the author. Content reserves the `content` key. |
 | `session` | The caller's [session](/docs/content/editing-together) token. Its own edit lease does not block the write, which renews it. |

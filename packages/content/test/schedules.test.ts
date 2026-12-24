@@ -1,30 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { readViteHubConsoleActionFailure } from "@vite-hub/internal/console"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin } from "@vite-hub/workspace"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
+import type { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { defineSchedule } from "../../schedule/src/definition.ts"
 import { runScheduleFrom } from "../../schedule/src/runtime/execute.ts"
 import { executeCloudflareStaticSchedules, executeStaticSchedule } from "../../schedule/src/runtime/static.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentScheduleOverdueMs, contentSchedulesRef, defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   vi.useRealTimers()
@@ -33,18 +22,8 @@ afterEach(async () => {
 
 let lastStore: ReturnType<typeof createBlobDatabaseWorkspaceStore> | undefined
 
-async function historyWorkspace(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-schedules-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `schedules-${++workspaces}`
-  lastStore = createBlobDatabaseWorkspaceStore({ blob, database, workspace: name })
-  registerWorkspace(name, { store: lastStore })
-  return name
+function historyWorkspace(): Promise<string> {
+  return createHistoryWorkspace(cleanup, { wrap: (store) => { lastStore = store } })
 }
 
 async function setup() {

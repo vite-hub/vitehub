@@ -46,7 +46,7 @@ afterEach(async () => {
 
 interface McpResponse {
   status: number
-  body: { result?: { content?: Array<{ type: string, text: string }>, isError?: boolean, tools?: Array<{ name: string }> }, error?: { code: number } }
+  body: { result?: { content?: Array<{ type: string, text: string }>, isError?: boolean, tools?: Array<{ name: string, annotations?: { title?: string }, inputSchema?: object }> }, error?: { code: number } }
 }
 
 async function call(handler: ReturnType<typeof defineContentMcpHandler>, method: string, params: Record<string, unknown> = {}, origin = "https://example.com"): Promise<McpResponse> {
@@ -142,7 +142,10 @@ describe("seo.mcp for collections", () => {
 
     const initialize = await call(handler, "initialize", { protocolVersion: "2025-11-25" }, "https://shop.test")
     expect(initialize.body.result).toMatchObject({ serverInfo: { name: "Shop blog" }, capabilities: { tools: { listChanged: false } } })
-    expect((await call(handler, "tools/list")).body.result!.tools!.map(entry => entry.name)).toEqual(["list-pages", "get-page"])
+    const tools = (await call(handler, "tools/list")).body.result!.tools!
+    expect(tools.map(entry => entry.name)).toEqual(["list-pages", "get-page"])
+    expect(tools.map(entry => entry.annotations?.title)).toEqual(["List Pages", "Get Page"])
+    expect(JSON.stringify(tools[0]!.inputSchema)).toContain("at most 200 characters")
     const text = (await call(handler, "tools/call", { name: "list-pages", arguments: { offset: 2 } }, "https://shop.test")).body.result!.content![0]!.text
     expect(JSON.parse(text)).toEqual([{ title: "C", path: "/blog/c", url: "https://shop.test/blog/c" }])
     expect((await handler.fetch(new Request("https://shop.test/mcp"))).status).toBe(405)
