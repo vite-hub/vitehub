@@ -307,8 +307,7 @@ import type { AgentInvocationExecutionOptions, AgentInvocationFinishOutcome } fr
 
 export { agentInvocationId } from "./invocations.ts"
 export { agentInvocationRerunInput } from "./invocation-rerun.ts"
-export { invocationPageChanges } from "./invocations/page-changes.ts"
-export type { InvocationPageApproval, InvocationPageChange } from "./invocations/page-changes.ts"
+export { invocationPageChanges, type InvocationPageApproval, type InvocationPageChange } from "./invocations/page-changes.ts"
 
 export type {
   AgentInvocationAnnotationValue,
@@ -330,8 +329,8 @@ export type {
 } from "./invocations.ts"
 export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 export { getAgentInvocations } from "./invocations/app.ts"
-export { ingestOtlpTraces } from "./otlp/index.ts"
-export type { OtlpIngestOptions, OtlpIngestResult } from "./otlp/index.ts"
+export { ingestOtlpTraces, type OtlpIngestOptions, type OtlpIngestResult } from "./otlp/index.ts"
+export { agentTraceObservationNames, agentTraceSpans, agentTraceSummary, type AgentTraceSpan, type AgentTraceSpanKind, type AgentTraceSummary } from "./traces.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
 export type {

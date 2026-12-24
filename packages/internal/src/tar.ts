@@ -85,7 +85,10 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
       if (bytes.subarray(offset).some(byte => byte !== 0)) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry header" })
       break
     }
-    if (bytes[offset] === 0) break
+    if (bytes[offset] === 0) {
+      if (bytes.subarray(offset, offset + blockSize).some(byte => byte !== 0)) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry header" })
+      break
+    }
     const field = text(offset + 124, 12).trim()
     const size = Number.parseInt(field, 8)
     if (!/^[0-7]+$/.test(field) || Math.ceil(size / blockSize) * blockSize > bytes.length - offset - blockSize) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })

@@ -44,3 +44,9 @@ it("keeps empty component directories inside a wrapper when requested", async ()
   const files = await readTarGzip(new Uint8Array(gzipSync(bytes)), true)
   expect(unwrapTarFiles(files)).toContainEqual(expect.objectContaining({ directory: true, path: "mcp.json" }))
 })
+
+it("rejects a nonempty header with a missing name after the manifest", async () => {
+  const bytes = tar([tarEntry("plugin.json", new TextEncoder().encode('{"name":"example"}'))!, tarEntry("next", new Uint8Array())!])
+  bytes[1024] = 0
+  await expect(readTarGzip(new Uint8Array(gzipSync(bytes)))).rejects.toThrow("Invalid tar entry header.")
+})

@@ -79,7 +79,7 @@ beforeAll(async () => {
     "})",
     "",
   ].join("\n"))
-  const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare", agent: true, queue: true, workflow: true })], root })
+  const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare", agent: true, queue: true, workflow: { namePrefix: "shop-" } })], root })
   await builder.buildApp()
 
   const server = join(root, ".output/server")
@@ -99,6 +99,13 @@ beforeAll(async () => {
 afterAll(async () => {
   await worker?.dispose()
   await rm(root, { force: true, maxRetries: 3, recursive: true })
+})
+
+it("puts `workflow.namePrefix` on every Workflow of the Wrangler config, the Agent recovery ones included", () => {
+  const names = wrangler.workflows?.map(workflow => workflow.name) ?? []
+  expect(names).toHaveLength(4)
+  expect(names.filter(name => !/^shop-workflow--[a-f0-9-]+$/.test(name) || name.length > 64)).toEqual([])
+  expect(names).toContain("shop-workflow--68656c6c6f")
 })
 
 async function run(agentName: string): Promise<Record<string, unknown>> {
