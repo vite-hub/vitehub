@@ -208,6 +208,7 @@ export interface AgentInvocationStoreCreateResult {
 }
 
 export interface AgentInvocationStoreUpdateInput {
+  otlpAgentName?: string
   otlpHarness?: OtlpHarness
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
@@ -1689,7 +1690,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
-  const appended = input.appendObservation
+  const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
@@ -1705,7 +1706,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (record.observations.some(observation => observationIdentity(observation) === identity)) {
       if (!otlpHarness) return record
       const updated = { ...record }
-      reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness)
+      reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
       return updated
     }
     if (record.observations.length >= limits.maxCount) {
@@ -1840,7 +1841,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
-  if (otlpHarness && appended) reconcileOtlpMetadata(updated, appended, otlpHarness)
+  if (otlpHarness && appended) reconcileOtlpMetadata(updated, appended, otlpHarness, otlpAgentName)
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["channelId", "origin", "threadId"] as const) {

@@ -116,7 +116,7 @@ export async function ingestOtlpTraces(
       .flatMap(span => spanObservations(span, runId, options.content))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
     for (const appendObservation of observations) {
-      await store.update(runId, { appendObservation, otlpHarness: harness, timestamp: appendObservation.timestamp })
+      await store.update(runId, { appendObservation, otlpAgentName: agentName, otlpHarness: harness, timestamp: appendObservation.timestamp })
     }
     runIds.push(runId)
     acceptedSpans += spans.length

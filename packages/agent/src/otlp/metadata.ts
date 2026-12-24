@@ -5,12 +5,14 @@ export function reconcileOtlpMetadata(
   updated: AgentInvocationRecord,
   incoming: NonNullable<AgentInvocationStoreUpdateInput["appendObservation"]>,
   otlpHarness: OtlpHarness,
+  fallbackName?: string,
 ) {
   const current = updated.annotations?.["otlp.harness"]
   const priority = ["otlp", "pi", "ai-sdk", "claude-code"]
   if (priority.indexOf(otlpHarness) > priority.indexOf(String(current))) {
     updated.annotations = { ...updated.annotations, "otlp.harness": otlpHarness }
   }
+  if (!updated.agentName && fallbackName) updated.agentName = fallbackName.slice(0, 512)
   const rootName = incoming.attributes?.["gen_ai.agent.name"]
   if (incoming.name === "agent.invocation.start" && typeof rootName === "string" && rootName) {
     updated.agentName = rootName.slice(0, 512)
