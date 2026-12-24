@@ -53,8 +53,15 @@ export async function projectPluginToolResultProfile(tool: unknown, completion: 
   if (!projected) return
   let result: Record<string, unknown> | undefined
   if ("error" in completion) {
-    if (!profilesWithErrorResult.has(projected.name)) return
-    result = { error: completion.error instanceof Error ? completion.error.message : String(completion.error) }
+    const { error } = completion
+    if (projected.name === "web.fetch") {
+      if (!isRuntimeRecord(error) || error.code !== "INTERNAL_R0012" || typeof error.status !== "number" || typeof error.message !== "string") return
+      result = { content: [{ text: error.message, type: "text" }], status_code: error.status }
+    }
+    else {
+      if (!profilesWithErrorResult.has(projected.name)) return
+      result = { error: error instanceof Error ? error.message : String(error) }
+    }
   }
   else if (projected.name === "mcp") {
     result = isRuntimeRecord(completion.output) ? completion.output : undefined

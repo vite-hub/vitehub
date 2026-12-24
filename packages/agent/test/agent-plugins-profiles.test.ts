@@ -59,6 +59,18 @@ describe("Agent Plugins tool profiles", () => {
     })
   })
 
+  it("projects HTTP error responses but omits failures without a response", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("missing", { status: 404 })))
+    const tool = fetchTools({ tools: { docs: { url: "https://example.com/docs" } } }).docs!
+    const context = { toolCallId: "t" }
+    const error = await Promise.resolve(tool.execute!({}, context)).catch((cause: unknown) => cause)
+    expect((await project(tool, { context, error, input: {} })).post?.result).toEqual({
+      content: [{ text: "[vitehub] HTTP request failed with status 404.", type: "text" }],
+      status_code: 404,
+    })
+    expect((await project(tool, { error: new Error("offline"), input: {} })).post).toBeUndefined()
+  })
+
   it("runs a dynamic request builder only during execution", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("page")))
     let calls = 0
