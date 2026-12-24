@@ -25,7 +25,8 @@ import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } fro
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, preparePluginCalls, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginReminderMessages, preparePluginCalls, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { preparedPluginTools } from "./internal/plugin-prepared-tools.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
 import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -485,7 +486,7 @@ async function getCallInput(context: AgentAdapterRunContext, attachments?: AiSdk
   if (context.messages.length) {
     return {
       ...base,
-      messages: toAiSdkModelMessages(await resolveModelAttachments(context.messages, attachments, channelCurrentMessageId(context))),
+      messages: pluginReminderMessages(context.messages, toAiSdkModelMessages(await resolveModelAttachments(context.messages, attachments, channelCurrentMessageId(context)))),
     }
   }
   if (context.prompt) {
@@ -1643,8 +1644,8 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
-  const prepared = plugins && preparePluginCalls(plugins, commonSettings.prepareCall, toolSet, replacements =>
-    prepareAiSdkTools(withPluginToolHooks(replacements, plugins, context.input.abortSignal), fallbackCapture, jsonSchema))
+  const prepared = plugins && steering && preparePluginCalls(plugins, commonSettings.prepareCall, toolSet, replacements =>
+    preparedPluginTools(replacements, plugins, context.input.abortSignal, fallbackCapture?.collect), context.context, steering.prepareStep(undefined))
 
   return {
     agent: new ToolLoopAgent({
@@ -1655,7 +1656,7 @@ async function createAgent(
       model: agentModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
-      ...(steering ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
+      ...(steering && !plugins ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
       // SAFETY: Repair selection above normalizes every supported repair callback to the AI SDK contract.
       repairToolCall: repairToolCall as never,
       stopWhen: ((settings as Record<string, unknown>).stopWhen ?? isStepCount(stepLimit ?? 20)) as never,

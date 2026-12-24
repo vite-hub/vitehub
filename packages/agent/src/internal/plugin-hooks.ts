@@ -18,7 +18,7 @@
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
-import type { ModelMessage } from "ai"
+import type { ModelMessage, PrepareStepFunction, ToolSet } from "ai"
 import type { AgentToolExecutionContext, AgentToolSet } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -151,29 +151,51 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
 }
 
+const reviewedHistory = new WeakMap<object, ModelMessage[]>()
+const reminderHistory = new WeakMap<object, { messages: ModelMessage[], tail: number }>()
 
-/** Review the SDK's effective first prompt and wrap executable tools added by prepareCall on every generation. */
-export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet) {
-  const reviewedInput: { messages?: ModelMessage[], prompt?: string } = {}
+export function preparePluginReminder(context: object, transcript: object, hasAnswer: boolean) {
+  const history = reviewedHistory.get(context)
+  if (history) reminderHistory.set(transcript, { messages: history, tail: hasAnswer ? 2 : 1 })
+}
+
+export function pluginReminderMessages(transcript: object, messages: ModelMessage[]) {
+  const history = reminderHistory.get(transcript)
+  return history ? [...history.messages, ...messages.slice(-history.tail)] : messages
+}
+
+/** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>) {
+  const reviewedInput: { messages?: ModelMessage[] } = {}
   const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
   const preparePluginCall = async (input: Record<string, unknown>) => {
-    // SAFETY: prepareCall returns the SDK call settings, including the effective conversation and executable tools.
+    // SAFETY: prepareCall returns the SDK call settings with its step callback and executable tools.
     const call = (typeof prepare === "function" ? await prepare(input) ?? input : input) as {
-      messages?: ModelMessage[], prompt?: string | ModelMessage[], tools?: AgentToolSet
+      prepareStep?: PrepareStepFunction<ToolSet>, tools?: AgentToolSet
     }
-    const continuation = reviewedInput.messages !== undefined || reviewedInput.prompt !== undefined
-    if (!continuation) {
-      if (typeof call.prompt === "string") reviewedInput.prompt = call.prompt
-      else reviewedInput.messages = call.prompt ?? call.messages ?? []
-      await plugins.submit(submittedPrompt(reviewedInput))
+    const continuation = reviewedInput.messages !== undefined
+    const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
+      const original = submittedPrompt(step)
+      const prepared = await call.prepareStep?.(step)
+      const messages = prepared?.messages ?? step.messages
+      const prompt = submittedPrompt({ messages })
+      if (!reviewedInput.messages || prompt !== original) {
+        await plugins.submit(prompt)
+        if (!reviewedInput.messages) {
+          reviewedInput.messages = messages
+          reviewedHistory.set(context, messages)
+        }
+      }
+      const steered = await steer({ ...step, messages })
+      return { ...prepared, messages: steered?.messages ?? messages }
     }
     const tools = call.tools
     const replacements = Object.fromEntries(Object.entries(tools ?? {}).filter(([name, tool]) =>
       typeof tool?.execute === "function" && tool.execute !== executors.get(name)))
-    const wrapped = wrap(replacements)
     return {
       ...call,
-      ...(tools ? { tools: { ...tools, ...wrapped } } : {}),
+      prepareStep,
+      ...(tools ? { tools: { ...tools, ...wrap(replacements) } } : {}),
       ...(continuation ? { messages: input.messages, prompt: undefined } : {}),
     }
   }
