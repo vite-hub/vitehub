@@ -277,6 +277,17 @@ describe("toResponse with a ResultError", () => {
     expect(toResponse(diagnostic).status).toBe(404)
   })
 
+  it("sends the headers of a coded error, such as Retry-After", () => {
+    const diagnostic = Object.assign(new Diagnostic({ code: "EXAMPLE_LIMITED", why: "Too many runs." }), { status: 429, headers: { "Retry-After": "60", "content-type": "text/plain" } })
+    const response = toResponse(diagnostic)
+
+    expect(response.headers.get("retry-after")).toBe("60")
+    const foreignHeaders = runInNewContext('new Map([["Retry-After", "30"]])')
+    expect(toResponse(Object.assign(diagnostic, { headers: foreignHeaders })).headers.get("retry-after")).toBe("30")
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(toResponse(Object.assign(new Error("secret"), { headers: { "x-secret": "1" } })).headers.get("x-secret")).toBeNull()
+  })
+
   it("hides the message of an Error that is not a diagnostic", async () => {
     const error = Object.assign(new Error("postgres://user:secret@db/app refused"), { code: "ECONNREFUSED", status: 404 })
     const response = toResponse(error)

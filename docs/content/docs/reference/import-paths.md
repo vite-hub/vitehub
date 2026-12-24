@@ -112,6 +112,8 @@ the same behavior.
 | `vite-hub/auth/presets` | Auth presets, such as `stateless()` for sessions without a database. |
 | `vite-hub/auth/agent` | Better Auth session mapping into Agent Invokers. |
 | `vite-hub/auth/vue` | Better Auth Vue client, normalized session composables, `useAbility()`, and the `AuthPermission` component. |
+| `vite-hub/auth/react` | The same client, session hooks, `useAbility()`, and `AuthPermission` for React, with `AuthProvider`. |
+| `vite-hub/auth/svelte` | The same client, session functions, `useAbility()`, and `AuthPermission` for Svelte 5, with `provideAuthClient()`. |
 | `vite-hub/blob` | Blob Runtime Helpers, Blob Store access, `ensureBlob()`, `detectContentType()`, and the `image()` and `file()` Blob reference schemas. |
 | `vite-hub/blob/client` | Framework-neutral browser upload helpers: `uploadFiles()`, `createMultipartUploader()`, and `detectContentType()`. |
 | `vite-hub/blob/media` | Browser-safe media helpers: `responsiveImage()`, `imageVariantUrl()`, `parseImageVariant()`, and `probeImage()`. |
@@ -180,10 +182,18 @@ the same behavior.
 | `vite-hub/payments/database` | The `vitehub_payments` table and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
 | `vite-hub/payments/operations` | The `payments.list`, `payments.get`, and `payments.retry` operations of the Console, `vitehub payments`, and MCP. Re-exports `@vite-hub/payments/operations`. |
 | `vite-hub/payments/runtime` | `installedPayments()`: the Payments runtime of the running app, for server code. Re-exports `@vite-hub/payments/runtime`. |
+| `vite-hub/web-push` | [`webPush`](/docs/web-push/server-api) sends notifications from the server, and `createWebPush()` does so in a script or a test. Re-exports `@vite-hub/web-push`. |
+| `vite-hub/web-push/client` | [`webPush`](/docs/web-push/client) turns the notifications of a browser on and off. Re-exports `@vite-hub/web-push/client`. |
+| `vite-hub/web-push/database` | The Web Push tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/web-push/database`. |
+| `vite-hub/web-push/runtime` | The browser routes and the server setup that generated files import. Re-exports `@vite-hub/web-push/runtime`. |
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
 | `vite-hub/queue/netlify` | Types for the Netlify Queue driver, such as `NetlifyQueueSendBatchMessage`. |
+| `vite-hub/quotas` | `defineQuotas()` for `server/quotas.ts`, and `quotas`: reserve, commit, read, list, and reset the limits of each user by plan. Re-exports `@vite-hub/quotas`. See [Quotas](/docs/quotas/server-api). |
+| `vite-hub/quotas/database` | The `vitehub_quota_usage` and `vitehub_quota_holds` tables. Re-exports `@vite-hub/quotas/database`. |
+| `vite-hub/quotas/operations` | The `quotas.list`, `quotas.read`, and `quotas.reset` operations of the Console, `vitehub quotas`, and MCP. Re-exports `@vite-hub/quotas/operations`. |
+| `vite-hub/quotas/runtime` | `installQuotas()` and `installedQuotas()`, which the generated Nitro plugin calls. Re-exports `@vite-hub/quotas/runtime`. |
 | `vite-hub/rate-limit` | Rate Limit handles declared in your source, and direct Rate Limiters. |
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |
@@ -201,6 +211,9 @@ the same behavior.
 | `vite-hub/sandbox/task` | Sandbox Task Definitions and `useSandboxTask()`. |
 | `vite-hub/schedule` | Schedule Definitions and `useSchedule()`. |
 | `vite-hub/schedule/os` | `installOsSchedule()`, `osScheduleStatus()`, and `uninstallOsSchedule()`: run a Schedule from a systemd, launchd, or Task Scheduler timer. See [OS timers](/docs/schedule/os-timers). |
+| `vite-hub/search` | `defineSearch()` for `server/search/<name>.ts`, `useSearch()` for `put()`, `remove()`, and `match()` in server code, and `snippetParts()`. Re-exports `@vite-hub/search`; `useSearch()` is auto-imported in Nuxt server code. |
+| `vite-hub/search/operations` | The `search-index.list`, `search-index.rebuild`, and `search-index.test` operations of the Console, `vitehub search-index`, and MCP. Re-exports `@vite-hub/search/operations`. |
+| `vite-hub/search/runtime` | `installSearch()`, `rebuildSearch()`, `listSearchIndexes()`, and `testSearch()`: the installed indexes of the running app. Re-exports `@vite-hub/search/runtime`. |
 | `vite-hub/shell` | Shell runtime and command analysis APIs. |
 | `vite-hub/shell/providers/just-bash` | Just Bash Shell driver. |
 | `vite-hub/shell/workspace` | Workspace-backed Shell execution helpers. |
@@ -291,12 +304,15 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/email/vite` | The plugin that `vitehub({ email })` adds. It sets up one built-in Email provider and its runtime binding. |
 | `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
 | `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
+| `@vite-hub/web-push/vite` | The plugin that `vitehub({ webPush })` adds. It adds the Web Push tables, the browser routes, and the service worker. |
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
+| `@vite-hub/quotas/vite` | The plugin that `vitehub()` adds when `server/quotas.ts` exists. It adds the Quotas tables, the Nitro plugin, and the operations. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
 | `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds. |
 | `@vite-hub/daemon/vite` | The plugin that `vitehub()` adds. It finds the files of `server/daemons/` and `*.daemon.ts`, and writes the Nitro plugin that runs the Daemons. |
 | `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
+| `@vite-hub/search/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/search/`, contributes the Search tables to the Database, and writes the index types. |
 | `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
 | `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds. |
 | `@vite-hub/workspace/vite` | The plugin that `vitehub({ workspace })` adds. |

@@ -15,7 +15,7 @@ import {
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
-const rowFeatures: Record<string, FeatureId> = { "rate-limit": "rateLimit", sandbox: "sandbox" };
+const rowFeatures: Record<string, FeatureId> = { "rate-limit": "rateLimit", sandbox: "sandbox", "web-push": "webPush" };
 const supportPage = resolve(import.meta.dirname, "../content/docs/hosts/support-matrix.md");
 
 function catalogRows() {

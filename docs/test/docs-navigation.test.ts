@@ -53,10 +53,10 @@ describe("docs product navigation", () => {
     expect(byCategory).toEqual({
       Start: ["getting-started"],
       Agents: ["agents", "presets", "gateways", "choices", "mcp"],
-      Data: ["kv", "database", "blob", "sync", "device"],
+      Data: ["kv", "database", "blob", "sync", "device", "search"],
       Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
-      Access: ["auth", "env", "connections", "forge", "rate-limit"],
-      Messaging: ["email", "channels", "webhooks", "realtime"],
+      Access: ["auth", "env", "connections", "forge", "rate-limit", "quotas"],
+      Messaging: ["email", "web-push", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "flags", "payments", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
       "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "analytics", "guides", "bundle", "compress", "codemods", "web-container"],

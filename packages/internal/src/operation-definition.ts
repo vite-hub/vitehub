@@ -122,6 +122,11 @@ export interface OperationFields<Input> {
    * when `console.invoke` is on, which is the default in development and off in a production build.
    */
   invoke?: true
+  /**
+   * The operation does a part of its work in each call. While work remains, its output has `next`. The CLI and a Console
+   * action with `resume` call it again with the input `cursor` set to `next` until the output has no `next`.
+   */
+  resume?: true
 }
 
 type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name" | "output">

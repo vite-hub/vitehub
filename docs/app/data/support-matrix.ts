@@ -200,6 +200,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Cloudflare Queue bindings, Netlify Async Workloads, or the Vercel Queues runtime client can be composed through Nitro output.",
       "Cloudflare / Netlify / Vercel",
     )),
+    featureRow("quotas", "Plan limits for each user", cell(
+      "package",
+      "Counters and holds live in the app's Database: SQLite, libSQL, D1, or Postgres. Reserve and commit run in its transactions.",
+      "Host database",
+    )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
       "Cloudflare Nitro presets count in a Durable Object. Vercel Nitro presets count in the KV store of the app.",
@@ -342,6 +347,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "The MCP route runs in the Nitro output of the selected host.",
       "Nitro route",
     )),
+    featureRow("search", "Full-text search over the app's own rows", cell(
+      "package",
+      "The index lives in the app's Database: SQLite FTS5 on SQLite, libSQL, and D1, and tsvector on Postgres.",
+      "Host database",
+    )),
     featureRow("observability", "Request logs, log sources, and Agent telemetry", cell(
       "package",
       "Evlog runs in the Nitro output of the selected host.",
@@ -352,6 +362,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Checkout and the signed Stripe webhook run in the generated Nitro handler. Orders are rows in the host database.",
       "Stripe + host database",
     )),
+    featureRow("webPush", "Web Push notifications", cell(
+      "package",
+      "Keeps subscriptions and keys in the default Database of the app.",
+      "Host database",
+    ), "web-push"),
   ],
 };
 

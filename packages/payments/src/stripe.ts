@@ -2,7 +2,9 @@
  * The Stripe calls of Payments, over `fetch` with no SDK: one Checkout Session per order attempt, the state of a
  * session, and the parse of a signed webhook body. The Idempotency-Key has a digest of the order, the attempt, and a
  * digest of the body, so two concurrent calls with one body get the same session from Stripe, and a call with another
- * body never gets the 400 that Stripe answers for a reused key. The order id is a digest because a header holds only
+ * body never gets the 400 that Stripe answers for a reused key. While the first call still runs, Stripe can answer the
+ * second with 409 `idempotency_key_in_use`, so the second call waits and sends the same request again, at most three
+ * times, and then gets the session of the first. The order id is a digest because a header holds only
  * Latin-1. The order id and the creation time of its row go into the metadata of the session and of its PaymentIntent.
  * Stripe copies PaymentIntent metadata to the charge, so a `charge.refunded` event that comes before the paid event
  * still names its row. This module stores nothing.
@@ -73,7 +75,7 @@ export function checkoutSessionForm(input: StripeSessionRequest): URLSearchParam
 }
 
 const sessionResponse = v.object({ id: v.string(), url: v.string(), expires_at: v.optional(v.nullable(v.number())) })
-const errorResponse = v.object({ error: v.object({ message: v.optional(v.string()) }) })
+const errorResponse = v.object({ error: v.object({ message: v.optional(v.string()), code: v.optional(v.string()) }) })
 
 async function digest(value: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))
@@ -89,17 +91,32 @@ async function callStripe(fetcher: typeof fetch, url: string, init: RequestInit)
   }
 }
 
-async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
-  const body: unknown = await response.json().catch(() => undefined)
+function errorCode(body: unknown): string | undefined {
+  const error = v.safeParse(errorResponse, body)
+  return error.success ? error.output.error.code : undefined
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  return await response.json().catch(() => undefined)
+}
+
+function parseStripe<T>(response: Response, body: unknown, schema: v.GenericSchema<unknown, T>): T {
   const parsed = v.safeParse(schema, body)
   if (response.ok && parsed.success) return parsed.output
   const error = v.safeParse(errorResponse, body)
   throw paymentsErrors.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
 }
 
+async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
+  return parseStripe(response, await readBody(response), schema)
+}
+
+const keyInUseRetries = 3
+const keyInUseDelayMs = 250
+
 export async function createStripeSession(secretKey: string, input: StripeSessionRequest, fetcher: typeof fetch = fetch): Promise<{ id: string, url: string, expiresAt: number | null }> {
   const body = checkoutSessionForm(input).toString()
-  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions`, {
+  const init: RequestInit = {
     method: "POST",
     headers: {
       "authorization": `Bearer ${secretKey}`,
@@ -107,8 +124,15 @@ export async function createStripeSession(secretKey: string, input: StripeSessio
       "idempotency-key": `vitehub-payments:${await digest(input.order)}:${input.attempt}:${await digest(body)}`,
     },
     body,
-  })
-  const { id, url, expires_at } = await readStripe(response, sessionResponse)
+  }
+  let response = await callStripe(fetcher, `${stripeApi}/checkout/sessions`, init)
+  let answer = await readBody(response)
+  for (let retry = 0; retry < keyInUseRetries && response.status === 409 && errorCode(answer) === "idempotency_key_in_use"; retry++) {
+    await new Promise(resolve => setTimeout(resolve, keyInUseDelayMs))
+    response = await callStripe(fetcher, `${stripeApi}/checkout/sessions`, init)
+    answer = await readBody(response)
+  }
+  const { id, url, expires_at } = parseStripe(response, answer, sessionResponse)
   return { id, url, expiresAt: typeof expires_at === "number" ? expires_at * 1000 : null }
 }
 

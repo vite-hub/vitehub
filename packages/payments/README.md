@@ -27,20 +27,20 @@ export default definePayments({
 })
 ```
 
-Open a Checkout Session from a route. Pass a unique `order` id (1 to 200 characters) per purchase, and pass `user` for a signed-in Auth user so deleting their account clears personal data from their orders:
+Open a Checkout Session from a route. Pass your configured app origin (for example, `http://localhost:3000` in development) as `appOrigin`. Pass a unique `order` id (1 to 200 characters) per purchase, and pass `user` for a signed-in Auth user so deleting their account clears personal data from their orders:
 
 ```ts [buy.ts]
 import { payments } from "@vite-hub/payments"
 
-export async function startCheckout(userId?: string) {
+export async function startCheckout(appOrigin: string, userId?: string) {
   const [error, checkout] = await payments.checkout({
     order: `order-${crypto.randomUUID()}`,
     amount: 1990,
     currency: "eur",
     name: "The book",
     user: userId,
-    successUrl: "https://example.com/thanks?session={CHECKOUT_SESSION_ID}",
-    cancelUrl: "https://example.com/cart",
+    successUrl: `${appOrigin}/thanks?session={CHECKOUT_SESSION_ID}`,
+    cancelUrl: `${appOrigin}/cart`,
   })
   if (error) return Response.json({ error: error.message }, { status: error.status ?? 500 })
   return Response.redirect(checkout.url, 303)

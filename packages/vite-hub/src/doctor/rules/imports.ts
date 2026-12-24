@@ -47,10 +47,12 @@ const serverOnlyModules = new Set([
   "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "flags", "flags/database", "flags/operations", "flags/runtime", "forms", "forms/database", "forms/operations", "forms/runtime",
   "payments", "payments/database", "payments/operations", "payments/runtime",
   "env", "env/bridge", "env/database", "env/seal", "events",
-  "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
+  "forge", "gateways", "kv", "markdown-template/file", "queue", "quotas", "quotas/database", "quotas/operations", "quotas/runtime", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
   "schedule", "schedule/os",
+  "search", "search/operations", "search/runtime",
   "sync", "sync/database", "sync/operations", "sync/runtime",
+  "web-push", "web-push/database", "web-push/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",
 ])

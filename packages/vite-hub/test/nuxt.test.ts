@@ -4842,6 +4842,35 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
+  it("auto-imports Quotas only with server/quotas.ts and the Database, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-quotas-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node", ...options }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, quotas: config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name) }
+    }
+    const definition = resolve(root, "server/quotas.ts")
+
+    const withoutDefinition = await setup({ database: true })
+    expect(withoutDefinition.quotas).toEqual([])
+    await withoutDefinition.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutDefinition.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(definition, "export default defineQuotas({ limits: { runs: 10 } })\n")
+    await withoutDefinition.app.runBuilderWatchHook(definition, "add")
+    expect(withoutDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup({ database: false })).quotas).toEqual([])
+    const withDefinition = await setup({ database: true })
+    expect(withDefinition.quotas).toEqual(["defineQuotas", "quotas"])
+    await rm(definition)
+    await withDefinition.app.runBuilderWatchHook(definition, "unlink")
+    expect(withDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
   it("auto-imports Source and the server helpers of enabled features", async () => {
     const kvOnly = serverAutoImports(createNuxt())
     await viteHubNuxtModule({ env: false, kv: true, host: "node" }, kvOnly.nuxt)
@@ -4900,6 +4929,34 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await rm(entry)
     await withEntry.app.runBuilderWatchHook(entry, "unlink")
     expect(withEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
+  it("auto-imports useSearch only when the app has an index in server/search/, and restarts the dev server when it comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-search-"))
+    await mkdir(resolve(root, "server/search"), { recursive: true })
+    const setup = async () => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, search: config.imports.imports.filter(entry => entry.from === "vite-hub/search") }
+    }
+    const index = resolve(root, "server/search/posts.ts")
+
+    const withoutIndex = await setup()
+    expect(withoutIndex.search).toEqual([])
+    await withoutIndex.app.runBuilderWatchHook(resolve(root, "server/api/posts.ts"), "add")
+    expect(withoutIndex.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(index, "export default defineSearch({ fields: ['title'], rows: () => [] })\n")
+    await withoutIndex.app.runBuilderWatchHook(index, "add")
+    expect(withoutIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withIndex = await setup()
+    expect(withIndex.search).toEqual([expect.objectContaining({ from: "vite-hub/search", name: "useSearch" })])
+    await rm(index)
+    await withIndex.app.runBuilderWatchHook(index, "unlink")
+    expect(withIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
   it.each([

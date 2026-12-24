@@ -3,32 +3,12 @@ import { invariant } from "./invariant.ts"
 
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
-  "agent",
-  "analytics",
-  "auth",
-  "blob",
-  "browser",
-  "cache",
-  "channels",
-  "comments",
-  "compress",
-  "connections",
-  "console",
-  "daemon",
-  "database",
-  "email",
-  "env",
-  "i18n",
-  "kv",
-  "mcp",
-  "observability",
+  "agent", "analytics", "auth", "blob", "browser", "cache", "channels",
+  "comments", "compress", "connections", "console", "daemon", "database", "email",
+  "env", "i18n", "kv", "mcp", "observability",
+  "webPush",
   "queue",
-  "rateLimit",
-  "realtime",
-  "sandbox",
-  "schedule",
-  "workflow",
-  "workspace",
+  "rateLimit", "realtime", "sandbox", "schedule", "workflow", "workspace",
 ] as const
 export type FeatureConfigKey = (typeof featureConfigKeys)[number]
 
@@ -42,6 +22,8 @@ const unkeyedFeatures = [
   "forms",
   "gateways",
   "payments",
+  "quotas",
+  "search",
   "shell",
   "source",
   "sync",
@@ -237,6 +219,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
+const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]
+
 const definitions: { [K in FeatureId]: FeatureInput<K> } = {
   agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
@@ -284,7 +268,7 @@ export default defineAgent({
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
     packages: ["@vite-hub/blob"],
-    providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
+    providerPackages: { driver: { s3: s3Packages, supabase: s3Packages } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
@@ -469,6 +453,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
     packages: ["@vite-hub/database", "drizzle-orm"],
+    providerPackages: { driver: { supabase: ["postgres"] } },
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   },
@@ -557,6 +542,35 @@ export default defineForm({
     summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
     title: "Forms",
   },
+  quotas: {
+    definition: {
+      conflicts: () => sourceFiles("server/quotas"),
+      dir: "server",
+      file: () => "server/quotas.ts",
+      named: false,
+      template: () => `import { defineQuotas } from "vite-hub/quotas"
+
+export default defineQuotas({
+  meters: {
+    runs: { per: "day" },
+  },
+  plans: {
+    free: { runs: 100 },
+    pro: { runs: null },
+  },
+  plan: () => "free",
+})
+`,
+    },
+    docs: "/docs/quotas",
+    discovery: { entries: sourceFiles("quotas") },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database: SQLite, libSQL, D1, or Postgres."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Quotas tables. The dev server applies it on start."],
+    packages: ["@vite-hub/quotas"],
+    summary: "Plan limits for each user in `server/quotas.ts`: reserve before the work, commit with it in one Database batch.",
+    title: "Quotas",
+  },
   gateways: {
     docs: "/docs/gateways",
     hosts: {
@@ -617,6 +631,15 @@ export default defineForm({
     packages: ["@vite-hub/payments"],
     summary: "One-time Stripe Checkout payments, stored in a ViteHub Database, with a paid hook that runs until it succeeds.",
     title: "Payments",
+  },
+  webPush: {
+    docs: "/docs/web-push",
+    hosts: everywhere("database", "Database", "Keeps the subscriptions and the VAPID keys in the Database of the app."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Web Push tables. The dev server applies it on start."],
+    packages: ["@vite-hub/web-push"],
+    summary: "Notifications to the browsers and native apps of a user with Web Push.",
+    title: "Web Push",
   },
   queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
@@ -723,6 +746,21 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  },
+  search: {
+    definition: starter("server/search", () => `import { defineSearch } from "vite-hub/search"
+
+// Return at most \`limit\` rows after \`after\`, in id order.
+export default defineSearch({ fields: ["title", "text"], rows: async () => [] })
+`, { defaultName: "posts" }),
+    docs: "/docs/search",
+    discovery: { entries: ["search"], layout: "flat" },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database: SQLite FTS5 on SQLite, libSQL, and D1, and tsvector on Postgres."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the search tables, then fill the index with `vitehub search-index rebuild posts`."],
+    packages: ["@vite-hub/search"],
+    summary: "Full-text search in `server/search/` that the app joins to its own tables, on SQLite and Postgres.",
+    title: "Search",
   },
   shell: {
     docs: "/docs/shell",
@@ -913,34 +951,7 @@ const vercelProviderPackages = {
   workflow: ["@vercel/functions"],
 } as const
 
-const drizzleRange = "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
-
-const installRanges: Readonly<Record<string, string>> = {
-  "drizzle-kit": drizzleRange,
-  "drizzle-orm": drizzleRange,
-}
-
-/**
- * The package manager argument that installs `name`, such as `drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0`. Drizzle tags 0.x as
- * `latest` and the next 1.0 candidate as `rc`, so a plain name installs a version that ViteHub cannot import. npm saves
- * the range as written, and an exact version would be saved as `^1.0.0-rc.5`, which also matches later candidates.
- * Other packages keep their name. Feature catalogs, status, and removal use the plain name.
- */
-export function installSpecifier(name: string): string {
-  const range = installRanges[name]
-  return range ? `${name}@${range}` : name
-}
-
-export function quoteSupportedInstallSpecifier(value: string): string | undefined {
-  const separator = value.indexOf("@", 1)
-  if (separator < 0) return undefined
-  const name = value.slice(0, separator)
-  return Object.hasOwn(installRanges, name) && value === installSpecifier(name) ? `"${value}"` : undefined
-}
-
-export function formatInstallArgument(value: string): string {
-  return quoteSupportedInstallSpecifier(value) ?? (/^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
-}
+export { formatInstallArgument, installSpecifier, quoteSupportedInstallSpecifier } from "./install-specifier.ts"
 
 /** Additional Console owners selected by its enabled Agent integration. */
 export const consoleFeaturePackages = {

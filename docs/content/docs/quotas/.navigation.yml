@@ -1,0 +1,5 @@
+title: Quotas
+icon: i-vitehub-quotas
+order: 545
+category: Access
+related: [rate-limit, database, auth]

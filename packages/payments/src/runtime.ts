@@ -71,6 +71,7 @@ function failed(error: unknown): [ResultError, undefined] {
 
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
+const webProtocols = new Set(["http:", "https:"])
 
 function json(status: number, body: Record<string, unknown>): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } })
@@ -122,6 +123,9 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       return await createStripeSession(secretKey, { ...row, ...payer, attempt: row.checkoutAttempt, successUrl: input.successUrl, cancelUrl: input.cancelUrl, params: input.stripe }, options.fetch)
     }
     if (!options.local) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
+    for (const key of ["successUrl", "cancelUrl"] as const) {
+      if (!webProtocols.has(new URL(input[key]).protocol)) throw paymentsErrors.PAYMENTS_INPUT_INVALID({ message: `\`${key}\` must be an http or https URL for a local payment.` })
+    }
     const id = `cs_local_${await sessionHash(`${row.order}:${row.checkoutAttempt}`)}`
     const returns = new URLSearchParams({ success: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancel: input.cancelUrl })
     return { id, url: new URL(`${route}/local/${id}?${returns}`, input.successUrl).href, expiresAt: now() + 86_400_000 }
@@ -253,10 +257,12 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     if (request.method === "GET") return new Response(localPage(row, `${route}/local/${id}${search}`), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } })
     const action = (await request.formData()).get("action")
-    if (action !== "pay") return Response.redirect(new URL(returns.get("cancel") ?? "/", request.url), 303)
+    const destination = URL.parse(returns.get(action === "pay" ? "success" : "cancel") ?? "/", request.url)
+    if (!destination || !webProtocols.has(destination.protocol)) return new Response("Invalid return URL.", { status: 400 })
+    if (action !== "pay") return Response.redirect(destination, 303)
     const response = await complete({ id, payment_status: "paid", amount_total: row.amount, currency: row.currency })
     if (!response.ok) return new Response("onPaid failed. Read the server log, then press Pay again.", { status: response.status })
-    return Response.redirect(new URL(returns.get("success") ?? "/", request.url), 303)
+    return Response.redirect(destination, 303)
   }
 
   async function routeRequest(request: Request): Promise<Response> {
