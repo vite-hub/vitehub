@@ -50,8 +50,14 @@ const Session = defineComponent({
 
 const Cards = defineComponent({
   setup() {
-    const open = ref(true);
+    const handles = new URLSearchParams(location.search).has("handles");
+    const open = ref(!handles);
     const tall = view === "tall-card";
+    const people: CommentUser[] = handles ? [
+      { ...ana, username: "ana" },
+      { id: "writer", name: "Ana Ruiz", username: "ana-2" },
+      { id: "agent", kind: "agent", name: "Ana Ruiz", username: "ana-review" },
+    ] : [ana];
     const anchor = { attach: "pin", rect: { left: 80, top: 100, right: 108, bottom: 128 } } as const;
     const bodies = tall ? Array.from({ length: 20 }, () => "Check this") : ["Check this", "Done"];
     const messages = bodies.map((body, index) => ({
@@ -63,7 +69,7 @@ const Cards = defineComponent({
     } as const;
     return () => [
       h(CommentCard, { anchor, kind: "composer" }, () => h(CommentCardComposer, {
-        people: [ana],
+        people,
         onSubmit: ({ body, mentions }) => {
           document.body.dataset.sent = body;
           document.body.dataset.mentions = JSON.stringify(mentions);
