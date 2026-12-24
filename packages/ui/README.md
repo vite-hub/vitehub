@@ -510,7 +510,7 @@ corepack pnpm test            # every ported example and the self-test
 corepack pnpm run typecheck   # tsc for React, svelte-check for Svelte
 ```
 
-The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
+The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason; `example` names one item or a list of them. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
 
 `frameworks/` is outside the pnpm workspace and has its own lockfile. As a workspace member, its React and Svelte packages changed the peers that pnpm resolves for other packages. The checks read the ports from `frameworks/.generated/`, in the layout that the CLI writes, so they check the code that installs.
 

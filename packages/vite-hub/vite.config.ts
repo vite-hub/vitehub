@@ -67,6 +67,8 @@ const runtimeEntries = [
   "src/internal/framework-astro.ts",
   "src/internal/framework-host.ts",
   "src/internal/framework-sveltekit.ts",
+  "src/internal/framework-vike.ts",
+  "src/internal/framework-waku.ts",
   "src/internal/test-loader.ts",
   "src/internal/test-server.ts",
   "src/_internal/runtime/redirects.ts",
