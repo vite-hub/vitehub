@@ -102,6 +102,8 @@ describe("stageClaudePlugins()", () => {
       await expect(stageClaudePlugins(selected, scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
     }
     const auxiliary = await stageClaudePlugins([], join(scratch, "auxiliary"), ["--verbose"])
+    const settings = JSON.parse(await readFile(join(scratch, "auxiliary/settings.json"), "utf8"))
+    expect(settings).toEqual({ enabledPlugins: Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])) })
     expect(auxiliary.launchArgs).toBe(`--settings ${JSON.stringify(join(scratch, "auxiliary/settings.json"))}`)
   })
 
@@ -122,7 +124,10 @@ describe("stageClaudePlugins()", () => {
     await expect(readdir(staged.configDir)).resolves.toEqual([])
     expect(staged.launchArgs).toBe(`--plugin-dir ${JSON.stringify(wrapper)} --settings ${JSON.stringify(join(scratch, "stage/settings.json"))}`)
     const settings = JSON.parse(await readFile(join(scratch, "stage/settings.json"), "utf8"))
-    expect(settings).toEqual({ enabledPlugins: Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])) })
+    expect(settings.enabledPlugins).toEqual({
+      ...Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])),
+      "release-tools@inline": true,
+    })
   })
 
   it("maps MCP servers to Claude Code's format and leaves out a command that escapes the root", async () => {

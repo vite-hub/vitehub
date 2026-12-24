@@ -67,7 +67,9 @@ export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], direc
   const settings = join(directory, "settings.json")
   await mkdir(configDir, { mode: 0o700, recursive: true })
   await writeFile(shim, claudePluginShim)
-  await writeFile(settings, JSON.stringify({ enabledPlugins: Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])) }))
+  const enabledPlugins: Record<string, boolean> = Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false]))
+  for (const plugin of plugins) enabledPlugins[`${plugin.manifest.name}@inline`] = true
+  await writeFile(settings, JSON.stringify({ enabledPlugins }))
   const pluginDirs = await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(directory, "plugins", plugin.key), shim)))
   return {
     configDir,
