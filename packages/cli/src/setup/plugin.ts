@@ -5,9 +5,10 @@
  * `@vite-hub/internal/agent-plugins`, and `emitPlugin` writes a valid one to a directory.
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
-import { dirname, join, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { parseArgs, types } from "node:util"
 
+import { resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
 import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
@@ -89,7 +90,9 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
 
   function command(file: string, value: string, path: PluginReport["path"]): void {
     if (!value.startsWith("./")) return
-    if (files.has(value.slice(2))) result.executables.push(value.slice(2))
+    const resolved = resolvePluginRelativePath(value, resolve("/plugin"))
+    const key = resolved && relative(resolved.base, resolved.path).split(sep).join("/")
+    if (key && files.has(key)) result.executables.push(key)
     else report(file, `${file === "mcp.json" ? "mcp" : "hooks"}.command-missing`, `The package has no file at ${JSON.stringify(value)}.`, path)
   }
 
@@ -142,6 +145,10 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
   return { ...result, valid: reports.length === 0 }
 }
 
+function componentDirectory(file: string): PluginPackageReport {
+  return { code: file === "mcp.json" ? "mcp.location-invalid" : "hooks.location-invalid", file, message: `Expected ${JSON.stringify(file)} to be a file. Clients do not load the component type.`, path: [] }
+}
+
 async function readPluginDirectory(directory: string): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
   const root = await realpath(directory)
   const files = new Map<string, Uint8Array>()
@@ -159,7 +166,7 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
       if (stats.isFile()) files.set(path, await readFile(resolved))
       else if (stats.isDirectory() && !visited.has(resolved)) {
         if (path === "mcp.json" || path === "hooks.json") {
-          reports.push({ code: path === "mcp.json" ? "mcp.location-invalid" : "hooks.location-invalid", file: path, message: `Expected ${JSON.stringify(path)} to be a file. Clients do not load the component type.`, path: [] })
+          reports.push(componentDirectory(path))
           continue
         }
         visited.add(resolved)
@@ -173,10 +180,15 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
 }
 
 async function readPluginArchive(archive: Uint8Array<ArrayBuffer>): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
-  const entries = unwrapTarFiles(await readTarGzip(archive))
+  const entries = unwrapTarFiles(await readTarGzip(archive, true))
   const files = new Map<string, Uint8Array>()
   const reports: PluginPackageReport[] = []
-  for (const { path, bytes } of entries) {
+  for (const { path, bytes, directory } of entries) {
+    if (directory) {
+      const file = path.replace(/\/$/, "")
+      if (file === "mcp.json" || file === "hooks.json") reports.push(componentDirectory(file))
+      continue
+    }
     if (isSafeRelativePath(path)) files.set(path, bytes)
     else reports.push({ code: "package.path-escapes-root", file: path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
   }

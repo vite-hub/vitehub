@@ -82,6 +82,17 @@ describe("vitehub plugin emit", () => {
 })
 
 describe("vitehub plugin validate", () => {
+  it("normalizes relative hook commands before looking up executables", async () => {
+    const cwd = await createProject()
+    await writePackage(cwd, {
+      "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }),
+      "hooks.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", hooks: { Stop: [{ command: "./bin/./stop" }] } }),
+      "bin/stop": "#!/bin/sh",
+    })
+    const run = await runSetup<PluginValidation>(["plugin", "validate", ".", "--json"], cwd)
+    expect(run.json.executables).toEqual(["bin/stop"])
+  })
+
   it("reads a .tar.gz", async () => {
     const cwd = await createProject()
     await writeFile(join(cwd, "release-tools.tar.gz"), await pluginArchive(plugin, { origin: "https://app.example.com" }))
