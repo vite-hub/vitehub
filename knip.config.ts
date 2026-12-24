@@ -100,6 +100,7 @@ const bundledInternal: Record<string, string[]> = {
   database: ["@sqlite.org/sqlite-wasm"],
   email: ["@valibot/to-json-schema"],
   env: ["@valibot/to-json-schema"],
+  flags: ["@valibot/to-json-schema"],
   forms: ["@valibot/to-json-schema"],
   kv: ["@valibot/to-json-schema"],
   queue: ["@valibot/to-json-schema"],
