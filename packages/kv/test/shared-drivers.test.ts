@@ -7,7 +7,7 @@ import { PGlite } from "@electric-sql/pglite"
 import { Redis } from "ioredis"
 import pg from "pg"
 import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
@@ -15,7 +15,7 @@ import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.t
 import { normalizeKVOptions } from "../src/store-options.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
-import { createTestStore, databaseStores, testLibsql, testPostgres } from "./fixtures/driver-stores.ts"
+import { createTestStore, databaseStores, fsLiteTarget, libsqlTarget, postgresTarget, rawDatabaseTargets, redisTarget, testLibsql } from "./fixtures/driver-stores.ts"
 
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
 import type { ResolvedKVStoreConfig } from "../src/types.ts"
@@ -29,7 +29,7 @@ const server = { timeout: 30_000 }
 interface Target {
   name: string
   options?: typeof server
-  stores(count: number): Promise<RuntimeStorage[]>
+  stores(count: number): RuntimeStorage[] | Promise<RuntimeStorage[]>
 }
 
 const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
@@ -38,6 +38,10 @@ const postgresDatabase = (client: object, url = "postgres://localhost/app") => (
 let sqliteRoot: string
 let sharedPglite: PGlite | undefined
 let sharedPgPool: pg.Pool | undefined
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 afterAll(async () => {
   await sharedPgPool?.end()
   await sharedPglite?.close()
@@ -48,58 +52,32 @@ beforeAll(async () => {
 })
 
 const targets: Target[] = [
-  {
-    name: "database on libSQL",
-    async stores(count) {
-      const url = `file:${join(sqliteRoot, `${randomUUID()}.db`)}`
-      return databaseStores(count, () => testLibsql(url), client => createDrizzleSqliteAdapter({ name: "default", connection: { url } }, {}, {
-        libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
-        missingConnection: "a libSQL URL",
-        requireRemoteUrl: false,
-      }))
-    },
-  },
-  {
-    name: "fs-lite",
-    async stores(count) {
-      const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(sqliteRoot, randomUUID()) }
-      return Array.from({ length: count }, () => createTestStore({ store }))
-    },
-  },
+  libsqlTarget(() => sqliteRoot, (client, url) => createDrizzleSqliteAdapter({ name: "default", connection: { url } }, {}, {
+    libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
+    missingConnection: "a libSQL URL",
+    requireRemoteUrl: false,
+  })),
+  fsLiteTarget(() => sqliteRoot),
   {
     name: "database on PGlite",
-    async stores(count) {
+    stores(count) {
       sharedPglite ??= new PGlite()
       const client = sharedPglite
       return databaseStores(count, () => client, postgresDatabase)
     },
   },
   ...postgresUrl
-    ? [{
-        name: "database on Postgres",
-        options: server,
-        stores: async (count: number) => databaseStores(count, () => testPostgres(postgresUrl)),
-      }, {
+    ? [postgresTarget(postgresUrl, server), {
         name: "database on node-postgres",
         options: server,
-        async stores(count: number) {
+        stores(count: number) {
           sharedPgPool ??= new pg.Pool({ connectionString: postgresUrl, max: 4 })
           const pool = sharedPgPool
           return databaseStores(count, () => pool, client => postgresDatabase(client, postgresUrl))
         },
       }]
     : [],
-  ...redisUrl
-    ? [{
-        name: "redis",
-        options: server,
-        async stores(count: number) {
-          const base = `test-${randomUUID()}`
-          const store: ResolvedKVStoreConfig = { driver: "redis", base, url: redisUrl }
-          return Array.from({ length: count }, () => createTestStore({ store }))
-        },
-      }]
-    : [],
+  ...redisUrl ? [redisTarget(redisUrl, server)] : [],
 ]
 
 it("rejects D1 over HTTP before sending SQL", async () => {
@@ -298,25 +276,15 @@ describe.runIf(postgresUrl)("database on Postgres table setup", server, () => {
 it("fails an explicit Redis store with a missing runtime URL instead of falling back", async () => {
   vi.stubEnv("REDIS_URL", "")
   const storage = createTestStore(normalizeKVOptions({ driver: "redis" }, { env: {} }))
-  try {
-    await expect(storage.setItem("claim", "first")).rejects.toMatchObject({ code: "KV_MISSING_ENV" })
-  }
-  finally {
-    vi.unstubAllEnvs()
-  }
+  await expect(storage.setItem("claim", "first")).rejects.toMatchObject({ code: "KV_MISSING_ENV" })
 })
 
 describe.runIf(redisUrl)("redis URL", server, () => {
   it("reads the URL from the environment variable when the store starts", async () => {
     vi.stubEnv("VITEHUB_TEST_KV_REDIS", redisUrl!)
-    try {
-      const storage = createTestStore({ store: { driver: "redis", base: `test-${randomUUID()}`, url: "env:VITEHUB_TEST_KV_REDIS" } })
-      await storage.setItem("ping", "pong")
-      expect(await storage.getItem("ping")).toBe("pong")
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    const storage = createTestStore({ store: { driver: "redis", base: `test-${randomUUID()}`, url: "env:VITEHUB_TEST_KV_REDIS" } })
+    await storage.setItem("ping", "pong")
+    expect(await storage.getItem("ping")).toBe("pong")
   })
 })
 
@@ -358,15 +326,10 @@ describe.runIf(redisUrl)("redis namespaces with the resolved config", server, ()
     const store = normalizeKVOptions({ driver: "redis" }, { env: {} })!.store
     expect(store).toMatchObject({ base: "vitehub:kv:default", driver: "redis" })
     vi.stubEnv("REDIS_URL", url)
-    try {
-      const storage = createTestStore({ store })
-      await storage.setItem("inferred", 1)
-      await storage.clear()
-      expect(await redis.get("token")).toBe("foreign")
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    const storage = createTestStore({ store })
+    await storage.setItem("inferred", 1)
+    await storage.clear()
+    expect(await redis.get("token")).toBe("foreign")
   })
 
   it.each([false, true])("continues a listing across processes while deleting pages: %s", async (removePages) => {
@@ -391,38 +354,8 @@ describe.runIf(redisUrl)("redis namespaces with the resolved config", server, ()
 })
 
 describe("database sweep", () => {
-  interface RawTarget {
-    name: string
-    options?: typeof server
-    create(): Promise<{ storage: RuntimeStorage, rows: () => Promise<number> }>
-  }
-
   const store = (): Extract<ResolvedKVStoreConfig, { driver: "database" }> => ({ driver: "database", database: "default", namespace: `sweep-${randomUUID()}` })
-  const rawTargets: RawTarget[] = [
-    {
-      name: "libSQL",
-      async create() {
-        const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
-        const config = store()
-        const storage = createTestStore({ store: config }, "default", async () => ({ default: { db: { $client: client } } }))
-        const rows = async () => Number((await client.execute({ sql: `select count(*) as count from ${kvTable} where namespace = ?`, args: [config.namespace] })).rows[0]!.count)
-        return { rows, storage }
-      },
-    },
-    ...postgresUrl
-      ? [{
-          name: "Postgres",
-          options: server,
-          async create() {
-            const sql = testPostgres(postgresUrl)
-            const config = store()
-            const storage = createTestStore({ store: config }, "default", async () => ({ default: { db: { $client: sql } } }))
-            const rows = async () => Number((await sql.unsafe(`select count(*) as count from ${kvTable} where namespace = $1`, [config.namespace]))[0]!.count)
-            return { rows, storage }
-          },
-        }]
-      : [],
-  ]
+  const rawTargets = rawDatabaseTargets(() => sqliteRoot, postgresUrl, server)
 
   it("bounds each sweep, retries full batches on the next write, and leaves other namespaces alone", async () => {
     const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
@@ -435,20 +368,15 @@ describe("database sweep", () => {
       args: [config.namespace],
     })
     await client.execute({ sql: `insert into ${kvTable} (namespace, "key", value, expires_at) values (?, 'foreign', '0', 0)`, args: [`${config.namespace}-other`] })
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000)
-    try {
-      for (const remaining of [1501, 501, 1]) {
-        await storage.setItem("live", "updated")
-        await vi.waitFor(async () => {
-          const result = await client.execute({ sql: `select count(*) as count from ${kvTable} where namespace = ?`, args: [config.namespace] })
-          expect(Number(result.rows[0]!.count)).toBe(remaining)
-        })
-      }
-      expect(Number((await client.execute(`select count(*) as count from ${kvTable} where "key" = 'foreign'`)).rows[0]!.count)).toBe(1)
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000)
+    for (const remaining of [1501, 501, 1]) {
+      await storage.setItem("live", "updated")
+      await vi.waitFor(async () => {
+        const result = await client.execute({ sql: `select count(*) as count from ${kvTable} where namespace = ?`, args: [config.namespace] })
+        expect(Number(result.rows[0]!.count)).toBe(remaining)
+      })
     }
-    finally {
-      clock.mockRestore()
-    }
+    expect(Number((await client.execute(`select count(*) as count from ${kvTable} where "key" = 'foreign'`)).rows[0]!.count)).toBe(1)
   })
 
   it("keeps inferred Database claims shared with or without an unrelated REDIS_URL", async () => {
@@ -456,17 +384,12 @@ describe("database sweep", () => {
     const config = { store: { ...store(), inferred: true as const } }
     const databases = async () => ({ default: { db: { $client: client } } })
     vi.stubEnv("REDIS_URL", "")
-    try {
-      const first = createTestStore(config, "default", databases)
-      expect(await first.setIfAbsentItem!("claim", "first", 30)).toBe(true)
-      vi.stubEnv("REDIS_URL", "redis://unrelated-service:6379")
-      const second = createTestStore(config, "default", databases)
-      expect(await second.setIfAbsentItem!("claim", "second", 30)).toBe(false)
-      expect(await second.getItem("claim")).toBe("first")
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    const first = createTestStore(config, "default", databases)
+    expect(await first.setIfAbsentItem!("claim", "first", 30)).toBe(true)
+    vi.stubEnv("REDIS_URL", "redis://unrelated-service:6379")
+    const second = createTestStore(config, "default", databases)
+    expect(await second.setIfAbsentItem!("claim", "second", 30)).toBe(false)
+    expect(await second.getItem("claim")).toBe("first")
   })
 
   it("keeps writes working when the sweep fails, warns once, and tries again a minute later", async () => {
@@ -485,38 +408,27 @@ describe("database sweep", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const now = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(now)
-    try {
-      expect(await storage.incrementItem!("window:a", 30)).toBe(1)
-      expect(await storage.setIfAbsentItem!("ticket", "first", 30)).toBe(true)
-      await storage.setItem("settings", "dark")
-      await vi.waitFor(() => expect(sweeps).toBe(1))
+    expect(await storage.incrementItem!("window:a", 30)).toBe(1)
+    expect(await storage.setIfAbsentItem!("ticket", "first", 30)).toBe(true)
+    await storage.setItem("settings", "dark")
+    await vi.waitFor(() => expect(sweeps).toBe(1))
 
-      clock.mockReturnValue(now + 61_000)
-      expect(await storage.incrementItem!("window:a", 30)).toBe(2)
-      await vi.waitFor(() => expect(sweeps).toBe(2))
-      expect(warn).toHaveBeenCalledOnce()
-      expect(warn.mock.calls[0]![0]).toContain("could not delete expired rows")
-    }
-    finally {
-      clock.mockRestore()
-      warn.mockRestore()
-    }
+    clock.mockReturnValue(now + 61_000)
+    expect(await storage.incrementItem!("window:a", 30)).toBe(2)
+    await vi.waitFor(() => expect(sweeps).toBe(2))
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]![0]).toContain("could not delete expired rows")
   })
 
   for (const target of rawTargets) it(`deletes expired counters in an increment-only workload on ${target.name}`, { ...target.options }, async () => {
-    const { rows, storage } = await target.create()
+    const { rows, storage } = target.create()
     for (const client of ["a", "b", "c"]) await storage.incrementItem!(`window:1:${client}`, 0.5)
     expect(await rows()).toBe(3)
     await sleep(800)
 
-    const now = Date.now()
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
-    try {
-      expect(await storage.incrementItem!("window:2:a", 30)).toBe(1)
-    }
-    finally {
-      clock.mockRestore()
-    }
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000)
+    expect(await storage.incrementItem!("window:2:a", 30)).toBe(1)
+    clock.mockRestore()
     await vi.waitFor(async () => expect(await rows()).toBe(1))
   })
 })

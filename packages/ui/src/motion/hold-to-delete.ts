@@ -22,7 +22,10 @@ const leavingAttribute = "data-motion-leaving";
 export type HoldToDeleteState = "idle" | "holding" | "leaving" | "undo" | "committing";
 
 export interface HoldToDeleteOptions {
-  /** The real delete. It runs once, when the Undo window has passed. A rejection brings the item back. */
+  /**
+   * The real delete. It runs once, when the Undo window has passed. A rejection brings the item back. It is read when a
+   * hold or a click starts, so a getter can return the delete of the record on screen at that moment.
+   */
   commit: () => void | Promise<void>;
   /** The hold is complete: hide the item now. The delete is not done yet. */
   onDelete?: () => void;
@@ -44,7 +47,7 @@ export interface HoldToDeleteOptions {
   undoFor?: number;
   /**
    * The plain path for assistive technology: a click that is not a hold, such as from a screen reader, asks this first.
-   * Defaults to `window.confirm()`.
+   * Defaults to `window.confirm()`. It is read when the click happens, together with `commit`.
    */
   confirm?: () => boolean | Promise<boolean>;
 }
@@ -131,6 +134,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   let holdKey: string | undefined;
   let destroyed = false;
   let exit = 0;
+  let pending = options.commit;
   const still = () => prefersReducedMotion() || isMotionOff(button);
   const width = createSpring(0, (value) => {
     button.style.width = width.active ? `${value.toFixed(2)}px` : "";
@@ -297,20 +301,21 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "leaving" && mine === exit) toUndo();
   }
 
+  function resetHoldStyles(): void {
+    hold = 0;
+    button.style.setProperty("--vh-hold", "0");
+    fill.style.opacity = "";
+    can.style.color = "";
+  }
+
   function toUndo(): void {
     if (destroyed) return;
     setState("undo");
-    const reset = () => {
-      hold = 0;
-      button.style.setProperty("--vh-hold", "0");
-      fill.style.opacity = "";
-      can.style.color = "";
-    };
-    if (still()) reset();
+    if (still()) resetHoldStyles();
     else {
       const fade = playTween(0.26, p => (fill.style.opacity = (1 - p).toFixed(3)));
       stopTweens.push(fade.stop);
-      void fade.done.then(done => done && reset());
+      void fade.done.then(done => done && resetHoldStyles());
     }
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
     setText(undoLabel, true);
@@ -325,13 +330,10 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     stopTweens = [];
     clearTimeout(undoTimer);
     undoTimer = undefined;
-    hold = 0;
     direction = 0;
-    fill.style.opacity = "";
-    can.style.color = "";
     text.style.opacity = "";
-    button.style.setProperty("--vh-hold", "0");
     setLid();
+    resetHoldStyles();
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
   }
 
@@ -346,7 +348,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     clearTimeout(undoTimer);
     setState("committing");
     try {
-      await options.commit();
+      await pending();
       if (!destroyed) toIdle(false);
     }
     catch (error) {
@@ -366,10 +368,14 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "holding") run(-1);
     setTimeout(() => (pressStart = undefined));
   };
+  const press = () => {
+    pending = options.commit;
+    run(1);
+  };
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
     pressStart = state;
-    if (state === "idle" || state === "holding") run(1);
+    if (state === "idle" || state === "holding") press();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== " " && event.key !== "Enter") return;
@@ -379,7 +385,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state === "undo" || state === "leaving") return undo();
     if (state === "idle" || state === "holding") {
       holdKey = event.key;
-      run(1);
+      press();
     }
   };
   const releaseKey = () => {
@@ -397,8 +403,10 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       return;
     }
     if (started !== undefined || state !== "idle") return;
-    const ok = await (options.confirm ?? (() => window.confirm(`${label || "Delete"}?`)))();
+    const { commit: asked, confirm = () => window.confirm(`${label || "Delete"}?`) } = options;
+    const ok = await confirm();
     if (ok && !destroyed && state === "idle") {
+      pending = asked;
       clear();
       complete();
     }
@@ -411,15 +419,15 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     clear();
     toUndo();
   });
-  button.addEventListener("pointerdown", onPointerDown);
-  button.addEventListener("pointerup", release);
-  button.addEventListener("pointerleave", release);
-  button.addEventListener("pointercancel", release);
-  button.addEventListener("keydown", onKeyDown);
-  button.addEventListener("keyup", onKeyUp);
-  button.addEventListener("blur", releaseKey);
-  button.addEventListener("click", onClick);
-  window.addEventListener("pagehide", onPageHide);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  button.addEventListener("pointerdown", onPointerDown, { signal });
+  for (const type of ["pointerup", "pointerleave", "pointercancel"] as const) button.addEventListener(type, release, { signal });
+  button.addEventListener("keydown", onKeyDown, { signal });
+  button.addEventListener("keyup", onKeyUp, { signal });
+  button.addEventListener("blur", releaseKey, { signal });
+  button.addEventListener("click", onClick, { signal });
+  window.addEventListener("pagehide", onPageHide, { signal });
   setText(label, false);
   setState("idle");
 
@@ -436,15 +444,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       clear();
       width.stop();
       button.style.width = "";
-      button.removeEventListener("pointerdown", onPointerDown);
-      button.removeEventListener("pointerup", release);
-      button.removeEventListener("pointerleave", release);
-      button.removeEventListener("pointercancel", release);
-      button.removeEventListener("keydown", onKeyDown);
-      button.removeEventListener("keyup", onKeyUp);
-      button.removeEventListener("blur", releaseKey);
-      button.removeEventListener("click", onClick);
-      window.removeEventListener("pagehide", onPageHide);
+      listeners.abort();
       stopWatchingMotion();
     },
   };
