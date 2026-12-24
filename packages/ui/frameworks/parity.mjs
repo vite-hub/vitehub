@@ -75,12 +75,15 @@ async function stepsOf(example) {
 function trackResources() {
   const queries = new Map()
   const observers = new Set()
+  const pointers = new Set()
   const { addEventListener, removeEventListener } = EventTarget.prototype
   EventTarget.prototype.addEventListener = function (type, listener, options) {
+    if (this === window && type === "pointermove") pointers.add(`${type}:${listener}`)
     if (this instanceof MediaQueryList) queries.set(this, (queries.get(this) ?? new Set()).add(listener))
     return addEventListener.call(this, type, listener, options)
   }
   EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    if (this === window) pointers.delete(`${type}:${listener}`)
     if (this instanceof MediaQueryList) queries.get(this)?.delete(listener)
     return removeEventListener.call(this, type, listener, options)
   }
@@ -98,6 +101,7 @@ function trackResources() {
   window.frameworkResources = () => [
     `media query listeners: ${[...queries.values()].reduce((sum, listeners) => sum + listeners.size, 0)}`,
     `resize observers: ${observers.size}`,
+    `window pointermove listeners: ${pointers.size}`,
   ]
 }
 
@@ -228,7 +232,7 @@ const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
 })
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
-const idle = ["media query listeners: 0", "resize observers: 0"]
+const idle = ["media query listeners: 0", "resize observers: 0", "window pointermove listeners: 0"]
 
 for (const example of examples) {
   const frameworks = Object.keys(ported).filter(port => ported[port].includes(example))

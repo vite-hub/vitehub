@@ -79,9 +79,16 @@ export default [
     await view.waitForFunction(() => document.querySelector('[data-slot="example-home"] [data-slot="workbench-panel-header"] [role="tab"]')?.textContent.trim() === "History")
   }),
   step("the move menu runs an action", async (view) => { await view.click(`${part("home")} [data-slot="workbench-tab-menu"]`); await view.click('[role="menuitem"]') }, view => view.waitForSelector('[role="menu"]', { state: "detached" })),
+  step("closing a column tab", view => view.click(`${part("home")} [data-slot="workbench-column-header"] [data-slot="workbench-tab-close"]`), view => view.waitForSelector(`${part("home")} [data-slot="workbench-column-header"]`, { state: "detached" })),
   step("a tab floats into a window and keeps its text", view => view.click(`${part("home")} [data-action="float"]`), view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"] [data-slot="workbench-window-body"]`)),
   step("the window moves with the arrow keys", async (view) => { await view.focus(`${part("home")} [data-slot="workbench-window-grip"]`); await view.keyboard.press("ArrowRight") }, view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"]`)),
   step("a window docks again", view => view.click(`${part("home")} [data-slot="workbench-window"] [data-slot="workbench-panel-toggle"]`), view => view.waitForSelector(`${part("home")} [data-slot="workbench-window"]`, { state: "detached" })),
+  step("a drag still running when the page unmounts", async (view) => {
+    const box = await view.locator(tab("home", "Outline")).boundingBox()
+    await view.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await view.mouse.down()
+    await view.mouse.move(box.x + box.width / 2 - 120, box.y + 120, { steps: 8 })
+  }, view => view.waitForSelector(`${part("home")} [data-slot="workbench"][data-moving]`)),
 ]
 
 export const mobile = [
