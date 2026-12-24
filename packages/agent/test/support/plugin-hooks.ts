@@ -4,10 +4,12 @@ import { dirname, join } from "node:path"
 import { vi } from "vitest"
 import { z } from "zod"
 
-import { agentPlugins } from "../../src/capabilities.ts"
+import { agentPlugins, getPluginReports } from "../../src/capabilities.ts"
+import { capabilityFinishDeliveryReminderSymbol } from "../../src/capability-runtime.ts"
 import { defineAgent, defineCapability } from "../../src/index.ts"
+import { finalChannelOutputContextKey } from "../../src/internal/final-channel-output.ts"
 
-import type { AgentToolDefinition } from "../../src/types.ts"
+import type { AgentRunInput, AgentToolDefinition } from "../../src/types.ts"
 import type { PluginHookEvent } from "@vite-hub/internal/agent-plugins"
 
 const temporaryRoot = join(import.meta.dirname, "../../../../.vitest-tmp")
@@ -58,19 +60,36 @@ export async function hookedPlugin(bodies: HookBodies): Promise<HookedPlugin> {
   }
 }
 
-export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execute" | "pluginProfile"> = {}) {
+export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execute" | "pluginProfile"> = {}, stepLimit?: number, finalChannel = false, reminder = false, maxToolResults = 8) {
   const lookup = vi.fn(tool.execute ?? (async ({ city }: { city: string }) => ({ celsius: 20, city })))
+  let input: AgentRunInput = {}
+  const finished = vi.fn()
   const agent = defineAgent({
     name: "hooked",
     capabilities: [
       agentPlugins({ dataDir: join(root, "../data"), plugins: { guard: root } }),
-      defineCapability({
+      Object.assign(defineCapability({
         id: "lookup",
+        resolve(context) {
+          input = context.input.get()
+          if (finalChannel) context.context.set(finalChannelOutputContextKey, true)
+        },
         tools: () => ({ lookup: { description: "Look up the weather of a city.", execute: lookup, inputSchema: z.object({ city: z.string() }), pluginProfile: tool.pluginProfile } }),
-      }),
+      }), reminder ? {
+        [capabilityFinishDeliveryReminderSymbol]: {
+          capabilityId: "lookup",
+          tool: "lookup",
+          next() {
+            if (!reminder) return
+            reminder = false
+            return { instruction: "Deliver the answer.", turn: 1, turns: 1 }
+          },
+        },
+      } : {}),
     ],
-    driver: { instructions: "Answer briefly.", model: "openai/gpt-5.1" },
+    driver: { execution: { stepLimit, workspaceFallback: { maxToolResults } }, instructions: "Answer briefly.", model: "openai/gpt-5.1" },
+    hooks: { "agent:finish": (event) => { finished(event.invocation.usage) } },
     runtime: false,
   })
-  return { agent, lookup }
+  return { agent, finished, lookup, reports: () => getPluginReports(input) }
 }

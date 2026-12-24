@@ -4,8 +4,8 @@
  * Codex does not read an Agent Plugins package as it is: it needs `.codex-plugin/plugin.json`, hooks in
  * `hooks/hooks.json`, a marketplace, and a trusted hash for each hook. `installCodexPlugins` stages a copy of each
  * plugin root in that layout, adds the staged marketplace with the Codex CLI, installs each plugin, and trusts the
- * hooks that Codex lists for these plugins. ViteHub keeps the Skills and MCP servers of the plugins, so the copy leaves
- * them out and Codex does not load them twice. Each portable hook handler runs through a shim that maps the native
+ * hooks that Codex lists for these plugins. ViteHub keeps the Skills and MCP servers of the plugins, so the portable
+ * root sits outside the native discovery paths. Each portable hook handler runs through a shim that maps the native
  * Codex input and output to the portable ones. The caller passes a Codex Home that belongs to the run.
  *
  * Codex lists hooks through `hooks/list` of its app server, which stops when its input closes. Its `currentHash` is
@@ -13,7 +13,7 @@
  */
 import { execFile, spawn } from "node:child_process"
 import { cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 
@@ -29,8 +29,6 @@ const run = promisify(execFile)
 /** The marketplace that holds the staged plugins in the Codex Home. */
 export const codexPluginMarketplace = "vitehub"
 
-const excluded = new Set(["plugin.json", "hooks.json", "mcp.json", "skills", ".mcp.json", ".codex-plugin", ".claude-plugin", join("hooks", "hooks.json"), ".vitehub"])
-
 const toolEvents = new Set(["PreToolUse", "PostToolUse"])
 
 /** The Node.js script that runs one portable handler for one native Codex hook: `<event> <index>`. */
@@ -40,9 +38,10 @@ import { dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const fail = () => process.exit(1)
-const root = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
+const directory = dirname(realpathSync(fileURLToPath(import.meta.url)))
+const root = join(directory, "root")
 const [event, index] = process.argv.slice(2)
-const config = JSON.parse(readFileSync(join(root, ".vitehub", "codex-hooks.json"), "utf8"))
+const config = JSON.parse(readFileSync(join(directory, "codex-hooks.json"), "utf8"))
 const handler = Object.hasOwn(config.hooks, event) ? config.hooks[event][Number(index)] : undefined
 if (!handler) fail()
 let command = handler.command
@@ -68,10 +67,16 @@ const child = spawn(command, args, { cwd: root, env, stdio: ["pipe", "pipe", "in
 child.on("error", fail)
 child.stdin.on("error", () => {})
 child.stdin.end(JSON.stringify(input))
-let stdout = ""
-child.stdout.setEncoding("utf8").on("data", (data) => { stdout += data; if (stdout.length > 1048576) child.kill() })
+const chunks = []
+let bytes = 0
+child.stdout.on("data", chunk => {
+  bytes += chunk.length
+  if (bytes > 1048576) child.kill("SIGKILL")
+  else chunks.push(chunk)
+})
 const [code] = await new Promise(done => child.on("close", (...result) => done(result)))
-if (code !== 0) fail()
+if (code !== 0 || bytes > 1048576) fail()
+const stdout = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
 if (/^[ \\t\\n\\r]*$/.test(stdout)) process.exit(0)
 let output
 try { output = JSON.parse(stdout) }
@@ -107,22 +112,20 @@ export function codexNativeHooks(hooks: NonNullable<LoadedPlugin["hooks"]>, node
 }
 
 async function stagePlugin(plugin: LoadedPlugin, target: string): Promise<void> {
-  const root = await realpath(plugin.root)
-  await cp(root, target, {
-    recursive: true,
-    dereference: true,
-    async filter(source) {
-      if (excluded.has(relative(root, source))) return false
-      const resolved = await realpath(source).catch(() => undefined)
-      return resolved !== undefined && (resolved === root || isPathInside(root, resolved))
-    },
-  })
   const { description, name, version } = plugin.manifest
   await mkdir(join(target, ".codex-plugin"), { recursive: true })
   await writeFile(join(target, ".codex-plugin", "plugin.json"), JSON.stringify({ name, version: version ?? "0.0.0", ...(description ? { description } : {}) }))
   if (!plugin.hooks) return
   await mkdir(join(target, "hooks"), { recursive: true })
-  await mkdir(join(target, ".vitehub"), { recursive: true })
+  const root = await realpath(plugin.root)
+  await cp(root, join(target, ".vitehub", "root"), {
+    recursive: true,
+    dereference: true,
+    async filter(source) {
+      const resolved = await realpath(source).catch(() => undefined)
+      return resolved !== undefined && (resolved === root || isPathInside(root, resolved))
+    },
+  })
   await writeFile(join(target, "hooks", "hooks.json"), JSON.stringify(codexNativeHooks(plugin.hooks)))
   await writeFile(join(target, ".vitehub", "codex-hooks.json"), JSON.stringify({ data: plugin.data, hooks: plugin.hooks.hooks }))
   await writeFile(join(target, ".vitehub", "codex-hook-shim.mjs"), codexHookShim)

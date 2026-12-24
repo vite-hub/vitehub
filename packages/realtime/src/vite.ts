@@ -144,7 +144,7 @@ function applicationBaseURL(base: string | undefined): string {
 
 function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
   const database = plugin?.api?.getConfig?.()?.databases.default
-  return database?.dialect === "postgresql" && (database.driver === undefined || database.driver === "postgres-js")
+  return database?.dialect === "postgresql" && (database.driver === undefined || database.driver === "postgres-js" || database.driver === "supabase")
 }
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"

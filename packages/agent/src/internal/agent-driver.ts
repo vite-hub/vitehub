@@ -328,7 +328,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
-  if (provider === "codex" && value.plugins !== undefined && value.isolated !== true) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+  if (provider === "codex" && value.plugins !== undefined && (value.isolated !== true || (Array.isArray(value.plugins) && value.plugins.length > 0 && value.launch !== undefined))) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
       ? "[vitehub] acpDriver({ agentId }) needs the agent's id in the ACP registry, such as \"cline\"."

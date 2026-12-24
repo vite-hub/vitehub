@@ -3314,6 +3314,7 @@ async function startProviderDriver<
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
   const nativePlugins = isolated && options.plugins?.length ? options.plugins : undefined
+  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
   if (nativePlugins) {
     if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
     const loaded = new Map(getLoadedPlugins(context.context).map(plugin => [plugin.key, plugin]))
@@ -3331,7 +3332,6 @@ async function startProviderDriver<
       }),
     }), effectiveSignal)
   }
-  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
   if (options.provider === "claude-code"
     && materializeInstructions
     && typeof options.providerSettings?.launchArgs === "string"

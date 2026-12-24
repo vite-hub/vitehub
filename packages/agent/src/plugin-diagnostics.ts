@@ -13,8 +13,8 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
     AGENT_PLUGIN_CODEX_HOME_REQUIRED: {
-      why: "[vitehub] codexDriver({ plugins }) installs plugins in a private Codex Home, which this run does not have.",
-      fix: "Set `isolated: true` on codexDriver(), and remove `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
+      why: "[vitehub] codexDriver({ plugins }) requires a private Codex Home and a direct Codex launch.",
+      fix: "Set `isolated: true` on codexDriver(), and remove `launch`, `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
     },
     AGENT_PLUGIN_CODEX_HOOKS_UNLISTED: {
       why: ({ problem }: { problem: string }) => `[vitehub] The Codex app server did not list the hooks: ${problem}`,
