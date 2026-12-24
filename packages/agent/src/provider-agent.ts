@@ -3029,7 +3029,7 @@ async function startProviderDriver<
       return plugin
     })
     const callerArgs = options.providerSettings?.launchArgs
-    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), typeof callerArgs === "string" ? shellArgTokens(callerArgs) : [])
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), typeof callerArgs === "string" ? shellArgTokens(callerArgs) : [], state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
     state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
     claudePluginArgs = staged.launchArgs
   }

@@ -97,6 +97,10 @@ describe("stageClaudePlugins()", () => {
   it("rejects extra plugin directories for primary and auxiliary launches", async () => {
     await expect(stageClaudePlugins([plugin], scratch, ["--plugin-dir", "/extra"])).rejects.toThrow("--plugin-dir")
     await expect(stageClaudePlugins([], scratch, ["--plugin-dir=/extra"])).rejects.toThrow("--plugin-dir")
+    for (const selected of [[plugin], []]) {
+      await expect(stageClaudePlugins(selected, scratch, ["--plugin-url=https://example.com/plugin"])).rejects.toThrow("--plugin-url")
+      await expect(stageClaudePlugins(selected, scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
+    }
     const auxiliary = await stageClaudePlugins([], join(scratch, "auxiliary"), ["--verbose"])
     expect(auxiliary.launchArgs).toBe(`--settings ${JSON.stringify(join(scratch, "auxiliary/settings.json"))}`)
   })

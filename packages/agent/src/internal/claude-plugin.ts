@@ -54,9 +54,9 @@ export interface StagedClaudePlugins {
 const toolEvents: ReadonlySet<PluginHookEvent> = new Set(["PreToolUse", "PostToolUse"])
 
 /** Stage the wrappers of `plugins` under `directory`, which must be private to the Invocation. */
-export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], directory: string, callerArgs: readonly string[] = []): Promise<StagedClaudePlugins> {
-  if (callerArgs.some(arg => arg === "--plugin-dir" || arg.startsWith("--plugin-dir="))) {
-    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir from providerSettings.launchArgs and select plugins with plugins instead." })
+export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], directory: string, callerArgs: readonly string[] = [], environmentPluginDirs?: string): Promise<StagedClaudePlugins> {
+  if (environmentPluginDirs || callerArgs.some(arg => /^--plugin-(?:dir|url)(?:=|$)/.test(arg))) {
+    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-url and CLAUDE_CODE_PLUGIN_DIRS. Select plugins with the plugins option." })
   }
   const shim = join(directory, "vitehub-claude-plugin-shim.mjs")
   const configDir = join(directory, "config")
