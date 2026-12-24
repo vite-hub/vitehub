@@ -1,0 +1,149 @@
+/*
+ * The `agentPlugins()` Capability: load Agent Plugins packages into an Agent.
+ *
+ * Each entry of `plugins` is a source: a local directory, a Workspace Source such as `github()`, or `pluginArchive()`.
+ * For each Invocation the Capability opens each source, loads the plugin, and gives the Skills of the plugin to the
+ * Agent under `.agents/skills/<name>/`, the same location that `mcp()` uses for the Skills of an MCP server. It keeps
+ * the loaded plugins for the owners of MCP servers and hooks (`getLoadedPlugins`), records the reports of each part
+ * that it ignored (`getPluginReports`), and sets the inspection state.
+ *
+ * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
+ * pinned stops the definition of the Agent.
+ */
+import { isRecord } from "@vite-hub/internal/object"
+import * as v from "valibot"
+
+import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
+import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
+import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
+import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
+import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
+
+import type { PluginComponentSwitches } from "../internal/plugin-loader.ts"
+import type { AgentPluginSource, OpenedPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
+import type { AgentCapabilityDefinition, AgentRunInput } from "../types.ts"
+import type { PluginReport } from "@vite-hub/internal/agent-plugins"
+
+export type { AgentPluginSource, PluginArchiveSource, PluginComponentSwitches }
+
+export interface AgentPluginOptions {
+  source: AgentPluginSource
+  /** Set a component type to `false` to leave it out. Each component type is on by default. */
+  components?: PluginComponentSwitches
+}
+
+export interface AgentPluginsCapabilityOptions {
+  /** The plugins by key. The key names the plugin in diagnostics, reports, and its data directory. */
+  plugins: Record<string, AgentPluginSource | AgentPluginOptions>
+  /** The directory that holds remote plugin roots and plugin data. The default is `.vitehub/data`. */
+  dataDir?: string
+}
+
+/** One part of a plugin that the loader ignored. Read the list with `getPluginReports(input)`. */
+export interface AgentPluginReport extends PluginReport {
+  /** The key of the plugin in `agentPlugins({ plugins })`. */
+  plugin: string
+}
+
+const pluginReportsContextKey = "vitehub.plugins.reports"
+
+const pluginReportSchema = v.object({
+  code: v.string(),
+  message: v.string(),
+  path: v.array(v.union([v.string(), v.number()])),
+  plugin: v.string(),
+})
+
+/** A plugin source that is a served `.tar.gz` archive. `integrity` is the `sha256-<base64>` digest of the archive. */
+export function pluginArchive(options: { url: string, integrity?: string }): PluginArchiveSource {
+  return { integrity: options.integrity, kind: pluginArchiveKind, url: options.url }
+}
+
+/** Return the plugin reports recorded in an Agent run input. */
+export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
+  const reports = isRecord(input.context) ? input.context[pluginReportsContextKey] : undefined
+  if (!Array.isArray(reports)) return []
+  return reports.flatMap((report) => {
+    const parsed = v.safeParse(pluginReportSchema, report)
+    return parsed.success ? [parsed.output] : []
+  })
+}
+
+function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry is AgentPluginOptions {
+  return isRecord(entry) && "source" in entry && !("mount" in entry)
+}
+
+/** Load Agent Plugins packages into the Agent: their Skills, and the parsed `mcp.json` and `hooks.json`. */
+export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapabilityDefinition {
+  const entries = Object.entries(options.plugins).map(([key, entry]) => {
+    if (!/^[\w-][\w.-]*$/.test(key)) {
+      throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
+    }
+    const { components, source } = isPluginOptions(entry) ? entry : { components: undefined, source: entry }
+    return { components, key, source: resolvePluginSource(key, source) }
+  })
+  const opened = new Map<string, Promise<OpenedPluginSource>>()
+
+  const capability = defineCapability({
+    id: "agent-plugins",
+    inspection: {
+      label: "Plugins",
+      view: {
+        root: "root",
+        elements: {
+          root: { type: "Stack", props: {}, children: ["empty", "plugins"] },
+          empty: { type: "Text", props: { text: { $state: "/empty" } } },
+          plugins: { type: "Stack", props: {}, repeat: { statePath: "/plugins", key: "name" }, children: ["plugin"] },
+          plugin: { type: "Section", props: { title: { $item: "/name" } }, children: ["package", "skills", "mcp", "hooks", "reports"] },
+          package: { type: "KeyValue", props: { label: "Plugin", value: { $item: "/plugin" } } },
+          skills: { type: "KeyValue", props: { label: "Skills", value: { $item: "/skills" } } },
+          mcp: { type: "KeyValue", props: { label: "MCP servers", value: { $item: "/mcpServers" } } },
+          hooks: { type: "KeyValue", props: { label: "Hook handlers", value: { $item: "/hookHandlers" } } },
+          reports: { type: "KeyValue", props: { label: "Reports", value: { $item: "/reportSummary" } } },
+        },
+      },
+    },
+    metadata: { plugins: entries.map(entry => entry.key) },
+    async resolve(context) {
+      const agent = context.agentIdentity?.name ?? "agent"
+      const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
+        const cacheKey = `${agent}\0${key}`
+        let pending = opened.get(cacheKey)
+        if (!pending) {
+          pending = openPluginSource({ agent, dataDir: options.dataDir, key, source })
+          opened.set(cacheKey, pending)
+          pending.catch(() => opened.delete(cacheKey))
+        }
+        return await loadPlugin({ ...await pending, components, key })
+      }))
+      setLoadedPlugins(context.context, plugins)
+
+      const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
+      if (reports.length) {
+        const input = context.input.get()
+        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: [...getPluginReports(input), ...reports] } })
+      }
+      await context.inspection.set({
+        empty: plugins.length ? "" : "No plugins configured.",
+        plugins: plugins.map(plugin => ({
+          hookHandlers: plugin.hooks ? Object.values(plugin.hooks.hooks).flat().length : 0,
+          mcpServers: plugin.mcp ? Object.keys(plugin.mcp.servers).length : 0,
+          name: plugin.key,
+          plugin: `${plugin.manifest.name}@${plugin.manifest.version ?? "unversioned"} (Agent Plugins ${plugin.specVersion})`,
+          reportSummary: plugin.reports.map(report => `${report.code}: ${report.message}`).join("\n") || "None",
+          reports: plugin.reports.map(report => ({ code: report.code, message: report.message, path: report.path.join("/") })),
+          skillCount: plugin.skills.length,
+          skills: plugin.skills.map(skill => skill.name).join(", ") || "None",
+          specVersion: plugin.specVersion,
+          version: plugin.manifest.version ?? "",
+        })),
+      })
+    },
+    async workspace(context) {
+      const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
+      return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
+    },
+  })
+  return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })
+}

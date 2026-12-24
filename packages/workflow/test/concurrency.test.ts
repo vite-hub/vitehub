@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import { NonRetryableError } from "../src/errors.ts"
@@ -69,6 +69,43 @@ describe("inline runs", () => {
 
     await expect.poll(async () => (await unwrap(review.get("next"))).status).toBe("completed")
     expect(started).toEqual(["first", "next"])
+  })
+
+  it("rejects immediately when aborted while waiting for a place without waiting for active runs", async () => {
+    let markFirstStarted!: () => void
+    const firstStarted = new Promise<void>(resolve => markFirstStarted = resolve)
+    let releaseFirst!: () => void
+    const firstRelease = new Promise<void>(resolve => releaseFirst = resolve)
+    const first = runInWorkflowPlace(
+      { id: "first", name: "review", payload: undefined, driver: "cloudflare" },
+      1,
+      async () => {
+        markFirstStarted()
+        await firstRelease
+        return "first"
+      },
+    )
+    await firstStarted
+
+    const controller = new AbortController()
+    const reason = new Error("The Workflow run was cancelled.")
+    const run = vi.fn(async () => "second")
+    const second = runInWorkflowPlace(
+      { id: "second", name: "review", payload: undefined, driver: "cloudflare", signal: controller.signal },
+      1,
+      run,
+    )
+
+    controller.abort(reason)
+    const outcome = await Promise.race([
+      second.then(() => "resolved", error => error),
+      new Promise(resolve => setImmediate(() => resolve("pending"))),
+    ])
+    expect(outcome).toBe(reason)
+    expect(run).not.toHaveBeenCalled()
+
+    releaseFirst()
+    expect(await first).toBe("first")
   })
 
   it("never runs more runs at once than the limit, and runs all of them", async () => {
