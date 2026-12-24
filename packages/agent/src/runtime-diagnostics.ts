@@ -571,7 +571,7 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
       why: "[vitehub] Codex launch arguments conflict with isolated mode.",
-      fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
+      fix: "Remove flags that disable selected plugins or turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
     },
     AGENT_CONFIGURED_OPTIONS_INVALID: {
       why: "[vitehub] A configured Agent requires only options defaults and a configure callback.",

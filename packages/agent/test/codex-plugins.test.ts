@@ -151,6 +151,19 @@ describe("codexDriver({ plugins })", () => {
     expect(error).toMatchObject({ cause: { code: "AGENT_PLUGIN_CODEX_NOT_LOADED" } })
   })
 
+  it("rejects a custom launcher before installing native plugins", () => {
+    const driver = codexDriver({ isolated: true, plugins: ["demo"], launch: { command: "ssh", args: ["host", "codex"] } })
+    expect(() => defineAgent({ runtime: false, driver })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_HOME_REQUIRED" }))
+  })
+
+  posix.each(["--disable plugins", "-c features.plugins=false"])("rejects %s before starting Codex", async (launchArgs) => {
+    const directory = await mkdtemp(join(scratch, "run-"))
+    const driver = codexDriver({ isolated: true, plugins: ["demo"], providerSettings: { binaryPath: await fakeCodex(directory), launchArgs } })
+    const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
+    expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })
+    expect(existsSync(join(directory, "calls.jsonl"))).toBe(false)
+  })
+
   it("needs an isolated run", () => {
     expect(() => defineAgent({ runtime: false, driver: codexDriver({ plugins: ["demo"] }) })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_HOME_REQUIRED" }))
   })

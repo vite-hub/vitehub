@@ -43,6 +43,11 @@ export function parseCodexArgs(input: string) {
 export function withCodexIsolation(launchArgs: string | undefined, options: { plugins?: boolean } = {}): string {
   const { tokens, quote } = parseCodexArgs(launchArgs ?? "")
   if (quote || launchArgs?.endsWith("\\") || tokens.includes("--") || tokens.some((arg, index) => {
+    if (options.plugins) {
+      if (arg === "--disable=plugins" || (arg === "--disable" && tokens[index + 1] === "plugins")) return true
+      const config = arg === "-c" || arg === "--config" ? tokens[index + 1] : arg.replace(/^(?:-c=?|--config=)/, "")
+      if (config && /^\s*features\.plugins\s*=\s*false\s*$/.test(config)) return true
+    }
     const feature = arg === "--enable" ? tokens[index + 1] : arg.startsWith("--enable=") ? arg.slice("--enable=".length) : undefined
     return feature !== undefined && isolatedFeatures.has(feature)
   })) throw agentDiagnostics.AGENT_CODEX_ISOLATION_LAUNCH_ARGS()
