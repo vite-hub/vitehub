@@ -169,6 +169,7 @@ for (const [name, url] of cases) {
         if (running) requestAnimationFrame(tick)
       }
       tick()
+      window.scroller.prepend(5)
       window.scroller.send("tall", Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of a long question`).join("\n"))
       await new Promise(resolve => setTimeout(resolve, 600))
       running = false

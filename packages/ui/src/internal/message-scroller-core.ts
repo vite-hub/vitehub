@@ -101,6 +101,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
 
+  let itemAnchored = false;
   let renderedIds: readonly string[] = [];
   let prependAnchor: { id: string; offset: number; scrollTop: number } | undefined;
   const offset = (item: HTMLElement, viewport: HTMLElement) => item.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
@@ -143,9 +144,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
     const item = items.get(id);
     if (!item) return;
-    prependAnchor = undefined;
     following = scroll.block === "end";
+    if (following) prependAnchor = undefined;
     item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
+    if (prependAnchor && view.viewport) prependAnchor = visibleAnchor(view.viewport);
     host.afterRender(refresh);
   };
 
@@ -243,6 +245,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           previousFirst = renderedIds[0];
         },
         measure() {
+          itemAnchored = false;
           const viewport = view.viewport;
           visible = viewport && !following ? visibleAnchor(viewport) : undefined;
           const item = previousFirst && items.get(previousFirst);
@@ -255,7 +258,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           const ids = options.items();
           renderedIds = ids;
           const first = ids[0];
-          if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
+          if (!itemAnchored && !options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
             const retained = visible && items.has(visible.id) ? visible : undefined;
             const id = retained?.id ?? previousFirst;
             const item = items.get(id);
@@ -279,6 +282,8 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         connect() {
           if (element) items.set(options.messageId(), element);
           if (options.scrollAnchor() && element) {
+            itemAnchored = true;
+            prependAnchor = undefined;
             following = false;
             const viewport = view.viewport;
             if (viewport) viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - host.previousItemPeek();
