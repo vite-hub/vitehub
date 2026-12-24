@@ -62,7 +62,7 @@ export interface MessageScrollerItemCore {
 
 export interface MessageScrollerButtonCore {
   active: () => boolean;
-  press: (event: MouseEvent) => void;
+  press: (event: Pick<MouseEvent, "currentTarget">) => void;
 }
 
 export interface MessageScrollerCore {
