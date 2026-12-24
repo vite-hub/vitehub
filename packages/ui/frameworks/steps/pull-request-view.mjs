@@ -174,16 +174,19 @@ export default named([
       assert.equal(await label("both"), "Checks are running")
       assert.equal(await label("unknown"), "Checks have no state yet")
       assert.equal(await label("unknown-list"), "Checks have no state yet")
+      assert.equal(await label("hostile-list"), "Checks have no state yet")
       assert.equal(await page.getAttribute(`[data-slot="example-merged"] [data-slot="pull-request-view-checks"]`, "data-checks"), "success")
     },
   },
   {
-    name: "a binding that starts undefined receives what is typed",
+    name: "a binding that starts undefined keeps typed text after Approve",
     run: async (page) => {
       const value = '[data-slot="example-bound-value"]'
       assert.equal(await text(page, value), "unset")
       await page.fill(field("bound"), "Hello")
       await page.waitForFunction(selector => document.querySelector(selector).textContent === "Hello", value)
+      await page.click(actions("bound") + ":nth-child(3)")
+      assert.equal(await text(page, value), "Hello")
       assert.equal(await page.inputValue(field("bound")), "Hello")
     },
   },

@@ -24,6 +24,7 @@ const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.
     <div data-slot="example-closed"><PullRequestView :pull="closed" merge-state="conflicts" /></div>
     <div data-slot="example-both"><PullRequestView :pull="both" :checks="checks.slice(4, 6)" :max-checks="2" merge-state="behind" /></div>
     <div data-slot="example-unknown-list"><PullRequestView :pull="draft" :checks="unknownChecks" /></div>
+    <div data-slot="example-hostile-list"><PullRequestView :pull="draft" :checks="hostileChecks" /></div>
     <div data-slot="example-unknown"><PullRequestView :pull="unknown" /></div>
     <div data-slot="example-empty"><PullRequestView><p data-slot="example-default">Nothing selected</p></PullRequestView></div>
     <div data-slot="example-loading"><PullRequestView :pull="full" loading can-review /></div>

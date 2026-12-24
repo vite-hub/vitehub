@@ -43,6 +43,7 @@
     busy,
     pending = 0,
     summary = $bindable(),
+    hasSummary = false,
     defaultSummary = "",
     reviewLabel: reviewTitle = "Your review",
     summaryLabel = "Review summary",
@@ -58,7 +59,7 @@
     description,
     children,
     ...rest
-  }: SvelteProps<PullRequestViewProps, PullRequestViewEmits, PullRequestViewSlots> & Omit<HTMLAttributes<HTMLElement>, "children"> = $props();
+  }: SvelteProps<PullRequestViewProps, PullRequestViewEmits, PullRequestViewSlots> & { hasSummary?: boolean } & Omit<HTMLAttributes<HTMLElement>, "children"> = $props();
 
   const stateIcons: Record<PullRequestViewStateKey, Component> = {
     draft: GitPullRequestDraft,
@@ -79,7 +80,6 @@
   const checksId = `${titleId}-checks`;
 
   let local = $state(untrack(() => defaultSummary));
-  const owned = untrack(() => summary === undefined);
   const text = $derived(summary ?? local);
   const body = $derived(text.trim());
   const needsText = $derived(!body && !pending);
@@ -92,7 +92,7 @@
 
   function send(event: PullRequestViewReviewEvent) {
     onSubmit?.({ event, body });
-    if (owned) {
+    if (!hasSummary) {
       local = "";
       summary = "";
     }
