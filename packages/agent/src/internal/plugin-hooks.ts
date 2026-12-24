@@ -57,7 +57,7 @@ export interface PluginHookTurn {
   acceptedSteering: (texts: string[]) => void
   fallbackPrompt: () => string
   /** Returns the context for the request, which `addContext` also receives. */
-  submit: (prompt: string) => Promise<string[]>
+  submit: (prompt: string, resumed?: boolean) => Promise<string[]>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
   /** Returns the context for the next step, which `addContext` also receives. */
@@ -124,9 +124,10 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   return {
     acceptedSteering(texts) { fallback.push(...texts) },
     fallbackPrompt: () => fallback.join("\n\n"),
-    async submit(prompt) {
-      const start = options.newSession ? await run("SessionStart", {}) : undefined
-      const started = options.newSession ? hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [] : []
+    async submit(prompt, resumed = false) {
+      const newSession = options.newSession && !resumed
+      const start = newSession ? await run("SessionStart", {}) : undefined
+      const started = newSession ? hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
       fallback.push(prompt)

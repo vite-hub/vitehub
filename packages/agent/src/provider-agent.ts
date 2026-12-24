@@ -2568,7 +2568,7 @@ async function* runProvider<
   let unregister: (() => void) | undefined
   try {
     const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, gateway, plugins, prompt, resumed, session, turnInstructions } = started
+    const { attachmentReport, attachments, gateway, plugins, prompt, promptContext, resumed, session, turnInstructions } = started
     const invocationId = ownedAgentInvocationControlId(context.runtime)
     let activeTurn: Turn | undefined
     let drainingSteering = false
@@ -2624,10 +2624,6 @@ async function* runProvider<
       )
       return activeTurn
     }
-    const promptContext = await plugins?.submit(submittedPrompt({
-      prompt: context.prompt,
-      messages: context.messages.length ? context.messages : undefined,
-    })) ?? []
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -3519,11 +3515,16 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
+  const promptContext = await plugins?.submit(submittedPrompt({
+    prompt: context.prompt,
+    messages: context.messages.length ? context.messages : undefined,
+  }), resumed) ?? []
+  effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
     state.sessionBegun = true
   }
-  return { attachmentReport, attachments, gateway, plugins, prompt, resumed, session, turnInstructions }
+  return { attachmentReport, attachments, gateway, plugins, prompt, promptContext, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

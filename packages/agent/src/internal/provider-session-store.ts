@@ -52,7 +52,9 @@ export async function openProviderSessionStore(
     ...providerSessionCursorRecord("running", state, provider),
     retryMessageId: `${messageId}${interruptedChatRetrySuffix}`,
   })
+  let consumed: { previous: unknown, replacement: unknown } | undefined
   const consume = async (messageId?: string): Promise<ProviderResumeState | undefined> => {
+    consumed = undefined
     if (invalidatedSessions.has(sessionKey)) {
       await invalidate()
       return undefined
@@ -65,7 +67,8 @@ export async function openProviderSessionStore(
       const cursor = providerNativeThreadId(storedCursor)
       if (cursor === undefined) return undefined
       state = { cursor, ...(typeof record?.instructions === "string" ? { instructions: record.instructions } : {}) }
-      return messageId ? running(state, messageId) : undefined
+      consumed = { previous: storedCursor, replacement: messageId ? running(state, messageId) : undefined }
+      return consumed.replacement
     })
     return state
   }
@@ -78,6 +81,12 @@ export async function openProviderSessionStore(
       invalidatedSessions.delete(sessionKey)
     },
     consume,
+    async restore() {
+      if (!consumed) return
+      const { previous, replacement } = consumed
+      await store.take(sessionKey, current => JSON.stringify(current) === JSON.stringify(replacement) ? previous : current)
+      consumed = undefined
+    },
     invalidate,
   }
 }
