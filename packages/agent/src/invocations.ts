@@ -1,3 +1,5 @@
+import { reconcileOtlpMetadata } from "./otlp/metadata.ts"
+import type { OtlpHarness } from "./otlp/dialects.ts"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
@@ -5,7 +7,7 @@ import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
-import { createTraceEventLog, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
+import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -26,7 +28,8 @@ import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
 import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, AgentRuntimeContext, MaybePromise } from "./types.ts"
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
+import { agentInvocationId, assertInvocationId, boundedIdentity } from "./invocations/identity.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import { isWebhookQueueStop } from "@vite-hub/channels/server/internal"
 
@@ -59,6 +62,7 @@ const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
 const MAX_AGENT_CONFIGURATION_COLLECTION_ITEMS = 8 * 1024
 export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./internal/invocation-observation-stream.ts"
+export { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
 export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
@@ -177,6 +181,8 @@ export interface AgentInvocationListOptions {
   triggeredBy?: string
   /** ISO timestamp; keeps invocations whose `updatedAt` is at or after it. Stores without an index for it may ignore it. */
   updatedSince?: string
+  /** Ask supporting stores to project peak input token usage without loading observations into the caller. */
+  includeInputTokens?: boolean
 }
 
 /** Read options of `get()`. The record fields stay the same; only `observations` changes. */
@@ -190,7 +196,7 @@ export interface AgentInvocationGetOptions {
   observationNames?: readonly string[]
 }
 
-export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations">
+export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations"> & { inputTokens?: number }
 
 export interface AgentInvocationListResult {
   cursor?: string
@@ -206,6 +212,8 @@ export interface AgentInvocationStoreCreateResult {
 }
 
 export interface AgentInvocationStoreUpdateInput {
+  otlpAgentName?: string
+  otlpHarness?: OtlpHarness
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
@@ -274,6 +282,7 @@ export interface AgentInvocationStore {
    * Adds one step to the step log of an Invocation, and returns whether it did. The store adds the step only
    * when `claimId` holds the Invocation and no step has this key. It drops the steps of an Invocation when the
    * status becomes terminal and when the record is deleted. A store without `putStep` and `getSteps` keeps no step log.
+   * Return false for a refusal. Throw if the write could have succeeded but its result is unknown.
    */
   putStep?(id: string, claimId: string, step: AgentInvocationStep): MaybePromise<boolean>
   getSteps?(id: string): MaybePromise<AgentInvocationStep[]>
@@ -1354,21 +1363,6 @@ async function boundedJournalObservation(observation: TraceEventLogEntry, limits
   return boundedObservation(observation, builtIns, limits)
 }
 
-export async function boundedIdentity(value: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  return `sha256_${[...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")}`
-}
-
-function invocationIdentity(runId: string, agentName?: string): string {
-  return JSON.stringify([agentName ?? null, runId])
-}
-
-function assertInvocationId(id: string): void {
-  if (typeof id !== "string" || !id.trim()) {
-    throw agentDiagnostics.AGENT_R0622({ message: "[vitehub] Agent Invocations require a non-empty invocation id." })
-  }
-}
-
 function assertAfterSequence(afterSequence: unknown): void {
   if (afterSequence === undefined || (typeof afterSequence === "number" && Number.isSafeInteger(afterSequence) && afterSequence >= 0)) return
   throw agentDiagnostics.AGENT_R1039({ value: afterSequence })
@@ -1379,11 +1373,6 @@ function observationFilter(options?: AgentInvocationGetOptions): ((observation: 
   const afterSequence = options?.afterSequence
   if (!names && afterSequence === undefined) return
   return observation => (!names || names.has(observation.name)) && (afterSequence === undefined || observation.sequence > afterSequence)
-}
-
-export async function agentInvocationId(runId: string, agentName?: string): Promise<string> {
-  assertInvocationId(runId)
-  return await boundedIdentity(invocationIdentity(runId, agentName))
 }
 
 /** The Invocation ID and Console URL of a run. */
@@ -1686,6 +1675,8 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  const { appendObservation: appended, otlpAgentName } = input
+  const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
   if (!isAppend && input.observation?.attributes?.[APPENDED_OBSERVATION_ATTRIBUTE] === true) {
@@ -1697,7 +1688,17 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) return record
+    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+      if (!otlpHarness) return record
+      const updated = { ...record }
+      reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
+      if (updated.agentName === record.agentName && updated.threadId === record.threadId && updated.status === record.status
+        && updated.annotations?.["otlp.harness"] === record.annotations?.["otlp.harness"]
+        && updated.createdAt === record.createdAt && updated.startedAt === record.startedAt
+        && updated.updatedAt === record.updatedAt && updated.completedAt === record.completedAt
+        && updated.failedAt === record.failedAt) return record
+      return updated
+    }
     if (record.observations.length >= limits.maxCount) {
       throw agentDiagnostics.AGENT_R0900({ message: "[vitehub] Agent Invocation observation capacity reached; evidence was not appended." })
     }
@@ -1829,6 +1830,9 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     ...(status === "cancelled" && !isAppend && !record.cancelledAt ? { cancelledAt: input.timestamp } : {}),
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
+  }
+  if (appended && record.origin === "otlp" && (otlpHarness || appended.attributes?.["otlp.span.id"])) {
+    reconcileOtlpMetadata(updated, appended, otlpHarness, otlpAgentName)
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
@@ -2569,9 +2573,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const { getSteps, putStep } = store
       let stepsRecorded = false
       const recordStep = async ({ key, value }: AgentInvocationStep) => {
-        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        const result = putStep === undefined || (openStore && !storeReady) ? false : await boundedStore(async () => {
+          try {
+            return await putStep.call(store, recordId, claimId, { key, value })
+          }
+          catch (error) {
+            if (isRuntimeDiagnostic(error) && error.code === "AGENT_INVOCATION_POSTGRES_TABLES_MISSING") return false
+            throw error
+          }
+        })
+        const recorded = result === true
         stepsRecorded ||= recorded
-        return recorded
+        return result === storeOperationTimedOut ? undefined : result
       }
       const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
         ? createAgentStepLog(recordId, event => observe({

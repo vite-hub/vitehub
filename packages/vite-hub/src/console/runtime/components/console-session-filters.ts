@@ -5,7 +5,7 @@ interface SessionFilterItem {
   value: string;
 }
 
-export function sessionFilterGroups(capabilityIds: readonly string[], triggeredByValues: readonly string[], showOrigin: boolean) {
+export function sessionFilterGroups(capabilityIds: readonly string[], triggeredByValues: readonly string[]) {
   return [
     {
       id: "capability",
@@ -20,12 +20,10 @@ export function sessionFilterGroups(capabilityIds: readonly string[], triggeredB
     {
       id: "origin",
       label: "Origin",
-      items: showOrigin
-        ? [
-            { id: "origin:native", kind: "origin", label: "Native", value: "native" },
-            { id: "origin:otlp", kind: "origin", label: "Ingested", value: "otlp" },
-          ] satisfies SessionFilterItem[]
-        : [],
+      items: [
+        { id: "origin:native", kind: "origin", label: "Native", value: "native" },
+        { id: "origin:otlp", kind: "origin", label: "Ingested", value: "otlp" },
+      ] satisfies SessionFilterItem[],
     },
   ].filter((group) => group.items.length);
 }
@@ -38,4 +36,31 @@ function capabilityLabel(id: string): string {
     .replace(/[_-]+/g, " ")
     .replace(/\b(api|github|mcp|ui)\b/gi, value => value.toLowerCase() === "github" ? "GitHub" : value.toUpperCase())
     .replace(/(^|\s)\p{Ll}/gu, value => value.toUpperCase());
+}
+
+export function sessionAgentScope(agent: string | undefined, scope: unknown) {
+  return scope === "all" ? undefined : agent || undefined;
+}
+
+export function createSessionFilterHandler(
+  filters: Record<SessionFilterItem["kind"], { value: string | undefined }>,
+  groups: () => ReturnType<typeof sessionFilterGroups>,
+  apply: () => Promise<void>,
+) {
+  function select(kind: SessionFilterItem["kind"], value?: string) {
+    if (filters[kind].value === value) return;
+    filters[kind].value = value;
+    void apply();
+  }
+
+  function updateSessionFilters(ids: string[]) {
+    const items = groups().flatMap(group => group.items).filter(item => ids.includes(item.id));
+    const added = items.find(item => filters[item.kind].value !== item.value);
+    if (added) return select(added.kind, added.value);
+    for (const kind of ["capability", "triggeredBy", "origin"] as const) {
+      if (filters[kind].value && !items.some(item => item.kind === kind)) select(kind);
+    }
+  }
+
+  return updateSessionFilters;
 }

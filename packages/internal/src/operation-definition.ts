@@ -76,7 +76,7 @@ export interface OperationApp {
    */
   event?: unknown
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -179,7 +179,7 @@ export function operationErrorOf(error: unknown): unknown {
 }
 
 function text(value: unknown): string | undefined {
-  return String(value) === value && value ? value : undefined
+  return typeof value === "string" && value ? value : undefined
 }
 
 /** The whocalls failure of anything an operation throws, always with an HTTP status. */

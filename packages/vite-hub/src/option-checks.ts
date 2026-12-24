@@ -22,6 +22,7 @@ export function assertQueueDriverHost(driver: string | undefined, host: ViteHubH
 
 const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionForm>> = {
   agent: "feature",
+  analytics: "feature",
   auth: "checked-by-owner",
   blob: "feature",
   browser: "feature",
@@ -89,6 +90,7 @@ const movedNestedOptions: Readonly<Record<string, string>> = {
 }
 
 const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["analytics", new Set(["driver", "retention", "pageviews", "remote"])],
   ["cloudflare", new Set(["vars"])],
   ["compress", new Set(["mode", "etag", "encodings", "threshold", "exclude", "static"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],

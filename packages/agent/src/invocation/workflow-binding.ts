@@ -22,7 +22,7 @@ import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput } from "../invoker.ts"
 import { requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type {
   AgentRuntimeContext,
   AgentRunInput,
@@ -36,8 +36,7 @@ import type {
 } from "../types.ts"
 import { baseAgentDriverKind } from "../definition/base-agent-keys.ts"
 
-export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
-  agentIdentity?: AgentRuntimeContext["agentIdentity"]
+export interface AgentWorkflowPayloadFields<CALL_OPTIONS> {
   journalAgentName?: string
   invocationClaimToken?: string
   capabilities?: Record<string, boolean>
@@ -57,9 +56,14 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
   run?: Partial<AgentRunMetadata>
   trace?: AgentRuntimeContext["trace"]
-  runtime?: AgentRuntimeContext["runtime"]
   runtimeConfig?: AgentRuntimeConfig
 }
+
+export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> extends AgentWorkflowPayloadFields<CALL_OPTIONS> {
+  agentIdentity?: AgentRuntimeContext["agentIdentity"]
+  runtime?: AgentRuntimeContext["runtime"]
+}
+
 export interface AgentWorkflowRun<TOutput = unknown> {
   error?: { code?: string, message: string, name?: string }
   id: string

@@ -1,5 +1,6 @@
+import type { Editor } from "@tiptap/vue-3";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export interface SourceBlock {
@@ -34,13 +35,14 @@ export function sourcePathAt(doc: ProseMirrorNode, pos: number): string | undefi
 
 export function sourcePathOfText(doc: ProseMirrorNode, text: string): string | undefined {
   const wanted = normalize(text);
-  let found: string | undefined;
+  if (!wanted) return undefined;
+  const found: (string | undefined)[] = [];
   doc.descendants((node, pos) => {
-    if (found || !wanted) return false;
-    if (node.isTextblock && normalize(node.textContent) === wanted) found = sourcePathAt(doc, pos + 1);
+    if (found.length > 1) return false;
+    if (node.isTextblock && normalize(node.textContent) === wanted) found.push(sourcePathAt(doc, pos + 1));
     return !node.isTextblock;
   });
-  return found;
+  return found.length === 1 ? found[0] : undefined;
 }
 
 export function sourceElement(root: ParentNode, path: string, text?: string): HTMLElement | undefined {
@@ -48,8 +50,8 @@ export function sourceElement(root: ParentNode, path: string, text?: string): HT
   if (exact) return exact;
   if (text && normalize(text)) {
     const same = Array.from(root.querySelectorAll<HTMLElement>("[data-source-text]"))
-      .find(element => normalize(element.getAttribute("data-source-text") || element.textContent) === normalize(text));
-    if (same) return same;
+      .filter(element => normalize(element.getAttribute("data-source-text") || element.textContent) === normalize(text));
+    if (same.length === 1) return same[0];
   }
   const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")));
   return parent ? sourceElement(root, parent) : undefined;
@@ -87,6 +89,19 @@ export function sourceLinkPlugin(): Plugin<string | null> {
       },
     },
   });
+}
+
+export function markSourceBlock(editor: Editor, path: string | undefined): void {
+  const next = path ?? null;
+  if (editor.isDestroyed || sourceLinkKey.getState(editor.state) === next) return;
+  editor.view.dispatch(editor.state.tr.setMeta(sourceLinkKey, next));
+}
+
+export function focusSourceBlock(editor: Editor, path: string): void {
+  const block = sourceBlock(editor.state.doc, path);
+  if (!block) return;
+  if (block.node.isLeaf) editor.chain().focus().setNodeSelection(block.pos).scrollIntoView().run();
+  else editor.chain().focus(Selection.near(editor.state.doc.resolve(block.pos + 1)).from).scrollIntoView().run();
 }
 
 export const sourceLinkCss = `[data-source-hovered]{outline:1px dashed var(--vh-source-link);outline-offset:3px}[data-source-active],[data-source-revealed]{outline:2px solid var(--vh-source-link);outline-offset:3px}`;

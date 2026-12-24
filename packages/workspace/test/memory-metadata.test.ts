@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { createMemoryWorkspaceStore, forkMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
 describe("Memory Store metadata isolation", () => {
   it.each([false, true])("detaches metadata on writes (conditional: %s)", async (conditional) => {
@@ -61,4 +61,22 @@ describe("Memory Store metadata isolation", () => {
     await store.setMeta!("cursor", null)
     await expect(store.getMeta!("cursor")).resolves.toBeNull()
   })
+})
+
+it("keeps the files and metadata of a fork apart from its source", async () => {
+  const source = createMemoryWorkspaceStore()
+  await source.writeFile("docs/a.txt", { path: "docs/a.txt", content: new Uint8Array([1, 2]), metadata: { tags: ["old"] } })
+  await source.writeFile("docs/b.txt", { path: "docs/b.txt", content: "b" })
+  await source.setMeta!("state", { step: 1 })
+
+  const fork = forkMemoryWorkspaceStore(source)
+  await fork.writeFile("docs/a.txt", { path: "docs/a.txt", content: "changed", metadata: { tags: ["new"] } })
+  await fork.rm("docs/b.txt")
+  await fork.setMeta!("state", { step: 2 })
+  await source.writeFile("docs/c.txt", { path: "docs/c.txt", content: "c" })
+
+  expect(await source.readFile("docs/a.txt")).toMatchObject({ content: new Uint8Array([1, 2]), metadata: { tags: ["old"] } })
+  expect(await source.getMeta!("state")).toEqual({ step: 1 })
+  expect((await source.list("docs")).map(entry => entry.path)).toEqual(["docs/a.txt", "docs/b.txt", "docs/c.txt"])
+  expect((await fork.list("docs")).map(entry => entry.path)).toEqual(["docs/a.txt"])
 })

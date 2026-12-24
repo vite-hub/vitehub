@@ -5,7 +5,7 @@ import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsBindingCapabilities, gcsUnsignedCapabilities, gcsWorkloadIdentityCapabilities, s3BindingCapabilities, s3RoleCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
-import { KEYLESS_S3_MAX_EXPIRES_IN } from "../internal/keyless-store.ts"
+import { KEYLESS_AZURE_MAX_EXPIRES_IN, KEYLESS_S3_MAX_EXPIRES_IN } from "../internal/keyless-store.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
@@ -43,15 +43,21 @@ function mapFileInfo(file: FileInfo): BlobObject {
 }
 
 function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject {
-  const contentType = result.contentType || fallback.contentType
   return {
-    contentType,
+    ...mapFileInfo(result),
     cacheControl: fallback.cacheControl,
-    etag: result.etag,
+    contentType: result.contentType || fallback.contentType,
     metadata: fallback.metadata || {},
-    pathname: result.key,
-    size: result.size,
-    uploadedAt: result.lastModified ? new Date(result.lastModified) : new Date(),
+  }
+}
+
+async function nullIfNotFound<T>(run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run()
+  }
+  catch (error) {
+    if (isNotFound(error)) return null
+    throw error
   }
 }
 
@@ -170,40 +176,18 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         }
       }))
     },
-    async get(pathname) {
-      try {
-        return await (await files()).download(pathname).then(file => file.blob())
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
-    async getArrayBuffer(pathname) {
-      try {
-        return await (await files()).download(pathname).then(file => file.arrayBuffer())
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
-    async getBounded(pathname, maxBytes) {
-      try {
-        const client = await files()
-        checkBlobReadSize(pathname, maxBytes, (await client.head(pathname)).size)
-        const file = await client.download(pathname, { as: "stream" })
-        const bytes = await readBlobBytes(pathname, maxBytes, file.stream(), file.size)
-        return new Blob([bytes], { type: file.type })
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
+    get: pathname => nullIfNotFound(async () => (await (await files()).download(pathname)).blob()),
+    getArrayBuffer: pathname => nullIfNotFound(async () => (await (await files()).download(pathname)).arrayBuffer()),
+    getBounded: (pathname, maxBytes) => nullIfNotFound(async () => {
+      const client = await files()
+      checkBlobReadSize(pathname, maxBytes, (await client.head(pathname)).size)
+      const file = await client.download(pathname, { as: "stream" })
+      const bytes = await readBlobBytes(pathname, maxBytes, file.stream(), file.size)
+      return new Blob([bytes], { type: file.type })
+    }),
     async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
       const client = await files()
-      try {
+      return nullIfNotFound(async () => {
         const object = mapFileInfo(await client.head(pathname))
         if (etag && object.etag !== etag) return false
         const size = object.size ?? 0
@@ -211,21 +195,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
         const file = await client.download(pathname, range ? { range: bounds } : {})
         return { body: file.stream(), object: { ...object, size } }
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
+      })
     },
-    async head(pathname) {
-      try {
-        return mapFileInfo(await (await files()).head(pathname))
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
+    head: pathname => nullIfNotFound(async () => mapFileInfo(await (await files()).head(pathname))),
     async list({ cursor, folded, limit = 1000, prefix }: BlobListOptions = {}): Promise<BlobListResult> {
       const providerPrefix = folded && prefix && !prefix.endsWith("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : prefix
       const result = await listPage(await files(), {
@@ -275,6 +247,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
+      if (options.driver === "azure" && (options.managedIdentity || options.tenantId) && signOptions.expiresIn > KEYLESS_AZURE_MAX_EXPIRES_IN) {
+        throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut", `An Azure identity signs a URL for at most ${KEYLESS_AZURE_MAX_EXPIRES_IN} seconds. Pass a smaller \`expiresIn\`.`)
+      }
       if (options.driver === "s3" && options.roleArn && signOptions.expiresIn > KEYLESS_S3_MAX_EXPIRES_IN) {
         throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut", `Temporary AWS credentials sign a URL for at most ${KEYLESS_S3_MAX_EXPIRES_IN} seconds. Pass a smaller \`expiresIn\`.`)
       }

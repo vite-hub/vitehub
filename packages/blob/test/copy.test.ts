@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 const vercel = vi.hoisted(() => ({
@@ -14,28 +10,24 @@ vi.mock("@vercel/blob", async (importOriginal) => {
   return { ...actual, copy: vercel.copy, head: vercel.head }
 })
 
+import { BlobNotFoundError } from "@vercel/blob"
+
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
-import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { createDriver as createVercelDriver } from "../src/drivers/vercel-bundled.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { fsStorage as createFsStorage, stubDriver } from "./support/storage.ts"
 
-import type { BlobDriverAdapter, BlobObject, BlobPutBody, BlobPutOptions } from "../src/types.ts"
+import type { BlobObject, BlobPutBody, BlobPutOptions } from "../src/types.ts"
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 async function fsStorage() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-copy-"))
-  tempDirs.push(base)
-  const driver = createFsDriver({ base, driver: "fs" })
-  const put = vi.spyOn(driver, "put")
-  return { put, storage: createBlobStorage(driver, "default", { images: false }) }
+  const { driver, storage } = await createFsStorage("vitehub-blob-copy-")
+  return { put: vi.spyOn(driver, "put"), storage }
 }
 
 describe("blob.copy() on fs", () => {
@@ -95,21 +87,18 @@ describe("blob.copy() on fs", () => {
 describe("blob.copy() on a driver without copy", () => {
   it("reads the object and writes it with its content type and custom metadata", async () => {
     const objects = new Map<string, { body: Blob, object: BlobObject }>()
-    const driver: BlobDriverAdapter<object> = {
+    const driver = stubDriver({
       name: "netlify-blobs",
-      options: {},
-      async delete() {},
       get: async pathname => objects.get(pathname)?.body ?? null,
       getArrayBuffer: async pathname => await objects.get(pathname)?.body.arrayBuffer() ?? null,
       head: async pathname => objects.get(pathname)?.object ?? null,
-      list: async () => ({ cursor: null, folders: [], items: [] }),
       async put(pathname: string, body: BlobPutBody, options: BlobPutOptions = {}) {
         const blob = new Blob([await new Response(body as ConstructorParameters<typeof Response>[0]).arrayBuffer()], { type: options.contentType })
         const object: BlobObject = { contentType: options.contentType, metadata: options.metadata ?? {}, etag: undefined, pathname, size: blob.size, uploadedAt: new Date() }
         objects.set(pathname, { body: blob, object })
         return object
       },
-    }
+    })
     const storage = createBlobStorage(driver, "default", { images: false })
     await storage.put("a.json", "{}", { contentType: "application/json", metadata: { v: "1" } })
 
@@ -171,7 +160,7 @@ describe("blob.copy() on Vercel Blob", () => {
   it("copies on the server and keeps the content type", async () => {
     const uploadedAt = new Date("2026-01-01T00:00:00.000Z")
     vercel.head.mockImplementation(async (pathname: string) => {
-      if (pathname === "b.txt") throw new (await import("@vercel/blob")).BlobNotFoundError()
+      if (pathname === "b.txt") throw new BlobNotFoundError()
       const key = pathname.startsWith("https://") ? "b.txt" : pathname
       return { contentType: "text/plain", pathname: key, size: 3, uploadedAt, url: `https://store.private.blob.vercel-storage.com/${key}` }
     })

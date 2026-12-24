@@ -11,26 +11,62 @@ import { runScheduleFrom } from "../src/runtime/execute.ts"
 import { executeStaticSchedule as executeStaticScheduleHandler } from "../src/runtime/static.ts"
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { getScheduleRunStore, loadScheduleDefinition, resetScheduleRuntime, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
+import { deferred } from "./support/setup.ts"
+
+const DEFAULT_TIME = "2026-05-23T09:00:00.000Z"
+const at = (iso = DEFAULT_TIME) => new Date(iso)
 
 function createTestKVStore(): ScheduleKVStorage {
   const data = new Map<string, unknown>()
-
   return {
-    async delete(key) {
-      data.delete(key)
-    },
-    async get(key) {
-      return (data.get(key) ?? null) as never
-    },
-    async has(key) {
-      return data.has(key)
-    },
-    async keys(base = "") {
-      return [...data.keys()].filter(key => key.startsWith(base)).sort()
-    },
-    async set(key, value) {
-      data.set(key, value)
-    },
+    async delete(key) { data.delete(key) },
+    async get(key) { return (data.get(key) ?? null) as never },
+    async has(key) { return data.has(key) },
+    async keys(base = "") { return [...data.keys()].filter(key => key.startsWith(base)).sort() },
+    async set(key, value) { data.set(key, value) },
+  }
+}
+
+function createKVStore(prefix?: string) {
+  const kvStore = createTestKVStore()
+  return { kvStore, store: createKVScheduleRunStore({ kvStore, ...(prefix ? { prefix } : {}) }) }
+}
+
+const createStore = (kind: "memory" | "kv") => kind === "memory" ? createMemoryScheduleRunStore() : createKVStore().store
+
+function runStatic(overrides: { cron?: string, name?: string, run?: () => unknown, scheduledAt?: Date } = {}) {
+  const cron = overrides.cron ?? "0 9 * * *"
+  return executeStaticSchedule({
+    cron,
+    definition: { cron, run: overrides.run ?? (async () => {}) },
+    name: overrides.name ?? "report",
+    scheduledAt: overrides.scheduledAt ?? at(),
+  })
+}
+
+function makeRun(overrides: Partial<ScheduleRunRecord> & { id: string }): ScheduleRunRecord {
+  const scheduledAt = overrides.scheduledAt ?? at()
+  return {
+    attemptCount: 0,
+    createdAt: scheduledAt,
+    scheduleId: "actual",
+    status: "queued",
+    target: "report",
+    updatedAt: scheduledAt,
+    ...overrides,
+    scheduledAt,
+  }
+}
+
+function makeAttempt(overrides: Partial<ScheduleRunAttemptRecord> & { id: string }): ScheduleRunAttemptRecord {
+  const createdAt = overrides.createdAt ?? at()
+  return {
+    runId: "run/1",
+    startedAt: createdAt,
+    status: "running",
+    updatedAt: createdAt,
+    ...overrides,
+    createdAt,
   }
 }
 
@@ -56,18 +92,18 @@ function createColonKVStore(): ScheduleKVStorage {
 
 function createDelayedHasKVStore(): ScheduleKVStorage & { releaseHas: () => void } {
   const store = createTestKVStore()
-  let releaseHas: (() => void) | undefined
+  let held = false
+  const gate = deferred()
   return {
     ...store,
     async has(key) {
-      if (!releaseHas) {
-        await new Promise<void>(resolve => { releaseHas = resolve })
+      if (!held) {
+        held = true
+        await gate.promise
       }
       return await store.has(key)
     },
-    releaseHas() {
-      releaseHas?.()
-    },
+    releaseHas: gate.resolve,
   }
 }
 
@@ -75,21 +111,17 @@ function createDelayedGetKVStore(): ScheduleKVStorage & { holdGets: () => void, 
   const store = createTestKVStore()
   let held = false
   let reads = 0
-  let releaseGet!: () => void
-  const gate = new Promise<void>(resolve => { releaseGet = resolve })
+  const gate = deferred()
   return {
     ...store,
     async get(key) {
       if (held && (key.includes("/schedule-runs/") || key.includes("/schedule-run-attempts/"))) {
-        reads++
-        if (reads <= 2) await gate
+        if (++reads <= 2) await gate.promise
       }
       return await store.get(key)
     },
-    holdGets() {
-      held = true
-    },
-    releaseGet,
+    holdGets() { held = true },
+    releaseGet: gate.resolve,
   }
 }
 
@@ -106,13 +138,13 @@ afterEach(() => {
 
 describe("Schedule registry loading", () => {
   it("preserves newer in-flight registry loads when stale loads finish", async () => {
-    let finishOld: (() => void) | undefined
-    let finishNew: (() => void) | undefined
+    const oldGate = deferred()
+    const newGate = deferred()
     let newLoadCount = 0
 
     setScheduleRuntimeRegistry({
       report: async () => {
-        await new Promise<void>(resolve => { finishOld = resolve })
+        await oldGate.promise
         return { cron: "0 9 * * *", run: async () => {} }
       },
     })
@@ -122,29 +154,29 @@ describe("Schedule registry loading", () => {
     setScheduleRuntimeRegistry({
       report: async () => {
         newLoadCount++
-        await new Promise<void>(resolve => { finishNew = resolve })
+        await newGate.promise
         return { cron: "0 10 * * *", run: async () => {} }
       },
     })
     const newLoad = loadScheduleDefinition("report")
     await Promise.resolve()
-    finishOld?.()
+    oldGate.resolve()
     await expect(oldLoad).resolves.toBeUndefined()
 
     const sharedLoad = loadScheduleDefinition("report")
     await Promise.resolve()
-    finishNew?.()
+    newGate.resolve()
     await Promise.all([newLoad, sharedLoad])
 
     expect(newLoadCount).toBe(1)
   })
 
   it("does not return stale in-flight registry loads to waiters after registry replacement", async () => {
-    let finishOld: (() => void) | undefined
+    const oldGate = deferred()
 
     setScheduleRuntimeRegistry({
       report: async () => {
-        await new Promise<void>(resolve => { finishOld = resolve })
+        await oldGate.promise
         return { cron: "0 9 * * *", run: async () => {} }
       },
     })
@@ -155,7 +187,7 @@ describe("Schedule registry loading", () => {
     setScheduleRuntimeRegistry({
       report: async () => ({ cron: "0 10 * * *", run: async () => {} }),
     })
-    finishOld?.()
+    oldGate.resolve()
 
     await expect(staleWaiter).resolves.toBeUndefined()
     await expect(loadScheduleDefinition("report")).resolves.toMatchObject({ cron: "0 10 * * *" })
@@ -182,23 +214,18 @@ describe("Schedule registry loading", () => {
       },
     })
 
-    await expect(loadScheduleDefinition("report")).resolves.toMatchObject({
-      cron: "0 9 * * *",
-    })
+    await expect(loadScheduleDefinition("report")).resolves.toMatchObject({ cron: "0 9 * * *" })
   })
-
 })
 
 describe("Schedule Run bookkeeping", () => {
   it("uses direct schedule run ids when source is omitted", async () => {
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-
     await expect(createScheduleRun({
       scheduleId: "daily-report",
-      scheduledAt,
+      scheduledAt: at(),
       target: "daily-report",
     })).resolves.toMatchObject({
-      id: "srun_direct_daily-report_2026-05-23T09:00:00.000Z",
+      id: `srun_direct_daily-report_${DEFAULT_TIME}`,
     })
   })
 
@@ -213,52 +240,35 @@ describe("Schedule Run bookkeeping", () => {
         events.push("leave")
       }
     })
-    await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: () => { events.push("handler") } },
-      name: "mirror",
-      scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
-    })
+    await runStatic({ name: "mirror", run: () => { events.push("handler") } })
     await executeStaticScheduleHandler({
       cron: "0 9 * * *",
       definition: { cron: "0 9 * * *", run: () => { events.push("static handler") } },
       name: "mirror",
-      scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
+      scheduledAt: at(),
     })
     expect(events).toEqual(["enter", "handler", "leave", "enter", "static handler", "leave"])
   })
 
   it("accepts scheduledAt Date values from another JavaScript realm", async () => {
-    const scheduledAt = runInNewContext('new Date("2026-05-23T09:00:00.000Z")') as Date
-    const run = await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: async () => {} },
-      name: "cross-realm-date",
-      scheduledAt,
-    })
+    const scheduledAt = runInNewContext(`new Date(${JSON.stringify(DEFAULT_TIME)})`) as Date
+    const run = await runStatic({ name: "cross-realm-date", scheduledAt })
     expect(run.scheduledAt).toBeInstanceOf(Date)
-    expect(run.scheduledAt.toISOString()).toBe("2026-05-23T09:00:00.000Z")
+    expect(run.scheduledAt.toISOString()).toBe(DEFAULT_TIME)
   })
 
   it("accepts genuine Dates without consulting a caller-defined tag", async () => {
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
+    const scheduledAt = at()
     const readTag = vi.fn(() => { throw new TypeError("hostile date tag") })
     Object.defineProperty(scheduledAt, Symbol.toStringTag, { get: readTag })
-    const run = await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: async () => {} },
-      name: "report",
-      scheduledAt,
-    })
-    expect(run.scheduledAt.toISOString()).toBe("2026-05-23T09:00:00.000Z")
+    const run = await runStatic({ scheduledAt })
+    expect(run.scheduledAt.toISOString()).toBe(DEFAULT_TIME)
     expect(readTag).not.toHaveBeenCalled()
   })
 
   it("rejects invalid Date values from another JavaScript realm", async () => {
     const scheduledAt = runInNewContext("new Date('invalid')") as Date
-    await expect(executeStaticSchedule({
-      cron: "0 9 * * *", definition: { cron: "0 9 * * *", run: async () => {} }, name: "cross-realm-invalid-date", scheduledAt,
-    })).rejects.toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT" })
+    await expect(runStatic({ name: "cross-realm-invalid-date", scheduledAt })).rejects.toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT" })
   })
 
   it("rejects tagged, prototype-only, proxied, and invalid Dates before executing handlers", async () => {
@@ -266,15 +276,14 @@ describe("Schedule Run bookkeeping", () => {
     const hostile = vi.fn(() => { throw new Error("must not be called") })
     const fake = { [Symbol.toStringTag]: "Date", getTime: hostile }
     const prototypeOnly = Object.create(Date.prototype) as Date
-    const proxy = new Proxy(new Date("2026-05-23T09:00:00.000Z"), {})
-    const revoked = Proxy.revocable(new Date("2026-05-23T09:00:00.000Z"), {})
+    const proxy = new Proxy(at(), {})
+    const revoked = Proxy.revocable(at(), {})
     revoked.revoke()
     const invalid = new Date("bad")
     Object.defineProperty(invalid, Symbol.toStringTag, { value: "Custom" })
     for (const scheduledAt of [fake, prototypeOnly, proxy, revoked.proxy, invalid]) {
-      await expect(executeStaticSchedule({
-        cron: "0 9 * * *", definition: { cron: "0 9 * * *", run: handler }, name: "invalid-date-slot", scheduledAt: scheduledAt as Date,
-      })).rejects.toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT" })
+      await expect(runStatic({ name: "invalid-date-slot", run: handler, scheduledAt: scheduledAt as Date }))
+        .rejects.toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT" })
     }
     expect(handler).not.toHaveBeenCalled()
     expect(hostile).not.toHaveBeenCalled()
@@ -282,15 +291,9 @@ describe("Schedule Run bookkeeping", () => {
 
   it("dedupes repeated due events and does not retry or overlap by default", async () => {
     let calls = 0
-    const definition = {
-      cron: "0 9 * * *",
-      run: async () => {
-        calls += 1
-      },
-    }
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    const first = await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt })
-    const second = await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt })
+    const run = async () => { calls += 1 }
+    const first = await runStatic({ run })
+    const second = await runStatic({ run })
 
     expect(second).toEqual(first)
     expect(calls).toBe(1)
@@ -298,22 +301,11 @@ describe("Schedule Run bookkeeping", () => {
   })
 
   it("keeps run ids distinct for schedule ids with the same sanitized form", async () => {
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    const first = await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: async () => {} },
-      name: "daily/report",
-      scheduledAt,
-    })
-    const second = await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: async () => {} },
-      name: "daily-report",
-      scheduledAt,
-    })
+    const first = await runStatic({ name: "daily/report" })
+    const second = await runStatic({ name: "daily-report" })
 
-    expect(first.id).toBe("srun_static_daily%2Freport_2026-05-23T09:00:00.000Z")
-    expect(second.id).toBe("srun_static_daily-report_2026-05-23T09:00:00.000Z")
+    expect(first.id).toBe(`srun_static_daily%2Freport_${DEFAULT_TIME}`)
+    expect(second.id).toBe(`srun_static_daily-report_${DEFAULT_TIME}`)
   })
 
   it("reloads an existing run when duplicate creation wins the race", async () => {
@@ -326,21 +318,10 @@ describe("Schedule Run bookkeeping", () => {
         throw new Error(`Schedule Run already exists: ${created.id}`)
       },
     })
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    const run = await executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: {
-        cron: "0 9 * * *",
-        run: async () => {
-          calls += 1
-        },
-      },
-      name: "schedule-1",
-      scheduledAt,
-    })
+    const run = await runStatic({ name: "schedule-1", run: async () => { calls += 1 } })
 
     expect(run).toMatchObject({
-      id: "srun_static_schedule-1_2026-05-23T09:00:00.000Z",
+      id: `srun_static_schedule-1_${DEFAULT_TIME}`,
       status: "queued",
     })
     expect(calls).toBe(0)
@@ -353,18 +334,8 @@ describe("Schedule Run bookkeeping", () => {
       events.push({ event, stored: run?.status })
     })
     try {
-      await expect(executeStaticSchedule({
-        cron: "0 9 * * *",
-        definition: { cron: "0 9 * * *", run: async () => { throw new Error("SMTP timeout") } },
-        name: "nightly-sync",
-        scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
-      })).rejects.toThrow("SMTP timeout")
-      await executeStaticSchedule({
-        cron: "0 9 * * *",
-        definition: { cron: "0 9 * * *", run: async () => "ok" },
-        name: "hourly-report",
-        scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
-      })
+      await expect(runStatic({ name: "nightly-sync", run: async () => { throw new Error("SMTP timeout") } })).rejects.toThrow("SMTP timeout")
+      await runStatic({ name: "hourly-report", run: async () => "ok" })
     }
     finally {
       stop()
@@ -381,13 +352,7 @@ describe("Schedule Run bookkeeping", () => {
     ["an unreadable Error", () => Object.defineProperty(new Error(), "message", { get() { throw new Error("cannot read message") } })],
   ])("records failure when the handler throws %s", async (_label, createThrown) => {
     const thrown: unknown = createThrown()
-    const execution = executeStaticSchedule({
-      cron: "0 9 * * *",
-      definition: { cron: "0 9 * * *", run: () => { throw thrown } },
-      name: "report",
-      scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
-    })
-    const rejected = await execution.then(() => false, error => error === thrown)
+    const rejected = await runStatic({ run: () => { throw thrown } }).then(() => false, error => error === thrown)
     const [run] = await getScheduleRunStore().listRuns()
     expect(run).toMatchObject({
       completedAt: expect.any(Date),
@@ -402,6 +367,10 @@ describe("Schedule Run bookkeeping", () => {
 })
 
 describe("Manual Schedule runs", () => {
+  const closeRegistry = (run: ScheduleDefinition["run"]) => ({
+    close: async () => defineSchedule({ cron: "0 0 1 * *", manual: true, run }),
+  })
+
   it("runs a manual Static Schedule Definition with a run id that cron runs cannot use", async () => {
     const calls: unknown[] = []
     const run = await runScheduleFrom({
@@ -426,7 +395,7 @@ describe("Manual Schedule runs", () => {
 
   it("runs a manual Definition as if its cron fired at a given Date or ISO 8601 string", async () => {
     const seen: string[] = []
-    const registry = { close: async () => defineSchedule({ cron: "0 0 1 * *", manual: true, run: ({ scheduledAt }) => { seen.push(scheduledAt.toISOString()) } }) }
+    const registry = closeRegistry(({ scheduledAt }) => { seen.push(scheduledAt.toISOString()) })
 
     const fromString = await runScheduleFrom(registry, "close", { scheduledAt: "2026-03-01T00:00:00-05:00" })
     const fromDate = await runScheduleFrom(registry, "close", { scheduledAt: new Date("2028-02-29T23:59:59.999Z") })
@@ -443,8 +412,7 @@ describe("Manual Schedule runs", () => {
     ["2026-01-31T23:59:00.123456789+01:00", "2026-01-31T22:59:00.123Z"],
   ])("normalizes fractional seconds in %s to milliseconds", async (scheduledAt, expected) => {
     const handler = vi.fn()
-    const registry = { close: async () => defineSchedule({ cron: "0 0 1 * *", manual: true, run: handler }) }
-    const run = await runScheduleFrom(registry, "close", { scheduledAt })
+    const run = await runScheduleFrom(closeRegistry(handler), "close", { scheduledAt })
     expect(run.scheduledAt.toISOString()).toBe(expected)
     expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(expected) }))
     expect(await getScheduleRunStore().getRun(run.id)).toEqual(run)
@@ -452,7 +420,7 @@ describe("Manual Schedule runs", () => {
 
   it("accepts a year-zero leap day and rejects invalid calendar days in early years", async () => {
     const handler = vi.fn()
-    const registry = { close: async () => defineSchedule({ cron: "0 0 1 * *", manual: true, run: handler }) }
+    const registry = closeRegistry(handler)
     const run = await runScheduleFrom(registry, "close", { scheduledAt: "0000-02-29T00:00:00Z" })
     expect(run.scheduledAt.toISOString()).toBe("0000-02-29T00:00:00.000Z")
     for (const scheduledAt of ["0000-02-30T00:00:00Z", "0001-02-29T00:00:00Z", "0100-02-29T00:00:00Z"]) {
@@ -466,10 +434,7 @@ describe("Manual Schedule runs", () => {
     vi.setSystemTime(new Date("2026-09-29T10:00:00.000Z"))
     let calls = 0
     const registry = {
-      sync: async () => defineSchedule({ cron: "*/5 * * * *", manual: true, run: () => {
-        calls++
-        return { synced: calls }
-      } }),
+      sync: async () => defineSchedule({ cron: "*/5 * * * *", manual: true, run: () => ({ synced: ++calls }) }),
     }
 
     const runs = await Promise.all([runScheduleFrom(registry, "sync"), runScheduleFrom(registry, "sync")])
@@ -483,34 +448,24 @@ describe("Manual Schedule runs", () => {
     const calls: string[] = []
     const handler = runInNewContext('() => calls.push("cross-realm")', { calls }) as () => void
     const definition = { cron: "0 9 * * *", run: handler, options: { manual: true } }
-    const registry = { report: async () => ({ default: definition }) }
     expect(handler).not.toBeInstanceOf(Function)
 
-    await runScheduleFrom(registry, "report")
+    await runScheduleFrom({ report: async () => ({ default: definition }) }, "report")
     expect(calls).toEqual(["cross-realm"])
   })
 
   it("does not load inherited definitions from the installed runtime registry", async () => {
-    const inherited = {
-      default: defineSchedule({ cron: "0 9 * * *", manual: true, run: () => {} }),
-    }
-    setScheduleRuntimeRegistry({
-      inherited: async () => Object.create(inherited),
-    })
+    const inherited = { default: defineSchedule({ cron: "0 9 * * *", manual: true, run: () => {} }) }
+    setScheduleRuntimeRegistry({ inherited: async () => Object.create(inherited) })
 
     await expect(loadScheduleDefinition("inherited")).resolves.toBeUndefined()
     expect(await getScheduleRunStore().listRuns()).toEqual([])
   })
 
   it("rejects inherited manual schedule definitions", async () => {
-    const inherited = {
-      default: defineSchedule({ cron: "0 9 * * *", manual: true, run: () => {} }),
-    }
-    const registry = {
-      inherited: async () => Object.create(inherited),
-    }
+    const inherited = { default: defineSchedule({ cron: "0 9 * * *", manual: true, run: () => {} }) }
 
-    await expect(runScheduleFrom(registry, "inherited")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    await expect(runScheduleFrom({ inherited: async () => Object.create(inherited) }, "inherited")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     expect(await getScheduleRunStore().listRuns()).toEqual([])
   })
 
@@ -531,11 +486,9 @@ describe("Manual Schedule runs", () => {
     }
 
     await expect(runScheduleFrom(registry, "disabled")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
-    await expect(runScheduleFrom(registry, "cronless")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
-    await expect(runScheduleFrom(registry, "undefinedCron")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
-    await expect(runScheduleFrom(registry, "missing")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
-    await expect(runScheduleFrom(registry, "toString")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
-    await expect(runScheduleFrom(registry, "")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    for (const name of ["cronless", "undefinedCron", "missing", "toString", ""]) {
+      await expect(runScheduleFrom(registry, name)).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    }
     expect(await getScheduleRunStore().listRuns()).toEqual([])
   })
 })
@@ -546,18 +499,14 @@ describe("KV Schedule Run Store", () => {
   }
 
   it("reads only attempts for the requested run and sees another store's writes", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const createdAt = new Date("2026-05-23T09:00:00Z")
+    const { kvStore, store } = createKVStore()
     for (let index = 0; index < 200; index++) {
-      await store.createAttempt({ id: `opaque/attempt%_${index}`, runId: index < 2 ? "target/run%" : `other_${index}`,
-        createdAt, startedAt: createdAt, updatedAt: createdAt, status: "running" })
+      await store.createAttempt(makeAttempt({ id: `opaque/attempt%_${index}`, runId: index < 2 ? "target/run%" : `other_${index}` }))
     }
     const get = vi.spyOn(kvStore, "get")
     expect((await store.listAttempts("target/run%")).map(attempt => attempt.id)).toEqual(["opaque/attempt%_0", "opaque/attempt%_1"])
     expect(payloadReads(get)).toHaveLength(2)
-    await createKVScheduleRunStore({ kvStore }).createAttempt({ id: "external/attempt%", runId: "target/run%",
-      createdAt, startedAt: createdAt, updatedAt: createdAt, status: "running" })
+    await createKVScheduleRunStore({ kvStore }).createAttempt(makeAttempt({ id: "external/attempt%", runId: "target/run%" }))
     get.mockClear()
     expect(await store.listAttempts("target/run%")).toHaveLength(3)
     expect(payloadReads(get)).toHaveLength(3)
@@ -567,32 +516,27 @@ describe("KV Schedule Run Store", () => {
   })
 
   it("fails a create and writes no record when its index write fails", async () => {
-    const kvStore = createTestKVStore()
+    const { kvStore, store } = createKVStore()
     const set = kvStore.set.bind(kvStore)
     vi.spyOn(kvStore, "set").mockImplementation(async (key, value) => {
       if (key.includes("-index/")) throw new Error("index unavailable")
       return set(key, value)
     })
-    const store = createKVScheduleRunStore({ kvStore })
-    const at = new Date("2026-05-23T09:00:00Z")
-    await expect(store.createRun({ id: "run-1", scheduleId: "daily", target: "daily", scheduledAt: at,
-      createdAt: at, updatedAt: at, status: "queued", attemptCount: 0 })).rejects.toThrow("index unavailable")
-    await expect(store.createAttempt({ id: "attempt-1", runId: "run-1", createdAt: at, startedAt: at, updatedAt: at,
-      status: "running" })).rejects.toThrow("index unavailable")
+    await expect(store.createRun(makeRun({ id: "run-1", scheduleId: "daily", target: "daily" }))).rejects.toThrow("index unavailable")
+    await expect(store.createAttempt(makeAttempt({ id: "attempt-1", runId: "run-1" }))).rejects.toThrow("index unavailable")
     expect((await kvStore.keys()).filter(key => !key.endsWith("/indexes-v3"))).toEqual([])
   })
 
   it("limits payload reads to the newest matching indexed run keys", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     for (let index = 0; index < 100; index++) {
       const scheduledAt = new Date(Date.UTC(2026, 0, 1, 0, index))
       for (const scheduleId of ["digest_with_underscore", "other"]) {
-        await store.createRun({
+        await store.createRun(makeRun({
           id: `srun_static_${encodeURIComponent(scheduleId)}_${scheduledAt.toISOString()}`,
-          scheduleId, target: "report", scheduledAt, createdAt: scheduledAt, updatedAt: scheduledAt,
-          status: "queued", attemptCount: 0,
-        })
+          scheduleId,
+          scheduledAt,
+        }))
       }
     }
     const get = vi.spyOn(kvStore, "get")
@@ -609,8 +553,14 @@ describe("KV Schedule Run Store", () => {
     for (let index = 0; index < 1001; index++) {
       for (const source of ["static", "manual"]) {
         const scheduledAt = new Date(Date.UTC(2026, 0, source === "static" ? 1 : index % 2 ? 0 : 3, 0, index))
-        await store.createRun({ id: `srun_${source}_opaque/%_${index}`, scheduleId: "reconcile", target: "reconcile",
-          scheduledAt, createdAt: scheduledAt, updatedAt: scheduledAt, status: "completed", attemptCount: 1 })
+        await store.createRun(makeRun({
+          attemptCount: 1,
+          id: `srun_${source}_opaque/%_${index}`,
+          scheduleId: "reconcile",
+          scheduledAt,
+          status: "completed",
+          target: "reconcile",
+        }))
       }
     }
     const get = vi.spyOn(kvStore, "get")
@@ -633,42 +583,33 @@ describe("KV Schedule Run Store", () => {
     expect(payloadReads(get)).toHaveLength(1)
   })
 
-  it.each(["memory", "kv"])("filters run ID prefixes before applying limits in the %s store", async (kind) => {
-    const kvStore = createTestKVStore()
-    const store = kind === "memory" ? createMemoryScheduleRunStore() : createKVScheduleRunStore({ kvStore })
+  it.each(["memory", "kv"] as const)("filters run ID prefixes before applying limits in the %s store", async (kind) => {
+    const store = createStore(kind)
     for (const [id, scheduleId, time] of [
       ["srun_static_older", "daily", "2026-01-01T00:00:00Z"],
       ["srun_static_newer", "daily", "2026-01-02T00:00:00Z"],
       ["srun_manual_future", "daily", "2026-01-03T00:00:00Z"],
       ["srun_static_other", "other", "2026-01-04T00:00:00Z"],
     ] as const) {
-      const scheduledAt = new Date(time)
-      await store.createRun({ id, scheduleId, target: "daily", scheduledAt,
-        createdAt: scheduledAt, updatedAt: scheduledAt, status: "completed", attemptCount: 1 })
+      await store.createRun(makeRun({ attemptCount: 1, id, scheduleId, scheduledAt: at(time), status: "completed", target: "daily" }))
     }
     expect((await store.listRuns({ scheduleId: "daily", idPrefix: "srun_static_", limit: 1 })).map(run => run.id)).toEqual(["srun_static_newer"])
     expect((await store.listRuns({ idPrefix: "srun_static_" })).map(run => run.id)).toEqual(["srun_static_other", "srun_static_newer", "srun_static_older"])
   })
 
   it("ignores sibling schedule-run index namespaces", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    await store.createRun({ id: "run-1", scheduleId: "actual", target: "report", scheduledAt,
-      createdAt: scheduledAt, updatedAt: scheduledAt, status: "completed", attemptCount: 1 })
-    await kvStore.set("vitehub:schedule/run-index-other/run-1", { scheduleId: "other", scheduledAt: scheduledAt.getTime() })
+    const { kvStore, store } = createKVStore()
+    await store.createRun(makeRun({ attemptCount: 1, id: "run-1", status: "completed" }))
+    await kvStore.set("vitehub:schedule/run-index-other/run-1", { scheduleId: "other", scheduledAt: at().getTime() })
 
     expect(await store.listRuns({ scheduleId: "other" })).toEqual([])
     expect((await store.listRuns({ scheduleId: "actual" })).map(run => run.id)).toEqual(["run-1"])
   })
 
   it("reads each history index entry once for a multi-Schedule history batch", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
+    const { kvStore, store } = createKVStore()
     for (const scheduleId of ["alpha", "beta", "gamma"]) {
-      await store.createRun({ id: `srun_static_${scheduleId}`, scheduleId, target: "report", scheduledAt,
-        createdAt: scheduledAt, updatedAt: scheduledAt, status: "queued", attemptCount: 0 })
+      await store.createRun(makeRun({ id: `srun_static_${scheduleId}`, scheduleId }))
     }
     const get = vi.spyOn(kvStore, "get")
     const results = await store.listRunsBatch!(["alpha", "beta", "gamma", "alpha"].map(scheduleId => ({ scheduleId, limit: 1 })))
@@ -677,15 +618,19 @@ describe("KV Schedule Run Store", () => {
   })
 
   it("reads each run payload once per history batch", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     const response = await serializeResponse(new Response("retained payload"))
     for (const scheduleId of ["alpha", "beta", "gamma", "delta"]) {
       for (let index = 0; index < 8; index++) {
-        const scheduledAt = new Date(Date.UTC(2026, 0, 1, 0, index))
-        await store.createRun({ id: `${index % 2 ? "srun_static_" : "manual_"}${scheduleId}_opaque%_${index}`,
-          scheduleId, target: "report", scheduledAt, createdAt: scheduledAt, updatedAt: scheduledAt,
-          status: "failed", attemptCount: 1, error: { name: "Error", message: "retained" }, response })
+        await store.createRun(makeRun({
+          attemptCount: 1,
+          error: { name: "Error", message: "retained" },
+          id: `${index % 2 ? "srun_static_" : "manual_"}${scheduleId}_opaque%_${index}`,
+          response,
+          scheduleId,
+          scheduledAt: new Date(Date.UTC(2026, 0, 1, 0, index)),
+          status: "failed",
+        }))
       }
     }
     const get = vi.spyOn(kvStore, "get")
@@ -713,13 +658,11 @@ describe("KV Schedule Run Store", () => {
   })
 
   it("shares key enumeration and run reads within each history batch", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     for (let index = 0; index < 20; index++) {
       const scheduledAt = new Date(Date.UTC(2026, 0, 1, 0, index))
       for (const scheduleId of ["alpha", "beta"]) {
-        await store.createRun({ id: `opaque%_${scheduleId}_${index}`, scheduleId, target: "report", scheduledAt,
-          createdAt: scheduledAt, updatedAt: scheduledAt, status: "queued", attemptCount: 0 })
+        await store.createRun(makeRun({ id: `opaque%_${scheduleId}_${index}`, scheduleId, scheduledAt }))
       }
     }
     await store.listRuns({ limit: 0 })
@@ -735,45 +678,32 @@ describe("KV Schedule Run Store", () => {
     await store.listRunsBatch!(queries)
     expect(keys).toHaveBeenCalledTimes(1)
     expect(payloadReads(get)).toHaveLength(2)
-    const scheduledAt = new Date("2026-02-01T00:00:00Z")
-    await createKVScheduleRunStore({ kvStore }).createRun({ id: "external_newest", scheduleId: "alpha", target: "report", scheduledAt,
-      createdAt: scheduledAt, updatedAt: scheduledAt, status: "queued", attemptCount: 0 })
+    await createKVScheduleRunStore({ kvStore }).createRun(makeRun({ id: "external_newest", scheduleId: "alpha", scheduledAt: at("2026-02-01T00:00:00Z") }))
     expect((await store.listRunsBatch!(queries))[0]?.[0]?.id).toBe("external_newest")
   })
 
   it("rereads records after an external update and skips a deleted record", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const run = await store.createRun({ id: "external-update", scheduleId: "alpha", target: "report",
-      scheduledAt: new Date("2026-01-01T00:00:00Z"), createdAt: new Date("2026-01-01T00:00:00Z"),
-      updatedAt: new Date("2026-01-01T00:00:00Z"), status: "queued", attemptCount: 0 })
+    const { kvStore, store } = createKVStore()
+    const run = await store.createRun(makeRun({ id: "external-update", scheduleId: "alpha", scheduledAt: at("2026-01-01T00:00:00Z") }))
     expect((await store.listRuns({ scheduleId: "alpha" }))[0]).toMatchObject({ id: run.id, status: "queued" })
 
     const externalStore = createKVScheduleRunStore({ kvStore })
-    await externalStore.updateRun(run.id, { status: "completed", updatedAt: new Date("2026-01-02T00:00:00Z") })
+    await externalStore.updateRun(run.id, { status: "completed", updatedAt: at("2026-01-02T00:00:00Z") })
     expect((await store.listRuns({ scheduleId: "alpha" }))[0]).toMatchObject({ id: run.id, status: "completed" })
     await kvStore.delete((await kvStore.keys("vitehub:schedule/schedule-runs"))[0]!)
     expect(await store.listRuns({ scheduleId: "alpha" })).toEqual([])
   })
 
-  it.each(["memory", "kv"])("preserves opaque generated-shaped IDs in the %s store", async (kind) => {
-    const kvStore = createTestKVStore()
-    const store = kind === "memory" ? createMemoryScheduleRunStore() : createKVScheduleRunStore({ kvStore })
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    const ids = ["srun_static_%_2026-05-23T09:00:00.000Z", "srun_static_other_2026-05-23T09:00:00.000Z"]
-    for (const id of ids) {
-      await store.createRun({ id, scheduleId: "actual", target: "report", scheduledAt, createdAt: scheduledAt,
-        updatedAt: scheduledAt, status: "queued", attemptCount: 0 })
-    }
+  it.each(["memory", "kv"] as const)("preserves opaque generated-shaped IDs in the %s store", async (kind) => {
+    const store = createStore(kind)
+    const ids = [`srun_static_%_${DEFAULT_TIME}`, `srun_static_other_${DEFAULT_TIME}`]
+    for (const id of ids) await store.createRun(makeRun({ id }))
     expect((await store.listRuns({ scheduleId: "actual", limit: 10 })).map(run => run.id)).toEqual(ids)
   })
 
   it("rejects a run whose index write fails after writing, and lists only complete runs", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
-    const run = { id: "older", scheduleId: "actual", target: "report", scheduledAt,
-      createdAt: scheduledAt, updatedAt: scheduledAt, status: "queued" as const, attemptCount: 0 }
+    const { kvStore, store } = createKVStore()
+    const run = makeRun({ id: "older" })
     await store.createRun(run)
     const originalSet = kvStore.set.bind(kvStore)
     const set = vi.spyOn(kvStore, "set")
@@ -784,7 +714,7 @@ describe("KV Schedule Run Store", () => {
       }
       await originalSet(key, value)
     })
-    const newer = { ...run, id: "index-failure", scheduledAt: new Date("2026-05-24T09:00:00.000Z") }
+    const newer = { ...run, id: "index-failure", scheduledAt: at("2026-05-24T09:00:00.000Z") }
     await expect(store.createRun(newer)).rejects.toThrow("index unavailable")
     expect(await store.getRun(newer.id)).toBeUndefined()
     expect(await store.listRuns({ scheduleId: "actual", limit: 1 })).toEqual([run])
@@ -792,25 +722,23 @@ describe("KV Schedule Run Store", () => {
       if (key.includes("/schedule-runs/")) throw new Error("record unavailable")
       await originalSet(key, value)
     })
-    const failed = { ...run, id: "record-failure", scheduledAt: new Date("2026-05-25T09:00:00.000Z") }
+    const failed = { ...run, id: "record-failure", scheduledAt: at("2026-05-25T09:00:00.000Z") }
     await expect(store.createRun(failed)).rejects.toThrow("record unavailable")
     expect(await store.getRun(failed.id)).toBeUndefined()
     expect(await store.listRuns({ scheduleId: "actual", limit: 1 })).toEqual([run])
     set.mockRestore()
-    await store.createRun({ ...failed, scheduledAt: new Date("2026-05-22T09:00:00.000Z") })
+    await store.createRun({ ...failed, scheduledAt: at("2026-05-22T09:00:00.000Z") })
     expect(await store.listRuns({ scheduleId: "actual", limit: 1 })).toEqual([run])
   })
 
   it("replaces the parent index when a failed attempt ID is reused", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     const originalSet = kvStore.set.bind(kvStore)
     const set = vi.spyOn(kvStore, "set").mockImplementation(async (key, value) => {
       if (key.includes("/schedule-run-attempts/")) throw new Error("record unavailable")
       await originalSet(key, value)
     })
-    const at = new Date("2026-05-23T09:00:00Z")
-    const attempt = { id: "retry", runId: "run-1", createdAt: at, startedAt: at, updatedAt: at, status: "running" } as const
+    const attempt = makeAttempt({ id: "retry", runId: "run-1" })
     await expect(store.createAttempt(attempt)).rejects.toThrow("record unavailable")
     set.mockRestore()
     await store.createAttempt({ ...attempt, runId: "run-2" })
@@ -819,62 +747,27 @@ describe("KV Schedule Run Store", () => {
   })
 
   it("matches the ScheduleRunStore run and attempt contract and round-trips dates and errors", async () => {
-    const store = createKVScheduleRunStore({ kvStore: createTestKVStore(), prefix: "tests/runs" })
-    const createdAt = new Date("2026-05-23T09:00:00.000Z")
-    const scheduledAt = new Date("2026-05-23T09:30:00.000Z")
-    const startedAt = new Date("2026-05-23T09:30:01.000Z")
-    const completedAt = new Date("2026-05-23T09:30:05.000Z")
-    const updatedAt = new Date("2026-05-23T09:30:06.000Z")
+    const { store } = createKVStore("tests/runs")
+    const createdAt = at()
+    const scheduledAt = at("2026-05-23T09:30:00.000Z")
+    const startedAt = at("2026-05-23T09:30:01.000Z")
+    const completedAt = at("2026-05-23T09:30:05.000Z")
+    const updatedAt = at("2026-05-23T09:30:06.000Z")
     const error = { message: "boom", name: "TypeError", stack: "stack" }
 
-    const run = await store.createRun({
-      attemptCount: 0,
-      createdAt,
-      id: "run/1",
-      scheduleId: "schedule/1",
-      scheduledAt,
-      status: "queued",
-      target: "daily/report",
-      updatedAt: createdAt,
-    })
-    const attempt = await store.createAttempt({
-      createdAt,
-      id: "attempt/1",
-      runId: run.id,
-      startedAt,
-      status: "running",
-      updatedAt: createdAt,
-    })
+    const run = await store.createRun(makeRun({ createdAt, id: "run/1", scheduleId: "schedule/1", scheduledAt, target: "daily/report", updatedAt: createdAt }))
+    const attempt = await store.createAttempt(makeAttempt({ createdAt, id: "attempt/1", startedAt, updatedAt: createdAt }))
 
     expect(await store.getRun(run.id)).toEqual(run)
     expect(await store.getAttempt(attempt.id)).toEqual(attempt)
     expect(await store.listRuns()).toEqual([run])
     expect(await store.listAttempts(run.id)).toEqual([attempt])
 
-    const failedRun = await store.updateRun(run.id, {
-      attemptCount: 1,
-      completedAt,
-      error,
-      startedAt,
-      status: "failed",
-      updatedAt,
-    })
-    const failedAttempt = await store.updateAttempt(attempt.id, {
-      completedAt,
-      error,
-      status: "failed",
-      updatedAt,
-    })
+    const failedRun = await store.updateRun(run.id, { attemptCount: 1, completedAt, error, startedAt, status: "failed", updatedAt })
+    const failedAttempt = await store.updateAttempt(attempt.id, { completedAt, error, status: "failed", updatedAt })
 
-    expect(failedRun).toMatchObject({ error, status: "failed" })
-    expect(failedRun?.completedAt).toEqual(completedAt)
-    expect(failedRun?.scheduledAt).toEqual(scheduledAt)
-    expect(failedRun?.startedAt).toEqual(startedAt)
-    expect(failedRun?.updatedAt).toEqual(updatedAt)
-    expect(failedAttempt).toMatchObject({ error, status: "failed" })
-    expect(failedAttempt?.completedAt).toEqual(completedAt)
-    expect(failedAttempt?.startedAt).toEqual(startedAt)
-    expect(failedAttempt?.updatedAt).toEqual(updatedAt)
+    expect(failedRun).toMatchObject({ completedAt, error, scheduledAt, startedAt, status: "failed", updatedAt })
+    expect(failedAttempt).toMatchObject({ completedAt, error, startedAt, status: "failed", updatedAt })
 
     error.message = "mutated source"
     expect((await store.getRun(run.id))?.error).toMatchObject({ message: "boom" })
@@ -897,84 +790,38 @@ describe("KV Schedule Run Store", () => {
     await expect(store.updateAttempt("missing", { status: "failed", updatedAt })).resolves.toBeUndefined()
   })
 
-  it("serializes concurrent creates for the same KV schedule run key", async () => {
+  it.each([
+    ["run", "tests/runs-lock", "run/1"],
+    ["attempt", "tests/run-attempts-lock", "attempt/1"],
+  ] as const)("serializes concurrent creates for the same KV schedule %s key", async (kind, prefix, id) => {
     const kvStore = createDelayedHasKVStore()
-    const store = createKVScheduleRunStore({ kvStore, prefix: "tests/runs-lock" })
-    const createdAt = new Date("2026-05-23T09:00:00.000Z")
-    const run = {
-      attemptCount: 0,
-      createdAt,
-      id: "run/1",
-      scheduleId: "schedule/1",
-      scheduledAt: createdAt,
-      status: "queued" as const,
-      target: "daily/report",
-      updatedAt: createdAt,
-    }
+    const store = createKVScheduleRunStore({ kvStore, prefix })
+    const create = kind === "run"
+      ? () => store.createRun(makeRun({ id, scheduleId: "schedule/1", target: "daily/report" }))
+      : () => store.createAttempt(makeAttempt({ id }))
 
-    const first = store.createRun(run)
-    const second = store.createRun(run)
+    const first = create()
+    const second = create()
     await flushAsyncWork()
     kvStore.releaseHas()
 
     const results = await Promise.allSettled([first, second])
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
     expect(results.filter(result => result.status === "rejected")).toHaveLength(1)
-    await expect(store.getRun("run/1")).resolves.toMatchObject({ id: "run/1" })
-  })
-
-  it("serializes concurrent creates for the same KV schedule run attempt key", async () => {
-    const kvStore = createDelayedHasKVStore()
-    const store = createKVScheduleRunStore({ kvStore, prefix: "tests/run-attempts-lock" })
-    const createdAt = new Date("2026-05-23T09:00:00.000Z")
-    const attempt = {
-      createdAt,
-      id: "attempt/1",
-      runId: "run/1",
-      startedAt: createdAt,
-      status: "running" as const,
-      updatedAt: createdAt,
-    }
-
-    const first = store.createAttempt(attempt)
-    const second = store.createAttempt(attempt)
-    await flushAsyncWork()
-    kvStore.releaseHas()
-
-    const results = await Promise.allSettled([first, second])
-    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
-    expect(results.filter(result => result.status === "rejected")).toHaveLength(1)
-    await expect(store.getAttempt("attempt/1")).resolves.toMatchObject({ id: "attempt/1" })
+    await expect(kind === "run" ? store.getRun(id) : store.getAttempt(id)).resolves.toMatchObject({ id })
   })
 
   it("serializes concurrent updates for the same KV schedule run and attempt keys", async () => {
     const kvStore = createDelayedGetKVStore()
     const store = createKVScheduleRunStore({ kvStore, prefix: "tests/update-lock" })
-    const createdAt = new Date("2026-05-23T09:00:00.000Z")
-    await store.createRun({
-      attemptCount: 0,
-      createdAt,
-      id: "run/1",
-      scheduleId: "schedule/1",
-      scheduledAt: createdAt,
-      status: "queued",
-      target: "daily/report",
-      updatedAt: createdAt,
-    })
-    await store.createAttempt({
-      createdAt,
-      id: "attempt/1",
-      runId: "run/1",
-      startedAt: createdAt,
-      status: "running",
-      updatedAt: createdAt,
-    })
+    await store.createRun(makeRun({ id: "run/1", scheduleId: "schedule/1", target: "daily/report" }))
+    await store.createAttempt(makeAttempt({ id: "attempt/1" }))
 
     kvStore.holdGets()
-    const runStatus = store.updateRun("run/1", { status: "completed", updatedAt: new Date("2026-05-23T09:01:00.000Z") })
-    const runAttempts = store.updateRun("run/1", { attemptCount: 1, updatedAt: new Date("2026-05-23T09:02:00.000Z") })
-    const attemptStatus = store.updateAttempt("attempt/1", { status: "completed", updatedAt: new Date("2026-05-23T09:03:00.000Z") })
-    const attemptError = store.updateAttempt("attempt/1", { error: { message: "late" }, updatedAt: new Date("2026-05-23T09:04:00.000Z") })
+    const runStatus = store.updateRun("run/1", { status: "completed", updatedAt: at("2026-05-23T09:01:00.000Z") })
+    const runAttempts = store.updateRun("run/1", { attemptCount: 1, updatedAt: at("2026-05-23T09:02:00.000Z") })
+    const attemptStatus = store.updateAttempt("attempt/1", { status: "completed", updatedAt: at("2026-05-23T09:03:00.000Z") })
+    const attemptError = store.updateAttempt("attempt/1", { error: { message: "late" }, updatedAt: at("2026-05-23T09:04:00.000Z") })
     await flushAsyncWork()
     kvStore.releaseGet()
     await Promise.all([runStatus, runAttempts, attemptStatus, attemptError])
@@ -986,17 +833,30 @@ describe("KV Schedule Run Store", () => {
 
 describe("Schedule record copies", () => {
   it("keeps memory and KV records independent", async () => {
-    const stores = [createMemoryScheduleRunStore(), createKVScheduleRunStore({ kvStore: createTestKVStore() })]
-    const date = new Date("2026-05-23T09:00:00.000Z")
-    const run: ScheduleRunRecord = {
-      id: "run", scheduleId: "schedule", target: "report", attemptCount: 1, status: "failed",
-      createdAt: date, scheduledAt: date, startedAt: date, completedAt: date, updatedAt: date,
+    const stores = [createMemoryScheduleRunStore(), createKVStore().store]
+    const date = at()
+    const run = makeRun({
+      attemptCount: 1,
+      completedAt: date,
+      createdAt: date,
       error: { name: "Error", message: "original" },
-    }
-    const attempt: ScheduleRunAttemptRecord = {
-      id: "attempt", runId: run.id, status: "failed", createdAt: date, startedAt: date, completedAt: date, updatedAt: date,
+      id: "run",
+      scheduleId: "schedule",
+      scheduledAt: date,
+      startedAt: date,
+      status: "failed",
+      updatedAt: date,
+    })
+    const attempt = makeAttempt({
+      completedAt: date,
+      createdAt: date,
       error: { message: "original" },
-    }
+      id: "attempt",
+      runId: run.id,
+      startedAt: date,
+      status: "failed",
+      updatedAt: date,
+    })
     const expectedRun = structuredClone({ ...run, completedAt: run.completedAt, startedAt: run.startedAt, response: undefined })
     const expectedAttempt = structuredClone({ ...attempt, completedAt: attempt.completedAt })
     const expected = [expectedRun, expectedAttempt]
@@ -1013,8 +873,8 @@ describe("Schedule record copies", () => {
         (await store.getAttempt(attempt.id))!,
         ...(await store.listRuns()),
         ...(await store.listAttempts(run.id)),
-        (await store.updateRun(run.id, { updatedAt: new Date("2026-05-23T09:00:00.000Z") }))!,
-        (await store.updateAttempt(attempt.id, { updatedAt: new Date("2026-05-23T09:00:00.000Z") }))!,
+        (await store.updateRun(run.id, { updatedAt: at() }))!,
+        (await store.updateAttempt(attempt.id, { updatedAt: at() }))!,
       ]
       for (const record of records) {
         expect(record).toEqual("scheduleId" in record ? expectedRun : expectedAttempt)
@@ -1028,8 +888,7 @@ describe("Schedule record copies", () => {
   })
 
   it("preserves invalid stored dates and treats empty optional timestamps as absent", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     await kvStore.set("vitehub:schedule/schedule-runs/run", {
       id: "run", scheduleId: "schedule", target: "report", attemptCount: 0, status: "queued",
       createdAt: "invalid", scheduledAt: "invalid", updatedAt: "invalid", startedAt: "", completedAt: "",
@@ -1052,24 +911,27 @@ describe("Schedule record copies", () => {
   })
 
   it("reports an uncloneable stored response before an invalid scheduled date", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
+    const { kvStore, store } = createKVStore()
     await kvStore.set("vitehub:schedule/schedule-runs/run", {
-      id: "run", createdAt: "2026-05-23T09:00:00.000Z", scheduledAt: Symbol("invalid"), response: () => {},
+      id: "run", createdAt: DEFAULT_TIME, scheduledAt: Symbol("invalid"), response: () => {},
     })
     await expect(store.getRun("run")).rejects.toMatchObject({ name: "DataCloneError" })
   })
 })
 
 describe("Schedule response persistence", () => {
-  it.each(["memory", "kv"])("preserves binary bodies and header tuples in the %s store", async (kind) => {
-    const store = kind === "memory" ? createMemoryScheduleRunStore() : createKVScheduleRunStore({ kvStore: createTestKVStore() })
+  it.each(["memory", "kv"] as const)("preserves binary bodies and header tuples in the %s store", async (kind) => {
+    const store = createStore(kind)
     const now = new Date()
     const response = await serializeResponse(new Response(new Uint8Array([0, 128, 255]), { headers: { "x-result": "saved" } }))
-    const run = await store.createRun({
-      id: "response-run", scheduleId: "schedule/response", attemptCount: 0, createdAt: now, scheduledAt: now,
-      status: "completed", target: "daily/report", updatedAt: now, response,
-    })
+    const run = await store.createRun(makeRun({
+      id: "response-run",
+      response,
+      scheduleId: "schedule/response",
+      scheduledAt: now,
+      status: "completed",
+      target: "daily/report",
+    }))
     expect(run.response).toEqual(response)
     const stored = await store.getRun(run.id)
     expect(stored?.response).toEqual(response)

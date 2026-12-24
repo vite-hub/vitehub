@@ -1,13 +1,12 @@
 import { existsSync } from "node:fs"
 import { execFile as execFileCallback } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises"
 import { delimiter, dirname, join, relative, resolve } from "node:path"
 import { promisify } from "node:util"
 import { pathToFileURL } from "node:url"
 
 import { build } from "vite"
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import {
   acquireDenoDeploymentLock,
@@ -16,24 +15,10 @@ import {
   finalizeDenoDeploymentOutput,
   type DenoServerPackages,
 } from "../src/build/deno-runtime-packages.ts"
+import { readJson, tempDir, tempProject, writeFiles, writeJson, writePackage, writeText } from "./support/temp.ts"
 
-const temporaryDirectories: string[] = []
-
-afterAll(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
-async function temporaryDirectory(prefix: string) {
-  const directory = await mkdtemp(join(tmpdir(), prefix))
-  temporaryDirectories.push(directory)
-  return directory
-}
-
-async function temporaryProject(prefix: string) {
-  const root = await temporaryDirectory(prefix)
-  await writeJson(join(root, "package.json"), {})
-  return root
-}
+const temporaryDirectory = tempDir
+const temporaryProject = (prefix: string) => tempProject(prefix, { "package.json": "{}" })
 
 const execFile = promisify(execFileCallback)
 
@@ -50,32 +35,27 @@ function serverImports(importer: string, imports: Record<string, boolean>, bundl
   }
 }
 
-async function writeJson(file: string, value: unknown): Promise<void> {
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, JSON.stringify(value), "utf8")
-}
-
-async function writeRuntimePackage(root: string, name: string, packageJson: Record<string, unknown> = {}): Promise<void> {
-  const packageDir = join(root, "node_modules", ...name.split("/"))
-  await writeJson(join(packageDir, "package.json"), { name, version: "9.9.9", ...packageJson })
-  await writeFile(join(packageDir, "marker"), name, "utf8")
+async function writeRuntimePackage(root: string, name: string, packageJson: Record<string, unknown> = {}, files: Record<string, string> = {}): Promise<void> {
+  await writePackage(join(root, "node_modules", ...name.split("/")), { name, version: "9.9.9", ...packageJson }, { marker: name, ...files })
 }
 
 async function writeNodeTypesFixture(root: string): Promise<void> {
-  await writeRuntimePackage(root, "@types/node")
-  await writeFile(join(root, "node_modules/@types/node/index.d.ts"), "export {}\n", "utf8")
+  await writeRuntimePackage(root, "@types/node", {}, { "index.d.ts": "export {}\n" })
 }
 
 async function writeServerEntry(root: string, source = "void 0\n", file = "index.mjs"): Promise<void> {
-  await mkdir(join(root, ".output/server"), { recursive: true })
-  await writeFile(join(root, ".output/server", file), source, "utf8")
+  await writeText(join(root, ".output/server", file), source)
 }
 
-async function stageScheduleOutput(root: string, cronSource = "void 0\n", serverSource = "void 0\n"): Promise<void> {
-  await writeServerEntry(root, serverSource)
-  await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
-  await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), cronSource, "utf8")
+async function stageScheduleOutput(root: string, cronSource = "void 0\n", serverSource = "void 0\n", mainSource?: string): Promise<void> {
+  await writeFiles(root, {
+    ".output/server/index.mjs": serverSource,
+    ".vitehub/schedule/deno-cron.mjs": cronSource,
+    ...(mainSource === undefined ? {} : { "main.ts": mainSource }),
+  })
 }
+
+const defaultScheduleMain = 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n'
 
 async function bundleServerPackages(root: string, entry: string): Promise<DenoServerPackages | undefined> {
   let packages: DenoServerPackages | undefined
@@ -123,9 +103,7 @@ function parseDeployInvocation(source: string): DeployInvocation {
 }
 
 async function writeFakeDeno(bin: string): Promise<void> {
-  await mkdir(bin, { recursive: true })
-  const fakeDeno = join(bin, "deno")
-  await writeFile(fakeDeno, `#!/usr/bin/env node
+  const fakeDeno = await writeText(join(bin, "deno"), `#!/usr/bin/env node
 import { appendFile, readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 
@@ -141,7 +119,7 @@ await appendFile(log, JSON.stringify({
 }) + "\\n")
 if (process.env.VITEHUB_DENO_SELF_SIGNAL === "1") process.kill(process.pid, "SIGTERM")
 process.exit(process.env.VITEHUB_DENO_ALWAYS_FAIL === "1" || attempts === 0 ? 1 : 0)
-`, "utf8")
+`)
   await chmod(fakeDeno, 0o755)
 }
 
@@ -168,8 +146,7 @@ describe("Deno deployment output", () => {
     const entry = join(root, "server.js")
     await writeJson(join(root, "package.json"), { type: "module" })
     for (const name of ["bundled-lib", "@scope/bundled"]) {
-      await writeRuntimePackage(root, name, { exports: "./index.js", type: "module" })
-      await writeFile(join(root, "node_modules", ...name.split("/"), "index.js"), `export default ${JSON.stringify(name)}\n`)
+      await writeRuntimePackage(root, name, { exports: "./index.js", type: "module" }, { "index.js": `export default ${JSON.stringify(name)}\n` })
     }
     await writeFile(entry, [
       'import bundled from "bundled-lib"',
@@ -277,25 +254,24 @@ loader /* receiver */ . /* call */ import(path)
     await writeJson(join(root, "package.json"), { type: "module" })
     await writeRuntimePackage(root, "shared-runtime", { version: "1" })
     await writeRuntimePackage(dirname(base), "shared-runtime", { version: "2" })
-    await mkdir(dirname(entry), { recursive: true })
-    await mkdir(dirname(factory), { recursive: true })
-    await writeFile(factory, kind === "factory re-export"
-      ? 'export { createRequire as makeRequire } from "node:module"\n'
-      : 'import { createRequire } from "node:module"\nexport const load = createRequire(import.meta.url)\n')
-    await writeFile(entry, [
-      kind === "factory re-export"
-        ? 'import { makeRequire } from "../factory/index.js"\nconst load = makeRequire(import.meta.url)'
-        : 'import { load } from "../factory/index.js"',
-      'export function retained() { return load("shared-runtime") }',
-      'function dead() { return load("shaken-runtime") }',
-      "",
-    ].join("\n"))
+    await writeFiles(root, {
+      "factory/index.js": kind === "factory re-export"
+        ? 'export { createRequire as makeRequire } from "node:module"\n'
+        : 'import { createRequire } from "node:module"\nexport const load = createRequire(import.meta.url)\n',
+      "consumer/index.js": [
+        kind === "factory re-export"
+          ? 'import { makeRequire } from "../factory/index.js"\nconst load = makeRequire(import.meta.url)'
+          : 'import { load } from "../factory/index.js"',
+        'export function retained() { return load("shared-runtime") }',
+        'function dead() { return load("shaken-runtime") }',
+        "",
+      ].join("\n"),
+    })
     const packages = await bundleServerPackages(root, entry)
 
     expect(packages?.externalImports).toEqual([{ importer: base, required: false, specifier: "shared-runtime" }])
     await finalize({ rootDir: root, serverPackages: packages })
-    const staged = JSON.parse(await readFile(join(root, ".output/node_modules/shared-runtime/package.json"), "utf8"))
-    expect(staged.version).toBe("2")
+    expect((await readJson(join(root, ".output/node_modules/shared-runtime/package.json"))).version).toBe("2")
     expect(existsSync(join(root, ".output/node_modules/shaken-runtime"))).toBe(false)
   })
 
@@ -386,9 +362,8 @@ loader . require("member-require")
 loader ?. require . resolve("member-resolve")
 class Loader { #import = () => {}; load() { this.#import("private-member-data", importOptions) } }
 await import("data-package", { with: { type: "json" } })
-`)
-    await writeFile(join(root, ".vitehub/schedule/helper.cjs"), 'module.exports = require("commonjs-runtime")\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+`, undefined, defaultScheduleMain)
+    await writeText(join(root, ".vitehub/schedule/helper.cjs"), 'module.exports = require("commonjs-runtime")\n')
 
     await finalize({ rootDir: root })
 
@@ -403,12 +378,12 @@ await import("data-package", { with: { type: "json" } })
   it("stages explicit Deno Schedule entrypoints for local runs and deployment", async () => {
     const root = await temporaryDirectory("vitehub-deno-schedule-")
     await stageScheduleOutput(root, 'import registry from "./registry.mjs"\nglobalThis.schedule = registry.heartbeat\n')
-    await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "server/schedules/heartbeat.ts"), 'import { randomUUID } from "node:crypto"\nexport default { run() { return `heartbeat-${randomUUID()}` } }\n', "utf8")
-    await writeFile(join(root, ".vitehub/schedule/registry.mjs"), 'export default { heartbeat: () => import("../../server/schedules/heartbeat.ts") }\n', "utf8")
-    await mkdir(join(root, "server"), { recursive: true })
-    await writeFile(join(root, "server/instrumentation.ts"), 'Object.assign(globalThis, { instrumented: "application-helper" })\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'import "./server/instrumentation.ts"\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await writeFiles(root, {
+      "server/schedules/heartbeat.ts": 'import { randomUUID } from "node:crypto"\nexport default { run() { return `heartbeat-${randomUUID()}` } }\n',
+      ".vitehub/schedule/registry.mjs": 'export default { heartbeat: () => import("../../server/schedules/heartbeat.ts") }\n',
+      "server/instrumentation.ts": 'Object.assign(globalThis, { instrumented: "application-helper" })\n',
+      "main.ts": `import "./server/instrumentation.ts"\n${defaultScheduleMain}`,
+    })
 
     await finalize({ rootDir: root })
 
@@ -422,7 +397,7 @@ await import("data-package", { with: { type: "json" } })
     expect(scheduleBundle).toContain('from "node:crypto"')
     expect(scheduleBundle).not.toContain("./registry.mjs")
     expect(scheduleBundle).not.toContain("../../server/schedules/heartbeat.ts")
-    await expect(readFile(join(root, ".output/deno.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
+    await expect(readJson(join(root, ".output/deno.json"))).resolves.toMatchObject({
       compilerOptions: { types: ["./node_modules/@types/node/index.d.ts"] },
       deploy: { runtime: { mode: "dynamic", entrypoint: "./main.ts", cwd: "." } },
       tasks: { start: "deno run --unstable-cron -A ./main.ts" },
@@ -442,7 +417,7 @@ await import("data-package", { with: { type: "json" } })
 
     await finalize({ hasScheduleIntegration: true, rootDir: root })
 
-    await expect(readFile(join(root, ".output/deno.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
+    await expect(readJson(join(root, ".output/deno.json"))).resolves.toMatchObject({
       deploy: { runtime: { entrypoint: "./main.ts" } },
       tasks: { start: "deno run --unstable-cron -A ./main.ts" },
     })
@@ -453,11 +428,12 @@ await import("data-package", { with: { type: "json" } })
   it("stages retained Schedule sources with Deno deployment output", async () => {
     const root = await temporaryDirectory("vitehub-deno-schedule-sources-")
     const publishedSource = join(root, ".vitehub/schedule/sources/workspace/report.txt")
-    await writeServerEntry(root)
-    await mkdir(dirname(publishedSource), { recursive: true })
-    await writeFile(publishedSource, "retained source\n", "utf8")
-    await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), `globalThis.scheduleSource = ${JSON.stringify(publishedSource)}\n`, "utf8")
-    await writeFile(join(root, "main.ts"), 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await writeFiles(root, {
+      ".output/server/index.mjs": "void 0\n",
+      ".vitehub/schedule/sources/workspace/report.txt": "retained source\n",
+      ".vitehub/schedule/deno-cron.mjs": `globalThis.scheduleSource = ${JSON.stringify(publishedSource)}\n`,
+      "main.ts": defaultScheduleMain,
+    })
 
     await finalize({ hasScheduleIntegration: true, rootDir: root })
 
@@ -470,8 +446,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("accepts static imports of staged Deno Schedule output", async () => {
     const root = await temporaryDirectory("vitehub-deno-static-schedule-import-")
-    await stageScheduleOutput(root, "globalThis.scheduleLoaded = true\n")
-    await writeFile(join(root, "main.ts"), 'import "./schedule/deno-cron.mjs"\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(root, "globalThis.scheduleLoaded = true\n", undefined, 'import "./schedule/deno-cron.mjs"\nawait import("./server/index.mjs")\n')
 
     await finalize({ rootDir: root })
 
@@ -481,8 +456,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects Deno Schedule entrypoints that do not start the staged server", async () => {
     const root = await temporaryDirectory("vitehub-deno-missing-server-import-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'import "./schedule/deno-cron.mjs"\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, 'import "./schedule/deno-cron.mjs"\n')
 
     await expect(finalize({ rootDir: root }))
       .rejects.toThrow('application entrypoint to import "./server/index.mjs"')
@@ -490,11 +464,10 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects required Deno imports deferred inside uncalled functions", async () => {
     const root = await temporaryDirectory("vitehub-deno-deferred-entry-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), [
+    await stageScheduleOutput(root, undefined, undefined, [
       'export async function startSchedule() { await import("./schedule/deno-cron.mjs") }',
       'export async function startServer() { await import("./server/index.mjs") }',
-    ].join("\n"), "utf8")
+    ].join("\n"))
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root }))
       .rejects.toThrow('application entrypoint to import "./schedule/deno-cron.mjs"')
@@ -502,11 +475,10 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects required Deno imports deferred inside concise arrows", async () => {
     const root = await temporaryDirectory("vitehub-deno-deferred-arrow-entry-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), [
+    await stageScheduleOutput(root, undefined, undefined, [
       'export const startSchedule = () => import("./schedule/deno-cron.mjs")',
       'await import("./server/index.mjs")',
-    ].join("\n"), "utf8")
+    ].join("\n"))
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root }))
       .rejects.toThrow('application entrypoint to import "./schedule/deno-cron.mjs"')
@@ -514,11 +486,10 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects conditionally executed relocated imports", async () => {
     const root = await temporaryDirectory("vitehub-deno-conditional-entry-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), [
+    await stageScheduleOutput(root, undefined, undefined, [
       'await (globalThis.enabled && import("./schedule/deno-cron.mjs"))',
       'await import("./server/index.mjs")',
-    ].join("\n"), "utf8")
+    ].join("\n"))
 
     await expect(finalize({ rootDir: root }))
       .rejects.toThrow('application entrypoint to import "./schedule/deno-cron.mjs"')
@@ -526,8 +497,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects relocated imports beneath unbraced control statements", async () => {
     const root = await temporaryDirectory("vitehub-deno-unbraced-entry-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'if (globalThis.enabled)\n  await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, 'if (globalThis.enabled)\n  await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n')
 
     await expect(finalize({ rootDir: root }))
       .rejects.toThrow('application entrypoint to import "./schedule/deno-cron.mjs"')
@@ -542,10 +512,16 @@ await import("data-package", { with: { type: "json" } })
     const root = await temporaryDirectory("vitehub-deno-package-imports-")
     await writeNodeTypesFixture(root)
     await writeJson(join(root, "package.json"), { imports: { "#config": "./config.ts", "#value": "./value.ts" } })
-    await writeFile(join(root, "config.ts"), 'export { default } from "#value"\n', "utf8")
-    await writeFile(join(root, "value.ts"), 'export default "mapped-config"\n', "utf8")
-    await stageScheduleOutput(root, 'import config from "#config"\nglobalThis.scheduleConfig = config\n')
-    await writeFile(join(root, "main.ts"), 'import config from "#config"\nglobalThis.entryConfig = config\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await writeFiles(root, {
+      "config.ts": 'export { default } from "#value"\n',
+      "value.ts": 'export default "mapped-config"\n',
+    })
+    await stageScheduleOutput(
+      root,
+      'import config from "#config"\nglobalThis.scheduleConfig = config\n',
+      undefined,
+      `import config from "#config"\nglobalThis.entryConfig = config\n${defaultScheduleMain}`,
+    )
 
     await finalize({ rootDir: root })
 
@@ -555,22 +531,19 @@ await import("data-package", { with: { type: "json" } })
 
   it("preserves Deno specifiers and stages packages reached through private imports", async () => {
     const root = await temporaryDirectory("vitehub-deno-native-imports-")
-    const packageDir = join(root, "node_modules", "image-package")
-    await Promise.all([
-      mkdir(join(root, ".output/server"), { recursive: true }),
-      mkdir(join(root, ".vitehub/schedule"), { recursive: true }),
-      mkdir(packageDir, { recursive: true }),
-    ])
+    const imports = 'import "npm:chalk@5"\nimport "jsr:@std/path"\nimport image from "#image/asset"\nglobalThis.image = image\n'
     await writeJson(join(root, "package.json"), {
       imports: { "#image/*": { import: "image-package/*", default: "./unused.js" } },
     })
-    await writeJson(join(packageDir, "package.json"), { name: "image-package", version: "1.0.0", exports: { "./asset": "./index.mjs" } })
-    await writeFile(join(packageDir, "index.mjs"), 'export default new URL("./asset.txt", import.meta.url)\n')
-    await writeFile(join(packageDir, "asset.txt"), "image asset")
-    await writeFile(join(root, ".output/server/index.mjs"), "void 0\n")
-    const imports = 'import "npm:chalk@5"\nimport "jsr:@std/path"\nimport image from "#image/asset"\nglobalThis.image = image\n'
-    await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), imports)
-    await writeFile(join(root, "main.ts"), `${imports}await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n`)
+    await writePackage(join(root, "node_modules", "image-package"), {
+      name: "image-package",
+      version: "1.0.0",
+      exports: { "./asset": "./index.mjs" },
+    }, {
+      "index.mjs": 'export default new URL("./asset.txt", import.meta.url)\n',
+      "asset.txt": "image asset",
+    })
+    await stageScheduleOutput(root, imports, undefined, `${imports}${defaultScheduleMain}`)
 
     await finalize({ rootDir: root })
 
@@ -586,22 +559,15 @@ await import("data-package", { with: { type: "json" } })
   it.each(["application", "schedule"])("stages %s externals from their original importer", async (target) => {
     const root = await temporaryProject(`vitehub-deno-${target}-external-importer-`)
     const helperDir = join(root, "packages/helper")
-    await writeRuntimePackage(root, "nested-only")
-    await writeFile(join(root, "node_modules/nested-only/marker"), "root", "utf8")
-    await writeJson(join(helperDir, "node_modules/nested-only/package.json"), {
-      name: "nested-only",
-      version: "2",
-    })
-    await writeFile(join(helperDir, "node_modules/nested-only/marker"), "nested", "utf8")
-    await mkdir(join(helperDir, "src"), { recursive: true })
-    await writeFile(join(helperDir, "src/index.ts"), 'import "nested-only"\n', "utf8")
-    await stageScheduleOutput(root, target === "schedule" ? 'import "#helper"\n' : "void 0\n")
-    await writeFile(join(root, "main.ts"), [
-      ...(target === "application" ? ['import "#helper"'] : []),
-      'await import("./schedule/deno-cron.mjs")',
-      'await import("./server/index.mjs")',
-      "",
-    ].join("\n"), "utf8")
+    await writeRuntimePackage(root, "nested-only", {}, { marker: "root" })
+    await writePackage(join(helperDir, "node_modules/nested-only"), { name: "nested-only", version: "2" }, { marker: "nested" })
+    await writeText(join(helperDir, "src/index.ts"), 'import "nested-only"\n')
+    await stageScheduleOutput(
+      root,
+      target === "schedule" ? 'import "#helper"\n' : "void 0\n",
+      undefined,
+      `${target === "application" ? 'import "#helper"\n' : ""}${defaultScheduleMain}`,
+    )
 
     await finalize({
       alias: [{ find: "#helper", replacement: join(helperDir, "src/index.ts") }],
@@ -615,19 +581,14 @@ await import("data-package", { with: { type: "json" } })
     const root = await temporaryProject(`vitehub-deno-${target}-server-conflict-`)
     const helperDir = join(root, "packages/helper")
     await writeRuntimePackage(root, "shared-runtime")
-    await writeJson(join(helperDir, "node_modules/shared-runtime/package.json"), {
-      name: "shared-runtime",
-      version: "2",
-    })
-    await mkdir(join(helperDir, "src"), { recursive: true })
-    await writeFile(join(helperDir, "src/index.ts"), 'import "shared-runtime"\n', "utf8")
-    await stageScheduleOutput(root, target === "schedule" ? 'import "#helper"\n' : "void 0\n", 'import "shared-runtime"\n')
-    await writeFile(join(root, "main.ts"), [
-      ...(target === "application" ? ['import "#helper"'] : []),
-      'await import("./schedule/deno-cron.mjs")',
-      'await import("./server/index.mjs")',
-      "",
-    ].join("\n"), "utf8")
+    await writeJson(join(helperDir, "node_modules/shared-runtime/package.json"), { name: "shared-runtime", version: "2" })
+    await writeText(join(helperDir, "src/index.ts"), 'import "shared-runtime"\n')
+    await stageScheduleOutput(
+      root,
+      target === "schedule" ? 'import "#helper"\n' : "void 0\n",
+      'import "shared-runtime"\n',
+      `${target === "application" ? 'import "#helper"\n' : ""}${defaultScheduleMain}`,
+    )
 
     await expect(finalize({
       alias: [{ find: "#helper", replacement: join(helperDir, "src/index.ts") }],
@@ -672,12 +633,11 @@ await import("data-package", { with: { type: "json" } })
   it("accepts relocated URL imports for staged Deno Schedule output", async () => {
     const root = await temporaryDirectory("vitehub-deno-url-schedule-import-")
     await writeNodeTypesFixture(root)
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), [
+    await stageScheduleOutput(root, undefined, undefined, [
       'await import(new URL(`./schedule/deno-cron.mjs`, import.meta.url).href)',
       'await import(new URL(`./server/index.mjs`, import.meta.url).href)',
       "",
-    ].join("\n"), "utf8")
+    ].join("\n"))
 
     await finalize({ rootDir: root })
 
@@ -687,8 +647,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects computed local imports in relocated Schedule bundles", async () => {
     const root = await temporaryDirectory("vitehub-deno-computed-schedule-")
-    await stageScheduleOutput(root, 'await import(new URL("./helper.ts", import.meta.url).href)\n')
-    await writeFile(join(root, "main.ts"), 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(root, 'await import(new URL("./helper.ts", import.meta.url).href)\n', undefined, defaultScheduleMain)
 
     await expect(finalize({ rootDir: root })).rejects.toThrow(
       'Deno Schedule bundle contains an unsupported computed local import "./helper.ts"',
@@ -698,8 +657,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects computed application imports through an intermediate base", async () => {
     const root = await temporaryDirectory("vitehub-deno-computed-base-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'const base = import.meta.url\nawait import(new URL("./helper.ts", base).href)\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, 'const base = import.meta.url\nawait import(new URL("./helper.ts", base).href)\n')
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root })).rejects.toThrow(
       "unsupported computed import",
@@ -708,8 +666,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects computed imports whose first operand is a string literal", async () => {
     const root = await temporaryDirectory("vitehub-deno-computed-string-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'await import("./helper.ts".slice(0))\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, 'await import("./helper.ts".slice(0))\n')
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root })).rejects.toThrow(
       "unsupported computed import",
@@ -727,8 +684,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects computed local application imports inside template interpolations", async () => {
     const root = await temporaryDirectory("vitehub-deno-computed-template-entry-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), '`${await import(new URL("./helper.ts", import.meta.url).href)}`\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, '`${await import(new URL("./helper.ts", import.meta.url).href)}`\n')
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root })).rejects.toThrow(
       'unsupported computed local import "./helper.ts"',
@@ -737,9 +693,8 @@ await import("data-package", { with: { type: "json" } })
 
   it("rejects computed imports retained from bundled application helpers", async () => {
     const root = await temporaryDirectory("vitehub-deno-computed-helper-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "helper.ts"), 'const base = import.meta.url\nawait import(new URL("./child.ts", base).href)\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'import "./helper.ts"\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, `import "./helper.ts"\n${defaultScheduleMain}`)
+    await writeText(join(root, "helper.ts"), 'const base = import.meta.url\nawait import(new URL("./child.ts", base).href)\n')
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root })).rejects.toThrow(
       "unsupported computed import",
@@ -749,8 +704,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("ignores inert computed-import text in Deno application entrypoints", async () => {
     const root = await temporaryDirectory("vitehub-deno-inert-import-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'const example = `import(new URL("./example.ts", import.meta.url).href)`\n// import(new URL("./comment.ts", import.meta.url).href)\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, `const example = \`import(new URL("./example.ts", import.meta.url).href)\`\n// import(new URL("./comment.ts", import.meta.url).href)\n${defaultScheduleMain}`)
 
     await expect(finalize({ hasScheduleIntegration: true, rootDir: root })).resolves.toBeUndefined()
   })
@@ -762,9 +716,11 @@ await import("data-package", { with: { type: "json" } })
 
     await expect(finalize({ rootDir: root })).resolves.toBeUndefined()
 
-    await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), 'import "#server-only"\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
-    await writeFile(join(root, "server.ts"), "void 0\n", "utf8")
+    await writeFiles(root, {
+      ".vitehub/schedule/deno-cron.mjs": 'import "#server-only"\n',
+      "main.ts": defaultScheduleMain,
+      "server.ts": "void 0\n",
+    })
     const alias = [
       { customResolver: true, find: "#client-only", replacement: join(root, "client.ts") },
       { find: "#server-only", replacement: join(root, "server.ts") },
@@ -779,11 +735,9 @@ await import("data-package", { with: { type: "json" } })
 
   it("stages external Schedule packages and their native optional dependencies", async () => {
     const root = await temporaryDirectory("vitehub-deno-schedule-package-")
-    await stageScheduleOutput(root, 'import image from "image-package"\nglobalThis.image = image\n')
-    await writeRuntimePackage(root, "image-package", { optionalDependencies: { "image-package-linux-x64": "9.9.9" } })
+    await stageScheduleOutput(root, 'import image from "image-package"\nglobalThis.image = image\n', undefined, defaultScheduleMain)
+    await writeRuntimePackage(root, "image-package", { optionalDependencies: { "image-package-linux-x64": "9.9.9" } }, { "index.js": 'import "image-package-linux-x64"\nexport default true\n' })
     await writeRuntimePackage(root, "image-package-linux-x64", { cpu: ["x64"], os: ["linux"] })
-    await writeFile(join(root, "node_modules/image-package/index.js"), 'import "image-package-linux-x64"\nexport default true\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'await import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
 
     await finalize({ rootDir: root })
 
@@ -793,11 +747,9 @@ await import("data-package", { with: { type: "json" } })
 
   it("stages external application packages and their native optional dependencies", async () => {
     const root = await temporaryDirectory("vitehub-deno-entry-package-")
-    await stageScheduleOutput(root)
-    await writeRuntimePackage(root, "image-package", { optionalDependencies: { "image-package-linux-x64": "9.9.9" } })
+    await stageScheduleOutput(root, undefined, undefined, `import image from "image-package"\nglobalThis.image = image\n${defaultScheduleMain}`)
+    await writeRuntimePackage(root, "image-package", { optionalDependencies: { "image-package-linux-x64": "9.9.9" } }, { "index.js": 'export default "image"\n' })
     await writeRuntimePackage(root, "image-package-linux-x64", { cpu: ["x64"], os: ["linux"] })
-    await writeFile(join(root, "node_modules/image-package/index.js"), 'export default "image"\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'import image from "image-package"\nglobalThis.image = image\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
 
     await finalize({ rootDir: root })
 
@@ -808,12 +760,15 @@ await import("data-package", { with: { type: "json" } })
 
   it("stages literal dynamic application and Schedule imports", async () => {
     const root = await temporaryDirectory("vitehub-deno-import-attributes-")
-    await stageScheduleOutput(root, 'await import("schedule-data-package", { with: { type: "json" } })\nawait import(`schedule-template-package`)\n')
-    await writeRuntimePackage(root, "application-data-package")
-    await writeRuntimePackage(root, "schedule-data-package")
-    await writeRuntimePackage(root, "application-template-package")
-    await writeRuntimePackage(root, "schedule-template-package")
-    await writeFile(join(root, "main.ts"), 'await import("application-data-package", { with: { type: "json" } })\nawait import(`application-template-package`)\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(
+      root,
+      'await import("schedule-data-package", { with: { type: "json" } })\nawait import(`schedule-template-package`)\n',
+      undefined,
+      `await import("application-data-package", { with: { type: "json" } })\nawait import(\`application-template-package\`)\n${defaultScheduleMain}`,
+    )
+    for (const name of ["application-data-package", "schedule-data-package", "application-template-package", "schedule-template-package"]) {
+      await writeRuntimePackage(root, name)
+    }
 
     await finalize({ rootDir: root })
 
@@ -825,10 +780,13 @@ await import("data-package", { with: { type: "json" } })
 
   it("preserves regex aliases while staging Deno entrypoints", async () => {
     const root = await temporaryDirectory("vitehub-deno-regex-alias-")
-    await stageScheduleOutput(root, 'import value from "virtual/helper"\nglobalThis.scheduleValue = value\n')
-    await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src/helper.ts"), 'export default "aliased"\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'import value from "virtual/helper"\nglobalThis.entryValue = value\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await stageScheduleOutput(
+      root,
+      'import value from "virtual/helper"\nglobalThis.scheduleValue = value\n',
+      undefined,
+      `import value from "virtual/helper"\nglobalThis.entryValue = value\n${defaultScheduleMain}`,
+    )
+    await writeText(join(root, "src/helper.ts"), 'export default "aliased"\n')
 
     await finalize({
       alias: [{ find: /^virtual\/(.*)$/, replacement: join(root, "src/$1") }],
@@ -841,19 +799,19 @@ await import("data-package", { with: { type: "json" } })
 
   it("uses Vite resolve conditions for Deno entrypoint bundles", async () => {
     const root = await temporaryDirectory("vitehub-deno-conditions-")
-    await stageScheduleOutput(root, 'import value from "#conditional"\nglobalThis.scheduleValue = value\n')
-    await mkdir(join(root, "src"), { recursive: true })
+    await stageScheduleOutput(
+      root,
+      'import value from "#conditional"\nglobalThis.scheduleValue = value\n',
+      undefined,
+      `import value from "#conditional"\nglobalThis.entryValue = value\n${defaultScheduleMain}`,
+    )
     await writeJson(join(root, "package.json"), {
-      imports: {
-        "#conditional": {
-          launch: "./src/launch.ts",
-          default: "./src/default.ts",
-        },
-      },
+      imports: { "#conditional": { launch: "./src/launch.ts", default: "./src/default.ts" } },
     })
-    await writeFile(join(root, "main.ts"), 'import value from "#conditional"\nglobalThis.entryValue = value\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
-    await writeFile(join(root, "src/launch.ts"), 'export default "launch-condition"\n', "utf8")
-    await writeFile(join(root, "src/default.ts"), 'export default "default-condition"\n', "utf8")
+    await writeFiles(root, {
+      "src/launch.ts": 'export default "launch-condition"\n',
+      "src/default.ts": 'export default "default-condition"\n',
+    })
 
     await finalize({ conditions: ["launch"], hasScheduleIntegration: true, rootDir: root })
 
@@ -866,16 +824,17 @@ await import("data-package", { with: { type: "json" } })
 
   it("uses Vite main fields and extensions for Deno entrypoint bundles", async () => {
     const root = await temporaryDirectory("vitehub-deno-resolve-options-")
-    await stageScheduleOutput(root)
-    await writeJson(join(root, "field-package/package.json"), {
-      browser: "./browser.js",
-      main: "./main.js",
-      name: "field-package",
+    await stageScheduleOutput(
+      root,
+      undefined,
+      undefined,
+      `import field from "./field-package"\nimport extension from "./extension-target"\nglobalThis.values = [field, extension]\n${defaultScheduleMain}`,
+    )
+    await writePackage(join(root, "field-package"), { browser: "./browser.js", main: "./main.js", name: "field-package" }, {
+      "browser.js": 'export default "browser-field"\n',
+      "main.js": 'export default "main-field"\n',
     })
-    await writeFile(join(root, "field-package/browser.js"), 'export default "browser-field"\n', "utf8")
-    await writeFile(join(root, "field-package/main.js"), 'export default "main-field"\n', "utf8")
-    await writeFile(join(root, "extension-target.mts"), 'export default "mts-extension"\n', "utf8")
-    await writeFile(join(root, "main.ts"), 'import field from "./field-package"\nimport extension from "./extension-target"\nglobalThis.values = [field, extension]\nawait import("./schedule/deno-cron.mjs")\nawait import("./server/index.mjs")\n', "utf8")
+    await writeText(join(root, "extension-target.mts"), 'export default "mts-extension"\n')
 
     await finalize({ extensions: [".mts", ".js"], mainFields: ["browser", "main"], rootDir: root })
 
@@ -887,8 +846,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("accepts top-level awaited wrappers for relocated entrypoints", async () => {
     const root = await temporaryDirectory("vitehub-deno-awaited-wrapper-")
-    await stageScheduleOutput(root)
-    await writeFile(join(root, "main.ts"), 'await Promise.all([import("./schedule/deno-cron.mjs"), import("./server/index.mjs")])\n', "utf8")
+    await stageScheduleOutput(root, undefined, undefined, 'await Promise.all([import("./schedule/deno-cron.mjs"), import("./server/index.mjs")])\n')
 
     await expect(finalize({ rootDir: root })).resolves.toBeUndefined()
   })
@@ -986,18 +944,16 @@ await import("data-package", { with: { type: "json" } })
     const nativeDir = join(rootDir, "node_modules", "@img", "sharp-linux-x64")
     const libvipsDir = join(rootDir, "node_modules", "@img", "sharp-libvips-linux-x64")
 
-    await mkdir(join(outputDir, "server"), { recursive: true })
-    await writeFile(
-      join(outputDir, "server", "index.mjs"),
+    await writeServerEntry(
+      rootDir,
       `// node_modules/.pnpm/sharp@9.9.9/node_modules/sharp/index.js
 import { createRequire } from "node:module"
 const load = createRequire(import.meta.url)
 load("@img/sharp-linux-x64/sharp.node")
 `,
-      "utf8",
     )
     await writeJson(join(rootDir, "package.json"), { private: true })
-    await writeJson(join(sharpDir, "package.json"), {
+    await writePackage(sharpDir, {
       name: "sharp",
       version: "9.9.9",
       main: "index.js",
@@ -1005,38 +961,30 @@ load("@img/sharp-linux-x64/sharp.node")
         "@img/sharp-libvips-linux-x64": "9.9.9",
         "@img/sharp-linux-x64": "9.9.9",
       },
-    })
-    await writeFile(join(sharpDir, "index.js"), "export default {}\n", "utf8")
-    await writeJson(join(nativeDir, "package.json"), {
+    }, { "index.js": "export default {}\n" })
+    await writePackage(nativeDir, {
       name: "@img/sharp-linux-x64",
       version: "9.9.9",
       cpu: ["x64"],
       os: ["linux"],
       exports: { "./sharp.node": "./lib/sharp-linux-x64.node" },
       optionalDependencies: { "@img/sharp-libvips-linux-x64": "9.9.9" },
-    })
-    await mkdir(join(nativeDir, "lib"), { recursive: true })
-    await writeFile(join(nativeDir, "lib/sharp-linux-x64.node"), "native", "utf8")
-    await writeJson(join(libvipsDir, "package.json"), {
+    }, { "lib/sharp-linux-x64.node": "native" })
+    await writePackage(libvipsDir, {
       name: "@img/sharp-libvips-linux-x64",
       version: "9.9.9",
       cpu: ["x64"],
       os: ["linux"],
       exports: { "./lib": "./lib/index.js" },
-    })
-    await mkdir(join(libvipsDir, "lib"), { recursive: true })
-    await writeFile(join(libvipsDir, "lib/index.js"), "export default {}\n", "utf8")
-    await writeFile(join(libvipsDir, "lib/libvips-cpp.so.9"), "native", "utf8")
+    }, { "lib/index.js": "export default {}\n", "lib/libvips-cpp.so.9": "native" })
 
     await finalize({ deploymentName: "package-default", rootDir, serverPackages: { bundledPackageDirs: [sharpDir], externalImports: [] } })
 
     expect(existsSync(join(outputDir, "node_modules", "@img", "sharp-linux-x64", "lib/sharp-linux-x64.node"))).toBe(true)
     expect(existsSync(join(outputDir, "node_modules", "@img", "sharp-libvips-linux-x64", "lib/libvips-cpp.so.9"))).toBe(true)
     expect(existsSync(join(outputDir, "node_modules", "sharp"))).toBe(false)
-    await expect(
-      readFile(join(outputDir, "deno.json"), "utf8").then(JSON.parse),
-    ).resolves.toMatchObject({ nodeModulesDir: "manual" })
-    await expect(readFile(join(outputDir, "deno.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
+    await expect(readJson(join(outputDir, "deno.json"))).resolves.toMatchObject({ nodeModulesDir: "manual" })
+    await expect(readJson(join(outputDir, "deno.json"))).resolves.toMatchObject({
       deploy: { runtime: { mode: "dynamic", entrypoint: "./server/index.mjs", cwd: "." } },
     })
     const app = ["--allow-node-modules", "--org", "vitehub", "--app", "package-default"]
@@ -1239,18 +1187,15 @@ load("@img/sharp-linux-x64/sharp.node")
     const root = join(workspace, "apps/api")
     const linked = join(workspace, "packages/kit")
     await writeJson(join(root, "package.json"), {})
-    await writeJson(join(linked, "package.json"), { bin: { kit: "./bin/kit.js" }, files: ["dist", "types/*.d.ts"], name: "kit", version: "1" })
-    await mkdir(join(linked, "dist/chunks"), { recursive: true })
-    await writeFile(join(linked, "dist/chunks/index.js"), "export {}\n")
-    await mkdir(join(linked, "types"), { recursive: true })
-    await writeFile(join(linked, "types/index.d.ts"), "export {}\n")
-    await writeFile(join(linked, "types/notes.md"), "draft\n")
-    await mkdir(join(linked, "bin"), { recursive: true })
-    await writeFile(join(linked, "bin/kit.js"), "#!/usr/bin/env node\n")
-    await writeFile(join(linked, "README.md"), "# kit\n")
-    await mkdir(join(linked, "src"), { recursive: true })
-    await writeFile(join(linked, "src/index.ts"), "export {}\n")
-    await writeJson(join(linked, "test/.fixture-app/package.json"), { name: "fixture-app" })
+    await writePackage(linked, { bin: { kit: "./bin/kit.js" }, files: ["dist", "types/*.d.ts"], name: "kit", version: "1" }, {
+      "dist/chunks/index.js": "export {}\n",
+      "types/index.d.ts": "export {}\n",
+      "types/notes.md": "draft\n",
+      "bin/kit.js": "#!/usr/bin/env node\n",
+      "README.md": "# kit\n",
+      "src/index.ts": "export {}\n",
+      "test/.fixture-app/package.json": JSON.stringify({ name: "fixture-app" }),
+    })
     await mkdir(join(root, "node_modules"), { recursive: true })
     await symlink(linked, join(root, "node_modules/kit"), "dir")
     await writeServerEntry(root, 'import "kit"\n')
@@ -1269,8 +1214,7 @@ load("@img/sharp-linux-x64/sharp.node")
     const root = join(workspace, "apps/api")
     const linked = join(workspace, "packages/kit")
     await writeJson(join(root, "package.json"), {})
-    await writeJson(join(linked, "package.json"), { main: "index.js", name: "kit", version: "1" })
-    await writeFile(join(linked, "index.js"), "export {}\n")
+    await writePackage(linked, { main: "index.js", name: "kit", version: "1" }, { "index.js": "export {}\n" })
     await mkdir(join(linked, "test"), { recursive: true })
     await symlink(join(workspace, "removed-fixture"), join(linked, "test/.content-cms-1"), "dir")
     await mkdir(join(root, "node_modules"), { recursive: true })
@@ -1291,17 +1235,15 @@ load("@img/sharp-linux-x64/sharp.node")
     const root = join(workspace, "apps/api")
     const linked = join(workspace, "packages/kit")
     await writeJson(join(root, "package.json"), {})
-    await writeJson(join(linked, "package.json"), { exports: { "./*": "./dist/*.mjs" }, files, name: "kit", version: "1.0.0" })
-    await mkdir(join(linked, "dist"), { recursive: true })
-    await writeFile(join(linked, "dist/index.mjs"), 'export { value } from "./.generated.mjs"\n')
-    await writeFile(join(linked, "dist/.generated.mjs"), 'export const value = "staged"\n')
-    await writeFile(join(linked, "dist/private.mjs"), 'export const value = "private"\n')
-    await writeFile(join(linked, "README.md"), "# kit\n")
+    await writePackage(linked, { exports: { "./*": "./dist/*.mjs" }, files, name: "kit", version: "1.0.0" }, {
+      "dist/index.mjs": 'export { value } from "./.generated.mjs"\n',
+      "dist/.generated.mjs": 'export const value = "staged"\n',
+      "dist/private.mjs": 'export const value = "private"\n',
+      "README.md": "# kit\n",
+    })
     await mkdir(join(root, "node_modules"), { recursive: true })
     await symlink(linked, join(root, "node_modules/kit"), "dir")
-    await mkdir(join(root, ".output/server"), { recursive: true })
-    const server = join(root, ".output/server/index.mjs")
-    await writeFile(server, 'export { value } from "kit/index"\n')
+    const server = await writeText(join(root, ".output/server/index.mjs"), 'export { value } from "kit/index"\n')
 
     await finalize({ rootDir: root, serverPackages: serverImports(join(root, "server/api.ts"), { "kit/index": true }) })
 
@@ -1457,19 +1399,17 @@ load("@img/sharp-linux-x64/sharp.node")
   })
 
   it("deploys ignored output from a complete temporary stage and cleans it", async () => {
-    const root = await temporaryDirectory("vitehub-deno-ignored-output-")
+    const root = await tempProject("vitehub-deno-ignored-output-", {
+      ".gitignore": ".output/\n",
+      "package.json": "{}\n",
+      ".output/server/index.mjs": "void 0\n",
+      ".output/node_modules/@img/sharp-linux-x64/lib/sharp-linux-x64.node": "native",
+      ".output/node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.17.3": "native",
+    })
     const output = join(root, ".output")
     const bin = join(root, "bin")
     const invocationsFile = join(root, "invocations.jsonl")
     const failedInvocationsFile = join(root, "failed-invocations.jsonl")
-    await mkdir(join(output, "server"), { recursive: true })
-    await mkdir(join(output, "node_modules/@img/sharp-linux-x64/lib"), { recursive: true })
-    await mkdir(join(output, "node_modules/@img/sharp-libvips-linux-x64/lib"), { recursive: true })
-    await writeFile(join(root, ".gitignore"), ".output/\n", "utf8")
-    await writeFile(join(root, "package.json"), "{}\n", "utf8")
-    await writeFile(join(output, "server/index.mjs"), "void 0\n", "utf8")
-    await writeFile(join(output, "node_modules/@img/sharp-linux-x64/lib/sharp-linux-x64.node"), "native", "utf8")
-    await writeFile(join(output, "node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.17.3"), "native", "utf8")
     await finalize({ rootDir: root })
 
     await execFile("git", ["init", "--quiet"], { cwd: root })

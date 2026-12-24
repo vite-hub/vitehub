@@ -105,7 +105,7 @@ const spanSchema = v.object({
 })
 const schemas = {
   get: v.object({ content: v.optional(contentSchema), trace: traceSchema }),
-  import: v.object({ acceptedSpans: v.number(), rejectedSpans: v.number(), runIds: v.array(v.string()) }),
+  import: v.object({ acceptedSpans: v.number(), addedRuns: v.number(), addedSpans: v.number(), rejectedSpans: v.number(), runIds: v.array(v.string()) }),
   list: v.object({ cursor: v.optional(v.string()), traces: v.array(traceSchema) }),
   spans: v.object({ cursor: v.optional(v.string()), spans: v.array(spanSchema) }),
 }
@@ -217,20 +217,22 @@ async function runImport(parsed: ParsedArgs, call: Parameters<typeof callOperati
   catch (error) {
     return writeCliFailure(parsed.json, context, { message: `Could not read ${parsed.positional}: ${error instanceof Error ? error.message : String(error)}`, fix: "Pass a file with one OTLP/JSON `resourceSpans` payload per line." })
   }
-  const total = { acceptedSpans: 0, rejectedSpans: 0, runIds: new Set<string>() }
+  const total = { acceptedSpans: 0, addedRuns: 0, addedSpans: 0, rejectedSpans: 0, runIds: new Set<string>() }
   for (const payload of payloads) {
     const called = await callOperationFromCli(call, "traces.import", { payload })
     if (!called.ok) return failed(parsed, context, called.failure)
     const output = v.safeParse(schemas.import, called.output)
     if (!output.success) return writeCliFailure(parsed.json, context, { message: "The traces.import operation answered with an invalid result." })
     total.acceptedSpans += output.output.acceptedSpans
+    total.addedRuns += output.output.addedRuns
+    total.addedSpans += output.output.addedSpans
     total.rejectedSpans += output.output.rejectedSpans
     for (const id of output.output.runIds) total.runIds.add(id)
   }
-  const result = { acceptedSpans: total.acceptedSpans, rejectedSpans: total.rejectedSpans, runIds: [...total.runIds] }
+  const result = { ...total, runIds: [...total.runIds] }
   context.stdout.write(parsed.json
     ? `${JSON.stringify(result, null, 2)}\n`
-    : `Imported ${result.acceptedSpans} spans into ${result.runIds.length} runs${result.rejectedSpans ? ` (${result.rejectedSpans} spans rejected)` : ""}.\n${result.runIds.map(id => `${id}\n`).join("")}`)
+    : `Added ${result.addedSpans} spans and ${result.addedRuns} runs${result.rejectedSpans ? ` (${result.rejectedSpans} spans rejected)` : ""}.\n${result.runIds.map(id => `${id}\n`).join("")}`)
   return 0
 }
 

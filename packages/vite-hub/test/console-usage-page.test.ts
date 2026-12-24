@@ -122,11 +122,10 @@ describe("Console Usage page", () => {
   it("lists each Agent with its models, tokens and failed sessions", async () => {
     responses.push(summary({
       agents: [
-        { ...totals({ cachedInputTokens: 640, inputTokens: 1_900, invocations: 2, outputTokens: 210 }), agent: "claude-code" },
+        { ...totals({ cachedInputTokens: 640, inputTokens: 1_900, invocations: 2, outputTokens: 210 }), agent: "claude-code", errors: 1, models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
         { ...totals({ invocations: 1, inputTokens: 50, outputTokens: 5 }), agent: "bot" },
       ],
       sessions: [
-        { ...session("a"), agent: "claude-code", models: ["claude-sonnet-5-5"], status: "failed" },
         { ...session("b"), agent: "claude-code", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
         { ...session("c"), models: ["gpt-5.6"] },
       ],
@@ -139,16 +138,18 @@ describe("Console Usage page", () => {
     ])
   })
 
-  it("names the chart, keeps plotted periods out of the tab order, and lists values in a data table", async () => {
+  it("names the chart, gives it one tab stop, and lists values in a data table", async () => {
     responses.push(summary({ totals: totals({ costUsd: "0.5", invocations: 1, pricedInvocations: 1, totalTokens: 10 }), buckets: [
       { ...totals(), models: [], start: "2026-10-11T00:00:00.000Z" },
       { ...totals({ costUsd: "0.5", invocations: 1, pricedInvocations: 1 }), models: [], start: "2026-10-12T00:00:00.000Z" },
     ] }))
     const root = await mount()
-    const chart = root.querySelector("svg[role=img]")
-    expect(document.getElementById(chart!.getAttribute("aria-labelledby")!)?.textContent).toBe("Daily spend")
-    expect(document.getElementById(chart!.getAttribute("aria-describedby")!)?.textContent).toContain("Peak $0.50 on Oct 12")
-    expect(chart!.parentElement!.querySelectorAll("button, [tabindex]")).toHaveLength(0)
+    const chart = root.querySelector("[data-slot=line-chart]")!
+    expect(chart.getAttribute("aria-label")).toBe("Daily spend")
+    const [cursor, ...others] = chart.querySelectorAll("input, button, [tabindex]")
+    expect(others).toHaveLength(0)
+    expect(cursor!.getAttribute("aria-valuetext")).toBe("Oct 12, Spend $0.50")
+    expect(document.getElementById(cursor!.getAttribute("aria-describedby")!)?.textContent).toContain("Peak $0.50 on Oct 12")
     const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
     expect(rows).toEqual(["Oct 11$0.00", "Oct 12$0.50"])
   })
@@ -156,7 +157,7 @@ describe("Console Usage page", () => {
   it("shows unavailable cost as a distinct state with a token alternative, not as a $0.00 axis", async () => {
     responses.push(summary())
     const root = await mount()
-    expect(root.querySelector("svg[role=img]")).toBeNull()
+    expect(root.querySelector("[data-slot=line-chart]")).toBeNull()
     const empty = root.querySelector("[data-slot=usage-chart-empty]")
     expect(empty?.getAttribute("data-state")).toBe("unavailable")
     expect(empty?.textContent).toContain("Spend is unavailable for this period")
@@ -165,7 +166,7 @@ describe("Console Usage page", () => {
     expect(rows).toEqual(["Oct 11$0.00", "Oct 12Unavailable"])
     ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Show tokens")!.click()
     await nextTick()
-    expect(root.querySelector("svg[role=img]")).not.toBeNull()
+    expect(root.querySelector("[data-slot=line-chart]")).not.toBeNull()
   })
 
   it("offers to clear filters when no session matches, also on the Overview", async () => {
@@ -221,8 +222,7 @@ describe("Console Usage model detail", () => {
     root.querySelector<HTMLElement>("button[aria-label='sonnet usage details']")!.click()
     await vi.waitFor(() => expect(document.querySelector("[role=dialog] [data-slot=usage-model-detail]")).not.toBeNull())
     const detail = document.querySelector("[role=dialog] [data-slot=usage-model-detail]")!
-    const chart = detail.querySelector("svg[role=img]")!
-    expect(document.getElementById(chart.getAttribute("aria-labelledby")!)?.textContent).toBe("sonnet daily tokens")
+    expect(detail.querySelector("[data-slot=line-chart]")?.getAttribute("aria-label")).toBe("sonnet daily tokens")
     expect(detail.textContent).toContain("UTC days")
     const rows = [...detail.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
     expect(rows).toEqual(["Oct 1140", "Oct 120", "Oct 13Unavailable"])

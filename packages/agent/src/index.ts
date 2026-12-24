@@ -90,7 +90,7 @@ import {
   withResponseCleanup,
 } from "./capability-runtime.ts"
 import type { CapabilityCleanupOutcome } from "./capability-runtime.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
 import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
@@ -330,8 +330,7 @@ export type {
 } from "./invocations.ts"
 export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 export { getAgentInvocations } from "./invocations/app.ts"
-export { ingestOtlpTraces } from "./otlp/index.ts"
-export type { OtlpIngestOptions, OtlpIngestResult } from "./otlp/index.ts"
+export { ingestOtlpTraces, type OtlpIngestOptions, type OtlpIngestResult } from "./otlp/index.ts"
 export { agentTraceObservationNames, agentTraceSpans, agentTraceSummary, type AgentTraceSpan, type AgentTraceSpanKind, type AgentTraceSummary } from "./traces.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
@@ -632,6 +631,7 @@ export type {
   AgentProviderSealedCredential,
   AgentProviderWorkingDirectoryResolver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriverOptions,
   CodexReasoningEffort,
   GeminiDriverOptions,

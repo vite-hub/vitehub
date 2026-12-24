@@ -136,7 +136,7 @@ const providerStatusSchema = v.object({
 const usageSummarySchema = v.object({
   available: v.boolean(),
   costSupported: v.boolean(),
-  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string() })),
+  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string(), errors: v.optional(v.number()), models: v.optional(v.array(v.string())) })),
   sessions: v.array(usageSessionSchema),
   sessionCount: v.number(),
   runs: v.array(usageRunSchema),
@@ -302,6 +302,7 @@ const agentOptions = computed(() => [
     .map((value) => ({ label: value, value: `agent:${value}` })),
 ]);
 function runRoute(run: { id: string; agent: string }) {
+  if (!run.agent) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
   try {
     return { name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"), params: { agent: encodeAgentRouteParam(run.agent), invocation: run.id } };
   } catch { return undefined; }
@@ -642,7 +643,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                     </tr>
                   </tbody>
                 </table>
-                <p v-if="summary.cursor" class="mt-2 text-xs text-muted">Models and errors cover the newest sessions only.</p>
+                <p v-if="summary.agents.some(row => !row.models)" class="mt-2 text-xs text-muted">Models and errors cover the loaded sessions only.</p>
               </section>
 
               <section v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0" aria-label="Tokens by type">
@@ -670,8 +671,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                   <li v-for="(run, index) in summary.expensive" :key="run.id">
                     <span class="usage-ranked__rank">{{ index + 1 }}</span>
                     <span class="usage-ranked__name">
-                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent }}</RouterLink>
-                      <span v-else :title="run.id">{{ run.usage?.model || run.agent }}</span>
+                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent || run.id }}</RouterLink>
+                      <span v-else :title="run.id">{{ run.usage?.model || run.agent || run.id }}</span>
                       <small><time :datetime="run.at" :title="formatDateTime(run.at)">{{ formatTimestamp(run.at) }}</time> · {{ run.agent }}</small>
                     </span>
                     <span class="capitalize">{{ run.status }}</span>

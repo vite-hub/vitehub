@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { readBoundedText } from "@vite-hub/internal/runtime/bounded-body"
 import { clientAddressKey, memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -115,30 +116,6 @@ function logReport(request: Request, report: BrowserErrorReport): void {
   log.error(error, { browserError })
 }
 
-async function readBoundedText(request: Request): Promise<string | undefined> {
-  if (!request.body) return ""
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > browserErrorMaxBytes) {
-      await reader.cancel()
-      return undefined
-    }
-    chunks.push(value)
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(bytes)
-}
-
 function reply(status: number, headers: Record<string, string> = {}): Response {
   return new Response(null, { status, headers: { "cache-control": "no-store", ...headers } })
 }
@@ -151,8 +128,7 @@ export function createBrowserErrorsHandler(now: () => number = Date.now): { fetc
       if (!sameOrigin(request)) return reply(403)
       const decision = limit(clientAddressKey(request, getStandardContext(request)), policy)
       if (!decision.allowed) return reply(429, { "retry-after": String(Math.ceil(decision.retryAfter ?? 60)) })
-      if (Number(request.headers.get("content-length")) > browserErrorMaxBytes) return reply(413)
-      const body = await readBoundedText(request)
+      const body = await readBoundedText(request, browserErrorMaxBytes)
       if (body === undefined) return reply(413)
       let json: unknown
       try {

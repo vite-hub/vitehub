@@ -1,5 +1,5 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { applyAgentInvocationStoreUpdate, byteBoundedObservations, isAppendedObservation, observationLimits } from "../invocations.ts"
 import { countRetentionDue } from "./retention.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
@@ -273,7 +273,9 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         const row = selected.results[0]
         if (!row || (sequence !== undefined && sequence !== row.sequence)) return undefined
         sequence = row.sequence
-        const updated = applyAgentInvocationStoreUpdate(record(row), input)
+        const current = record(row)
+        const updated = applyAgentInvocationStoreUpdate(current, input)
+        if (updated === current) return current
         const { cursor: _cursor, ...inputRecord } = updated
         const { values } = fitRecord(inputRecord, input.appendObservation !== undefined)
         const result = await db.batch<RecordRow>([

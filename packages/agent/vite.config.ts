@@ -83,6 +83,7 @@ export default defineConfig({
       "src/observability/host.ts",
       "src/observability/posthog.ts",
       "src/operations.ts",
+      "src/pack.ts",
       "src/page.ts",
       "src/invocations/index.ts",
       "src/internal/agent-emulator-cli.ts",

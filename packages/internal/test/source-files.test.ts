@@ -1,35 +1,24 @@
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { exportNames, scanModuleText } from "../src/build/scan-module.ts"
 import { deriveFromSource, listSourceTreeFiles, readSourceText } from "../src/source-files.ts"
+import { tempDir, tempProject, writeText } from "./support/temp.ts"
 
-const dirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await Promise.all(dirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
-
-async function createTempDir() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-source-files-"))
-  dirs.push(dir)
-  return dir
-}
 
 const isTs = (name: string) => name.endsWith(".ts")
 
 describe("source files", () => {
   it("lists added and removed files on the next walk", async () => {
-    const root = await createTempDir()
-    await mkdir(join(root, "jobs"), { recursive: true })
-    await writeFile(join(root, "jobs/a.ts"), "export default 1\n")
+    const root = await tempProject("vitehub-source-files-", { "jobs/a.ts": "export default 1\n" })
     expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "jobs/a.ts")])
 
-    await writeFile(join(root, "jobs/b.ts"), "export default 2\n")
+    await writeText(join(root, "jobs/b.ts"), "export default 2\n")
     expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "jobs/a.ts"), join(root, "jobs/b.ts")])
 
     await unlink(join(root, "jobs/a.ts"))
@@ -37,20 +26,26 @@ describe("source files", () => {
   })
 
   it("skips build output, hidden folders, and nested Git repositories", async () => {
-    const root = await createTempDir()
-    for (const folder of ["node_modules/pkg", "dist", ".vitehub", ".cache", "vendor/.git"]) await mkdir(join(root, folder), { recursive: true })
-    for (const file of ["node_modules/pkg/a.ts", "dist/a.ts", ".vitehub/a.ts", ".cache/a.ts", "vendor/a.ts", "keep.ts", ".hidden.ts"]) await writeFile(join(root, file), "")
+    const root = await tempProject("vitehub-source-files-", {
+      "node_modules/pkg/a.ts": "",
+      "dist/a.ts": "",
+      ".vitehub/a.ts": "",
+      ".cache/a.ts": "",
+      "vendor/a.ts": "",
+      "keep.ts": "",
+      ".hidden.ts": "",
+    })
+    await mkdir(join(root, "vendor/.git"), { recursive: true })
 
     expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "keep.ts")])
     expect(listSourceTreeFiles(root, isTs, { includeHidden: true })).toEqual([join(root, ".hidden.ts"), join(root, "keep.ts")])
   })
 
   it("walks a cached nested repository after its Git marker is removed", async () => {
-    const root = await createTempDir()
+    const root = await tempProject("vitehub-source-files-", { "vendor/a.ts": "" })
     const marker = join(root, "vendor/.git")
     const file = join(root, "vendor/a.ts")
     await mkdir(marker, { recursive: true })
-    await writeFile(file, "")
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000)
 
     expect(listSourceTreeFiles(root, isTs)).toEqual([])
@@ -59,12 +54,11 @@ describe("source files", () => {
   })
 
   it("reads the new text after a file changes", async () => {
-    const root = await createTempDir()
-    const file = join(root, "a.ts")
-    await writeFile(file, "export const a = 1\n")
+    const root = await tempDir("vitehub-source-files-")
+    const file = await writeText(join(root, "a.ts"), "export const a = 1\n")
     expect(readSourceText(file)).toBe("export const a = 1\n")
 
-    await writeFile(file, "export const b = 2\n")
+    await writeText(file, "export const b = 2\n")
     expect(readSourceText(file)).toBe("export const b = 2\n")
     expect(exportNames(readSourceText(file), file)).toEqual(["b"])
   })

@@ -6,7 +6,7 @@ import {
   type CommentUser,
 } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { renderToString } from "@vue/server-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSSRApp, defineComponent, h, nextTick, ref, type VNode } from "vue";
@@ -24,60 +24,34 @@ import {
   useComments,
   type CommentsState,
 } from "../src/index.ts";
+import { commentAuthor as ana, commentGlobal as global, commentSubject as pricing, makeCommentThread } from "./support/comments.ts";
+import { mountTest } from "./support/dom.ts";
 
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-}
-
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
 const ben: CommentUser = { id: "ben", name: "Ben Soto" };
-const pricing = { id: "/pricing", kind: "page" };
 const about = { id: "/about", kind: "page" };
-
-const ButtonStub = defineComponent({
-  setup(_props, { attrs, slots }) {
-    return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
-  },
-});
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
+const baseLocation = (search = "") => () => ({ href: `http://app.test/pricing${search}`, origin: "http://app.test", search });
 
 const rect = { height: 40, left: 100, top: 100, width: 200 };
+const zeroRect = { height: 0, left: 0, top: 0, width: 0 };
+const toDomRect = (box: typeof rect) => ({ ...box, bottom: box.top + box.height, right: box.left + box.width, toJSON: () => box, x: box.left, y: box.top });
 let target: HTMLElement;
-const mounted: VueWrapper[] = [];
 
 beforeEach(() => {
   document.body.innerHTML = `<main><button id="cta">Buy</button></main>`;
   target = document.getElementById("cta")!;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    const box = this === target ? rect : { height: 0, left: 0, top: 0, width: 0 };
-    return { ...box, bottom: box.top + box.height, right: box.left + box.width, toJSON: () => box, x: box.left, y: box.top };
+    return toDomRect(this === target ? rect : zeroRect);
   });
   document.elementsFromPoint = () => [target, document.body];
 });
 
 afterEach(() => {
-  for (const wrapper of mounted.splice(0)) wrapper.unmount();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
 function thread(n: number, patch: Partial<CommentThreadModel> = {}): CommentThreadModel {
-  const id = `thread-${n}`;
-  return {
-    anchor: { kind: "element", selector: "#cta", x: 500, y: 500 },
-    author: ana,
-    createdAt: 1_000,
-    id,
-    messages: [{ author: ana, body: `Comment ${n}`, createdAt: 1_000, attachments: [], id: `message-${n}`, mentions: [], threadId: id }],
-    n,
-    scope: "site",
-    status: "open",
-    subject: pricing,
-    updatedAt: 1_000,
-    ...patch,
-  };
+  return makeCommentThread(n, { anchor: { kind: "element", selector: "#cta", x: 500, y: 500 }, ...patch });
 }
 
 function setup(threads: CommentThreadModel[] = [], user: CommentUser = ana) {
@@ -88,15 +62,35 @@ function setup(threads: CommentThreadModel[] = [], user: CommentUser = ana) {
 
 async function layer(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}, useRealButton = false) {
   const { client, transport } = setup(threads);
-  const wrapper = mount(CommentLayer, { attachTo: document.body, global: useRealButton ? undefined : global, props: { client, subject: pricing, ...props } });
-  mounted.push(wrapper);
+  const wrapper = mountTest(CommentLayer, { attachTo: document.body, global: useRealButton ? undefined : global, props: { client, subject: pricing, ...props } });
   await vi.waitFor(() => expect(client.status).toBe("ready"));
   await flushPromises();
   return { client, transport, wrapper };
 }
 
+async function mountComments(
+  threads: CommentThreadModel[],
+  render: (comments: CommentsState) => VNode,
+  options: Omit<Partial<Parameters<typeof useComments>[0]>, "client" | "subject"> & { beforeRender?: (comments: CommentsState) => void } = {},
+) {
+  const { beforeRender, ...useOptions } = options;
+  const { client, transport } = setup(threads);
+  let comments!: CommentsState;
+  const wrapper = mountTest(defineComponent({
+    setup() {
+      comments = useComments({ client, subject: pricing, ...useOptions });
+      beforeRender?.(comments);
+      return () => render(comments);
+    },
+  }), { attachTo: document.body, global });
+  await vi.waitFor(() => expect(client.status).toBe("ready"));
+  await flushPromises();
+  return { client, comments, transport, wrapper };
+}
+
 const press = (key: string, init: KeyboardEventInit = {}, on: EventTarget = document) =>
   on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init }));
+const clickOutside = () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
 
 type Page = Pick<VueWrapper, "find" | "findAll" | "get">;
 
@@ -195,17 +189,16 @@ describe("comment mode", () => {
 
   it("names the send button for what it sends: a comment, a reply, or a saved edit", async () => {
     for (const [variant, name] of [["comment", "Comment"], ["reply", "Reply"], ["edit", "Save"]] as const) {
-      const wrapper = mount(CommentComposer, { attachTo: document.body, global, props: { modelValue: "Text", variant } });
-      mounted.push(wrapper);
+      const wrapper = mountTest(CommentComposer, { attachTo: document.body, global, props: { modelValue: "Text", variant } });
       await flushPromises();
       expect(wrapper.find(`button[aria-label="${name}"]`).exists(), variant).toBe(true);
       expect(wrapper.find('button[aria-label="Send prompt"]').exists(), variant).toBe(false);
     }
-    const prompt = mount(PromptInput, { global, props: { modelValue: "Text" } });
+    const prompt = mountTest(PromptInput, { global, props: { modelValue: "Text" } });
     expect(prompt.find('button[aria-label="Send prompt"]').exists()).toBe(true);
-    const named = mount(PromptInput, { global, props: { modelValue: "Text", submitLabel: "Post" } });
+    const named = mountTest(PromptInput, { global, props: { modelValue: "Text", submitLabel: "Post" } });
     expect(named.find('button[aria-label="Post"]').exists()).toBe(true);
-    const streaming = mount(PromptInput, { global, props: { modelValue: "Text", status: "streaming", submitLabel: "Post" } });
+    const streaming = mountTest(PromptInput, { global, props: { modelValue: "Text", status: "streaming", submitLabel: "Post" } });
     expect(streaming.find('button[aria-label="Stop response"]').exists()).toBe(true);
   });
 
@@ -297,7 +290,7 @@ describe("comment mode", () => {
     await drop(wrapper);
     await textarea(wrapper).setValue("Keep me");
 
-    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    clickOutside();
     await flushPromises();
 
     expect(composer(wrapper).attributes("data-shake")).toBe("shake");
@@ -309,7 +302,7 @@ describe("comment mode", () => {
     const { wrapper } = await layer();
     await drop(wrapper);
 
-    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    clickOutside();
     await flushPromises();
     expect(pinComposer(wrapper).exists()).toBe(false);
   });
@@ -541,13 +534,13 @@ describe("pins and threads", () => {
     const field = wrapper.get("[data-slot=comment-thread] textarea");
     await field.setValue("Not yet");
 
-    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    clickOutside();
     await flushPromises();
     expect(wrapper.get("[data-slot=comment-thread] [data-slot=comment-composer]").attributes("data-shake")).toBe("shake");
     expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
 
     await field.setValue("");
-    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    clickOutside();
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(false);
   });
@@ -600,28 +593,11 @@ describe("pins and threads", () => {
 
 describe("deep link", () => {
   function harness(threads: CommentThreadModel[], search: string, slots: { actions?: (scope: { thread: CommentThreadModel }) => VNode[] } = {}) {
-    const { client } = setup(threads);
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          const comments = useComments({
-            client,
-            location: () => ({ href: `http://app.test/pricing${search}`, origin: "http://app.test", search }),
-            subject: pricing,
-          });
-          return () => h(CommentLayer, { comments }, slots);
-        },
-      }),
-      { attachTo: document.body, global },
-    );
-    mounted.push(wrapper);
-    return { client, wrapper };
+    return mountComments(threads, (comments) => h(CommentLayer, { comments }, slots), { location: baseLocation(search) });
   }
 
   it("opens the thread that ?comment=<n> names", async () => {
-    const { client, wrapper } = harness([thread(1), thread(2)], "?comment=2");
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
+    const { wrapper } = await harness([thread(1), thread(2)], "?comment=2");
 
     const open = wrapper.get("[data-slot=comment-thread]:not([data-preview])");
     expect(open.attributes("aria-label")).toBe("Comment 2");
@@ -629,25 +605,19 @@ describe("deep link", () => {
   });
 
   it("puts the actions slot in the header of the thread that opens", async () => {
-    const { client, wrapper } = harness([thread(1), thread(2)], "?comment=2", {
+    const { wrapper } = await harness([thread(1), thread(2)], "?comment=2", {
       actions: ({ thread }) => [h("button", { "data-test": "thread-action" }, `Act on ${thread.n}`)],
     });
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
 
     const open = wrapper.get("[data-slot=comment-thread]:not([data-preview])");
     expect(open.get("[data-slot=comment-thread-actions] [data-test=thread-action]").text()).toBe("Act on 2");
   });
 
   it("opens a resolved thread too, and ignores a number that does not exist", async () => {
-    const resolved = harness([thread(1, { status: "resolved" })], "?comment=1");
-    await vi.waitFor(() => expect(resolved.client.status).toBe("ready"));
-    await flushPromises();
+    const resolved = await harness([thread(1, { status: "resolved" })], "?comment=1");
     expect(resolved.wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(true);
 
-    const missing = harness([thread(1)], "?comment=9");
-    await vi.waitFor(() => expect(missing.client.status).toBe("ready"));
-    await flushPromises();
+    const missing = await harness([thread(1)], "?comment=9");
     expect(missing.wrapper.findAll("[data-slot=comment-thread]:not([data-preview])")).toHaveLength(0);
   });
 });
@@ -681,24 +651,11 @@ describe("list and filters", () => {
   ];
 
   async function panel(navigate = vi.fn()) {
-    const { client } = setup(threads);
-    let comments!: CommentsState;
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          comments = useComments({
-            client,
-            location: () => ({ href: "http://app.test/pricing", origin: "http://app.test", search: "" }),
-            subject: pricing,
-          });
-          return () => h("div", [h(CommentToolbar, { comments }), h(CommentFilters, { comments }), h(CommentList, { comments, navigate })]);
-        },
-      }),
-      { attachTo: document.body, global },
+    const { comments, wrapper } = await mountComments(
+      threads,
+      (comments) => h("div", [h(CommentToolbar, { comments }), h(CommentFilters, { comments }), h(CommentList, { comments, navigate })]),
+      { location: baseLocation() },
     );
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
     return { comments, navigate, wrapper };
   }
 
@@ -766,7 +723,7 @@ describe("list and filters", () => {
 
 describe("parts without a layer", () => {
   it("throws a coded error when a part has no comments state", () => {
-    expect(() => mount(CommentList, { global })).toThrowError(expect.objectContaining({ code: "UI_R0002" }));
+    expect(() => mountTest(CommentList, { global })).toThrowError(expect.objectContaining({ code: "UI_R0002" }));
   });
 });
 
@@ -793,8 +750,7 @@ describe("shadow DOM and keys", () => {
     const mount_ = document.createElement("div");
     shadow.append(mount_);
     const { client } = setup();
-    const wrapper = mount(CommentLayer, { attachTo: mount_, global, props: { client, subject: pricing } });
-    mounted.push(wrapper);
+    const wrapper = mountTest(CommentLayer, { attachTo: mount_, global, props: { client, subject: pricing } });
     await vi.waitFor(() => expect(client.status).toBe("ready"));
 
     press("c");
@@ -882,7 +838,7 @@ describe("draft state", () => {
   it("keeps a draft when the parent re-renders with an equal subject object", async () => {
     const { client } = setup();
     const tick = ref(0);
-    const wrapper = mount(
+    const wrapper = mountTest(
       defineComponent({
         setup: () => () => {
           void tick.value;
@@ -891,7 +847,6 @@ describe("draft state", () => {
       }),
       { attachTo: document.body, global },
     );
-    mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await drop(wrapper);
     await textarea(wrapper).setValue("Do not lose me");
@@ -904,11 +859,10 @@ describe("draft state", () => {
   it("drops the draft when the page really changes", async () => {
     const { client } = setup();
     const page = ref("/pricing");
-    const wrapper = mount(
+    const wrapper = mountTest(
       defineComponent({ setup: () => () => h(CommentLayer, { client, subject: { id: page.value, kind: "page" } }) }),
       { attachTo: document.body, global },
     );
-    mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await drop(wrapper);
     expect(pinComposer(wrapper).exists()).toBe(true);
@@ -921,21 +875,12 @@ describe("draft state", () => {
 
 describe("thread actions", () => {
   const message = thread(1).messages[0]!;
-
-  function pending() {
-    let finish!: () => void;
-    let fail!: (error: Error) => void;
-    const promise = new Promise<void>((resolve, reject) => {
-      finish = resolve;
-      fail = reject;
-    });
-    return { fail, finish, promise };
-  }
+  const mountThread = (props: Record<string, unknown>) => mountTest(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana, ...props } });
+  const mountReply = (props: Record<string, unknown>) => mountTest(CommentReply, { attachTo: document.body, global, props: { editable: true, message, ...props } });
 
   it("keeps the reply and shows the error when sending fails, and clears it after success", async () => {
     const onReply = vi.fn().mockRejectedValueOnce(new Error("Offline.")).mockResolvedValueOnce(undefined);
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountThread({ onReply });
     const field = wrapper.get("textarea");
 
     await field.setValue("Please answer");
@@ -952,10 +897,9 @@ describe("thread actions", () => {
   });
 
   it("does not send twice while the first send is on its way", async () => {
-    const first = pending();
+    const first = Promise.withResolvers<void>();
     const onReply = vi.fn().mockReturnValue(first.promise);
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountThread({ onReply });
     const field = wrapper.get("textarea");
 
     await field.setValue("Once");
@@ -965,21 +909,20 @@ describe("thread actions", () => {
     expect(onReply).toHaveBeenCalledTimes(1);
     expect(wrapper.get("[data-slot=comment-composer]").attributes("data-busy")).toBe("true");
 
-    first.finish();
+    first.resolve();
     await flushPromises();
     expect((field.element as HTMLTextAreaElement).value).toBe("");
   });
 
   it("keeps text typed while a reply is being sent", async () => {
-    const request = pending();
+    const request = Promise.withResolvers<void>();
     const onReply = vi.fn().mockReturnValue(request.promise);
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountThread({ onReply });
     const field = wrapper.get("textarea");
     await field.setValue("First reply");
     await field.trigger("keydown", { key: "Enter" });
     await field.setValue("Second thought");
-    request.finish();
+    request.resolve();
     await flushPromises();
     expect(onReply).toHaveBeenCalledWith("First reply", [], []);
     expect(field.element).toHaveProperty("value", "Second thought");
@@ -989,7 +932,7 @@ describe("thread actions", () => {
     const reply = ref(draft.reply);
     const mentions = ref(draft.mentions);
     const files = ref(draft.files);
-    const wrapper = mount(defineComponent(() => () => h(CommentThread, {
+    const wrapper = mountTest(defineComponent(() => () => h(CommentThread, {
       files: files.value,
       mentions: mentions.value,
       onReply: (body: string, ids: string[], list: File[]) => onReply(body, ids, list),
@@ -1001,7 +944,6 @@ describe("thread actions", () => {
       thread: thread(1),
       user: ana,
     })), { attachTo: document.body, global });
-    mounted.push(wrapper);
     return { files, mentions, reply, wrapper };
   }
 
@@ -1029,7 +971,7 @@ describe("thread actions", () => {
   });
 
   it.each(["files", "mentions"])("keeps in-place changes to bound %s while a reply is being sent", async (model) => {
-    const request = pending();
+    const request = Promise.withResolvers<void>();
     const onReply = vi.fn().mockReturnValue(request.promise);
     const { files, mentions, reply, wrapper } = modelThread(onReply, { files: [], mentions: ["ben"], reply: "See @Ben Soto" });
     const nextFile = new File(["x"], "next.png", { type: "image/png" });
@@ -1038,7 +980,7 @@ describe("thread actions", () => {
 
     if (model === "files") files.value.push(nextFile);
     else mentions.value.splice(0, 1, "ana");
-    request.finish();
+    request.resolve();
     await flushPromises();
 
     expect(files.value).toEqual(model === "files" ? [nextFile] : []);
@@ -1048,8 +990,7 @@ describe("thread actions", () => {
 
   it("starts an unbound thread from defaultReply and clears it after onReply succeeds", async () => {
     const onReply = vi.fn().mockResolvedValue(undefined);
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { defaultReply: "Saved draft", onReply, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountThread({ defaultReply: "Saved draft", onReply });
     const field = wrapper.get("textarea");
     expect(field.element).toHaveProperty("value", "Saved draft");
 
@@ -1060,7 +1001,7 @@ describe("thread actions", () => {
   });
 
   it("lets the app clear the models while onReply is pending, and keeps what is typed next", async () => {
-    const request = pending();
+    const request = Promise.withResolvers<void>();
     let models: ReturnType<typeof modelThread> | undefined;
     const onReply = vi.fn(() => {
       models!.reply.value = "";
@@ -1074,23 +1015,22 @@ describe("thread actions", () => {
     expect(field.element).toHaveProperty("value", "");
 
     await field.setValue("Next one");
-    request.finish();
+    request.resolve();
     await flushPromises();
     expect(models.reply.value).toBe("Next one");
     expect(field.element).toHaveProperty("value", "Next one");
   });
 
   it("keeps text typed while an edit is being saved", async () => {
-    const request = pending();
+    const request = Promise.withResolvers<void>();
     const onEdit = vi.fn().mockReturnValue(request.promise);
-    const wrapper = mount(CommentReply, { attachTo: document.body, global, props: { editable: true, message, onEdit } });
-    mounted.push(wrapper);
+    const wrapper = mountReply({ onEdit });
     await wrapper.get("[aria-label=Edit]").trigger("click");
     const field = wrapper.get("textarea");
     await field.setValue("First edit");
     await field.trigger("keydown", { key: "Enter" });
     await field.setValue("Second edit");
-    request.finish();
+    request.resolve();
     await flushPromises();
     expect(wrapper.get("textarea").element).toHaveProperty("value", "Second edit");
   });
@@ -1118,10 +1058,9 @@ describe("thread actions", () => {
   });
 
   it("closes the edit box only after the edit was saved", async () => {
-    const save = pending();
+    const save = Promise.withResolvers<void>();
     const onEdit = vi.fn().mockReturnValueOnce(save.promise);
-    const wrapper = mount(CommentReply, { attachTo: document.body, global, props: { editable: true, message, onEdit } });
-    mounted.push(wrapper);
+    const wrapper = mountReply({ onEdit });
     await wrapper.get("[aria-label=Edit]").trigger("click");
     const editor = wrapper.get("textarea");
     await editor.setValue("Changed");
@@ -1131,7 +1070,7 @@ describe("thread actions", () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(wrapper.find("textarea").exists()).toBe(true);
 
-    save.fail(new Error("Not saved."));
+    save.reject(new Error("Not saved."));
     await flushPromises();
     expect(wrapper.find("textarea").exists()).toBe(true);
     expect((wrapper.get("textarea").element as HTMLTextAreaElement).value).toBe("Changed");
@@ -1147,12 +1086,11 @@ describe("thread actions", () => {
     const onCopyLink = vi.fn();
     const onDeleteThread = vi.fn();
     const onSelect = vi.fn();
-    const wrapper = mount(CommentThread, {
+    const wrapper = mountTest(CommentThread, {
       attachTo: document.body,
       props: { menu: [{ label: "Open in app", onSelect }], onCopyLink, onDeleteThread, thread: thread(1), user: ana },
       slots: { actions: () => h("button", "Accept") },
     });
-    mounted.push(wrapper);
     const more = wrapper.get('[aria-label="More actions"]');
     expect(wrapper.get("[data-slot=comment-thread-actions]").text()).toBe("Accept");
     async function select(index: number) {
@@ -1192,8 +1130,7 @@ describe("thread actions", () => {
   it("shows More actions only for available actions and checks deletion against the first message", async () => {
     const item = thread(1);
     item.messages.push(thread(2).messages[0]!);
-    const wrapper = mount(CommentThread, { attachTo: document.body, props: { thread: item, user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, props: { thread: item, user: ana } });
     const more = () => wrapper.find('[aria-label="More actions"]').exists();
     expect(more()).toBe(false);
     await wrapper.setProps({ onDeleteThread: vi.fn(), can: (action, { message }) => action === "delete" && message?.id === "message-2" });
@@ -1210,8 +1147,7 @@ describe("thread actions", () => {
 
   it("asks before it deletes the first message, which deletes the thread", async () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onDelete, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountThread({ onDelete });
 
     await wrapper.get("[aria-label=Delete]").trigger("click");
     expect(onDelete).not.toHaveBeenCalled();
@@ -1228,12 +1164,7 @@ describe("thread actions", () => {
   it("drops the mention of a person whose @name is gone from an edited message", async () => {
     const onEdit = vi.fn().mockResolvedValue(undefined);
     const withMention = { ...message, author: ana, body: "Hi @Ben Soto and @Ana Ruiz", mentions: ["ben", "ana"] };
-    const wrapper = mount(CommentReply, {
-      attachTo: document.body,
-      global,
-      props: { editable: true, message: withMention, onEdit, people: [ana, ben] },
-    });
-    mounted.push(wrapper);
+    const wrapper = mountReply({ message: withMention, onEdit, people: [ana, ben] });
     await wrapper.get("[aria-label=Edit]").trigger("click");
     const editor = wrapper.get("textarea");
 
@@ -1245,12 +1176,7 @@ describe("thread actions", () => {
 
   it("keeps an existing mention on an unchanged edit even when its name is not known", async () => {
     const onEdit = vi.fn().mockResolvedValue(undefined);
-    const wrapper = mount(CommentReply, {
-      attachTo: document.body,
-      global,
-      props: { editable: true, message: { ...message, body: "Hi @Cleo", mentions: ["cleo"] }, onEdit },
-    });
-    mounted.push(wrapper);
+    const wrapper = mountReply({ message: { ...message, body: "Hi @Cleo", mentions: ["cleo"] }, onEdit });
     await wrapper.get("[aria-label=Edit]").trigger("click");
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -1325,64 +1251,34 @@ describe("accessibility", () => {
 
 describe("links and layout", () => {
   it.each(["/a/..//evil.example/x", "/..//evil.example/x", "/a/%2e%2e//evil.example/x", "/%2e.//evil.example/x"])("keeps normalized links on the application origin: %s", async (id) => {
-    const { client } = setup([thread(1, { subject: { id, kind: "page" } })]);
-    const wrapper = mount(defineComponent({
-      setup() {
-        const comments = useComments({ client, subject: pricing, location: () => ({ href: "http://app.test/pricing", origin: "http://app.test", search: "" }) });
-        comments.scope.value = "site";
-        return () => h(CommentList, { comments });
-      },
-    }), { attachTo: document.body, global });
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
+    const { wrapper } = await mountComments(
+      [thread(1, { subject: { id, kind: "page" } })],
+      (comments) => h(CommentList, { comments }),
+      { beforeRender: (comments) => { comments.scope.value = "site"; }, location: baseLocation() },
+    );
     const href = wrapper.find("[data-slot=comment-list-item]").attributes("href");
     expect(new URL(href!, "http://app.test").origin).toBe("http://app.test");
   });
 
   it("builds links from subjectUrl for subjects that are not pages", async () => {
     const doc = { id: "docs/intro", kind: "content" };
-    const { client } = setup([thread(1, { subject: doc }), thread(2)]);
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          const comments = useComments({
-            client,
-            location: () => ({ href: "http://app.test/pricing", origin: "http://app.test", search: "" }),
-            subject: pricing,
-            subjectUrl: (subject) => (subject.kind === "content" ? `/docs/${subject.id.split("/")[1]}` : undefined),
-          });
-          comments.scope.value = "site";
-          return () => h(CommentList, { comments });
-        },
-      }),
-      { attachTo: document.body, global },
+    const { wrapper } = await mountComments(
+      [thread(1, { subject: doc }), thread(2)],
+      (comments) => h(CommentList, { comments }),
+      {
+        beforeRender: (comments) => { comments.scope.value = "site"; },
+        location: baseLocation(),
+        subjectUrl: (subject) => (subject.kind === "content" ? `/docs/${subject.id.split("/")[1]}` : undefined),
+      },
     );
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
     expect(wrapper.findAll("[data-slot=comment-list-item]").map((row) => row.attributes("href"))).toEqual(["/docs/intro?comment=1", "/pricing?comment=2"]);
   });
 
   it("opens the thread again when history navigation changes the comment parameter", async () => {
     let search = "";
-    const { client } = setup([thread(1), thread(2)]);
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          const comments = useComments({
-            client,
-            location: () => ({ href: `http://app.test/pricing${search}`, origin: "http://app.test", search }),
-            subject: pricing,
-          });
-          return () => h(CommentLayer, { comments });
-        },
-      }),
-      { attachTo: document.body, global },
-    );
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
+    const { wrapper } = await mountComments([thread(1), thread(2)], (comments) => h(CommentLayer, { comments }), {
+      location: () => ({ href: `http://app.test/pricing${search}`, origin: "http://app.test", search }),
+    });
     expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
 
     search = "?comment=2";
@@ -1422,17 +1318,7 @@ describe("links and layout", () => {
       observe = observe;
       unobserve = unobserve;
     });
-    const { client } = setup([thread(1)]);
-    let comments!: ReturnType<typeof useComments>;
-    const wrapper = mount(defineComponent({
-      setup() {
-        comments = useComments({ client, subject: pricing });
-        return () => h(CommentLayer, { comments });
-      },
-    }), { attachTo: document.body, global });
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
+    const { comments, wrapper } = await mountComments([thread(1)], (comments) => h(CommentLayer, { comments }));
     const previous = target;
     expect(observe).toHaveBeenCalledWith(previous);
 
@@ -1459,8 +1345,7 @@ describe("links and layout", () => {
     const list = document.getElementById("list")!;
     const rects = new Map<Element, typeof rect>([[list, { height: 100, left: 0, top: 0, width: 400 }], [target, rect]]);
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      const box = rects.get(this) ?? { height: 0, left: 0, top: 0, width: 0 };
-      return { ...box, bottom: box.top + box.height, right: box.left + box.width, toJSON: () => box, x: box.left, y: box.top };
+      return toDomRect(rects.get(this) ?? zeroRect);
     });
     rects.set(target, { height: 40, left: 100, top: 60, width: 200 });
     const { wrapper } = await layer([thread(1)]);
@@ -1476,7 +1361,7 @@ describe("links and layout", () => {
 describe("review regressions", () => {
   it("preserves new-comment text changed during a pending send and lets it be sent", async () => {
     const { wrapper, transport, client } = await layer();
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     const create = transport.create.bind(transport);
     vi.spyOn(transport, "create").mockImplementationOnce(async input => {
       await gate.promise;
@@ -1513,8 +1398,7 @@ describe("review regressions", () => {
     main.style.overflow = "auto";
     let clipped = false;
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      const box = this === target ? rect : this === main ? { left: 0, top: 0, width: 400, height: clipped ? 50 : 200 } : { left: 0, top: 0, width: 0, height: 0 };
-      return { ...box, bottom: box.top + box.height, right: box.left + box.width, toJSON: () => box, x: box.left, y: box.top };
+      return toDomRect(this === target ? rect : this === main ? { left: 0, top: 0, width: 400, height: clipped ? 50 : 200 } : zeroRect);
     });
     const { wrapper } = await layer([thread(1)]);
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
@@ -1535,7 +1419,7 @@ describe("review regressions", () => {
 
   it.each(["", "@be "])("discards a mention lookup after the query changes to %j", async value => {
     const { wrapper, transport, client } = await layer();
-    const request = deferred<CommentUser[]>();
+    const request = Promise.withResolvers<CommentUser[]>();
     vi.spyOn(transport, "users").mockReturnValue(request.promise);
     await drop(wrapper);
     const field = textarea(wrapper);
@@ -1565,9 +1449,8 @@ describe("review regressions", () => {
 describe("comment boundaries", () => {
   it.each(["reply", "thread"])("hides actions without persistence handlers in a %s", async kind => {
     const wrapper = kind === "reply"
-      ? mount(CommentReply, { attachTo: document.body, global, props: { editable: true, message: thread(1).messages[0]! } })
-      : mount(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+      ? mountTest(CommentReply, { attachTo: document.body, global, props: { editable: true, message: thread(1).messages[0]! } })
+      : mountTest(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
     expect(wrapper.find("[aria-label=Edit]").exists()).toBe(false);
     expect(wrapper.find("[aria-label=Delete]").exists()).toBe(false);
   });
@@ -1610,8 +1493,7 @@ describe("comment boundaries", () => {
   });
 
   it("keeps a reply until a submit handler is available", async () => {
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
-    mounted.push(wrapper);
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
     const field = wrapper.get("textarea");
     await field.setValue("Please answer");
     await field.trigger("keydown", { key: "Enter" });
@@ -1635,12 +1517,11 @@ describe("comment boundaries", () => {
   ])("matches complete mention tokens in $body", async ({ body, mentions }) => {
     const onEdit = vi.fn().mockResolvedValue(undefined);
     const message = { ...thread(1).messages[0]!, body: "Hi @Ann", mentions: ["ann"] };
-    const wrapper = mount(CommentReply, {
+    const wrapper = mountTest(CommentReply, {
       attachTo: document.body,
       global,
       props: { editable: true, message, onEdit, people: [{ id: "ann", name: "Ann" }] },
     });
-    mounted.push(wrapper);
     await wrapper.get("[aria-label=Edit]").trigger("click");
     await wrapper.get("textarea").setValue(body);
     await flushPromises();
@@ -1660,17 +1541,8 @@ describe("comment boundaries", () => {
     second.innerHTML = '<button id="cta">Buy</button>';
     target = first.querySelector("button")!;
     const root = ref<ParentNode>(first);
-    const { client } = setup([thread(1)]);
-    const wrapper = mount(defineComponent({
-      setup() {
-        const comments = useComments({ client, root, subject: pricing });
-        return () => h(CommentLayer, { comments });
-      },
-    }), { attachTo: document.body, global });
-    mounted.push(wrapper);
+    const { wrapper } = await mountComments([thread(1)], (comments) => h(CommentLayer, { comments }), { root });
     try {
-      await vi.waitFor(() => expect(client.status).toBe("ready"));
-      await flushPromises();
       expect(wrapper.get("[data-slot=comment-layer-item]").attributes("style")).toContain("left: 200px");
       rect.left = 300;
       first.prepend(document.createElement("div"));
@@ -1693,11 +1565,10 @@ it("gates thread actions independently, including moderation and owner edits wit
   const item = thread(1)
   item.messages.push({ ...item.messages[0]!, id: "other", author: ben })
   const onResolve = vi.fn().mockRejectedValue(new Error("Policy changed"))
-  const wrapper = mount(CommentThread, { attachTo: document.body, global, props: {
+  const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: {
     thread: item, user: ana, onEdit: vi.fn(), onDelete: vi.fn(), onReply: vi.fn(), onResolve,
     can: (action, { message }) => action === "resolve" || (action === "edit" ? message?.id === "message-1" : action === "delete" && message?.id === "other"),
   } })
-  mounted.push(wrapper)
   const messages = wrapper.findAll("[data-slot=comment-reply]")
   expect(wrapper.find("textarea").exists()).toBe(false)
   expect(messages[0]!.find("[aria-label=Edit]").exists()).toBe(true)
@@ -1766,8 +1637,7 @@ describe("margin placement", () => {
   it("keeps the open card inside the screen, so its reply box is never below it", async () => {
     setWidth(1280);
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      const box = this === target ? { ...rect, top: window.innerHeight - 60 } : { height: 0, left: 0, top: 0, width: 0 };
-      return { ...box, bottom: box.top + box.height, right: box.left + box.width, toJSON: () => box, x: box.left, y: box.top };
+      return toDomRect(this === target ? { ...rect, top: window.innerHeight - 60 } : zeroRect);
     });
     const { wrapper } = await layer([thread(1)], { placement: "margin" });
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
@@ -1853,20 +1723,15 @@ describe("visibility", () => {
   afterEach(() => vi.useRealTimers());
 
   async function hiddenLayer(threads: CommentThreadModel[]) {
-    const { client } = setup(threads);
-    let state!: CommentsState;
-    const Host = defineComponent({
-      setup() {
-        state = useComments({ client, subject: pricing, visibility: "hidden" });
-        return () => h(CommentLayer, { comments: state });
-      },
-    });
-    const wrapper = mount(Host, { attachTo: document.body, global });
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
+    const { client, comments: state, wrapper } = await mountComments(threads, (state) => h(CommentLayer, { comments: state }), { visibility: "hidden" });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     return { client, state, wrapper };
+  }
+  async function dropAndSend(wrapper: Page, text = "New one") {
+    await drop(wrapper);
+    await textarea(wrapper).setValue(text);
+    await textarea(wrapper).trigger("keydown", { key: "Enter" });
+    await flushPromises();
   }
   const pins = (wrapper: Page) => wrapper.findAll("[data-slot=comment-layer-item]:not([data-draft])").filter((item) => item.find("[data-slot=comment-pin]").exists()).map((item) => ({
     label: item.get("[data-slot=comment-pin]").attributes("aria-label"),
@@ -1902,10 +1767,7 @@ describe("visibility", () => {
 
   it("stops the 2.5 seconds while the reader points at or focuses the pin, as a toast does", async () => {
     const { client, wrapper } = await hiddenLayer([]);
-    await drop(wrapper);
-    await textarea(wrapper).setValue("New one");
-    await textarea(wrapper).trigger("keydown", { key: "Enter" });
-    await flushPromises();
+    await dropAndSend(wrapper);
     const sent = client.threads[0]!;
     const shown = [{ label: expect.stringContaining(`Comment ${sent.n}`), leaving: false }];
 
@@ -1931,10 +1793,7 @@ describe("visibility", () => {
 
   it("keeps the time stopped while the pin still has the pointer or the focus", async () => {
     const { client, wrapper } = await hiddenLayer([]);
-    await drop(wrapper);
-    await textarea(wrapper).setValue("New one");
-    await textarea(wrapper).trigger("keydown", { key: "Enter" });
-    await flushPromises();
+    await dropAndSend(wrapper);
     const shown = [{ label: expect.stringContaining(`Comment ${client.threads[0]!.n}`), leaving: false }];
     const pin = () => wrapper.get("[data-slot=comment-pin]");
 

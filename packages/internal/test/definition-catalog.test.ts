@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import {
   createRuntimeRegistryContents,
@@ -23,43 +23,30 @@ import {
   writeRuntimeRegistryFiles,
 } from "../src/definition-catalog.ts"
 import { featureDiscovery } from "../src/features.ts"
-
-const dirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function createTempDir(prefix: string) {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  dirs.push(dir)
-  return dir
-}
+import { tempDir, tempProject, writeText } from "./support/temp.ts"
 
 describe("listSourceFiles", () => {
   it("returns source files sorted, skipping .d.ts, test and spec files, and ignored dirs", async () => {
-    const root = await createTempDir("vitehub-internal-list-")
-    await mkdir(join(root, "node_modules"), { recursive: true })
-    await mkdir(join(root, "nested"), { recursive: true })
-    await writeFile(join(root, "b.ts"), "", "utf8")
-    await writeFile(join(root, "a.ts"), "", "utf8")
-    await writeFile(join(root, "types.d.ts"), "", "utf8")
-    await writeFile(join(root, "a.test.ts"), "", "utf8")
-    await writeFile(join(root, "nested", "c.mjs"), "", "utf8")
-    await writeFile(join(root, "nested", "c.spec.mjs"), "", "utf8")
-    await writeFile(join(root, "node_modules", "ignored.ts"), "", "utf8")
+    const root = await tempProject("vitehub-internal-list-", {
+      "b.ts": "",
+      "a.ts": "",
+      "types.d.ts": "",
+      "a.test.ts": "",
+      "nested/c.mjs": "",
+      "nested/c.spec.mjs": "",
+      "node_modules/ignored.ts": "",
+    })
 
     const files = listSourceFiles(root).map(file => file.replace(`${root}/`, ""))
     expect(files).toEqual(["a.ts", "b.ts", "nested/c.mjs"])
   })
 
   it("does not discover definitions from nested Git worktrees", async () => {
-    const root = await createTempDir("vitehub-internal-list-worktrees-")
-    const nestedWorktree = join(root, "unrelated-worktree")
-    await mkdir(nestedWorktree, { recursive: true })
-    await writeFile(join(root, "root.ts"), "", "utf8")
-    await writeFile(join(nestedWorktree, ".git"), "gitdir: /tmp/unrelated.git\n", "utf8")
-    await writeFile(join(nestedWorktree, "nested.ts"), "", "utf8")
+    const root = await tempProject("vitehub-internal-list-worktrees-", {
+      "root.ts": "",
+      "unrelated-worktree/.git": "gitdir: /tmp/unrelated.git\n",
+      "unrelated-worktree/nested.ts": "",
+    })
 
     const files = listSourceFiles(root).map(file => file.replace(`${root}/`, ""))
     expect(files).toEqual(["root.ts"])
@@ -72,9 +59,7 @@ describe("listSourceFiles", () => {
 
 describe("suffix definition discovery", () => {
   it("resets global patterns between files", async () => {
-    const root = await createTempDir("vitehub-internal-suffix-")
-    await writeFile(join(root, "a.job.ts"), "", "utf8")
-    await writeFile(join(root, "b.job.ts"), "", "utf8")
+    const root = await tempProject("vitehub-internal-suffix-", { "a.job.ts": "", "b.job.ts": "" })
 
     const definitions = discoverDefinitions("job", [createSuffixDefinitionSource(
       "test",
@@ -134,18 +119,11 @@ describe("mergeDefinitions", () => {
 
 describe("createRuntimeRegistryContents", () => {
   it.each(["queue", "realtime", "sandbox", "schedule", "__proto__", "constructor"])("renders and executes the %s owner registry", async (owner) => {
-    const root = await createTempDir(`vitehub-internal-${owner}-registry-`)
+    const root = await tempDir(`vitehub-internal-${owner}-registry-`)
     const registryFile = join(root, ".vitehub", owner, "registry.mjs")
-    const handler = join(root, "definitions", `${owner}.mjs`)
-    await mkdir(join(root, "definitions"), { recursive: true })
-    await writeFile(handler, `export default ${JSON.stringify(owner)}\n`, "utf8")
-    const contents = createRuntimeRegistryContents(registryFile, [{
-      handler,
-      name: owner,
-    }])
+    const handler = await writeText(join(root, "definitions", `${owner}.mjs`), `export default ${JSON.stringify(owner)}\n`)
+    await writeText(registryFile, createRuntimeRegistryContents(registryFile, [{ handler, name: owner }]))
 
-    await mkdir(join(root, ".vitehub", owner), { recursive: true })
-    await writeFile(registryFile, contents, "utf8")
     const generated = await import(`${pathToFileURL(registryFile).href}?owner=${owner}`)
     const registry = generated.default as Record<string, () => Promise<{ default: string }>>
     expect(Object.hasOwn(registry, owner)).toBe(true)
@@ -155,12 +133,10 @@ describe("createRuntimeRegistryContents", () => {
 
 describe("writeRuntimeRegistryFiles", () => {
   it("writes registry and plugin files with direct relative registry imports", async () => {
-    const root = await createTempDir("vitehub-internal-runtime-files-")
+    const root = await tempDir("vitehub-internal-runtime-files-")
     const registryFile = join(root, ".vitehub", "queue", "registry.mjs")
     const pluginFile = join(root, ".vitehub", "queue", "plugin.mjs")
-    const handler = join(root, "server", "queues", "welcome.mjs")
-    await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(handler, "export default \"welcome\"\n", "utf8")
+    const handler = await writeText(join(root, "server", "queues", "welcome.mjs"), "export default \"welcome\"\n")
 
     await writeRuntimeRegistryFiles({
       createPluginContents: (_plugin, registry) => `import registry from ${JSON.stringify(`./${registry.split("/").pop()}`)}\nexport default registry\n`,
@@ -177,11 +153,9 @@ describe("writeRuntimeRegistryFiles", () => {
 
 describe("writeRuntimeRegistryFile", () => {
   it("writes a generated registry and creates its parent directory", async () => {
-    const root = await createTempDir("vitehub-internal-runtime-registry-")
+    const root = await tempDir("vitehub-internal-runtime-registry-")
     const registryFile = join(root, ".vitehub", "schedule", "registry.mjs")
-    const handler = join(root, "src", "cleanup.schedule.mjs")
-    await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(handler, "export default \"cleanup\"\n", "utf8")
+    const handler = await writeText(join(root, "src", "cleanup.schedule.mjs"), "export default \"cleanup\"\n")
 
     await writeRuntimeRegistryFile(registryFile, [{ handler, name: "cleanup" }])
 
@@ -196,14 +170,14 @@ describe.each([
   { mode: "sync", write: writeFileIfChangedSync },
 ])("writeFileIfChanged ($mode)", ({ write }) => {
   it("writes new files and creates parent dirs", async () => {
-    const root = await createTempDir("vitehub-internal-write-")
+    const root = await tempDir("vitehub-internal-write-")
     const target = join(root, "nested", "file.mjs")
     expect(await write(target, "hello")).toBe(true)
     expect(await readFile(target, "utf8")).toBe("hello")
   })
 
   it("skips writing when contents match", async () => {
-    const root = await createTempDir("vitehub-internal-write-same-")
+    const root = await tempDir("vitehub-internal-write-same-")
     const target = join(root, "file.mjs")
     await writeFile(target, "same", "utf8")
     await utimes(target, 1, 1)
@@ -213,7 +187,7 @@ describe.each([
   })
 
   it("overwrites when contents differ", async () => {
-    const root = await createTempDir("vitehub-internal-write-diff-")
+    const root = await tempDir("vitehub-internal-write-diff-")
     const target = join(root, "file.mjs")
     await writeFile(target, "old", "utf8")
     expect(await write(target, "new")).toBe(true)
@@ -221,7 +195,7 @@ describe.each([
   })
 
   it("preserves the read error when a parent is a file", async () => {
-    const root = await createTempDir("vitehub-internal-write-parent-")
+    const root = await tempDir("vitehub-internal-write-parent-")
     const parent = join(root, "file")
     await writeFile(parent, "contents")
     const target = join(parent, "child.mjs")
@@ -253,12 +227,11 @@ describe("sanitizeDefinitionFilename", () => {
 
 describe("findDefinitionActivations", () => {
   it("reports both Daemon candidates while the build reader rejects their duplicate name", async () => {
-    const root = await createTempDir("vitehub-activations-")
+    const root = await tempProject("vitehub-activations-", {
+      "server/daemons/poller.ts": "export default {}\n",
+      "src/poller.daemon.ts": "export default {}\n",
+    })
     const files = [join(root, "server/daemons/poller.ts"), join(root, "src/poller.daemon.ts")]
-    for (const file of files) {
-      await mkdir(join(file, ".."), { recursive: true })
-      await writeFile(file, "export default {}\n")
-    }
     expect(findDefinitionActivations(featureDiscovery("daemon"), root, ["server"])).toEqual(files)
     expect(() => discoverDaemons({ rootDir: root })).toThrow(/Duplicate daemon name "poller"/)
   })
@@ -280,14 +253,12 @@ describe("findDefinitionActivations", () => {
     ["queue", "server/queues/nested/welcome.ts", ["server/queues"]],
     ["database", "server/databases/default/seed.ts", []],
   ] as const)("finds the %s activation of %s as the owner does", async (id, file, expected) => {
-    const root = await createTempDir("vitehub-activations-")
-    await mkdir(join(root, file, ".."), { recursive: true })
-    await writeFile(join(root, file), "export default {}\n")
+    const root = await tempProject("vitehub-activations-", { [file]: "export default {}\n" })
     expect(findDefinitionActivations(featureDiscovery(id), root, ["server"]).map(path => path.slice(root.length + 1))).toEqual(expected)
   })
 
   it("finds nothing in empty Forms, Sync, and Webhooks folders", async () => {
-    const root = await createTempDir("vitehub-activations-")
+    const root = await tempDir("vitehub-activations-")
     for (const folder of ["forms", "sync", "webhooks"]) await mkdir(join(root, "server", folder), { recursive: true })
     for (const id of ["forms", "sync", "webhooks"] as const) expect(findDefinitionActivations(featureDiscovery(id), root, ["server"])).toEqual([])
   })

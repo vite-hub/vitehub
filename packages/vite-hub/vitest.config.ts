@@ -5,7 +5,7 @@ import vue from "@vitejs/plugin-vue"
 
 import { registrySourceStyles } from "../ui/registry/source-styles.ts"
 import { standaloneUI } from "../ui/src/standalone/vite.ts"
-import { keepConfigWorkerLimit } from "../../vitest.shared.ts"
+import { keepConfigWorkerLimit, recheckOptionalPeers } from "../../vitest.shared.ts"
 
 const largeMemoryTests = [
   "test/agent-channel-replay.test.ts",
@@ -33,7 +33,7 @@ const largeMemoryTests = [
 const envWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
 
 export default defineConfig({
-  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(1)],
+  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(1), recheckOptionalPeers()],
   resolve: {
     alias: [
       { find: /^#vitehub\/console\/app$/, replacement: fileURLToPath(new URL("./test/fixtures/console-app.ts", import.meta.url)) },

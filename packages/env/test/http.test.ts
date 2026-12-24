@@ -1,11 +1,9 @@
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { createEnvBridge, type EnvAccessContext } from "../src/bridge.ts"
-import { createDatabaseEnvStore } from "../src/database.ts"
+import { describe, expect, it, vi } from "vitest"
+import { type EnvAccessContext } from "../src/bridge.ts"
 import { createEnvBridgeHandler } from "../src/http.ts"
 import { agentEnvAccess } from "./agent-access.ts"
 import { adminContext, agentTokenContext } from "./helpers.ts"
+import { createTestBridge } from "./support/database.ts"
 
 const origin = "https://console.example"
 const admin = await adminContext()
@@ -13,10 +11,6 @@ const agent = agentEnvAccess({ name: "reviewer" })
 const key = "private/provider/github"
 const path = "github.token"
 const secret = "ghp_synthetic_secret_1234"
-const cleanup: Array<() => void> = []
-afterEach(() => {
-  for (const close of cleanup.splice(0)) close()
-})
 
 function request(input: unknown, headers: NonNullable<ConstructorParameters<typeof Request>[1]>["headers"] = { origin }): Request {
   return new Request(`${origin}/_vitehub/env/manage`, {
@@ -27,14 +21,7 @@ function request(input: unknown, headers: NonNullable<ConstructorParameters<type
 }
 
 function setup(context: EnvAccessContext | null = admin) {
-  const client = createClient({ url: ":memory:" })
-  cleanup.push(() => client.close())
-  const store = createDatabaseEnvStore({
-    db: drizzle({ client: client }),
-    encryptionKeys: [new Uint8Array(32).fill(9)],
-    previews: true,
-  })
-  const bridge = createEnvBridge({ ...store, runtimeActor: { kind: "service", id: "runtime" } })
+  const { bridge } = createTestBridge({ encryptionKey: new Uint8Array(32).fill(9), previews: true })
   const authenticate = vi.fn(async (_request: Request) => context)
   const resolve = vi.fn((requested: string) =>
     requested === path ? { key, management: { bridge, authenticate } } : undefined,

@@ -54,6 +54,13 @@ describe("observability.otlp.ingest handler", () => {
     expect((await invocations.list()).invocations).toHaveLength(0)
   })
 
+  it("rejects traces when the Invocation journal is disabled", async () => {
+    const { post } = setup({ token })
+    const journal = installConsoleInvocations(process.cwd())
+    expect((await post(capture[0]!, authorized)).status).toBe(409)
+    expect((await journal.list()).invocations).toHaveLength(0)
+  })
+
   it("stores the Claude Code capture once, however often it arrives", async () => {
     const { invocations, post } = setup({ token })
     for (const line of [...capture, ...capture]) {

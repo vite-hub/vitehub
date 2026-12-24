@@ -47,7 +47,7 @@ import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { uiMessagesToAgentMessages } from "../src/chat-message-input.ts"
-import { useWorkflow } from "@vite-hub/workflow"
+import { useWorkflow, type WorkflowDefinition } from "@vite-hub/workflow"
 import "../src/index.ts"
 import { runAgentWithContext, streamAgentInline, runAgentInline } from "../src/internal/agent-run.ts"
 import type { AgentInput, AgentRunInput, AgentRuntimeContext, ResolvedAgentRuntimeContext } from "../src/types.ts"
@@ -10592,16 +10592,31 @@ describe("agent message protocol", () => {
         driver: { run: context => `received ${context.prompt}` },
         invocations,
       })
+      const worker = deferred<void>()
+      setWorkflowRuntimeRegistry({
+        "support-agent": async () => ({
+          internalAgentWorkflow: true,
+          async run(event, step) {
+            await worker.promise
+            return runAgentWorkflowDefinition(agent, { ...event, payload: event.payload as WorkflowTurn["payload"], step }, runAgentInline)
+          },
+        } satisfies WorkflowDefinition),
+      })
+      onTestFinished(() => setWorkflowRuntimeRegistry(undefined))
       const { run, tasks } = await queueAgentRun(agent, { prompt: "hello" }, {
         agentIdentity: { name: "support-agent" },
         trace: { id: "source-trace" },
       })
 
-      expect(run).toMatchObject({
-        driver: "vercel",
-        status: "running",
-      })
-      await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toBeUndefined()
+      try {
+        expect(run).toMatchObject({
+          driver: "vercel",
+          status: "running",
+        })
+        await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toBeUndefined()
+      } finally {
+        worker.resolve()
+      }
       const completedRun = await completedWorkflowRun(tasks, "support-agent", run.id)
       expect(completedRun.result).toEqual("received hello")
       await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toMatchObject({ status: "completed" })

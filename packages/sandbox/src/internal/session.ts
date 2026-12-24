@@ -11,6 +11,7 @@ import type {
   SandboxSpawnOptions,
 } from "../index.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { sandboxErrors } from "../errors.ts";
 import { writeCommandInput } from "./command-input.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { stdinUnsupported } from "./driver-capabilities.ts";
@@ -63,6 +64,8 @@ export interface RuntimeSession {
     path: string;
     recursive?: boolean;
   }): Promise<void>;
+  /** Without it, the session resolves the path with `realpath` through `run`. */
+  resolveRealPath?(options: { abortSignal?: AbortSignal; path: string }): Promise<string>;
   run(options: RuntimeCommandOptions): Promise<{
     exitCode: number;
     stderr: string;
@@ -198,6 +201,12 @@ export function createSandboxSession(
             },
           }
         : {}),
+      async realpath(path, options) {
+        const abortSignal = operationSignal(options?.signal);
+        return runtime.resolveRealPath
+          ? await runtime.resolveRealPath({ abortSignal, path })
+          : await resolveRealPathWithShell(runtime.run.bind(runtime), path, { abortSignal, workingDirectory: cwd });
+      },
       async readFile(path, options) {
         const contents = await runtime.readBinaryFile({
           abortSignal: operationSignal(options?.signal),
@@ -310,6 +319,22 @@ export function createSandboxSession(
     },
   };
   return Object.freeze(session);
+}
+
+export async function resolveRealPathWithShell(
+  run: RuntimeSession["run"],
+  path: string,
+  options: { abortSignal?: AbortSignal; workingDirectory?: string },
+) {
+  const quoted = shellQuote(path);
+  const result = await run({
+    ...options,
+    command: `if [ -e ${quoted} ]; then realpath -- ${quoted} 2>/dev/null || readlink -f -- ${quoted}; else exit 3; fi`,
+  });
+  if (result.exitCode === 3) throw sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path });
+  if (result.exitCode !== 0)
+    throw sandboxErrors.SANDBOX_FILE_FAILED({ cause: (result.stderr || result.stdout).trim(), operation: "realpath", path });
+  return result.stdout.replace(/\r?\n$/, "");
 }
 
 export async function collectProcessWithInput(process: RuntimeProcess, input: Uint8Array) {

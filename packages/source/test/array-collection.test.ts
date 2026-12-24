@@ -214,6 +214,24 @@ describe("array()", () => {
     expect(defineCollection({ route: false, source: array(records) }).get).toBeUndefined()
   })
 
+  it("skips cursor serialization when every row fits on the first page", async () => {
+    const collection = defineCollection({
+      route: false,
+      source: array([{ id: "first", privateId: 1n }, { id: "second", privateId: 2n }]),
+      transform: row => row.id,
+    })
+    await expect(collection.page({ limit: 2, query: {} })).resolves.toMatchObject({ items: ["first", "second"], nextCursor: null, total: 2 })
+  })
+
+  it("validates the cursor when the next request raises the limit above the collection size", async () => {
+    const items = [...records]
+    const collection = articles(items)
+    const first = await query(collection, {}, undefined, 1)
+    await expect(query(collection, {}, first.nextCursor!, 10)).resolves.toMatchObject({ items: records.slice(1), nextCursor: null })
+    items.pop()
+    await expect(query(collection, {}, first.nextCursor!, 10)).rejects.toMatchObject({ reason: "stale" })
+  })
+
   it("looks up items without requiring cursor serialization", async () => {
     const items = [{ id: "first", value: 1n }, { id: "second", value: 2n }]
     const collection = defineCollection({ route: false, source: array(items, { key: "id" }) })

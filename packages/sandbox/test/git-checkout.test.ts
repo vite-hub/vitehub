@@ -1,22 +1,19 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 import { materializeGitCheckout } from "../src/internal/git-checkout.ts";
 import { sandboxProvider } from "./helpers.ts";
+import { withEnvironment, writeExecutable } from "./support/fs.ts";
+import { tempRoot } from "./support/temp-root.ts";
 
 const exec = promisify(execFile);
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
-});
+const temporaryRoot = () => tempRoot("vitehub-sandbox-checkout-test-");
 
 describe("Sandbox checkout", () => {
   it("materializes isolated exact Git revisions with private Home commit and push support", async () => {
@@ -111,7 +108,7 @@ describe("Sandbox checkout", () => {
     const bin = join(root, "bin");
     const sessionTmp = join(root, "sessions");
     await Promise.all([mkdir(bin), mkdir(sessionTmp)]);
-    await executable(bin, "git", "trap 'exit 130' TERM INT\nwhile :; do sleep 0.05; done");
+    await writeExecutable(bin, "git", "trap 'exit 130' TERM INT\nwhile :; do sleep 0.05; done");
     const sandbox = await resolveSandbox(
       {
         checkout: {
@@ -262,31 +259,4 @@ async function createRepository(root: string) {
   await exec("git", ["-C", seed, "push", "--quiet", "origin", "main"]);
   const sha = (await exec("git", ["-C", seed, "rev-parse", "HEAD"])).stdout.trim();
   return { remote, sha };
-}
-
-async function temporaryRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-checkout-test-"));
-  roots.push(root);
-  return root;
-}
-
-async function executable(bin: string, name: string, body: string) {
-  const path = join(bin, name);
-  await writeFile(path, `#!/bin/sh\n${body}\n`);
-  await chmod(path, 0o755);
-}
-
-async function withEnvironment<T>(environment: Record<string, string>, run: () => Promise<T>) {
-  const original = Object.fromEntries(
-    Object.keys(environment).map((name) => [name, process.env[name]]),
-  );
-  Object.assign(process.env, environment);
-  try {
-    return await run();
-  } finally {
-    for (const [name, value] of Object.entries(original)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
 }

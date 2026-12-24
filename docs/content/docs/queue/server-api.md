@@ -472,17 +472,20 @@ import { useQueue } from 'vite-hub/queue'
 const queue = useQueue('welcome-email')
 const [error, page] = await queue.jobs.list({ state: 'dead', limit: 20 })
 if (error) throw error
-for (const job of page.items) await queue.jobs.retry(job.id)
+for (const job of page.items) {
+  const [retryError] = await queue.jobs.retry(job.id)
+  if (retryError) throw retryError
+}
 ```
 
 | Call | Returns |
 | --- | --- |
 | `list({ state?, cursor?, limit? })` | `{ items, cursor }`. Pass `cursor` to read the next page. It is `null` on the last page. |
 | `get(id)` | The job with its payload and last error, or `QUEUE_JOB_NOT_FOUND`. |
-| `retry(id)` | Runs a pending or dead job now. |
+| `retry(id)` | Runs a pending or dead job now and returns the updated job, or `QUEUE_JOB_NOT_FOUND`, `QUEUE_JOB_RUNNING`, or `QUEUE_JOB_DUPLICATE`. |
 | `clear({ state? })` | `{ cleared }`, the number of jobs that it deleted. |
 
-The postgres and local drivers keep the jobs, so `jobs` works there and in `vite dev`. Cloudflare and Vercel do not let ViteHub read the jobs of a queue. There, each call returns `QUEUE_OPERATION_UNSUPPORTED`. Read the jobs in the dashboard of the host.
+The postgres and local drivers keep the jobs, so `jobs` works there and in `vite dev`. Cloudflare, Netlify, and Vercel do not let ViteHub read the jobs of a queue. There, each call returns `QUEUE_OPERATION_UNSUPPORTED`. Read the jobs in the dashboard of the host.
 
 ### Host types
 
