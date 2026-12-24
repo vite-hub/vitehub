@@ -90,8 +90,8 @@ export interface ViteHubUIOptions {
   motion?: boolean | ViteHubUIMotionOptions;
 }
 
-const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>> = Symbol("ViteHubUIIcons");
-const motionEnabledKey: InjectionKey<boolean> = Symbol("ViteHubUIMotionEnabled");
+const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>> = Symbol.for("ViteHubUIIcons");
+const motionEnabledKey: InjectionKey<boolean> = Symbol.for("ViteHubUIMotionEnabled");
 
 const defaultIcons: Required<ViteHubUIIconOptions> = {
   arrowLeft: "i-lucide-arrow-left",

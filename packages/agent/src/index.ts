@@ -16,6 +16,7 @@ import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, agentCapacityScope, inspectAgentCapacity } from "./internal/agent-capacity.ts"
 import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
+import { hasRecordedDriverUsage } from "./internal/auxiliary-usage.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
@@ -49,7 +50,7 @@ import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observe
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
+import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, selectFinalChannelOutput, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { durableChatErrorFallbackTimeout, getChatCapabilityOptions, resolveChatMessageContextInstructions, resolveChatMessageRunMetadata } from "./chat-trigger.ts"
 import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "./internal/workflow-execution.ts"
 import { consumeParsedAgentWorkflowInput, transferParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
@@ -69,8 +70,7 @@ import {
   hasResolvedAgentInvokerInput,
   resolveAgentInvoker,
 } from "./invoker.ts"
-import { finalChannelOutputContextKey, finalChannelOutputSelectedSymbol, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
-import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
+import { finalChannelOutputContextKey, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
 import {
   colocatedAgentSkillsContextKey,
   colocatedAgentSkillsSymbol,
@@ -276,7 +276,7 @@ import { linkAgentInvocationParent, agentInvocationScope } from "./invocation/pa
 import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamOutput } from "./invocation/stream-tracing.ts"
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
 import {
-  resultWithPreservedProperties,
+  includeReminderUsage, resultWithPreservedProperties,
   appendAgentToolResult,
   withStreamedResult,
   resultWithStreamedTextAndUsage,
@@ -2632,6 +2632,7 @@ async function executeAgentInvocationWithCapacityLease<
           const reminder = provider.next(invocation.context)
           if (!reminder) break
           invocation.input.abortSignal?.throwIfAborted()
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2665,6 +2666,7 @@ async function executeAgentInvocationWithCapacityLease<
             if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
             result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
           }
+          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(previousUsage, result)
         }
       }
     }
@@ -2685,6 +2687,7 @@ async function executeAgentInvocationWithCapacityLease<
           firstReminder = false
           reminderResultSettled = false
           invocation.input.abortSignal?.throwIfAborted()
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2716,6 +2719,7 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
+          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(previousUsage, nextResult)
         }
       }
       return nextResult
@@ -2760,12 +2764,7 @@ async function executeAgentInvocationWithCapacityLease<
     && !hasTraceableStreamResult(result)) {
     const text = finalTextFromAgentOutput(result)
     if (text !== undefined && !(result instanceof Response)) {
-      const synthesizedRaw = typeof result === "object" && result !== null
-        && Object.getOwnPropertyDescriptor(result, synthesizedAgentOutputSymbol)?.value === true
-        ? Object.getOwnPropertyDescriptor(result, "raw")?.value
-        : undefined
-      result = { raw: synthesizedRaw ?? result, text }
-      Object.defineProperty(result, finalChannelOutputSelectedSymbol, { enumerable: true, value: true })
+      result = selectFinalChannelOutput(result, text)
     }
   }
 
