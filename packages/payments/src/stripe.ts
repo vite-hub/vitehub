@@ -169,7 +169,7 @@ export function parseStripeEvent(body: string): StripeEvent | undefined {
     "checkout.session.async_payment_failed": "failed",
     "checkout.session.expired": "failed",
   }
-  const kind = kinds[type]
+  const kind = Object.hasOwn(kinds, type) ? kinds[type] : undefined
   if (kind) {
     const session = v.safeParse(checkoutSession, data.object)
     return session.success ? { kind, session: session.output } : undefined

@@ -15,7 +15,7 @@ import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
 import type { AnyFlag, FlagExplanation, FlagName, FlagRule, FlagUser, FlagValue, FlagValues, RegisteredFlags } from "./types.ts"
 
-type FlagsRequest = object
+export type FlagsRequest = Request | { req: Request }
 
 /** What `useFlags()` reads: a Nitro or H3 event or a `Request` with a ViteHub Auth session, or a user for jobs and scripts. */
 export type FlagsInput = FlagsRequest | { user: FlagUser | null }

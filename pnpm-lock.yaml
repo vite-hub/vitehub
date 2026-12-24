@@ -3127,6 +3127,9 @@ importers:
 
   packages/flags:
     dependencies:
+      '@valibot/to-json-schema':
+        specifier: catalog:runtime
+        version: 1.8.1(valibot@1.6.0(typescript@6.0.3))
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
