@@ -7,7 +7,7 @@
  * of throwing, except where an option is invalid, which fails with an Agent diagnostic.
  * Does not: call a forge, read Server Env, or start runs.
  */
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { ForgeTarget } from "../internal/forge-channel.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type { AgentChannelDeliveryEffectContext, AgentChannelTriggerContext, AgentRuntimeConfig } from "../types.ts"

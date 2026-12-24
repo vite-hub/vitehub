@@ -45,6 +45,7 @@ export function parseGitHubArchive(bytes: Uint8Array) {
         if (entryPath) {
           files.push({
             content: new Uint8Array(content),
+            ...(Number.parseInt(readTarString(header, 100, 8), 8) & 0o111 ? { executable: true } : {}),
             path: entryPath,
           })
         }
