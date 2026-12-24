@@ -12,8 +12,8 @@
  *   app's own plugins are the entries of the list that holds the return value of `vitehub()`. Waku adds
  *   `@vitejs/plugin-react` to that list, and a plugin named `vite:react…` stays out of phase two.
  * - Waku sets the Vite `base` from its `basePath` in a `config` hook that runs after the app's plugins, so the base is
- *   not in the config yet when the host's dev plugin reads it. `basePathOfWaku` asks that hook. A build reads the
- *   resolved `base`.
+ *   not in the config yet when the host's dev plugin reads it. `basePathOfWaku` asks that hook. A build reads Waku's
+ *   route define separately from the asset URL.
  *
  * `waku dev` needs no more: the host's dev plugin runs Waku's own dev middleware inside Nitro's request.
  * The module has no public entry yet.
@@ -37,13 +37,22 @@ function listThatHolds(target: PluginOption, list: PluginOption[]): PluginOption
   }
 }
 
+const routeKey = "import.meta.env.WAKU_CONFIG_BASE_PATH"
+
+function routeBase(config: Pick<UserConfig, "base" | "define" | "nitro">) {
+  const value = config.define?.[routeKey]
+  const path: unknown = typeof value === "string" && value.startsWith('"') ? JSON.parse(value) : undefined
+  const base = typeof path === "string" ? path : config.base
+  return `${viteHubNitroBase({ base, nitro: config.nitro })}/`
+}
+
 async function basePathOfWaku(config: UserConfig): Promise<string | undefined> {
   if (config.nitro?.baseURL || process.env.NITRO_APP_BASE_URL) return `${viteHubNitroBase(config)}/`
   const environments = (await flattenPlugins(config.plugins ?? [])).find(plugin => plugin.name === "waku:vite-plugins:environments")
   const hook = environments?.config
   // SAFETY: the config hook of Waku's environments plugin reads only its two arguments and uses no plugin context.
   const answer = await (typeof hook === "function" ? hook : hook?.handler)?.call({} as never, {}, { command: "serve", mode: "development" })
-  return answer?.base
+  return routeBase(answer ?? config)
 }
 
 export function vitehub(options: ViteHubOptions = {}): PluginOption {
@@ -54,12 +63,14 @@ export function vitehub(options: ViteHubOptions = {}): PluginOption {
     enforce: "pre",
     config: {
       order: "post",
-      handler(config) {
+      handler(config, env) {
         written = listThatHolds(own, config.plugins ?? []) ?? []
-        const base = `${viteHubNitroBase(config)}/`
-        if (base === config.base) return
-        const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
-        return { base, ...config.define?.[key] !== undefined ? { define: { [key]: JSON.stringify(base) } } : {} }
+        const base = routeBase(config)
+        const externalAssets = env.command === "build" && /^(?:https?:)?\/\//i.test(config.base ?? "")
+        return {
+          ...externalAssets ? {} : { base },
+          ...config.define?.[routeKey] !== undefined ? { define: { [routeKey]: JSON.stringify(base) } } : {},
+        }
       },
     },
     resolveId: {
@@ -82,7 +93,7 @@ export function vitehub(options: ViteHubOptions = {}): PluginOption {
         ].join("\n"))
         const beside = await Promise.all(written.filter(option => option !== own).map(option => flattenPlugins([option])))
         const plugins = beside.filter(group => !group.some(plugin => plugin.name.startsWith("vite:react"))).flat()
-        await host.buildServer({ base: builder.config.base, entry, publicDir: out("client"), plugins })
+        await host.buildServer({ base: routeBase(builder.config), entry, publicDir: out("client"), plugins })
       },
     },
   }

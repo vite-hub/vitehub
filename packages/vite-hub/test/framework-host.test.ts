@@ -5,6 +5,7 @@ import { createBuilder, type Plugin } from "vite"
 import { describe, expect, it } from "vitest"
 
 import { frameworkHost } from "../src/internal/framework-host.ts"
+import { vitehub as wakuVitehub } from "../src/internal/framework-waku.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const options = { agent: false, console: false, database: false, env: false, host: "node", kv: true } as const
@@ -180,6 +181,19 @@ describe("the build half of the framework host", () => {
       delete process.env.VITEHUB_PRERENDER
       delete process.env.VITEHUB_PRERENDER_KV
     }
+  })
+
+  it.each(["https://cdn.example.com/assets/", "//cdn.example.com/assets/"])("keeps Waku build assets at %s", async (base) => {
+    const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
+    const builder = await createBuilder({
+      configFile: false, logLevel: "silent", root: await app(), nitro: { baseURL: "/docs/" },
+      plugins: [
+        wakuVitehub(options),
+        { name: "waku:vite-plugins:environments", config: () => ({ base, define: { [key]: JSON.stringify("/") } }) },
+      ],
+    })
+    expect(builder.config.base).toBe(base)
+    expect(builder.config.define?.[key]).toBe(JSON.stringify("/docs/"))
   })
 
   it("builds the same app again after the framework failed while it prerendered", { timeout: 240_000 }, async () => {

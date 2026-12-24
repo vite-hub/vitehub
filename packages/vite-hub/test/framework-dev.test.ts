@@ -276,10 +276,12 @@ describe("vite dev for a framework that owns its server", () => {
   })
 
   it.each([
+    { waku: "/", assets: "/docs/", env: undefined, nitro: { baseURL: "/docs/" }, expected: "/docs/" },
+    { waku: "/docs/", assets: "https://cdn.example.com/assets/", env: undefined, nitro: {}, expected: "/docs/" },
     { waku: "/docs/", env: undefined, nitro: {}, expected: "/docs/" },
     { waku: "/", env: "/portal/", nitro: {}, expected: "/portal/" },
     { waku: "/docs/", env: "/portal/", nitro: { baseURL: "/site/" }, expected: "/site/" },
-  ])("serves Waku and Nitro under $expected", { timeout: 120_000 }, async ({ waku, env, nitro, expected }) => {
+  ])("serves Waku and Nitro under $expected", { timeout: 120_000 }, async ({ waku, assets, env, nitro, expected }) => {
     vi.stubEnv("NITRO_APP_BASE_URL", env)
     onTestFinished(() => { vi.unstubAllEnvs() })
     const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
@@ -287,7 +289,7 @@ describe("vite dev for a framework that owns its server", () => {
       appType: "custom", root: await app(), configFile: false, logLevel: "silent", nitro,
       plugins: [
         wakuVitehub(options),
-        { name: "waku:vite-plugins:environments", config: () => ({ base: waku, define: { [key]: JSON.stringify(waku) } }) },
+        { name: "waku:vite-plugins:environments", config: () => ({ base: assets ?? waku, define: { [key]: JSON.stringify(waku) } }) },
         standIn({ "GET /page": () => ({ text: "page" }) }),
       ],
       server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
