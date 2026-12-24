@@ -145,7 +145,10 @@ for (const [name, url] of cases) {
       if (turn === 1) await wheelUp(page, 150)
       const heldOffset = await offset()
       const height = await page.locator(viewport).evaluate(node => node.scrollHeight)
-      await page.evaluate(text => window.scroller.grow(document.querySelector('[data-slot="message-scroller-item"]').dataset.messageId, text), growth)
+      await page.evaluate(({ text, turn }) => {
+        const id = turn === 0 ? "m1" : document.querySelector('[data-slot="message-scroller-item"]').dataset.messageId
+        window.scroller.grow(id, text)
+      }, { text: growth, turn })
       await page.waitForFunction(start => document.querySelector('[data-slot="message-scroller-viewport"]').scrollHeight > start, height)
       await settled(page)
       assert.ok(Math.abs(await offset() - heldOffset) <= 1, "late growth above the reader shifted the visible message")

@@ -53,8 +53,8 @@ export function MessageScrollerViewport({ render, children, ...rest }: MessageSc
   const store = useInternalScroller();
   const viewport = useMemo(() => store.core.viewport(), [store]);
   const { atEnd } = useScrollerState(store);
-  useEffect(() => viewport.connect(), [viewport]);
-  useEffect(viewport.observe);
+  useLayoutEffect(() => viewport.connect(), [viewport]);
+  useLayoutEffect(viewport.observe);
   const part = mergeProps({ "aria-label": "Messages", role: "region", tabIndex: 0 }, rest, {
     "data-at-end": atEnd ? "" : undefined,
     "data-slot": "message-scroller-viewport",
@@ -106,7 +106,18 @@ export function MessageScrollerItem({ messageId, scrollAnchor = false, render, c
   useLayoutEffect(() => {
     latest.current = { messageId, scrollAnchor };
   });
-  useEffect(item.connect, [item]);
+  useLayoutEffect(() => {
+    if (store.view.viewport) return item.connect();
+    let disposed = false;
+    let disconnect: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (!disposed) disconnect = item.connect();
+    });
+    return () => {
+      disposed = true;
+      disconnect?.();
+    };
+  }, [item, store]);
   const part = mergeProps(rest, {
     "data-message-id": messageId,
     "data-slot": "message-scroller-item",
