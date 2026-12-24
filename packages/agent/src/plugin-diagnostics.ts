@@ -50,7 +50,7 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     AGENT_PLUGIN_HOOKS_UNMEDIATED: {
       why: ({ event, plugin, provider }: { event: string, plugin: string, provider: string }) => `[vitehub] The ${event} hooks of plugin "${plugin}" run only for the Agent tools that ViteHub serves to ${provider}, not for the tools of ${provider} itself, such as its shell and file edits.`,
-      fix: "Name the plugin in the `plugins` of the Driver so that the harness runs its hooks for every tool, or run the Agent with a model Driver.",
+      fix: "Run the Agent with a model Driver. For Codex or local Claude Code, you can also name the plugin in the Driver’s `plugins` option.",
     },
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,

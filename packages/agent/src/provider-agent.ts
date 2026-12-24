@@ -2786,7 +2786,6 @@ async function* runProvider<
       }
       while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       if (current.value.type === "terminal" && !state.caught) {
-        state.completed = true
         state.pendingResumeCursor = session.cursor
         drainingSteering = true
         let timeout: ReturnType<typeof setTimeout> | undefined
@@ -2809,7 +2808,9 @@ async function* runProvider<
       if (chatgptExpiry && state.caught) throw state.caught
       const continuation = current.value.type === "terminal" && current.value.outcome === "completed" && !state.caught ? await plugins?.stop() : undefined
       if (current.value.type === "terminal") {
-        if (!continuation && !state.caught) yield* pendingAnswer
+        effectiveSignal?.throwIfAborted()
+        state.completed = !continuation && !state.caught
+        if (state.completed) yield* pendingAnswer
         pendingAnswer.length = 0
       }
       for (const event of normalized) {

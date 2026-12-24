@@ -266,6 +266,21 @@ it.each([false, true])("counts cumulative usage once across Stop continuations (
   expect(result?.usageRecord?.usage?.outputTokens).toBeUndefined()
 })
 
+it("withholds the answer when cancelled during Stop", async () => {
+  const controller = new AbortController()
+  plugin = await hookedPlugin({ Stop: "setTimeout(() => print({}), 10000)" })
+  const run = runAgent(providerAgent(plugin.root).agent, { abortSignal: controller.signal, prompt: "Fix it." })
+  try {
+    await vi.waitFor(async () => expect(await plugin?.inputs("Stop")).toHaveLength(1), { timeout: 5000 })
+  }
+  finally {
+    controller.abort()
+  }
+  const [error, result] = await run
+  expect(error).toBeDefined()
+  expect(result?.text).toBeUndefined()
+})
+
 it("finishes the turn when a Stop handler fails", async () => {
   plugin = await hookedPlugin({ Stop: fail })
   const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
