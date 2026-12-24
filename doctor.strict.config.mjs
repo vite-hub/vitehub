@@ -23,6 +23,7 @@ export default {
   exclude: [
     "docs/**",
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
+    "packages/flags/examples/nuxt/**",
     "packages/docs/playground/**",
     "playground/docs/**",
     "templates/nuxt/**",

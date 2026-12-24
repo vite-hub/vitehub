@@ -26,7 +26,7 @@ export function BrowserFrameStatesExample() {
           address-leading={<span data-slot="example-leading">L</span>}
           address-trailing={<span data-slot="example-trailing">T</span>}
         >
-          <p>Free</p>
+          {({ viewport, width }) => <p>{`Free ${viewport} ${width}`}</p>}
         </BrowserFrame>
       </div>
       <div data-slot="example-refused" style={box}>

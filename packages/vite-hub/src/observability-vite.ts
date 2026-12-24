@@ -10,6 +10,7 @@ import type { EnvVariableDeclaration } from "@vite-hub/env"
 import type { Plugin } from "vite"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
+import type { OtlpOptions } from "./otlp-ingest-vite.ts"
 
 /** Self-contained options for the evlog Nitro module. */
 export interface ObservabilityEvlogOptions {
@@ -82,9 +83,14 @@ export interface ObservabilityOptions {
    * at most, and 20 reports a minute for each address.
    */
   browserErrors?: boolean
+  /**
+   * `otlp.ingest` accepts OTLP/JSON traces from an agent that runs elsewhere, such as Claude Code, and shows them as
+   * runs in the Console. Requires `agent` and `console`. See [Observability](/docs/agents/observability).
+   */
+  otlp?: OtlpOptions
 }
 
-type ObservabilityTelemetryOptions = Omit<ObservabilityOptions, "browserErrors"> & { service: string }
+type ObservabilityTelemetryOptions = Omit<ObservabilityOptions, "browserErrors" | "otlp"> & { service: string }
 
 const generatedObservabilityPlugin = ".vitehub/nitro/observability/plugin.mjs"
 
@@ -124,7 +130,7 @@ function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions):
  * Register the evlog Nitro module. With a service name, also register a generated plugin that installs
  * `useObservability()`. `logsVitePlugin()` installs the log source of `vitehub({ logs })`.
  */
-export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "browserErrors">, target: {
+export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "browserErrors" | "otlp">, target: {
   agent?: boolean | { runtime?: string }
   hosting?: string
 } = {}): Plugin {

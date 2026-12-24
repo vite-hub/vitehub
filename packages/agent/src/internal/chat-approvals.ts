@@ -43,6 +43,7 @@ const agentChatApprovalGrantKey: unique symbol = Symbol("vitehub.agent.chat-appr
 
 const defaultAgentChatApprovalTtlMs = 24 * 60 * 60 * 1000
 const agentChatApprovalLockTtlMs = 10_000
+const agentChatApprovedResultMissing = "The person approved this tool call, but its result did not reach the chat. The tool may have run."
 const agentChatApprovalSupersededReason = "The person sent a new message instead of answering this approval."
 
 function firstString(...values: unknown[]): string | undefined {
@@ -180,6 +181,10 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     if (!authenticated && submitted.some((part) => part.record.state === "approval-responded")) {
       throw approvalError(400, "Agent chat approval responses require an authenticated invoker.")
     }
+    const current = submitted.filter((part) => !part.historical)
+    if (current.some((part) => part.record.state === "approval-responded") && current.some((part) => part.record.state === "approval-requested")) {
+      throw approvalError(400, "Answer every approval request of the message before you send it.")
+    }
     if (!submitted.length) return { grant: grantFor(await approvedTools()), messages }
 
     return await withApprovalLock(async (writes) => {
@@ -257,6 +262,18 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                     approval: { approved: false, id, ...(reason ? { reason } : {}) },
                     input: request.input,
                     state: "output-denied",
+                    toolCallId: request.toolCallId,
+                    toolName: request.name,
+                    type: serverToolType(submittedPart.record, request.name),
+                  }
+                }
+                if (historicalDecision && submittedPart.record.state === "approval-responded") {
+                  return {
+                    ...submittedPart.record,
+                    approval: { approved: true, id },
+                    errorText: agentChatApprovedResultMissing,
+                    input: request.input,
+                    state: "output-error",
                     toolCallId: request.toolCallId,
                     toolName: request.name,
                     type: serverToolType(submittedPart.record, request.name),
