@@ -599,17 +599,17 @@ function restoreNoExternals(config: Record<string, unknown>, incomingNoExternals
 function linkedViteHubPackageRoots(projectRoot: string): string[] {
   const nodeModules = join(projectRoot, "node_modules")
   const scope = join(nodeModules, "@vite-hub")
-  const links = [join(nodeModules, "vite-hub"), ...(existsSync(scope) ? readdirSync(scope).map(name => join(scope, name)) : [])]
+  const links = [join(nodeModules, "vite-hub"), ...(existsSync(scope) ? readdirSync(scope).filter(name => name !== "ui").map(name => join(scope, name)) : [])]
   return links.filter(existsSync).map(link => realpathSync(link)).filter(root => !root.split(sep).includes("node_modules"))
 }
 
-const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/][^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
+const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/](?!ui(?:[\\/]|$))[^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
 const viteHubPackageStrings = /^(?:vite-hub|@vite-hub\/[^/]*)$/
 
 function addNoExternals(config: Record<string, unknown>, entries: Array<string | RegExp>): void {
   if (config.noExternals === true) return
   const current: unknown[] = Array.isArray(config.noExternals) ? config.noExternals : []
-  const kept = current.filter(entry => typeof entry !== "string" || !viteHubPackageStrings.test(entry))
+  const kept = current.filter(entry => typeof entry !== "string" || entry === "@vite-hub/ui" || !viteHubPackageStrings.test(entry))
   config.noExternals = [...new Set([...kept, viteHubPackages, ...entries])]
 }
 
