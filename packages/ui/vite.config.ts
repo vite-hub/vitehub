@@ -24,6 +24,11 @@ const parts = Object.fromEntries(["components", "composables", "headless", "play
 
 const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
 
+const shikiWithoutUnwasm: Record<string, string> = {
+  "shiki/core": "@shikijs/core",
+  "shiki/wasm": "@shikijs/engine-oniguruma/wasm-inlined",
+};
+
 function inlineStyles(fileUrl: URL, preserve: ReadonlySet<string> = new Set()): string {
   const css = readFileSync(fileUrl, "utf8");
   return css.replace(
@@ -48,6 +53,13 @@ export default defineConfig({
     plugins: [
       registrySourceStyles(),
       vue({ isProduction: true }),
+      {
+        name: "vitehub-ui-shiki-without-unwasm",
+        resolveId: {
+          order: "pre",
+          handler: (id: string) => (Object.hasOwn(shikiWithoutUnwasm, id) ? { id: shikiWithoutUnwasm[id]!, external: true } : undefined),
+        },
+      },
       {
         name: "vitehub-ui-styles",
         generateBundle() {
@@ -88,8 +100,11 @@ export default defineConfig({
       index: "src/index.ts",
       headless: "src/headless.ts",
       diffs: "src/diffs.ts",
+      "diffs/core": "src/diffs-core.ts",
       "file-tree": "src/file-tree.ts",
+      "file-tree/core": "src/file-tree-core.ts",
       highlight: "src/highlight.ts",
+      "highlight/core": "src/highlight-core.ts",
       markdown: "src/markdown.ts",
       editor: "src/editor.ts",
       playground: "src/playground.ts",

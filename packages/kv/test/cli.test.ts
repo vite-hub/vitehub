@@ -393,7 +393,7 @@ describe("vitehub kv", () => {
 
     const forbidden = context()
     await expect(runKVCli(["list"], forbidden.context, {
-      fetch: vi.fn(async () => Response.json({ failure: { code: "INTERNAL_R0023", why: "No access to the kv section.", status: 403 }, ok: false }, { status: 403 })),
+      fetch: vi.fn(async url => operationRpcResponse(url, { failure: { code: "INTERNAL_R0023", why: "No access to the kv section.", status: 403 }, ok: false })),
     })).resolves.toBe(1)
     expect(forbidden.stderr.output()).toContain("No access to the kv section.")
   })

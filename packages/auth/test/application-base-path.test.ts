@@ -1,7 +1,3 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { mergeConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -12,33 +8,30 @@ import { resolveAuthOptions } from "../src/runtime-options.ts"
 import { createAuthAccessHandler, handleAuthRequest, resetAuth, withAuth } from "../src/internal/server.ts"
 import { createAuthNitroConfig, hubAuth } from "../src/vite.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables } from "./support/http.ts"
+import { tempDir, writeAuthFile } from "./support/temp-dir.ts"
 
-const roots: string[] = []
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-afterEach(async () => {
+afterEach(() => {
   resetAuth()
   vi.unstubAllGlobals()
   vi.resetModules()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function createProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-base-"))
-  roots.push(root)
-  await mkdir(join(root, "server"), { recursive: true })
-  await writeFile(join(root, "server", "auth.ts"), "import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ appName: 'ViteHub' })\n")
+  const root = await tempDir("vitehub-auth-base-")
+  await writeAuthFile(root)
   return root
 }
 
 describe("Auth below an application base path", () => {
   it("serves Better Auth routes and sessions below Nuxt app.baseURL without a configured baseURL", async () => {
     vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/app/")
-    const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
     const definition = defineFixedAuth({
       appName: "ViteHub",
       emailAndPassword: { enabled: true },
-      database: memoryAdapter(db),
+      database: memoryAdapter(memoryTables()),
       secret,
     })
     const origin = "https://example.com"
@@ -58,7 +51,7 @@ describe("Auth below an application base path", () => {
       method: "POST",
     }))
     expect(signIn.status).toBe(200)
-    const cookie = signIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signIn)
     const session = await handleAuthRequest(definition, new Request(`${origin}/app/api/auth/get-session`, { headers: { cookie } }))
     expect(await session.json()).toMatchObject({ user: { email: "base@example.com" } })
   })
