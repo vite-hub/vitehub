@@ -238,6 +238,7 @@ describe("public package export contracts", () => {
     const lazyPeerExports = new Map<string, string>([
       ["@vite-hub/agent", "@vite-hub/workflow"],
       ["@vite-hub/agent/server/internal", "@vite-hub/workflow"],
+      ["@vite-hub/analytics/drivers/kv", "@vite-hub/kv"],
       ["@vite-hub/analytics/vite", "vite"],
       ["@vite-hub/blob/vite", "vite"],
       ["@vite-hub/browser/controllers/playwright", "playwright-core"],
