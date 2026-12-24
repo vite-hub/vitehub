@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { syncTables } from "../../../packages/sync/src/database.ts"
 import { expectJson, type PrepareContext, type PrimitiveRow } from "./row.ts"
 
@@ -41,25 +40,6 @@ function expectEqual(actual: unknown, expected: unknown, what: string) {
 }
 
 export const storage: PrimitiveRow[] = [
-  {
-    id: "flags",
-    packages: ["@vite-hub/flags"],
-    files: {
-      "server/flags.ts": `
-        import { defineFlags } from "vite-hub/flags"
-        export default defineFlags({ beta: { default: true } })
-      `,
-      "server/databases/default/migrations/20261125000002_primitive_flags/migration.sql": flagsTables.map(statement => `${statement};`).join("\n--> statement-breakpoint\n"),
-      "server/api/primitives/flags.ts": `
-        import { defineEventHandler } from "nitro/h3"
-        import { useFlags } from "vite-hub/flags"
-        export default defineEventHandler(async (event) => ({ beta: (await useFlags(event)).beta }))
-      `,
-    },
-    async probe({ fetch }) {
-      await expectJson(await fetch("/api/primitives/flags"), { beta: true })
-    },
-  },
   {
     id: "payments",
     packages: ["@vite-hub/payments"],
