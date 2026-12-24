@@ -72,3 +72,13 @@ describe("discoverConnectionDefinitions", () => {
       .toThrow("Duplicate connection name \"gmail\"")
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .connection.ts to its framework", async () => {
+    const root = await createTempProject()
+    await writeFiles(root, { "app/routes/oauth.connection.ts": "export async function action() {\n  return Response.json({ ok: true })\n}\n" })
+    await touch(root, "src/gmail.connection.ts")
+
+    expect(discoverConnectionDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["gmail"])
+  })
+})

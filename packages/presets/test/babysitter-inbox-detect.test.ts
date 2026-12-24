@@ -1,3 +1,4 @@
+import { NotFoundError } from "@vite-hub/forge"
 import { describe, expect, it, vi } from "vitest"
 import { looksMergeReady } from "../src/babysitter/inbox/store.ts"
 import { detectChangedPullRequests, openPullRequestFingerprint, probeChangedSnapshots } from "../src/babysitter/inbox/snapshot-sync.ts"
@@ -127,6 +128,29 @@ describe("GitHub inbox change detection", () => {
     f.rest.state = "closed"
     expect(await f.tick()).toBe(1)
     expect((await f.inbox.get(repository, 7))?.status).toBe("terminal")
+  })
+
+  it("records a PR closed when it left the open list and GitHub no longer finds it", async () => {
+    let open = [node(7)]
+    const f = setup(() => open)
+    await f.inbox.seed(repository, pr(7))
+    await f.tick()
+    open = []
+    f.read.mockImplementationOnce(async () => { throw new NotFoundError("Nothing found at GET /repos/acme/app/pulls/7", 404, "") })
+    expect(await f.tick()).toBe(1)
+    expect((await f.inbox.get(repository, 7))?.status).toBe("terminal")
+    expect(await f.inbox.metaEntries("snapshot-changed:")).toEqual([])
+  })
+
+  it("keeps a PR that is still in the open list when its read answers 404", async () => {
+    let checks = node(7)
+    const f = setup(() => [checks])
+    await f.inbox.seed(repository, pr(7))
+    await f.tick()
+    checks = node(7, { commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [{ __typename: "CheckRun", databaseId: 1, status: "COMPLETED", conclusion: "FAILURE" }], pageInfo: { hasNextPage: false } } } } }] } })
+    f.read.mockImplementationOnce(async () => { throw new NotFoundError("Nothing found at GET /repos/acme/app/pulls/7", 404, "") })
+    await expect(f.tick()).rejects.toThrow(NotFoundError)
+    expect((await f.inbox.get(repository, 7))?.status).not.toBe("terminal")
   })
 
   it("marks nothing when the query fails", async () => {

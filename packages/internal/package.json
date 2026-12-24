@@ -138,6 +138,11 @@
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",
@@ -552,6 +557,11 @@
       "types": "./dist/build/scan-module.d.ts",
       "import": "./dist/build/scan-module.js",
       "default": "./dist/build/scan-module.js"
+    },
+    "./build/suffix-definitions": {
+      "types": "./dist/build/suffix-definitions.d.ts",
+      "import": "./dist/build/suffix-definitions.js",
+      "default": "./dist/build/suffix-definitions.js"
     },
     "./build/provider-output-sources": {
       "types": "./dist/build/provider-output-sources.d.ts",

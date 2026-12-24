@@ -94,6 +94,8 @@ it("keeps served Flags files stable across repeat configuration and CLI discover
   const past = new Date(1_700_000_000_000)
   for (const file of files) utimesSync(file, past, past)
   await configure("serve")
+  await configure("build", { vitehubCliDiscovery: true })
+  expect(files.map(file => statSync(file).mtimeMs)).toEqual(files.map(() => past.getTime()))
   await configure("build", discovery, true)
   const cliDirectory = join(root, ".vitehub/cli/nitro/flags")
   expect(readFileSync(join(cliDirectory, "install.mjs"), "utf8")).not.toBe(served[0])

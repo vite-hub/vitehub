@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
 import { featureDiscovery } from "@vite-hub/internal/features"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
@@ -37,6 +37,7 @@ const [
   kvVite,
   markdownTemplateVite,
   mcpVite,
+  webPushVite,
   queueVite,
   rateLimitVite,
   realtimeVite,
@@ -72,6 +73,7 @@ const [
   importOptionalOwner("@vite-hub/kv", () => import("@vite-hub/kv/vite")),
   importOptionalOwner("@vite-hub/markdown-template", () => import("@vite-hub/markdown-template/vite")),
   importOptionalOwner("@vite-hub/mcp", () => import("@vite-hub/mcp/vite")),
+  importOptionalOwner("@vite-hub/web-push", () => import("@vite-hub/web-push/vite")),
   importOptionalOwner("@vite-hub/queue", () => import("@vite-hub/queue/vite")),
   importOptionalOwner("@vite-hub/rate-limit", () => import("@vite-hub/rate-limit/vite")),
   importOptionalOwner("@vite-hub/realtime", () => import("@vite-hub/realtime/vite")),
@@ -116,6 +118,7 @@ export const ownerModules = {
   kvVite,
   markdownTemplateVite,
   mcpVite,
+  webPushVite,
   queueVite,
   rateLimitVite,
   realtimeVite,
@@ -216,6 +219,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "markdown-template": "markdown-template",
   "mcp": "mcp",
   "presets": "presets",
+  "web-push": "webPush",
   "queue": "queue",
   "rate-limit": "rateLimit",
   "sandbox": "sandbox",

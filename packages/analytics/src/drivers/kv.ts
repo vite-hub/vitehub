@@ -58,7 +58,7 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
     do {
       const page = await unwrap(kv.list({ prefix: `${prefix}${kind}:${day}:`, limit: 1000, values: true, ...cursor ? { cursor } : {} }))
       budget.left -= page.items.length
-      if (budget.left < 0) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ keys: maxKeys })
+      if (budget.left < 0) throw analyticsErrors.ANALYTICS_RANGE_TOO_LARGE({ limit: maxKeys, unit: "KV keys" })
       parts.push(...page.items.map(item => ({ key: item.key, events: toEvents(item.value) })))
       cursor = page.cursor ?? undefined
     } while (cursor)

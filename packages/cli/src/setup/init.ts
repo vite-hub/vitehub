@@ -57,7 +57,7 @@ export const initPackages: Readonly<Record<InitFramework, { prod: readonly strin
 }
 
 const nuxtNitroRange = "^3.0.261103-rc"
-const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc"
+const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc || ^3.0.261221-rc"
 export const nuxtNitroPackage = `nitro@${nuxtNitroRange}`
 const nuxt47ViteHub = "vite-hub@>=0.5.1 <1"
 
