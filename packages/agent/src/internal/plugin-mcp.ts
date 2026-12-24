@@ -123,7 +123,8 @@ async function stdioServer(
   if (!cwd) return report("mcp.server-invalid", `The cwd of MCP server "${server}" does not resolve to a directory in its base directory.`, "cwd")
   if (!command) return report("mcp.server-invalid", `The command of MCP server "${server}" does not resolve to a file in the plugin root.`, "command")
   entry.transport = createPluginStdioTransport(host.session, { args: expanded.args, command, cwd: host.path(cwd), directories, env: expanded.env })
-  return { connection: withMcpInitializationCompatibility({ transport: entry.transport }), skills: false }
+  const transport = entry.transport
+  return { connection: withMcpInitializationCompatibility({ transport }), cancelDiscovery: () => void transport.close(), skills: false }
 }
 
 async function openHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
@@ -145,14 +146,22 @@ async function openHostSession(signal: AbortSignal | undefined): Promise<PluginH
 
 async function remoteServer(context: AgentCapabilityRuntimeContext, name: string, config: PluginRemoteMcpServer, connection: string | undefined): Promise<ResolvedMcpToolServer> {
   const transport = { type: config.type === "sse" ? "sse" as const : "http" as const, url: config.url }
-  const bound = connection ? await withMcpConnection(context, name, { connection, transport }) : null
+  const bound = connection !== undefined ? await withMcpConnection(context, name, { connection, transport }) : null
   // SAFETY: withMcpConnection() returns an http or sse transport config with the URL of `transport`.
   const configured = (bound?.config.transport ?? transport) as Extract<McpClientConfig["transport"], { url: string }>
+  const controller = new AbortController()
+  const send = pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch)
   const mcp: McpClientConfig = {
     ...bound?.config,
-    transport: { ...configured, fetch: pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch) },
+    transport: {
+      ...configured,
+      fetch(input, init) {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+        return send(input, { ...init, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal })
+      },
+    },
   }
-  return { connection: withMcpInitializationCompatibility(mcp), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
+  return { connection: withMcpInitializationCompatibility(mcp), cancelDiscovery: () => controller.abort(), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
 }
 
 /**
@@ -163,7 +172,8 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
   const origin = new URL(url).origin
   return async (input, init) => {
     const request = new Request(input, init)
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
+    let method = request.method
+    let body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
     const outgoing = new Headers(request.headers)
     for (const [name, value] of Object.entries(headers)) {
       if (!outgoing.has(name)) outgoing.set(name, value)
@@ -171,11 +181,16 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
     let target = new URL(request.url)
     for (let redirects = 0; ; redirects++) {
       if (target.origin !== origin) throw pluginDiagnostics.AGENT_PLUGIN_MCP_ORIGIN_REFUSED({ from: origin, kind: redirects ? "redirect" : "request", to: target.origin })
-      const response = await fetch(target, { body, headers: outgoing, method: request.method, redirect: "manual", signal: request.signal })
-      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+      const response = await fetch(target, { body, headers: outgoing, method, redirect: "manual", signal: request.signal })
+      const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null
       if (location === null) return response
       await response.body?.cancel()
       if (redirects === maxRedirects) throw pluginDiagnostics.AGENT_PLUGIN_MCP_REDIRECT_LIMIT({ max: maxRedirects, url })
+      if ((response.status === 303 && method !== "HEAD" && method !== "GET") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+        method = "GET"
+        body = undefined
+        for (const header of ["content-encoding", "content-language", "content-length", "content-location", "content-type"]) outgoing.delete(header)
+      }
       target = new URL(location, target)
     }
   }

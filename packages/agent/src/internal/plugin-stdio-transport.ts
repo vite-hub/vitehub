@@ -71,6 +71,10 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
     async start() {
       const { validateJSONRPCMessage } = await import("@ai-sdk/mcp")
       child = await spawnPluginProcess(session, options)
+      if (closing) {
+        await child.kill("KILL")
+        throw pluginDiagnostics.AGENT_PLUGIN_MCP_PROCESS_STOPPED()
+      }
       if (!child.stdin) {
         await child.kill("KILL")
         throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "does not forward stdin" })
@@ -102,7 +106,7 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
     async close() {
       if (closing) return
       closing = true
-      await writer?.close().catch(() => undefined)
+      void writer?.close().catch(() => undefined)
       await child?.kill("TERM").catch(() => undefined)
     },
   }
