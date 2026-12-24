@@ -18,6 +18,7 @@ export const consoleFeatureOperations = {
       search: ["query"],
       skills: ["inspect", "select"],
       status: ["get"],
+      traces: ["get", "import", "list", "spans"],
     },
   },
   authConsoleOperations: {
