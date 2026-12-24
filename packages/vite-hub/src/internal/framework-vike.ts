@@ -35,7 +35,7 @@ export function vitehub(options: ViteHubOptions = {}, host = frameworkHost(optio
         mkdirSync(dirname(entry), { recursive: true })
         const server = out("ssr")
         const hasServer = existsSync(server)
-        if (!hasServer) writeBothPageFiles(out("client"))
+        writeBothPageFiles(out("client"), builder.config.publicDir)
         const source = hasServer
           ? `import ${JSON.stringify(resolve(server, "entry.mjs"))}\n\nexport { default } from "vike/__internal/fetch"\n`
           : `export default { fetch: () => new Response(null, { status: 404 }) }\n`
