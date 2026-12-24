@@ -228,6 +228,8 @@ describe("New document file path", () => {
 
     await wrapper.get("textarea").setValue("My first post")
     expect(hint(wrapper)).toBe("posts/my-first-post.json")
+    expect(wrapper.get(".mobile-header").attributes("data-export-omit")).toBeDefined()
+    expect(wrapper.get("#field-id-hint").attributes("data-export-omit")).toBeDefined()
 
     await wrapper.get("#field-id input").setValue("custom")
     expect(hint(wrapper)).toBe("posts/custom.json")

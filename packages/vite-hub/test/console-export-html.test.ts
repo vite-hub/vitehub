@@ -5,6 +5,10 @@ import { consoleExportItem } from "../src/console/runtime/client/download"
 it("omits editable drafts and starts a scrolled Logs snapshot at the first mounted row", async () => {
   document.body.innerHTML = `<main class="vitehub-console">
     <textarea>private-draft</textarea>
+    <header data-export-omit><button aria-label="private-title">private-title</button></header>
+    <p id="field-id-hint" data-export-omit>posts/private-title.json</p>
+    <pre data-export-omit>private-live-body</pre>
+    <pre>Saved source</pre>
     <h1 data-export-omit>private-title</h1>
     <nav aria-label="Outline" data-export-omit><button>private-heading</button></nav>
     <div contenteditable="true"><p>private-body<img alt="private-image"></p></div>
@@ -23,6 +27,7 @@ it("omits editable drafts and starts a scrolled Logs snapshot at the first mount
     const html = await file.text()
     expect.soft(html).not.toContain("private-")
     expect(html).toContain("Published")
+    expect(html).toContain("Saved source")
     const copy = new DOMParser().parseFromString(html, "text/html")
     const wrapper = copy.querySelector("button")!.parentElement!
     expect(wrapper.textContent).toBe("Event 101")

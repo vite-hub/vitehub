@@ -1933,7 +1933,7 @@ const menuItems = computed(() => [[
 
 <template>
   <!-- On phones, keep a compact top bar for section navigation. Desktop opens straight into the document header. -->
-  <ConsolePageHeader class="sm:hidden" :title="title" :back="back" :trail="[]" />
+  <ConsolePageHeader class="sm:hidden" :data-export-omit="!single && titleField ? true : undefined" :title="title" :back="back" :trail="[]" />
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
   <ConsoleLoading v-if="loading" label="Loading document…" />
@@ -2214,7 +2214,7 @@ const menuItems = computed(() => [[
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
               />
-              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
+              <p id="field-id-hint" data-export-omit class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
 
             <ConsoleSchemaForm
@@ -2398,6 +2398,7 @@ const menuItems = computed(() => [[
             <pre
               v-if="hasBody && mode === 'source' && liveActive"
               class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
+              :data-export-omit="sourceParts?.body == null ? true : undefined"
               aria-label="Markdown body as last saved, read-only"
             >{{ sourceParts?.body ?? draft.body }}</pre>
             <ConsoleTextarea
