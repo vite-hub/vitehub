@@ -2140,6 +2140,7 @@ interface ProviderInvocationUsageAccumulator {
   lastCallIdentity?: string
   outputTokens: number
   partitionComplete: boolean
+  cumulativeBaseline?: number
   previousTotalProcessedTokens?: number
   lastUsageEvent?: object
   reasoningOutputTokens: number
@@ -2284,11 +2285,13 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   options.accumulator.lastResponseIdentity = responseIdentity
   options.accumulator.lastUsageEvent = event
   const accumulatedPartition = partitionedUsage && options.accumulator.observedPartition && options.accumulator.partitionComplete && !options.accumulator.identityAmbiguous
+  const baseline = options.accumulator.cumulativeBaseline
+  const cumulativeTurnTokens = cumulative !== undefined && baseline !== undefined && cumulative >= baseline ? cumulative - baseline : undefined
   const totalTokens = accumulatedPartition
     ? options.accumulator.inputTokens + options.accumulator.outputTokens
     : partitionedUsage && options.accumulator.observedPartition
       ? undefined
-      : partitionTotal ?? usedTokens ?? (options.resumed ? undefined : cumulative)
+      : partitionTotal ?? usedTokens ?? (options.resumed ? undefined : cumulativeTurnTokens)
   const includePartition = partitionedUsage ? accumulatedPartition : partitionTotal !== undefined
   const normalizedInputTokens = partitionedUsage ? options.accumulator.inputTokens : inputTokens
   const normalizedOutputTokens = partitionedUsage ? options.accumulator.outputTokens : outputTokens
@@ -2634,7 +2637,8 @@ async function* runProvider<
     const toolTitles = new Map<string, string>()
     const completedUsage: AgentUsageRecord[] = []
     let turnUsage: AgentUsageRecord | undefined
-    const newAccumulator = (): ProviderInvocationUsageAccumulator => ({
+    const newAccumulator = (cumulativeBaseline: number | undefined): ProviderInvocationUsageAccumulator => ({
+      cumulativeBaseline,
       cachedInputTokens: 0,
       cachedInputTokensComplete: true,
       calls: [],
@@ -2645,7 +2649,7 @@ async function* runProvider<
       reasoningOutputTokensComplete: true,
       observedPartition: false,
     })
-    let usageAccumulator = newAccumulator()
+    let usageAccumulator = newAccumulator(0)
     if (effectiveSignal?.aborted) abort()
     else effectiveSignal?.addEventListener("abort", abort, { once: true })
     await Promise.race([traceAgentInputAttachments({
@@ -2767,8 +2771,12 @@ async function* runProvider<
       if (state.caught) throw state.caught
       if (continuation) {
         completedUsage.push(turnUsage ?? { model: options.model, provider: options.provider })
+        const baseline = usageAccumulator.cumulativeBaseline
+        const measured = turnUsage?.usage?.totalTokens
+        const nextBaseline = usageAccumulator.previousTotalProcessedTokens
+          ?? (baseline !== undefined && measured !== undefined ? baseline + measured : undefined)
+        usageAccumulator = newAccumulator(nextBaseline)
         turnUsage = undefined
-        usageAccumulator = newAccumulator()
         state.completed = false
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
@@ -2780,6 +2788,10 @@ async function* runProvider<
     }
   }
   catch (error) {
+    if (getViteHubErrorShape(error)?.code === "AGENT_PLUGIN_PROMPT_DENIED") {
+      state.caught = error
+      throw error
+    }
     const launchFailure = await providerLaunchFailure(
       state.providerLaunchDiagnosticPath,
       state.providerRuntimeEnvironment,

@@ -606,6 +606,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
       type: "error",
     })
     if (recoverable) return { error: cleanupError.message, recoverable, type: "error" }
+    if (getViteHubErrorShape(state.caught)?.code === "AGENT_PLUGIN_PROMPT_DENIED") throw state.caught
     throw cleanupError
   }
 }

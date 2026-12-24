@@ -199,6 +199,19 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
   expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
 })
 
+it("counts a cumulative usage snapshot only once across Stop continuations", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
+  for (const totalProcessedTokens of [10, 17]) {
+    harness.turns.push(async () => [
+      { type: "usage", scope: "response", tokens: { totalProcessedTokens }, raw: { totalProcessedTokens } },
+      { type: "text", id: "answer", phase: "final", text: "Done." },
+    ])
+  }
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(result?.usageRecord?.usage?.totalTokens).toBe(17)
+})
+
 it("finishes the turn when a Stop handler fails", async () => {
   plugin = await hookedPlugin({ Stop: fail })
   const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
