@@ -13,6 +13,7 @@ import { kvOperations } from "../../kv/src/operations.ts"
 import { queueOperations } from "../../queue/src/operations.ts"
 import { rateLimitOperations } from "../../rate-limit/src/operations.ts"
 import { scheduleOperations } from "../../schedule/src/operations.ts"
+import { searchOperations } from "../../search/src/operations.ts"
 import { syncOperations } from "../../sync/src/operations.ts"
 import { webhooksOperations } from "../../webhooks/src/operations.ts"
 import { workflowOperations } from "../../workflow/src/operations.ts"
@@ -28,7 +29,7 @@ const contributedOperations = {
   analyticsOperations,
   agentChannelOperations, blobOperations, bundleOperations, cacheOperations, commentsOperations, contentOperations,
   emailOperations, envOperations, formsOperations, kvOperations, queueOperations, rateLimitOperations, scheduleOperations,
-  servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
+  searchOperations, servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
 }
 const operationNames = (operations: Record<string, readonly string[]>) =>
   Object.entries(operations).flatMap(([namespace, names]) => names.map(name => `${namespace}.${name}`))

@@ -101,6 +101,10 @@ export const consoleFeatureOperations = {
     fix: setFeature("schedule"),
     operations: { schedule: ["attempts", "cancel", "list", "run", "runs", "start"] },
   },
+  searchOperations: {
+    fix: `Add a search index in \`server/search/\`, and set \`database\` ${inViteHub}.`,
+    operations: { "search-index": ["list", "rebuild", "test"] },
+  },
   servedSkillsOperations: {
     fix: "Define served skills in `server/skills.ts`.",
     operations: { "served-skills": ["list", "set"] },
