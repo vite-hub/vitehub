@@ -6,7 +6,7 @@ import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 import type { AgentInvocationRecord, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
 import type { RuntimeDiagnosticError } from "@vite-hub/runtime"

@@ -48,7 +48,7 @@ import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { createAgentChannelState, pullAgentChannel } from "./internal/channel-state.ts"
 import type { AgentChannelStateCommit } from "./internal/channel-state.ts"
 import type { ReplayChannelResult } from "./channel-replay.ts"

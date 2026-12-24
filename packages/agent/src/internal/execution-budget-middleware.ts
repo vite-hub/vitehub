@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"

@@ -51,7 +51,7 @@ The CLI owns the `inspect` namespace. Plugin command contributions with that nam
 Usage: vitehub <namespace> <feature> [args...]
 
 Available namespaces:
-  inspect      Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
+  inspect      Inspect what ViteHub resolves for this app.
   provision    Idempotently create missing provider resources.
 ```
 

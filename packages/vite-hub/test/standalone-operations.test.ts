@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { createServer } from "vite"
 import { nitro } from "nitro/vite"
 import { describe, expect, it } from "vitest"
+import { hubAnalytics } from "@vite-hub/analytics/vite"
 import { hubKV } from "@vite-hub/kv/vite"
 import { hubBlob } from "@vite-hub/blob/vite"
 import { hubEmail } from "@vite-hub/email/vite"
@@ -14,7 +15,7 @@ import { callOperationFromCli } from "@vite-hub/internal/operations"
 import type { PluginOption } from "vite"
 
 describe("standalone primitive operation transport", () => {
-  it.each(["kv", "blob", "email", "rate-limit", "forms", "all", "mounted"])("runs the generated RPC in Nitro without the vitehub root integration: %s", async (selection) => {
+  it.each(["analytics", "kv", "blob", "email", "rate-limit", "forms", "all", "mounted"])("runs the generated RPC in Nitro without the vitehub root integration: %s", async (selection) => {
     const root = await mkdtemp(join(import.meta.dirname, ".standalone-operations-"))
     let server: Awaited<ReturnType<typeof createServer>> | undefined
     try {
@@ -27,6 +28,7 @@ describe("standalone primitive operation transport", () => {
       ].join("\n"))
       const baseURL = selection === "mounted" ? "/portal/" : "/"
       const plugins: Record<string, unknown> = {
+        analytics: hubAnalytics({ driver: "posthog" }),
         kv: hubKV({ driver: "fs-lite", base: join(root, "kv") }),
         blob: hubBlob({ driver: "fs", base: join(root, "blob") }),
         email: hubEmail({ driver: "resend" }),
@@ -74,6 +76,15 @@ describe("standalone primitive operation transport", () => {
           },
         }, "kv.get", { key: "hello" })
         expect(replaced).toMatchObject({ ok: true, output: { value: "from Nitro" } })
+      }
+      if (enabled("analytics")) {
+        const sent = await fetch(`${url}_vitehub/analytics`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: new URL(url).origin, "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36" },
+          body: JSON.stringify({ name: "pageview", props: {}, referrer: "", url: `${url}pricing` }),
+        })
+        expect(sent.status).toBe(204)
+        expect(await call("analytics.query", { by: "path" })).toMatchObject({ ok: true, output: [{ group: `${baseURL}pricing`, value: 1 }] })
       }
       if (enabled("blob")) expect(await call("blob.list", {})).toMatchObject({ ok: true })
       if (enabled("email")) expect(await call("email.outbox-list", {})).toMatchObject({ ok: true })
