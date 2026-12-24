@@ -31,7 +31,7 @@ import { assertRef, conflictRef, contentConflict, contentNotFound } from "./coll
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
-import { createCollectionHistory } from "./collection-history.ts"
+import { createCollectionHistory, publishedHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
@@ -765,31 +765,21 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     baseFiles.set(opened.key, snapshot)
     return snapshot
   }
-  async function* publishedHistory(path?: string) {
-    const retained = await history()
-    let cursor: string | undefined
-    do {
-      const page = await retained.list({ ref: "published", path, cursor, limit: 100 })
-      yield* page.revisions
-      cursor = page.cursor
-    } while (cursor)
-  }
   const base: ContentBaseReader = {
     async published() {
       const { opened } = overriding().length ? await refState("published") : {}
       return opened && baseSnapshot(opened)
     },
     async revision(id) {
-      // A caller can supply either half of a merged key. Only expose published base snapshots.
       const cached = baseFiles.get(id)
       if (cached) return cached
-      for await (const revision of publishedHistory()) {
+      for await (const revision of publishedHistory(await history())) {
         if (revision.id === id) return baseSnapshot(await openRevision(revision))
       }
       throw contentErrorDiagnostics.CONTENT_BASE_REVISION_UNKNOWN()
     },
     async text(path, digest) {
-      for await (const revision of publishedHistory(path)) {
+      for await (const revision of publishedHistory(await history(), path)) {
         const opened = await openRevision(revision)
         if (opened.files.get(path) === digest) return await readText(opened, path)
       }

@@ -133,3 +133,12 @@ async function textAt(view: WorkspaceRevisionView, path: string): Promise<string
     throw error
   })
 }
+
+export async function* publishedHistory(retained: WorkspaceRetainedHistory, path?: string) {
+  let cursor: string | undefined
+  do {
+    const page = await retained.list({ ref: "published", path, cursor, limit: 100 })
+    yield* page.revisions
+    cursor = page.cursor
+  } while (cursor)
+}
