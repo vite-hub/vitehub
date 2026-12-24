@@ -1,6 +1,6 @@
 ---
 title: Configure Quotas
-description: Choose meters and plans, commit a hold in the batch of your writes, abort the batch with when, limit stock values, and keep one hold per record.
+description: Choose meters and plans, commit a hold in a batch or transaction with your writes, abort with when, limit stock values, and keep one hold per record.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -15,75 +15,159 @@ A meter has one of two kinds:
 | Kind | Option | What counts |
 | --- | --- | --- |
 | Flow | `per: 'hour' \| 'day' \| 'month'` | Quotas adds each commit to a counter of the UTC window. The counter starts again in the next window. |
-| Stock | `current: subject => sql` | Your rows hold the value. `current` returns one SQL expression that reads it. Quotas adds the pending holds. |
+| Stock | `current: subject => sql` | Your rows hold the value. `current` returns one SQL expression that reads it. Quotas adds pending holds. |
 
-A meter name starts with a letter and has only letters, digits, and `_`.
+A meter name starts with a letter and uses only letters, digits, and `_`.
+
+ViteHub writes `.vitehub/quotas.d.ts` from `server/quotas.ts` and the default Database dialect. Meter names are typed in `reserve()`, `hold.commit()`, `record()`, `list()`, and `reset()`. `record()`, `list()`, and `reset()` accept only `per` meters, and `hold.statements()` matches the Database dialect (`sqlite` or `pg`).
 
 ## Choose plans
 
-Give each plan a limit for each meter. `null` is no limit. `plan()` returns the plan name of a subject:
+Give each plan a limit for every meter. `null` is no limit. `plan()` returns the plan name of a subject and can query your Database with `useDatabase()`.
 
-```ts [server/quotas.ts] fragment
+Define the app tables in `server/databases/default.ts`:
+
+```ts [server/databases/default.ts]
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { defineDatabase } from 'vite-hub/database'
+
+export default defineDatabase({
+  schema: {
+    accounts: sqliteTable('accounts', {
+      id: text('id').primaryKey(),
+      plan: text('plan').notNull(),
+    }),
+    pages: sqliteTable('pages', {
+      id: text('id').primaryKey(),
+      owner: text('owner').notNull(),
+      body: text('body').notNull(),
+      size: integer('size').notNull(),
+      version: integer('version').notNull(),
+      writer: text('writer'),
+    }),
+  },
+})
+```
+
+Then read the subject's plan and stock total in `server/quotas.ts`:
+
+```ts [server/quotas.ts]
+import { eq, sql } from 'drizzle-orm'
+import { useDatabase } from 'vite-hub/database'
 import { defineQuotas } from 'vite-hub/quotas'
-import { sql } from 'drizzle-orm'
 
 export default defineQuotas({
   meters: {
     publishes: { per: 'month' },
-    bytes: { current: userId => sql`SELECT coalesce(sum(size), 0) FROM files WHERE owner = ${userId}` },
+    bytes: { current: userId => sql`SELECT coalesce(sum(size), 0) FROM pages WHERE owner = ${userId}` },
   },
   plans: {
     free: { publishes: 10, bytes: 50_000_000 },
     pro: { publishes: null, bytes: 5_000_000_000 },
   },
-  plan: async userId => (await readUser(userId)).plan,
+  async plan(userId) {
+    const { db, schema } = useDatabase()
+    const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, userId))
+    return account?.plan === 'pro' ? 'pro' : 'free'
+  },
 })
 ```
 
-A plan that has no limit for a meter, or a limit for an unknown meter, is a type error and fails at start with [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid).
+A plan that omits a meter, or sets a limit for an unknown meter, is a type error and fails at start with [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid). If `plan()` returns a name that is not in `plans` at runtime, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_DATABASE_FAILED`](/docs/quotas/diagnostics/quotas_database_failed) (`503`).
 
 ## Commit with your writes
 
-When the work writes to the Database, put the statements of the hold in the same batch. The writes and the count then succeed or fail together:
+When the work writes to the Database, put the hold statements in the same `db.batch()`. The writes and the count succeed or fail together:
 
-```ts [server/api/publish.post.ts] fragment
-import { db } from 'vite-hub/database'
+```ts [server/api/publish.post.ts]
+import { useDatabase } from 'vite-hub/database'
 import { quotas } from 'vite-hub/quotas'
-import { pages } from '../database/schema'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 
-const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: body.length })
-if (error) throw error
-await using _ = hold
-await db.batch([
-  db.insert(pages).values({ id, owner: userId, body, size: body.length }),
-  ...hold.statements(),
-])
+export default defineEventHandler(async (event) => {
+  const { id, body } = await readBody<{ id: string, body: string }>(event) ?? { id: '', body: '' }
+  const userId = 'user-1'
+  const size = new TextEncoder().encode(body).byteLength
+  const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
+  if (error) throw error
+  await using _ = hold
+  const { db, schema } = useDatabase()
+  await db.batch([
+    db.insert(schema.pages).values({ id, owner: userId, body, size, version: 1 }),
+    ...hold.statements(),
+  ])
+  return { id }
+})
 ```
 
-`await using` releases the hold when the batch fails. A committed batch marks the hold as done, so `await using` sends no release query.
+`await using` releases the hold when the batch fails. When `db.batch()` commits, ViteHub marks the hold committed in memory so `await using` sends no release query. Calling `hold.statements()` on a hold that is already committed or released throws [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) (`409`).
+
+### Commit inside a transaction
+
+On SQLite, libSQL, and Postgres, pass a Drizzle transaction as `transaction` to run the hold statements inside `db.transaction()`. Use `db.batch()` on Cloudflare D1, which has no multi-statement interactive transaction:
+
+```ts [server/api/publish-tx.post.ts]
+import { useDatabase } from 'vite-hub/database'
+import { quotas } from 'vite-hub/quotas'
+import { defineEventHandler, readBody } from 'vite-hub/server'
+
+export default defineEventHandler(async (event) => {
+  const { id, body } = await readBody<{ id: string, body: string }>(event) ?? { id: '', body: '' }
+  const userId = 'user-1'
+  const size = new TextEncoder().encode(body).byteLength
+  const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
+  if (error) throw error
+  await using _ = hold
+  const { db, schema } = useDatabase()
+  await db.transaction(async (tx) => {
+    await tx.insert(schema.pages).values({ id, owner: userId, body, size, version: 1 })
+    for (const statement of hold.statements({ transaction: tx })) await statement
+  })
+  return { id }
+})
+```
+
+Keep `await using _ = hold`. With `transaction`, the hold stays pending in memory, so `await using` sends one release query when the block ends: after a commit it finds no row and does nothing, and after a rollback it removes the hold right away.
 
 ## Abort the batch with `when`
 
 Two requests can change the same record at the same time. Pass an SQL condition as `when`. When it is false at commit, the whole batch rolls back and nothing counts:
 
-```ts [server/api/publish.post.ts] fragment
+```ts [server/api/pages/[id].put.ts]
 import { and, eq, sql } from 'drizzle-orm'
+import { useDatabase } from 'vite-hub/database'
+import { quotas } from 'vite-hub/quotas'
+import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'vite-hub/server'
 
-const writer = crypto.randomUUID()
-try {
-  await db.batch([
-    db.update(pages).set({ body, version: version + 1, writer }).where(and(eq(pages.id, id), eq(pages.version, version))),
-    ...hold.statements({ when: sql`EXISTS (SELECT 1 FROM pages WHERE id = ${id} AND writer = ${writer})` }),
-  ])
-}
-catch (cause) {
-  const aborted = quotas.aborted(cause)
-  if (aborted) throw aborted
-  throw cause
-}
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, 'id')
+  if (!id) throw new HTTPError({ status: 400, message: 'Missing page id.' })
+  const { body, version } = await readBody<{ body: string, version: number }>(event) ?? { body: '', version: 1 }
+  const userId = 'user-1'
+  const size = new TextEncoder().encode(body).byteLength
+  const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
+  if (error) throw error
+  await using _ = hold
+  const { db, schema } = useDatabase()
+  const writer = crypto.randomUUID()
+  try {
+    await db.batch([
+      db.update(schema.pages)
+        .set({ body, size, version: version + 1, writer })
+        .where(and(eq(schema.pages.id, id), eq(schema.pages.version, version))),
+      ...hold.statements({ when: sql`EXISTS (SELECT 1 FROM pages WHERE id = ${id} AND writer = ${writer})` }),
+    ])
+  }
+  catch (cause) {
+    const aborted = quotas.aborted(cause)
+    if (aborted) throw aborted
+    throw cause
+  }
+  return { id, version: version + 1 }
+})
 ```
 
-The update changes no row when another request wrote first, so the condition is false. Put the hold statements after your writes, so the condition reads them. `quotas.aborted()` returns the [`QUOTAS_ABORTED`](/docs/quotas/limits-and-errors#errors) error, status `409`, for a false `when`. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
+The update changes no row when another request wrote first, so the condition is false. Put the hold statements after your writes so the condition reads them. `quotas.aborted()` returns [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`) for a false `when`. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
 
 ## Commit the real amount
 
@@ -98,11 +182,11 @@ const [commitError] = await hold.commit({ tokens: answer.usage.totalTokens })
 if (commitError) throw commitError
 ```
 
-A meter that the hold did not reserve fails with `QUOTAS_INPUT_INVALID`. For a stock meter, `commit()` only ends the hold, so write the row of the app first.
+Passing a meter that the hold did not reserve returns [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid). Calling `commit()` on a settled hold returns [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled). For a stock meter, `commit()` only ends the hold, so write the app's rows first.
 
 ## Keep one hold per record
 
-Pass `key`, such as the id of the record that the work changes. A second pending hold of the subject with the same key fails with `QUOTAS_BUSY`, status `409`:
+Pass `key`, such as the id of the record that the work changes. A second pending hold of the subject with the same key returns [`QUOTAS_BUSY`](/docs/quotas/diagnostics/quotas_busy) (`409`):
 
 ```ts fragment
 const [error, hold] = await quotas.reserve(userId, { publishes: 1 }, { key: pageId })
@@ -114,4 +198,4 @@ await using _ = hold
 
 A stock meter counts only in pending holds. After the commit your rows hold the value, so `current` reads it. When a user removes rows, the next reserve sees the lower value.
 
-An amount of `0` always passes, also when the user is over the limit after a plan change. A reserve of `{ bytes: 0 }` for an update that does not grow the files then succeeds.
+An amount of `0` always passes, even when the user is over the limit after a plan change. A reserve of `{ bytes: 0 }` for an update that does not grow the stored size succeeds.
