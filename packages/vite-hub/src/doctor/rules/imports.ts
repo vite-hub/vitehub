@@ -44,7 +44,7 @@ const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
   "analytics", "analytics/database", "analytics/operations", "analytics/runtime",
   "blob", "browser", "channels", "channels/adapters", "channels/operations", "comments", "content",
-  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "flags", "flags/database", "flags/operations", "flags/runtime", "forms", "forms/database", "forms/operations", "forms/runtime",
   "env", "env/bridge", "env/database", "env/seal", "events",
   "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
