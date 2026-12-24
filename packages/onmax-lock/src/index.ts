@@ -15,11 +15,16 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
   const file = resolve(target) + ".lock.sqlite"
   const deadline = performance.now() + timeout
   let pause = 1
+  let retrying = false
   do {
     signal?.throwIfAborted()
     const db = new DatabaseSync(file, { timeout: 0 })
     try {
       db.exec("PRAGMA journal_mode=MEMORY; BEGIN IMMEDIATE")
+      if (retrying && performance.now() >= deadline) {
+        db.close()
+        break
+      }
       held.add(db)
       return () => {
         if (held.delete(db)) db.close()
@@ -38,6 +43,7 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
       signal?.throwIfAborted()
       throw error
     }
+    retrying = true
     pause = Math.min(20, pause * 2)
   } while (performance.now() < deadline)
   throw Object.assign(new Error(`Lock is held for ${target}`), { code: "ELOCKED" })
