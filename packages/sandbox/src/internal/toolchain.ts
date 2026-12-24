@@ -12,7 +12,7 @@ import type {
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
 import { abortable } from "./abortable.ts";
 import { runtimeRecord } from "./runtime-type.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 
 /** Project files that can pin the toolchain, relative to the project root. */
 export const toolchainProjectFiles = ["package.json", ".node-version", ".nvmrc"] as const;

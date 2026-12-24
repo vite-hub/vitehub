@@ -1,9 +1,9 @@
 import { isPlaceholderCloudflareId, wranglerEntrySpecs } from "@vite-hub/internal/build/cloudflare"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { setupExitCodes, setupFailure } from "../envelope.ts"
-import { shellQuote } from "../status.ts"
 import { previewBindings } from "./cloudflare.ts"
 import { isRecord, optionalString } from "./host.ts"
 
@@ -96,7 +96,7 @@ export async function checkPreviewResources(host: DeployHost, output: BuildOutpu
   const blocked = resources.filter(item => item.status !== "separate" && !allowed.includes(item.resource))
   const describe = (item: PreviewResource) => `${item.resource} (${item.status}). ${item.reason}`
   if (blocked.length) {
-    const flags = blocked.map(item => `--allow-shared ${shellQuote(item.resource)}`).join(" ")
+    const flags = blocked.map(item => `--allow-shared ${shellArgument(item.resource)}`).join(" ")
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_RESOURCES({ flags, targets: resources.map(describe).join(" ") }), setupExitCodes.conflict, { data: { previewResources: resources } })
   }
   for (const item of resources) context.stderr.write(`Preview: ${describe(item)}\n`)

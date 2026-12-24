@@ -805,6 +805,18 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("uses packed optional workspace peers in mixed fixtures only", async () => {
+    const specs = {
+      "@vite-hub/agent": "file:agent.tgz",
+      "@vite-hub/workspace": "file:workspace.tgz",
+      "@vite-hub/shell": "file:shell.tgz",
+    }
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(mixed).toContain("@vite-hub/shell")
+    expect(absent).not.toContain("@vite-hub/shell")
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))

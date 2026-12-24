@@ -1,4 +1,5 @@
 import { defineOperation, operationRpcBase, operationRpcPath } from "@vite-hub/internal/operations"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -68,7 +69,7 @@ const credentialLabels = new Map<ConnectionInspection["credential"], string>([
 ])
 
 function setupCommand(connection: ConnectionInspection): string {
-  const name = `'${connection.name.replaceAll("'", `'"'"'`)}'`
+  const name = shellQuote(connection.name)
   if (connection.credential === "chatgpt") return `vitehub connections connect ${name}`
   const variable = connection.credential === "app-password" ? "$APP_PASSWORD" : "$KEY"
   return `printf %s "${variable}" | vitehub connections set-key ${name}`

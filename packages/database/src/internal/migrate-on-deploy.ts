@@ -1,4 +1,5 @@
 import { getHostingProvider } from "@vite-hub/internal/hosting"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { join, relative, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
@@ -72,8 +73,7 @@ function withD1MigrationsBeforeDeploy(deploy: string, bindings: readonly string[
 }
 
 function wranglerConfigArgument(outputDir: string, serverDir: string): string {
-  const path = relative(outputDir, join(serverDir, "wrangler.json"))
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./'${path.replaceAll("'", `'\\''`)}'`
+  return `./${shellArgument(relative(outputDir, join(serverDir, "wrangler.json")))}`
 }
 
 /**
