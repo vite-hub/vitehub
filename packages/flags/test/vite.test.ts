@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -73,4 +73,24 @@ it("gives the Vue client the base path of the app", async () => {
   const hook = plugin.config as { handler: (config: object, env: { command: "build", mode: string }) => Promise<void> }
   await hook.handler(config, { command: "build", mode: "production" })
   expect(config.define).toMatchObject({ __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") })
+})
+
+it("does not touch the generated files when a later config run, such as a CLI command, has the same input", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-flags-"))
+  roots.push(root)
+  mkdirSync(join(root, "server"), { recursive: true })
+  writeFileSync(join(root, "server/flags.ts"), "export default {}\n")
+  const configure = async (command: "build" | "serve", extra: Record<string, unknown> = {}) => {
+    const hook = hubFlags({ database: true }).config as { handler: (config: object, env: { command: "build" | "serve", mode: string }) => Promise<void> }
+    await hook.handler({ root, ...extra }, { command, mode: command === "serve" ? "development" : "production" })
+  }
+  await configure("serve")
+  const files = ["nitro/flags/install.mjs", "nitro/flags/route.mjs", "nitro/flags/plugin.mjs", "flags.d.ts"].map(name => join(root, ".vitehub", name))
+  const served = files.map(file => readFileSync(file, "utf8"))
+  const past = new Date(1_700_000_000_000)
+  for (const file of files) utimesSync(file, past, past)
+  await configure("serve")
+  await configure("build", { vitehubCliDiscovery: true })
+  expect(files.map(file => statSync(file).mtimeMs)).toEqual(files.map(() => past.getTime()))
+  expect(files.map(file => readFileSync(file, "utf8"))).toEqual(served)
 })
