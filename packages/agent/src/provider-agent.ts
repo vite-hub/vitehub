@@ -2661,6 +2661,7 @@ async function* runProvider<
       rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
     }
     const toolTitles = new Map<string, string>()
+    const pendingAnswer: StreamEvent[] = []
     const completedUsage: AgentUsageRecord[] = []
     let turnUsage: AgentUsageRecord | undefined
     const newAccumulator = (cumulativeBaseline: number | undefined): ProviderInvocationUsageAccumulator => ({
@@ -2728,9 +2729,6 @@ async function* runProvider<
         normalized.unshift({ type: "usage", usageRecord: { model: options.model, provider: options.provider } })
       }
       for (const event of normalized) {
-        if (event.type === "text-delta" && completedUsage.length) {
-          event.messageId = `continuation:${completedUsage.length}:${event.messageId ?? event.id ?? ""}`
-        }
         if (event.type !== "usage") continue
         turnUsage = event.usageRecord
         if (completedUsage.length) {
@@ -2806,8 +2804,15 @@ async function* runProvider<
       }
       if (chatgptExpiry && state.caught) throw state.caught
       const continuation = current.value.type === "terminal" && current.value.outcome === "completed" && !state.caught ? await plugins?.stop() : undefined
+      if (current.value.type === "terminal") {
+        if (!continuation && !state.caught) yield* pendingAnswer
+        pendingAnswer.length = 0
+      }
       for (const event of normalized) {
-        if (!continuation || event.type !== "finish") yield event
+        if (started.hasStop && event.type === "text-delta" && event.phase !== "commentary") {
+          pendingAnswer.push(event)
+        }
+        else if (!continuation || event.type !== "finish") yield event
       }
       if (state.caught) throw state.caught
       if (continuation) {
@@ -2822,7 +2827,6 @@ async function* runProvider<
         turnUsage = undefined
         state.completed = false
         await events.return?.()
-        yield { type: "text-delta", phase: "final", messageId: `continuation:${completedUsage.length}:start`, text: "" }
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
         acceptingSteering = true
@@ -3567,7 +3571,7 @@ async function startProviderDriver<
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
     state.sessionBegun = true
   }
-  return { attachmentReport, attachments, gateway, plugins, prompt, promptContext, resumed, session, turnInstructions }
+  return { attachmentReport, attachments, gateway, hasStop: hooks?.hasStop?.(options.plugins), plugins, prompt, promptContext, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

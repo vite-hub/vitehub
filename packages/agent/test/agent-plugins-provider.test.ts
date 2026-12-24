@@ -51,10 +51,11 @@ vi.mock("ai-harnesses", () => ({
 }))
 
 import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
-import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, fallbackDriver, runAgent } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, fallbackDriver, runAgent, streamAgent } from "../src/index.ts"
 import { createPluginHooks } from "../src/internal/plugin-hook-host.ts"
 import { loadPlugin } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
+import { streamAgentOutputToChatText } from "../src/server/chat-delivery.ts"
 import { fail, hookedPlugin } from "./support/plugin-hooks.ts"
 
 import type { HookedPlugin } from "./support/plugin-hooks.ts"
@@ -224,6 +225,17 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
   expect(result?.usageRecord?.usage?.inputTokenDetails?.cacheReadTokens).toBeUndefined()
   expect(result?.usageRecord?.usage?.outputTokenDetails?.reasoningTokens).toBeUndefined()
   expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
+})
+
+it("streams only the answer accepted by Stop to chat", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
+  harness.turns.push(async () => [{ id: "answer", phase: "final", text: "Rejected.", type: "text" } as HarnessEvent])
+  const [error, events] = await streamAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  const chat = streamAgentOutputToChatText(Promise.resolve(events))
+  let delivered = ""
+  for await (const chunk of chat) delivered += chunk
+  expect(delivered).toBe("Done.")
 })
 
 it("drops the rejected answer when a Stop continuation has only commentary", async () => {

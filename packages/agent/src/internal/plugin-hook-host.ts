@@ -20,6 +20,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
     await publish(plugin, entry).catch(error => console.warn("[vitehub] Could not update plugin inspection.", error))
   }
   return {
+    hasStop: native => [...byKey.values()].some(plugin => !native?.includes(plugin.key) && !!plugin.hooks?.hooks.Stop?.length),
     sessionContext: native => [...byKey.keys()].flatMap(key => native?.includes(key) ? [] : started.get(key) ?? []),
     async run(event, fields, signal, nativePlugins) {
       const targets = [...byKey.values()].flatMap((plugin) => {
