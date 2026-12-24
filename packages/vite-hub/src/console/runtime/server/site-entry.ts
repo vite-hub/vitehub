@@ -27,6 +27,7 @@ export const siteEntryReservedNames: ReadonlySet<string> = new Set([
   "_vitehub",
   "agent",
   "agents",
+  "analytics",
   "api",
   "blob",
   "blob-signed",
