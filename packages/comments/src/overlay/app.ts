@@ -197,8 +197,8 @@ function isTyping(event: KeyboardEvent): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 }
 
-declare const __VITEHUB_HOSTED_COMMENTS__: boolean
-const appTools = typeof __VITEHUB_HOSTED_COMMENTS__ === "undefined" || !__VITEHUB_HOSTED_COMMENTS__
+declare const __HOSTED_COMMENTS_BUILD__: boolean
+const appTools = typeof __HOSTED_COMMENTS_BUILD__ === "undefined" || !__HOSTED_COMMENTS_BUILD__
 
 const highlightPath = "m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"
 const editPath = "M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"

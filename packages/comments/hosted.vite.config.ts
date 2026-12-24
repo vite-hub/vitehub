@@ -60,7 +60,7 @@ export default defineConfig({
   base: "./",
   configFile: false,
   define: {
-    __VITEHUB_HOSTED_COMMENTS__: "true",
+    __HOSTED_COMMENTS_BUILD__: "true",
     __VUE_OPTIONS_API__: "false",
     __VUE_PROD_DEVTOOLS__: "false",
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
