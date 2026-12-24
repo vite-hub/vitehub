@@ -80,7 +80,7 @@ interface OperationApp {
   env?: Record<string, unknown>
   waitUntil?: (task: Promise<unknown>) => void
   request?: Request
-  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
 }
 ```
 
@@ -167,7 +167,7 @@ The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` 
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
 ::
 
-An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/channels/conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove`, `content.rename` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
+An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/channels/conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert` and `content.rebase` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
 
 ## Errors
 
@@ -228,7 +228,7 @@ A failed call has `"ok": false` and a `failure` instead of `output`, with `code`
 | [Rate Limit](/docs/cli/primitives#read-and-reset-rate-limit-counters) | `rate-limit.peek`, `rate-limit.reset` |
 | Task plugin (`tasks` section) | `task.list`, `task.run` |
 | [Queue](/docs/queue) (Queues section) | `queue.list`, `queue.send` |
-| [Content](/docs/content/cli) | `content.collections`, `content.schema`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
+| [Content](/docs/content/cli) | `content.collections`, `content.schema`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, `content.rebase`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
 | [Workflow](/docs/workflow) (Workflows section) | `workflow.start`, `workflow.start-batch`, `workflow.list`, `workflow.get`, `workflow.send-event`, `workflow.pause`, `workflow.resume`, `workflow.restart`, `workflow.cancel`, `workflow.runs-clear` (development only) |
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |

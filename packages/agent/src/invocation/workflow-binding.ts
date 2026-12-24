@@ -22,7 +22,7 @@ import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput } from "../invoker.ts"
 import { requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type {
   AgentRuntimeContext,
   AgentRunInput,
