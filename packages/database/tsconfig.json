@@ -7,8 +7,26 @@
       "vitest/globals"
     ],
     "paths": {
+      "@vite-hub/blob": [
+        "../../packages/blob/src/index.ts"
+      ],
+      "@vite-hub/forge": [
+        "../../packages/forge/src/index.ts"
+      ],
       "@vite-hub/internal/*": [
         "../../packages/internal/src/*.ts"
+      ],
+      "@vite-hub/source": [
+        "../../packages/source/src/index.ts"
+      ],
+      "@vite-hub/source/internal/ignores": [
+        "../../packages/source/src/internal/ignores.ts"
+      ],
+      "@vite-hub/source/mcp": [
+        "../../packages/source/src/mcp.ts"
+      ],
+      "@vite-hub/workflow": [
+        "../../packages/workflow/src/index.ts"
       ]
     }
   },
