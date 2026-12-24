@@ -8,6 +8,7 @@ import { commentsOperations } from "../../comments/src/operations.ts"
 import { contentOperations } from "../../content/src/operations.ts"
 import { emailOperations } from "../../email/src/operations.ts"
 import { envOperations } from "../../env/src/operations.ts"
+import { flagsOperations } from "../../flags/src/operations.ts"
 import { formsOperations } from "../../forms/src/operations.ts"
 import { kvOperations } from "../../kv/src/operations.ts"
 import { paymentsOperations } from "../../payments/src/operations.ts"
@@ -30,7 +31,7 @@ import { taskOperations } from "../src/task/operations.ts"
 const contributedOperations = {
   analyticsOperations,
   agentChannelOperations, blobOperations, bundleOperations, cacheOperations, commentsOperations, contentOperations,
-  emailOperations, envOperations, formsOperations, kvOperations, paymentsOperations, queueOperations, quotasOperations, rateLimitOperations, scheduleOperations,
+  emailOperations, envOperations, flagsOperations, formsOperations, kvOperations, paymentsOperations, queueOperations, quotasOperations, rateLimitOperations, scheduleOperations,
   searchOperations, servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
 }
 const operationNames = (operations: Record<string, readonly string[]>) =>

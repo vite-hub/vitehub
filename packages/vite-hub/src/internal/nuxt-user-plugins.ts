@@ -37,15 +37,15 @@ export default defineNuxtPlugin({
 /**
  * The flags of the visitor in Vue. The server renders the visitor's values, except on a route that a cache can share
  * (`cache`, `swr`, `isr`, or `prerender`), or when Nitro gave no route rules for the request: there it renders the values
- * of a visitor who is not signed in, and the browser reads its own values after hydration. The browser reads them again
- * when the signed-in user changes.
+ * of a visitor who is not signed in, and the browser reads its own values after hydration. It does the same when the
+ * Auth read of the request fails. The browser reads them again when the signed-in user changes.
  */
 export async function addFlagsPlugins(nuxt: NuxtPluginsLike, projectRoot: string, options: { auth: boolean }): Promise<void> {
   const server = join(projectRoot, ".vitehub/flags/nuxt-plugin.server.mjs")
   const client = join(projectRoot, ".vitehub/flags/nuxt-plugin.client.mjs")
   const url = "const url = `${useRuntimeConfig().app.baseURL.replace(/\\/$/, \"\")}/_vitehub/flags`"
   await writeFileIfChanged(server, `import { defineNuxtPlugin, useRequestEvent, useRuntimeConfig, useState } from "#imports"
-import { readPublicFlags } from "vite-hub/flags/runtime"
+import { readBrowserFlags, readPublicFlags } from "vite-hub/flags/runtime"
 import { createFlagsState, flagsStateKey } from "vite-hub/flags/vue"
 
 export default defineNuxtPlugin({
@@ -54,9 +54,10 @@ export default defineNuxtPlugin({
     ${url}
     const event = useRequestEvent()
     const rules = event.context.routeRules
-    const personal = !import.meta.prerender && rules !== undefined && !rules.cache && !rules.swr && !rules.isr && !rules.prerender
-    const { flags } = await readPublicFlags(personal ? event : { user: null })
-    const payload = useState("vitehub:flags", () => ({ values: flags, personal }))
+    const shared = import.meta.prerender || rules === undefined || rules.cache || rules.swr || rules.isr || rules.prerender
+    const [, read] = shared ? [] : await readBrowserFlags(event)
+    const { flags } = read ?? await readPublicFlags({ user: null })
+    const payload = useState("vitehub:flags", () => ({ values: flags, personal: read !== undefined }))
     nuxtApp.vueApp.provide(flagsStateKey, createFlagsState({ url, initial: payload.value }))
   },
 })
