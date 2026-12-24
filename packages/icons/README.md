@@ -17,6 +17,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | Name | Use |
 | --- | --- |
 | `agent` | Agents |
+| `analytics` | Analytics |
 | `auth` | Auth |
 | `blob` | Blob |
 | `browser` | Browser |
@@ -41,6 +42,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | `mcp` | MCP server |
 | `markdown-template` | Markdown templates |
 | `presets` | Agent presets |
+| `web-push` | Web Push |
 | `queue` | Queue |
 | `rate-limit` | Rate Limit |
 | `realtime` | Realtime |

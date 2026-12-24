@@ -34,6 +34,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 - ViteHub normalizes every path. Suffix names drop a leading `src/`.
 - In Nuxt, `server/` means the server directory of the app and of each layer it extends. Read [Nuxt layers](/docs/frameworks/nuxt#nuxt-layers).
 - The table shows `.ts`. Other JavaScript and TypeScript module extensions work where the package allows them. The default Database suffix file is exactly `src/database.ts`.
+- A suffix file that exports names and no default is not a Definition. A framework route file such as React Router's `app/routes/jobs.queue.ts`, which exports `loader` or `action`, stays a route. Files in the directory convention are always Definitions.
 - Test and declaration files are never Definitions, so `server/schedules/digest.test.ts`, `digest.spec.ts`, and `digest.d.ts` can sit next to `digest.ts`.
 - Rate Limit has no file convention on purpose. Call `requireRateLimit(event, id, options)` in a normal H3 handler. Its ID is the provider identity.
 
@@ -71,6 +72,7 @@ A define function takes one object with its function and the options. The file d
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
+| Flags | `export default defineFlags({ <flag>: { default, values, public, userChoice } })` in `server/flags.ts` |
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 

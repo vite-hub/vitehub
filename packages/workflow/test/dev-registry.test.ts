@@ -519,7 +519,16 @@ describe("Workflow dev registry", () => {
     const write = vi.spyOn(devRegistry, "writeWorkflowDevRegistryFiles")
       .mockImplementationOnce(async options => { await barrier; return originalWrite(options) })
     const watcher = Object.assign(new EventEmitter(), { add: vi.fn() })
-    const server = { watcher, environments: {}, config: { logger: { error: vi.fn() } } }
+    const registry = join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs")
+    const reload = vi.fn()
+    const ssr = {
+      hot: { send: reload },
+      moduleGraph: {
+        getModulesByFile: (file: string) => file.endsWith("/dev-registry.mjs") ? new Set([{ file }]) : undefined,
+        invalidateModule: vi.fn(),
+      },
+    }
+    const server = { watcher, environments: { ssr }, config: { logger: { error: vi.fn() } } }
     if (typeof plugin.configureServer !== "function") throw new TypeError("Expected configureServer")
     await plugin.configureServer.call({} as never, server as never)
     const report = join(projectRoot, "server/workflows/report.ts")
@@ -531,9 +540,9 @@ describe("Workflow dev registry", () => {
     await new Promise(resolve => setTimeout(resolve, 100))
     expect(write).toHaveBeenCalledTimes(1)
     release()
-    await waitFor(async () => write.mock.calls.length === 2)
-    const registry = join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs")
-    await waitFor(async () => !(await readFile(registry, "utf8")).includes('"report"'))
+    await waitFor(async () => reload.mock.calls.length === 2)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(await readFile(registry, "utf8")).not.toContain('"report"')
     expect(server.config.logger.error).not.toHaveBeenCalled()
   })
 
