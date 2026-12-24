@@ -3,7 +3,7 @@ title: Search
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Full-text search over the rows of your own Database tables. Find rows by the start of their words, with no case and no Latin accents, inside your own query and access rule.
+description: Search Database rows by word prefix without regard to case or Latin accents. Keep your access rule in the same query.
 navigation.order: 1
 icon: i-lucide-search
 ---

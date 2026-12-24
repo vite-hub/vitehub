@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/search",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Full-text search in the app Database: one defineSearch() file per index, writes in the same batch as the row, and a Drizzle subquery that keeps the app's access rule in the same query.",
   "keywords": [
     "fts5",
