@@ -142,6 +142,10 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Received integer which cannot be safely represented as a JavaScript number",
       fix: "Create the client with `intMode: \"bigint\"` or `intMode: \"string\"`, or read the column with `CAST(column AS TEXT)` in the query.",
     },
+    INTERNAL_TAR_INVALID: {
+      why: ({ field }: { field: string }) => `Invalid tar ${field}.`,
+      fix: "Recreate the archive with tar and check that the download completed before reading it.",
+    },
     INTERNAL_VALIBOT_JSON_SCHEMA_TARGET_UNSUPPORTED: {
       why: ({ target }: { target: string }) => `[vitehub] Valibot cannot convert a schema to the ${target} JSON Schema target.`,
       fix: "Ask for the `draft-07`, `draft-2020-12`, or `openapi-3.0` JSON Schema target, or pass one of them as `withValibotJsonSchema(schema, { target })`.",
