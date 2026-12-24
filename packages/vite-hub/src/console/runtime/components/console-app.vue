@@ -340,7 +340,7 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     status: invocation.status,
     title: agentInvocationTitle(invocation),
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
-  })).filter(item => matchesSessionSearch(item) && matchesOrigin(item.origin)),
+  })).filter(item => (!sessionScope.value || item.agent === sessionScope.value) && matchesSessionSearch(item) && matchesOrigin(item.origin)),
 );
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();

@@ -144,8 +144,8 @@ describe("ingestOtlpTraces", () => {
   it("fills an unnamed root from a later model export", async () => {
     const store = createMemoryAgentInvocationStore()
     await ingestOtlpTraces(store, payload([span({ name: "ai.generateText", spanId: "00000000000000b1" })], {}))
-    await ingestOtlpTraces(store, payload([span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2" })]))
-    expect((await readRun(store, `otlp_${traceId}`)).agentName).toBe("demo")
+    await ingestOtlpTraces(store, payload([span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "session.id": "later" } })]))
+    expect(await readRun(store, `otlp_${traceId}`)).toMatchObject({ agentName: "demo", threadId: "later" })
   })
 
   it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {

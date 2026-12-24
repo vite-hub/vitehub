@@ -9,7 +9,7 @@ export function reconcileOtlpMetadata(
 ) {
   if (!updated.agentName && fallbackName) updated.agentName = normalizedAgentName(fallbackName)
   const session = incoming.attributes?.["gen_ai.conversation.id"]
-  if (incoming.name === "agent.invocation.start" && typeof session === "string" && session) updated.threadId = session.slice(0, 512)
+  if ((!updated.threadId || incoming.name === "agent.invocation.start") && typeof session === "string" && session) updated.threadId = session.slice(0, 512)
   const rootName = normalizedAgentName(incoming.attributes?.["gen_ai.agent.name"])
   if (incoming.name === "agent.invocation.start" && rootName) {
     updated.agentName = rootName
