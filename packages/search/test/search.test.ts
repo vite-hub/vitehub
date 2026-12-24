@@ -12,6 +12,7 @@ import { Miniflare } from "miniflare"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
 import { toMigrationSql } from "../../database/src/internal/contributed-migrations.ts"
+import { createCloudflareD1HttpDb } from "../../database/src/runtime/d1-http.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/index.ts"
 import { searchOperations } from "../src/operations.ts"
@@ -157,6 +158,22 @@ async function rebuildAll(name: string): Promise<SearchRebuildResult[]> {
 function counts(result: SearchRebuildResult) {
   return { added: result.added, updated: result.updated, removed: result.removed, rows: result.rows, done: !result.next }
 }
+
+it("counts replacements over D1 HTTP when the endpoint only returns rows", async () => {
+  const client = createClient({ url: ":memory:" })
+  for (const statement of migration("sqlite")) await client.execute(statement)
+  const db = createCloudflareD1HttpDb({ token: "test", url: "https://example.com/raw" }, {}, async (_, init) => {
+    const body = JSON.parse(String(init?.body))
+    const results = await client.batch((body.batch ?? [body]).map(({ sql, params }: { sql: string, params: string[] }) => ({ sql, args: params })))
+    return Response.json({ success: true, result: results.map(({ columns, rows }) => ({ success: true, results: { columns, rows: rows.map(row => Array.from(row)) } })) })
+  })
+  let title = "First"
+  const index = defineSearch({ fields: ["title"], rows: page => page.after === undefined ? [{ id: "1", title }] : [] })
+  installSearch({ indexes: { notes: index }, useDatabase: () => db })
+  expect((await rebuildSearch("notes"))[1]).toMatchObject({ added: 1 })
+  title = "Second"
+  expect((await rebuildSearch("notes"))[1]).toMatchObject({ updated: 1 })
+})
 
 describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgresHarness]])("search on %s", (name, createHarness) => {
   let harness: Harness
@@ -345,13 +362,13 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     onPage = async () => {
       calls++
       if (calls !== 2) return
-      source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
       await harness.batch(useSearch("drops").put({ id: "1", title: "Newest title", text: drops[0]!.body }))
     }
-    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 2, removed: 0, rows: 3 }])
+    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 1, removed: 0, rows: 3 }])
     expect((await testSearch("drops", "newest"))[1]?.map(row => row.id)).toEqual(["1"])
     expect((await testSearch("drops", "changed"))[1]?.map(row => row.id)).toEqual(["3"])
     expect((await testSearch("drops", "block"))[1]?.map(row => row.id)).toEqual(["2"])
+    source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
     calls = 0
     expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 0, removed: 0, rows: 3 }])
   })
@@ -381,6 +398,29 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await testSearch("drops", "third"))[1]?.map(row => row.id)).toEqual(["1"])
     expect((await testSearch("drops", "second"))[1]).toEqual([])
     expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(3)
+  })
+
+  it("counts a replacement only in the rebuild that wrote the same target text first", async () => {
+    source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Shared title" } : row)
+    let calls = 0
+    onPage = async () => {
+      if (++calls === 2) expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 1 })
+    }
+    expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 0 })
+  })
+
+  it("keeps the current text when an earlier rebuild that runs at the same time writes before it", async () => {
+    source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
+    let calls = 0
+    onPage = async () => {
+      if (++calls !== 2) return
+      source = source.map(row => row.id === "1" ? { ...row, title: "Second title" } : row)
+      expect((await rebuildSearch("drops"))[0]).toBeUndefined()
+      source = source.map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
+    }
+    expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 1 })
+    expect((await testSearch("drops", "third"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await testSearch("drops", "second"))[1]).toEqual([])
   })
 
   it.skipIf(name === "D1")("writes put() and remove() in a transaction, and changes nothing when it rolls back", async () => {
