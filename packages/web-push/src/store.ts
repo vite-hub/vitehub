@@ -1,10 +1,9 @@
-import { and, eq, is, isNull, or } from "drizzle-orm"
-import { PgAsyncDatabase } from "drizzle-orm/pg-core"
+import { and, eq, isNull, or } from "drizzle-orm"
 
 import { webPushSchema } from "./database-sqlite.ts"
 
 import type { AnyRelations } from "drizzle-orm"
-import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { WebPushTarget } from "./types.ts"
 
@@ -19,6 +18,10 @@ export type StoredKeys = Omit<WebPushSchema["webPushKeys"]["$inferSelect"], "id"
 
 const keyId = "vapid"
 
+function isPostgresDatabase(db: WebPushDatabase): boolean {
+  return typeof Reflect.get(db, "execute") === "function"
+}
+
 export function isMissingWebPushTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
     // provider-message-match: SQLite, D1 and Postgres error codes do not identify which Web Push table is missing.
@@ -31,7 +34,7 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
   async function open(): Promise<{ db: WebPushSqliteDatabase, keys: WebPushSchema["webPushKeys"], subscriptions: WebPushSchema["webPushSubscriptions"] }> {
     const connected = connect()
     // SAFETY: The tables of both dialects have the same columns and query builder methods, so one store serves both.
-    const schema = is(connected, PgAsyncDatabase) ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
+    const schema = isPostgresDatabase(connected) ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
     // SAFETY: The Database of a dialect runs the builder calls of the tables of the same dialect.
     return { db: connected as WebPushSqliteDatabase, keys: schema.webPushKeys, subscriptions: schema.webPushSubscriptions }
   }
