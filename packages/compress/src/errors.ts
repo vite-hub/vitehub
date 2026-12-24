@@ -73,10 +73,12 @@ export const compressErrors: ErrorCatalog<CompressErrorCodes> = /*#__PURE__*/ de
   docs: "https://vitehub.dev/docs/compress/diagnostics",
   codes: {
     COMPRESS_ENCODINGS_UNSUPPORTED: {
-      why: ({ encodings, host }: CompressEncodingsUnsupportedData) =>
-        `None of the configured encodings (${encodings.map(encoding => JSON.stringify(encoding)).join(", ")}) can run on the ${JSON.stringify(host)} host when \`mode\` is "always". The ${JSON.stringify(host)} host supports ${supportedEncodingsForHost(host).label} in \`mode: "always"\`.`,
-      fix: ({ host }: CompressEncodingsUnsupportedData) =>
-        `${supportedEncodingsForHost(host).add}, remove \`encodings\` to use the default, or switch \`mode\` to "auto" so ${JSON.stringify(host)} handles compression.`,
+      why: ({ encodings, host }: CompressEncodingsUnsupportedData) => host === "aws-lambda"
+        ? "The buffered Lambda handler decodes compressed text as UTF-8 and corrupts the response."
+        : `None of the configured encodings (${encodings.map(encoding => JSON.stringify(encoding)).join(", ")}) can run on the ${JSON.stringify(host)} host when \`mode\` is "always". The ${JSON.stringify(host)} host supports ${supportedEncodingsForHost(host).label} in \`mode: "always"\`.`,
+      fix: ({ host }: CompressEncodingsUnsupportedData) => host === "aws-lambda"
+        ? 'Set `mode` to "auto" to serve uncompressed responses with ETags.'
+        : `${supportedEncodingsForHost(host).add}, remove \`encodings\` to use the default, or switch \`mode\` to "auto" so ${JSON.stringify(host)} handles compression.`,
     },
     COMPRESS_OPTION_INVALID: {
       why: ({ expected, option, value }: CompressOptionInvalidData) =>

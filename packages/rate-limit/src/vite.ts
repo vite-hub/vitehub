@@ -67,6 +67,11 @@ export type RateLimitVitePlugin = Plugin & {
 }
 type RateLimitConfig = UserConfig | ResolvedConfig
 
+function nitroConfigSlot(config: RateLimitConfig) {
+  // SAFETY: Nitro can extend either Vite config with an optional field whose value stays unknown until the plugin reads it.
+  return config as { nitro?: unknown }
+}
+
 type KVConfigReader = () => { kv: false | { store: { driver: string } } }
 interface KVVitePlugin {
   api?: { getBuildConfig?: KVConfigReader, getConfig?: KVConfigReader, whenConfigResolved?: () => Promise<void> | undefined }
@@ -257,6 +262,24 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     warnedAboutMemory = true
   }
 
+  const syncDiscovery = (config: RateLimitConfig) => {
+    rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
+    discovery = discoveryOptions(config, rateLimit)
+    return discovery
+  }
+
+  const applyNitroConfig = (config: RateLimitConfig, configuredNitro: unknown, selectedDriver: ResolvedRateLimitDriver | undefined, nitroCloudflare: boolean) => {
+    nitroConfigSlot(config).nitro = mergeNitroConfig(
+      config,
+      configuredNitro,
+      declarations,
+      resolveRateLimitNamespace(rateLimit.namespace),
+      selectedDriver,
+      nitroCloudflare,
+      discovery!.rootDir,
+    )
+  }
+
   const inspectionOptions = () => discovery ?? discoveryOptions({}, rateLimit)
 
   async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
@@ -290,12 +313,11 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       },
       async validateNitroBuild(config: ResolvedConfig) {
         resolved = config
-        rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
-        discovery = discoveryOptions(config, rateLimit)
-        driver = resolveDriver(rateLimit, config.command, (config as { nitro?: unknown }).nitro)!
+        const { rootDir } = syncDiscovery(config)
+        driver = resolveDriver(rateLimit, config.command, nitroConfigSlot(config).nitro)!
         collectDeclarations()
         assertBuildDriver()
-        await writeRuntimeOutput(config, discovery.rootDir)
+        await writeRuntimeOutput(config, rootDir)
       },
     },
     name: pluginName,
@@ -331,22 +353,12 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       order: "pre",
       handler(config, env) {
         resolvedNitroOptions = undefined
-        rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
-        const configuredNitro = (config as { nitro?: unknown }).nitro
-        discovery = discoveryOptions(config, rateLimit)
+        syncDiscovery(config)
+        const configuredNitro = nitroConfigSlot(config).nitro
         const configuredDriver = resolveDriver(rateLimit, env?.command ?? "serve", configuredNitro, true)
         if (configuredDriver) driver = configuredDriver
         collectDeclarations()
-        const nitro = mergeNitroConfig(
-          config,
-          configuredNitro,
-          declarations,
-          resolveRateLimitNamespace(rateLimit.namespace),
-          configuredDriver,
-          resolveHost({ nitro: configuredNitro }) === "cloudflare",
-          discovery.rootDir,
-        )
-        ;(config as { nitro?: unknown }).nitro = nitro
+        applyNitroConfig(config, configuredNitro, configuredDriver, resolveHost({ nitro: configuredNitro }) === "cloudflare")
         return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
       },
     },
@@ -354,9 +366,8 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       startViteHubHints(config)
       resolved = config
       warnedAboutMemory = false
-      rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
-      discovery = discoveryOptions(config, rateLimit)
-      const configuredNitro = (config as { nitro?: unknown }).nitro
+      const { rootDir } = syncDiscovery(config)
+      const configuredNitro = nitroConfigSlot(config).nitro
       const nitroCloudflare = resolveHost({ nitro: configuredNitro }) === "cloudflare"
       driver = resolveDriver(rateLimit, config.command, resolvedNitroOptions ?? configuredNitro)!
       cloudflareBindings = nitroCloudflare && driver === "cloudflare-binding"
@@ -365,16 +376,8 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       if (nuxtCliDiscovery) await kvConfigApi(config)?.whenConfigResolved?.()
       collectDeclarations()
       if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations)
-      ;(config as { nitro?: unknown }).nitro = mergeNitroConfig(
-        config,
-        configuredNitro,
-        declarations,
-        resolveRateLimitNamespace(rateLimit.namespace),
-        driver,
-        nitroCloudflare,
-        discovery.rootDir,
-      )
-      await writeRuntimeOutput(config, discovery.rootDir)
+      applyNitroConfig(config, configuredNitro, driver, nitroCloudflare)
+      await writeRuntimeOutput(config, rootDir)
       if (driver !== "kv" || nuxtCliDiscovery) {
         assertBuildDriver()
         warnAboutMemory()

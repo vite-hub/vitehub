@@ -842,20 +842,20 @@ describe("Database Nuxt integration", () => {
     })
   })
 
-  it("fails a Vercel build of a local SQLite Database with a named error", async () => {
-    const rootDir = await createProject(".vitest-nuxt-vercel-local-", process.cwd())
+  it.each(["vercel", "aws-lambda"])("fails a %s build of a local SQLite Database with a named error", async (preset) => {
+    const rootDir = await createProject(".vitest-nuxt-hosted-local-", process.cwd())
     await writeDefaultDefinition(rootDir)
     const build = await setupNuxtDb({ rootDir })
-    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "vercel" })).rejects.toMatchObject({
+    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset })).rejects.toMatchObject({
       code: "DATABASE_MISSING_HOSTED_CONNECTION",
       why: expect.stringContaining("\"default\""),
     })
 
     const hosted = await setupNuxtDb({ rootDir }, { connection: { url: "libsql://database.example" } })
-    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset })).resolves.toBeUndefined()
 
     const explicit = await setupNuxtDb({ rootDir })
-    await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset: "vercel" })).resolves.toBeUndefined()
+    await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset })).resolves.toBeUndefined()
   })
 
   it("fails a Netlify build of a local SQLite Database with a named error", async () => {

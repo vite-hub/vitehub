@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
 import { agentInvocationId, defineAgent, resolveAgentTriggerInvocation, runAgentTrigger, streamAgentTrigger } from "../src/index.ts"
-import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
+import { markDiscoveredAgentName, withDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { setWorkflowJournalName } from "../src/internal/workflow-journal-name.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
@@ -26,6 +26,7 @@ function ticketsAgent(options: {
   delayMs?: number
   inline?: boolean
   lazyTarget?: "definition" | "module"
+  triageName?: "file" | "none"
   failed?: (event: AgentTriggerFailedEvent) => void
   taskFailed?: (event: AgentTriggerFailedEvent) => void
   hostThrows?: boolean
@@ -37,7 +38,10 @@ function ticketsAgent(options: {
   })
   const triage = vi.fn((context: { input: { data?: unknown, prompt?: unknown }, run?: { runId?: string } }) => ({ data: context.input.data, prompt: context.input.prompt, runId: context.run?.runId }))
   const mirror = vi.fn((input: { data?: unknown }) => input.data)
-  const triageAgent = defineAgent({ name: "triage", driver: { run: triage }, runtime: false })
+  const unnamedTriage = defineAgent({ driver: { run: triage }, runtime: false })
+  const triageAgent = options.triageName === "file" ? withDiscoveredAgentName(unnamedTriage, "triage")
+    : options.triageName === "none" ? unnamedTriage
+      : defineAgent({ name: "triage", driver: { run: triage }, runtime: false })
   const agent = defineAgent({
     name: "support",
     channels: {
@@ -300,6 +304,35 @@ describe("Channel trigger tasks", () => {
     await runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "7", kind: "triage" } })
     expect(triage).toHaveBeenCalledOnce()
     expect(host).not.toHaveBeenCalled()
+  })
+
+  it("names a lazy task Agent after its discovered file", async () => {
+    const state = await stateFile()
+    const stored: unknown[] = []
+    const taskPrepare = vi.fn(async () => {
+      const [scope] = await state.webhookDeliveryScopes()
+      stored.push(...(await state.webhookDeliveries(scope ?? "")).map(delivery => delivery.invocation?.agentName))
+    })
+    const { agent, host, triage } = ticketsAgent({ lazyTarget: "module", taskPrepare, triageName: "file" })
+    const { send } = serve(agent, state)
+
+    expect(await (await send({ id: "20", kind: "triage" })).json()).toMatchObject({ accepted: true, queued: true })
+    await vi.waitFor(() => expect(triage).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    expect(stored).toEqual(["triage"])
+    expect(host).not.toHaveBeenCalled()
+  })
+
+  it("reports a task Agent without a name when the task is selected, and keeps the other routes", async () => {
+    const { agent, host, triage } = ticketsAgent({ lazyTarget: "module", triageName: "none" })
+    const runtime = { ...createAgentRuntimeContext({ runtime: "unknown", waitUntil: vi.fn() }), capabilities: {} }
+    const matches = await createChannelWebhookRouteHandler(agent as never).declaredPathMatcher(new Request("https://example.com/hello"))
+
+    expect(matches("/hello")).toBe(false)
+    await runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "21", kind: "plain" } })
+    expect(host).toHaveBeenCalledOnce()
+    await expect(runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "22", kind: "triage" } }))
+      .rejects.toThrow('Task "triage" of trigger "tickets.opened" needs an Agent with a stable non-empty name.')
+    expect(triage).not.toHaveBeenCalled()
   })
 
   it("rejects a task that is not declared or declares both agent and run", async () => {

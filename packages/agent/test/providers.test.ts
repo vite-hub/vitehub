@@ -1887,6 +1887,13 @@ describe("agent Vite plugin", () => {
     ]) } })
   })
 
+  it("lets a webhook alias sit next to the framework host's pass-through, not next to an application catch-all", async () => {
+    const plugin = hubAgent({ routes: { aliases: { "/api/hook": { agent: "support", webhook: "github" } } } })
+    const resolve = (handler: string) => resolveAgentViteConfig(plugin, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers: [{ route: "/**", handler }] } }, { command: "serve", mode: "development" })
+    await expect(resolve(join(hostedAgentRoot, ".vitehub/framework/pass.ts"))).resolves.toMatchObject({ nitro: { handlers: expect.arrayContaining([expect.objectContaining({ route: "/api/hook" })]) } })
+    await expect(resolve("/app/catch-all.ts")).rejects.toThrow("webhook alias route conflicts")
+  })
+
   it.each(["webhook alias", "readiness", "inspection"] as const)("reserves the dev invocation route against %s collisions", async (kind) => {
     const route = "/_vitehub/agent/invocations/dev"
     const plugin = hubAgent(kind === "webhook alias"
@@ -2889,7 +2896,7 @@ export default defineAgent({
     expect(webhookRoute).toContain("  if (!queueOpens && !recoverySweep) return async () => undefined")
   })
 
-  it("warns when a Vercel or Netlify build has no Agent State URL", async () => {
+  it("warns when a serverless build has no Agent State URL", async () => {
     const build = async (host: string, env: string | undefined) => {
       vi.stubEnv("VITEHUB_AGENT_STATE_URL", env)
       const root = await mkdtemp(join(tmpdir(), `vitehub-agent-${host}-state-warning-`))
@@ -2907,6 +2914,7 @@ export default defineAgent({
       }
     }
 
+    expect(await build("aws-lambda", undefined)).toEqual([expect.stringContaining("AWS Lambda build")])
     expect(await build("vercel", undefined)).toEqual([expect.stringContaining("VITEHUB_AGENT_STATE_URL is not visible to this Vercel build")])
     const netlify = await build("netlify", "")
     expect(netlify).toEqual([expect.stringContaining("If the deployed function also lacks it, Agent State fails with AGENT_R0893")])
@@ -2930,7 +2938,7 @@ export default defineAgent({
     expect(webhookRoute).toContain("state: viteHubChatStateResolver")
   })
 
-  it("rejects explicit file state on deployed ephemeral hosts", async () => {
+  it.each(["netlify", "aws-lambda"])("rejects explicit file state on %s", async (host) => {
     const root = await tempRoot("vitehub-agent-ephemeral-file-state-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
@@ -2944,11 +2952,11 @@ export default defineAgent({
         {} as never,
         {
           command: "build",
-          vitehub: { host: "netlify" },
+          vitehub: { host },
           root,
         } as never,
       ),
-    ).rejects.toThrow("Agent state cannot use a file: URL on netlify")
+    ).rejects.toThrow(`Agent state cannot use a file: URL on ${host}`)
   })
 
   it("rejects file state for an explicit ephemeral runtime without hosting metadata", async () => {
@@ -7825,6 +7833,54 @@ describe("server helpers", () => {
     expect(deliveries.every((delivery) => delivery.provider === "github")).toBe(true)
     expect(new Set(deliveries.map((delivery) => delivery.sourceId))).toHaveLength(2)
     expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
+  })
+
+  it("finishes a queued GitHub delivery before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "review")
+    const state = await createChannelState()
+    let completed = 0
+    const agent = githubWebhookAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed++
+      return "accepted"
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    for (const id of [1, 2]) {
+      const response = await handler(pullRequestWebhook(`lambda-queue-${id}`), "github", { agentName: "review", webhookState: state })
+      await expect(response.json()).resolves.toMatchObject({ accepted: true })
+      expect(completed).toBe(id)
+    }
+  })
+
+  it("keeps the accepted GitHub response when a background run fails on AWS Lambda", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    const agent = githubDeliveryAgent(async () => { throw new Error("delivery failed") }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(pullRequestWebhook("lambda-failure"), "github")
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ accepted: true, ok: true })
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("webhook"), expect.any(Error))
+  })
+
+  it("finishes a slow GitHub delivery before AWS Lambda returns without waitUntil", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    let completed = false
+    const agent = githubDeliveryAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed = true
+      return "accepted"
+    }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(new Request("https://example.com/_vitehub/agents/support/webhooks/github", {
+      body: JSON.stringify({ action: "opened" }),
+      headers: { "content-type": "application/json", "x-github-delivery": "delivery-lambda", "x-github-event": "pull_request" },
+      method: "POST",
+    }), "github")
+
+    expect(response.status).toBe(200)
+    expect(completed).toBe(true)
   })
 
   it("acks slow GitHub channel webhooks before the background run completes", async () => {
@@ -19370,6 +19426,20 @@ describe("server helpers", () => {
     expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
     expect(finish).toHaveBeenCalledOnce()
     expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it("sends a deferred chat reply before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const adapter = createTestChatAdapter({ deferMessageProcessing: true })
+    const agent = defineAgent({
+      capabilities: [telegramChat(adapter)],
+      driver: { run: async () => "ok" },
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(telegramUpdateRequest(49, { messageId: 14 }), "telegram")
+
+    expect(response.status).toBe(200)
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", { markdown: "ok" })
   })
 
   it("flushes deferred non-streaming chat webhook work before returning", async () => {

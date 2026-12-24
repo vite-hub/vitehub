@@ -24,6 +24,7 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 
 ## Connect a database
 
+- [Use Supabase for Postgres, Auth and Storage](/docs/guides/supabase).
 - [Use Turso with ViteHub and Drizzle](/docs/database/turso).
 - [Use Neon Postgres](/docs/database/neon-postgres).
 - [Use Cloudflare D1](/docs/database/cloudflare-d1).
@@ -45,6 +46,10 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 - [Use Vercel Queues](/docs/queue/vercel-queues).
 - [Use Cloudflare Queues](/docs/queue/cloudflare-queues).
 - [Use Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs).
+
+## Connect to cloud providers
+
+- [Call AWS and Google Cloud without stored keys](/docs/guides/keyless-provider-access).
 
 ## Call GitHub, GitLab, or Forgejo
 
