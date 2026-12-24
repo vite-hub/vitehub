@@ -454,7 +454,6 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     // SAFETY: The typed AgentSettings boundary establishes the provider output definition; provider-owned fields are validated here.
     output: value.output as AgentOutputDefinition | undefined,
     permissions: normalizeProviderPermissions(value.permissions),
-    plugins,
     provider,
     providerSettings: value.providerSettings ? { ...value.providerSettings } : undefined,
     reasoningEffort: typeof value.reasoningEffort === "string" ? value.reasoningEffort.trim() : undefined,
