@@ -1,5 +1,6 @@
 import type { ConsoleOperationAction, ConsoleOperationColumn, ConsoleOperationTone, ConsoleOperationView } from "../definitions"
 import { invariant } from "@vite-hub/internal/invariant"
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 
 import { resolveProjectUrl } from "./project"
 import { requestConsoleOperation } from "./request"
@@ -141,7 +142,7 @@ export function operationActionUrl(result: unknown): string | undefined {
   const value = result !== null && typeof result === "object" ? Reflect.get(result, "url") : undefined
   if (typeof value !== "string" || !URL.canParse(value)) return undefined
   const url = new URL(value)
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  const loopback = isLoopbackHostname(url.hostname)
   return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url.href : undefined
 }
 

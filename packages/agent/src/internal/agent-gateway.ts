@@ -3,7 +3,7 @@ import { aiGatewaySupports, isChatGPTGateway, normalizeAiGateway, resolveAiGatew
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { resolveChatGPTGateway } from "./chatgpt-gateway.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { codexConfigArg } from "./codex-launch-args.ts"
 import { gatewayEnvValue } from "./gateway-env.ts"
 import { antigravityHomeEnv, codexLaunchArgsEnv, providerHarnessProfile } from "./provider-profiles.ts"

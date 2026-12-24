@@ -26,6 +26,13 @@ afterEach(() => {
 })
 
 describe("@vite-hub/source GitHub source", () => {
+  it("propagates invalid ignore patterns for metadata and item reads", async () => {
+    const docs = github({ repo: "acme/app", ignore: [""] })
+    const ctx = { rootDir: process.cwd(), signal: new AbortController().signal }
+    await expect(docs.getMeta?.("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+    await expect(docs.getItem("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+  })
+
   it.each([
     {
       action: async (source: ReturnType<typeof github>) => await source.getKeys({ rootDir: process.cwd() }),
@@ -808,13 +815,16 @@ describe("@vite-hub/source GitHub source", () => {
       }
       if (isArchiveRequest(requestUrl)) {
         expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
+        return new Response(createTarGz({ "metadata.xml": "<metadata />\n", "bin/server": "#!/bin/sh\n" }, "archive-main/", ["bin/server"]))
       }
       throw new Error(`Unexpected GitHub request: ${requestUrl}`)
     })
 
-    registerSources({ github: github({ auth: () => "token", repo: "acme/app" }) })
-
+    const source = github({ auth: () => "token", repo: "acme/app" })
+    registerSources({ github: source })
+    const items = await source.getItems?.({ rootDir: process.cwd() })
+    expect(items?.find(item => item.key === "bin/server")?.metadata?.gitMode).toBe("100755")
+    expect(items?.find(item => item.key === "metadata.xml")?.metadata?.gitMode).toBeUndefined()
     await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
   })
 
@@ -939,5 +949,22 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ ref: "main", repo: "acme/app", root: "docs", include: "**/*.md", ignore: "drafts/**" })
 
     expect(await docs.pullChanges(7)).toEqual(["a.md", "b.md"])
+  })
+
+  it("treats an empty configured ref like an omitted ref when resolving revisions and rate-limit fallbacks", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl === "https://api.github.com/repos/acme/app") return jsonResponse(repositoryResponse(requestUrl, "trunk"))
+      if (requestUrl === "https://api.github.com/repos/acme/app/commits/trunk") return jsonResponse({ sha: "trunk-sha" })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "", repo: "acme/app" })
+    await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "trunk-sha", immutable: true, ref: "trunk" })
+
+    for (const status of [403, 429]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status })))
+      await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "main", immutable: false, ref: "main" })
+    }
   })
 })

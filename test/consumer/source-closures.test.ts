@@ -9,6 +9,7 @@ import { array, boolean, instance, object, optional, parse, record, safeParse, s
 
 import { listWorkspacePackageInfos } from "../../packages/internal/src/workspace-inventory.ts"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "../utils/release-artifacts"
+import { skipVersionsYoungerThanADay } from "./release-age"
 
 const execFileAsync = promisify(execFile)
 const repoRoot = resolve(import.meta.dirname, "../..")
@@ -76,6 +77,7 @@ function workspaceConfig(overrides: Record<string, string>) {
     "  \"vue-demi\": false",
     "  \"workerd\": false",
     "blockExoticSubdeps: false",
+    ...skipVersionsYoungerThanADay(repoRoot),
     "overrides:",
     "  \"ai\": \"7.0.130\"",
     "  \"js-base64\": \"3.9.4\"",

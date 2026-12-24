@@ -1,30 +1,20 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { readViteHubConsoleActionFailure } from "@vite-hub/internal/console"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
-
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { documents, optional, reference, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { contentConsoleSection, findContentPublishRunner } from "../src/vite.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
 import type { ContentAuthorize } from "../src/index.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const sessionsMigration = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
@@ -36,16 +26,8 @@ async function temporaryRoot(): Promise<string> {
   return root
 }
 
-async function historyWorkspace(options: { sessions?: boolean } = {}): Promise<string> {
-  const root = await temporaryRoot()
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of (options.sessions ? `${migration};${sessionsMigration}` : migration).split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `console-site-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
+function historyWorkspace(options: { sessions?: boolean } = {}): Promise<string> {
+  return createHistoryWorkspace(cleanup, options)
 }
 
 const roles: ContentAuthorize = ({ user, action }) => {
@@ -912,6 +894,39 @@ describe("Content Console section", () => {
     if (entry !== undefined) expect(entry).toBe(join(root, "server/content.ts"))
     return entry !== undefined
   }
+
+  it("shows whether a tenant's document comes from the base, overrides it, or hides it", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+      authorize: roles,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about" } })
+    await base.save("contact", { data: { title: "Base contact" } })
+    await content.base.publish()
+    const a = content.tenant("a").collection("pages")
+    await a.save("about", { data: { title: "About a" } })
+    await a.save("team", { data: { title: "Team of a" } })
+    await a.remove("contact")
+    await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+    await content.base.publish()
+    const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
+    const inA = <T>(work: () => T | Promise<T>) => content.tenants.run(request, async () => await work())
+
+    expect(await inA(() => actions.get({ collection: "pages", id: "about" }, editor))).toMatchObject({ origin: "override", baseChanged: true })
+    const page = await inA(() => actions.list({ collection: "pages" }, editor))
+    expect(page.items.map(({ id, origin, baseChanged }) => ({ id, origin, baseChanged }))).toEqual([
+      { id: "about", origin: "override", baseChanged: true },
+      { id: "team", origin: "own", baseChanged: undefined },
+    ])
+    const deleted = await inA(() => actions.list({ collection: "pages", state: "deleted" }, editor))
+    expect(deleted.items.find(item => item.id === "contact")).toMatchObject({ origin: "base", hidden: true })
+  })
 
   it("names the fix for scheduled publishes when no Schedule Definition calls publishDue()", async () => {
     const root = await temporaryRoot()

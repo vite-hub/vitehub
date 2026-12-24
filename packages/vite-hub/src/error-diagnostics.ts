@@ -84,6 +84,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ agent }: { agent: string }) => `Queue is off, so the Vercel build has no Agent turn queue. A turn of the Agent "${agent}" runs in the function that accepted it, and it stops when that function stops.`,
       fix: "Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share. An Agent with `runtime: false` always runs in the function that accepted it.",
     },
+    VITE_HUB_ANALYTICS_STORE_OFF: {
+      why: (p: { driver: string }) => `[vitehub] Analytics keeps its events in \`${p.driver}\`, but \`${p.driver}\` is false.`,
+      fix: (p: { driver: string }) => `Remove \`${p.driver}: false\` from \`vitehub()\`, or choose another \`analytics.driver\`.`,
+    },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
       why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
       fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
@@ -157,6 +161,26 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`node.eventLoopWarning.afterMs\` is ${value}, and must be a whole number of milliseconds of 100 or more.`,
       fix: "Set `afterMs` to a whole number of milliseconds of 100 or more, such as 10000, or set `node.eventLoopWarning` to `false`.",
     },
+    VITE_HUB_FRAMEWORK_BUILD_CONCURRENT: {
+      why: "Another build of a framework that owns its server, such as SvelteKit or Astro, is running in this process and has not reached its second phase. The framework prerenders in plain Node, and ViteHub passes the store options of the app to that prerender in `process.env`. Two builds would share them, and the second would prerender with the options of the first.",
+      fix: "Build one app at a time in a process: wait for the first build to end, or run each build in its own process. If the first build failed in the middle of its prerender, start a new process.",
+    },
+    VITE_HUB_FRAMEWORK_BUILD_NO_CONFIG: {
+      why: "The server build of a framework that owns its server, such as SvelteKit or Astro, started before the framework resolved its Vite config. ViteHub reads the project root and the user plugins from that config, so it has nothing to build from.",
+      fix: "Call the ViteHub adapter from the framework's own build, as the framework's adapter hook does, and not from your own script before the framework build has run. If the framework build does call it, update the framework to a version that resolves its Vite config first.",
+    },
+    VITE_HUB_FRAMEWORK_DEV_NO_ENVIRONMENT: {
+      why: ({ name, id }: { name: string, id: string }) => `Nitro asked the Vite environment "${name}" to import ${id}, but the dev server has no environment of that name and no earlier runner import to hand the request to.`,
+      fix: ({ name }: { name: string }) => `Check that the Vite config of the framework keeps an environment named "${name}" in dev, and that no other plugin replaces the Vite environments of the dev server. Restart the dev server after the change.`,
+    },
+    VITE_HUB_FRAMEWORK_DEV_ONE_SERVER: {
+      why: ({ root, other }: { root: string, other: string }) => `A dev server of another app (${other}) already runs ViteHub for a framework that owns its server in this process, and ${root} asks for a second one. Nitro keeps the module instances of its dev environments by name in one global of the process, so the second server would answer with the code of the first.`,
+      fix: "Run each app in its own process, or close the first dev server before you start the second one. A restart of the same app, such as a config edit, works.",
+    },
+    VITE_HUB_FRAMEWORK_DEV_RUNNER: {
+      why: ({ runner, source }: { runner: string, source: string }) => `${source} asks for the Nitro dev runner "${runner}". A framework that owns its server, such as SvelteKit or Astro, runs its server code in the Vite process, so ViteHub runs Nitro there too, with the "self" runner.`,
+      fix: "Remove `nitro.devServer.runner` from the Vite config and unset `NITRO_DEV_RUNNER`. In dev, the local drivers of ViteHub stand in for the Cloudflare bindings. To run the app in workerd, build it and run `wrangler dev` on the output.",
+    },
     VITE_HUB_HEALTH_CHECK_DISABLED: {
       why: ({ check }: { check: string }) => `\`health.checks\` lists "${check}", but the app does not turn on \`${check}\` in \`vitehub()\`, so the health route has nothing to check.`,
       fix: ({ check }: { check: string }) => `Remove "${check}" from \`health.checks\`, or turn on \`${check}\` in \`vitehub()\`.`,
@@ -176,6 +200,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_MCP_AUTH_MISSING: {
       why: "The MCP server needs Auth, so that only signed-in MCP clients call its tools.",
       fix: "Set `auth` in `vitehub()` and add `mcpOAuth()` from `vite-hub/auth/mcp` to server/auth.ts, or set `mcp: { auth: false }` to let anyone call every tool.",
+    },
+    VITE_HUB_OTLP_INGEST_INVALID: {
+      why: ({ reason }: { reason: string }) => `[vitehub] observability.otlp.ingest is not valid: ${reason}`,
+      fix: "Set `observability.otlp.ingest` to `true`, or to an object with `path`, `token`, `authorize`, `content`, `maxBytes`, and `maxSpans`.",
+    },
+    VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE: {
+      why: "[vitehub] observability.otlp.ingest stores traces in the Console invocation journal.",
+      fix: "Set `agent` and `console` in `vitehub()`, or remove `observability.otlp.ingest`.",
     },
     VITE_HUB_PACKAGE_VERSION_UNSUPPORTED: {
       why: ({ installed }: { installed: string }) => `${installed} ViteHub packages of another release do not work with this vite-hub. The app can build and then fail at runtime, or run the code of the other release.`,
@@ -419,6 +451,18 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_TEST_SERVER_TIMEOUT: {
       why: "The Vite server of vite-hub/test did not start in 60 seconds.",
       fix: ({ directory }: { directory: string }) => `Delete ${directory} and run the tests again. To see the server error, run one test file with \`node --import vite-hub/test/register --test-isolation=none <file>\`.`,
+    },
+    VITE_HUB_TRACE_IMPORT_DISABLED: {
+      why: "The Agent Invocation journal is disabled. The Console cannot store imported traces.",
+      fix: "Remove `agent.invocations: false` or configure an Agent Invocation journal before importing traces.",
+    },
+    VITE_HUB_TRACE_IMPORT_REJECTED: {
+      why: ({ reason }: { reason: string }) => `[vitehub] The trace import was rejected: ${reason}`,
+      fix: "Pass a file with one OTLP/JSON `resourceSpans` payload per line, such as the output of an OpenTelemetry file exporter. Each payload can hold at most 512 spans.",
+    },
+    VITE_HUB_TRACE_NOT_FOUND: {
+      why: ({ id }: { id: string }) => `[vitehub] The journal has no trace ${JSON.stringify(id)}.`,
+      fix: "Pass a trace id that `vitehub agent traces list` shows. The journal removes old runs after its retention limit.",
     },
     VITE_HUB_UNKNOWN_OPTION: {
       why: ({ key, where }: { key: string, suggestion: string, where: string }) => `\`${key}\` in ${where} is not a ViteHub option. ViteHub would ignore it.`,
