@@ -1,6 +1,6 @@
 import { createExecutionContext, createRuntimeContext } from "@vite-hub/runtime"
 
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { agentErrorMessage } from "./agent-error.ts"
 import { channelsConsoleHost } from "./channels-console-host.ts"
 import "./index.ts"
