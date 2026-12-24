@@ -474,11 +474,6 @@ export function defineMcpToolCapability<
       }
       await publishInspection()
       if (hardFailure) throw hardFailure.reason
-      const needsMcpRuntime = definitions.some(result => result.status === "fulfilled"
-        && result.value
-        && !isMcpClient(result.value.connection)
-        && isMcpClientConfig(result.value.connection))
-      const mcpRuntime = needsMcpRuntime ? await import("@ai-sdk/mcp") : undefined
       const results = await Promise.allSettled(configured.map(async (server, index) => {
         const definition = definitions[index]
         if (definition?.status !== "fulfilled") return
@@ -488,7 +483,7 @@ export function defineMcpToolCapability<
           const { client, metadata, owned } = await resolveMcpToolServer(
             serverDefinition,
             options.invalidServerMessage,
-            mcpRuntime ? config => mcpRuntime.createMCPClient(config) : undefined,
+            async config => await (await import("@ai-sdk/mcp")).createMCPClient(config),
           )
           if (deadline?.aborted) {
             if (owned) await client.close()

@@ -196,6 +196,25 @@ describe("plugin.json", () => {
 })
 
 describe("plugin sources", () => {
+  it.skipIf(process.platform === "win32")("preserves executable Workspace commands when only the Git mode changes", async () => {
+    const open = async (gitMode: string) => await openPluginSource({
+      agent: "agent",
+      dataDir: scratch,
+      key: "command",
+      source: {
+        kind: "source",
+        source: {
+          getKeys: async () => ["bin/server"],
+          getItem: async key => ({ key, content: "#!/bin/sh\necho ready\n", metadata: { gitMode } }),
+        },
+      },
+    })
+    const plain = await open("100644")
+    const executable = await open("100755")
+    expect(executable.root).not.toBe(plain.root)
+    expect(execFileSync("./bin/server", { cwd: executable.root, encoding: "utf8" })).toBe("ready\n")
+  })
+
   it("rejects a remote source that is not pinned when the Agent is defined", () => {
     expect(() => agentPlugins({ plugins: { remote: pluginArchive({ url: `${origin}/plugin.tar.gz` }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: github({ repo: "acme/plugin", ref: "main" }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))

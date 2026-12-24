@@ -74,7 +74,7 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
       const exit = entry.transport?.exit
       entry.plugin.reports.push({
         code: "mcp.server-unavailable",
-        message: `MCP server "${entry.server}" could not connect: ${errorChain(error)}${exit ? ` (${exit})` : ""}`,
+        message: `MCP server "${entry.server}" could not connect: ${failureReason(error)}${exit ? ` (${exit})` : ""}`,
         path: ["mcpServers", entry.server],
       })
     },
@@ -196,12 +196,14 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
   }
 }
 
-function errorChain(error: unknown): string {
-  const messages: string[] = []
-  for (let current = error; current !== undefined && messages.length < 5; current = current instanceof Error ? current.cause : undefined) {
-    const message = current instanceof Error ? current.message : String(current)
-    if (!messages.includes(message)) messages.push(message)
-    if (!(current instanceof Error)) break
+function failureReason(error: unknown): string {
+  let current = error
+  for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+    if (current.message.includes("Refused a cross-origin redirect")) return "Refused a cross-origin redirect."
+    if (current.message.includes("Endpoint origin does not match connection origin")) return "Endpoint origin does not match connection origin."
+    if (current.name === "TimeoutError") return "Discovery timed out."
+    if (current.message.includes("Duplicate MCP tool name")) return "A normalized tool name is already in use."
+    current = current.cause
   }
-  return messages.join(": ")
+  return "Check the server configuration and availability."
 }
