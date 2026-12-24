@@ -22,6 +22,7 @@ To see which host runs which driver, read the [support matrix](/docs/hosts/suppo
 | Database | [Database hosts](/docs/database/hosts#capabilities) | Capabilities of each driver |
 | Email | [Email hosts](/docs/email/hosts#what-each-driver-can-do) | What each driver can do |
 | KV | [KV hosts](/docs/kv/hosts#capabilities) | Capabilities of each driver |
+| Web Push | [Web Push hosts](/docs/web-push/hosts#what-each-host-needs) | What each host needs |
 | Queue | [Queue hosts](/docs/queue/hosts#capabilities) | Capabilities of each host |
 | Rate Limit | [Rate Limit hosts](/docs/rate-limit/hosts#compare-the-drivers) | What each driver supports |
 | Realtime | [Realtime hosts](/docs/realtime/hosts#capabilities) | Capabilities of each room driver |
