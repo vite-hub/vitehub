@@ -7,24 +7,25 @@ navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-Add a search index to a `posts` table, write its text with each post, and search it from a route that shows only published posts. You need a ViteHub app with a [Database](/docs/database/get-started). Run all commands from the app root.
+Add a search index to a `posts` table, write its text with each post, and search it from a route that shows only published posts. You need a ViteHub app (see [Installation](/docs/getting-started/installation)). Run all commands from the app root.
 
-::tutorial-step{title="Install Search"}
-## Install Search
+::tutorial-step{title="Add Search"}
+## Add Search
 
-Install Search and the Database packages:
+Run `vitehub add search`:
 
-```bash pm [commands/install]
-pnpm add @vite-hub/search @vite-hub/database drizzle-orm@1.0.0-rc.6
-pnpm add -D drizzle-kit@1.0.0-rc.6
+```bash [commands/add]
+pnpm vitehub add search
 ```
+
+It installs `@vite-hub/search` and the Database packages (`@vite-hub/database`, `drizzle-orm`, and `drizzle-kit`), edits no config file, and creates a starter `server/search/posts.ts`. It does not create a Database schema file.
 
 ::
 
-::tutorial-step{title="Define the index"}
-## Define the index
+::tutorial-step{title="Define the table and index"}
+## Define the table and index
 
-The examples use this table. Its `id` is text, because the index keeps ids as text:
+Create `server/databases/default.ts` with a `posts` table (or add `posts` to your existing `schema`). Its `id` is text, because the index keeps ids as text:
 
 ```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
@@ -42,7 +43,7 @@ export default defineDatabase({
 })
 ```
 
-Create `server/search/posts.ts`. The file name is the index name. This file turns on Search:
+Update `server/search/posts.ts`, which `vitehub add search` created, to index `title` and `body` and read rows from `posts`. The file name is the index name, and this file turns on Search and the default Database:
 
 ```ts [server/search/posts.ts]
 import { asc, gt } from 'drizzle-orm'
@@ -65,19 +66,21 @@ export default defineSearch({
 - `fields` lists the text of each row, most important first. A word in `title` counts more than a word in `body`.
 - `rows()` reads the rows again, page by page, when you rebuild the index.
 
-Write and apply the migration for the Search tables:
+Generate and apply the migration for `posts` and the Search tables:
 
-```bash
-vitehub database generate
-vitehub database migrate
+```bash [commands/migrate]
+pnpm vitehub database generate
+pnpm vitehub database migrate
 ```
+
+`generate` writes SQL migrations under `server/databases/default/migrations/`, and `migrate` applies them to the local SQLite file.
 
 ::
 
 ::tutorial-step{title="Write the text with the post"}
 ## Write the text with the post
 
-Run `put()` in the same batch as the insert. When the batch fails, the index has no entry for the post:
+Create `server/api/posts.post.ts` and run `put()` in the same batch as the insert. When the batch fails, the index has no entry for the post:
 
 ```ts [server/api/posts.post.ts]
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
@@ -96,7 +99,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`put()` replaces the text of a row that the index already has. To delete a post, run `remove()` in the same batch:
+`put()` writes all fields of the entry and replaces the text of a row that the index already has. To delete a post, run `remove()` in the same batch:
 
 ```ts fragment
 await db.batch([
@@ -110,7 +113,7 @@ await db.batch([
 ::tutorial-step{title="Search in your query"}
 ## Search in your query
 
-`match()` gives a subquery with `id`, `score`, and `snippet`. Join it to the table, and keep your own rule in the same query:
+Create `server/api/search.get.ts`. `match()` returns a subquery with `id`, `score`, and `snippet`. Join it to the table, and keep your own rule in the same query:
 
 ```ts [server/api/search.get.ts]
 import { desc, eq } from 'drizzle-orm'
@@ -130,26 +133,70 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-A post that is not published never comes back, also when its words match.
+A post that is not published never comes back, even when its words match.
 
 ::
 
-::tutorial-step{title="Fill the index and test it"}
-## Fill the index and test it
+::tutorial-step{title="Create posts and test search"}
+## Create posts and test search
 
-Run the dev server. Add the posts that the table had before the index:
+Start the dev server:
 
-```bash
-vitehub search-index rebuild posts
+```bash [commands/start]
+pnpm dev
 ```
 
-Then check a query. The last word can be the start of a word, so `block edi` finds "Block editor":
+Leave it running. In a second terminal, create a published post and an unpublished draft:
 
-```bash
-vitehub search-index test posts "block edi"
+```bash [commands/create-posts]
+curl -s -X POST http://localhost:3000/api/posts \
+  -H 'content-type: application/json' \
+  -d '{"id":"1","title":"Block editor","body":"Write posts with blocks.","published":true}'
+
+curl -s -X POST http://localhost:3000/api/posts \
+  -H 'content-type: application/json' \
+  -d '{"id":"2","title":"Block editor draft","body":"Not published yet.","published":false}'
+```
+
+Each request returns its id (`{"id":"1"}` and `{"id":"2"}`).
+
+Search through your route. The last word can be the start of a word, so `block edi` finds "Block editor":
+
+```bash [commands/search]
+curl -s 'http://localhost:3000/api/search?q=block%20edi'
+```
+
+Only the published post comes back, because the route filters out unpublished rows:
+
+```json [output/search.json]
+[{"id":"1","title":"Block editor","snippet":"Block editor"}]
+```
+
+Each matched word in `snippet` sits between two private characters (`\uE000` and `\uE001`). Use [`snippetParts()`](/docs/search/configure#search-in-your-query) to split them into plain text and matches for rendering.
+
+Now check the index directly with `search-index test`:
+
+```bash [commands/test]
+pnpm vitehub search-index test posts "block edi"
+```
+
+You get both posts:
+
+```text [output/test.txt]
+ID  SCORE       SNIPPET
+1   0.00000200  [Block] [editor]
+2   0.00000200  [Block] [editor] draft
 ```
 
 `test` shows the best rows of the index for the query, with no access rule. Your route applies the rule.
+
+If your table already had posts before you added the index, or rows changed without `put()`, fill the index with `rebuild`:
+
+```bash [commands/rebuild]
+pnpm vitehub search-index rebuild posts
+```
+
+It prints the final counts, such as `Rebuilt posts: read 2 rows, added 0, updated 0, removed 0.`.
 
 ::
 

@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-search
 ---
 
-::product-hero{install="pnpm add @vite-hub/search" headline="Find your own rows by their words." tagline="Define an index in one file. Write it with the row. Join `match()` in your query."}
+::product-hero{install="vitehub add search" headline="Find your own rows by their words." tagline="Define an index in one file. Write it with the row. Join `match()` in your query."}
   :landing-demo{name="search"}
 ::
 
@@ -50,7 +50,7 @@ See [Limits and errors](/docs/search/limits-and-errors).
 ::agent-only
 Use Search for full-text search over rows of the app's own Database tables. Do not use it for Content documents, and do not use it to find a part in the middle of a word.
 
-Put one `defineSearch({ fields, rows })` default export from `vite-hub/search` in `server/search/<name>.ts`. `fields` lists one to four field names, most important first. `rows({ after, limit })` returns the rows in id order, for a rebuild. Write the text in the same `db.batch()` as the row: `db.batch([insertRow, ...useSearch(name).put({ id, ...fields })])`, and `db.batch([deleteRow, ...useSearch(name).remove(id)])`. To search, join the subquery `useSearch(name).match(query)` to the app's table on `id`, keep the app's `where`, and order by `desc(match.score)`. `match.snippet` marks each matched word; `snippetParts()` splits it. There is no search function without the app's query.
+Add Search with `vitehub add search`, which installs `@vite-hub/search` and the Database packages (`@vite-hub/database`, `drizzle-orm`, and `drizzle-kit`), edits no config file, and creates `server/search/posts.ts`. Put one `defineSearch({ fields, rows })` default export from `vite-hub/search` in `server/search/<name>.ts`. `fields` lists one to four field names, most important first. `rows({ after, limit })` returns the rows in id order, for a rebuild. Write the text in the same `db.batch()` as the row: `db.batch([insertRow, ...useSearch(name).put({ id, ...fields })])`, and `db.batch([deleteRow, ...useSearch(name).remove(id)])`. `put()` writes all fields of the entry, so leaving out a field or passing `null` clears its old text. To search, join the subquery `useSearch(name).match(query)` to the app's table on `id`, keep the app's `where`, and order by `desc(match.score)`. `match.snippet` marks each matched word; `snippetParts()` splits it. On Postgres, the snippet comes from the first field with all query words, else the first field with any of them. There is no search function without the app's query.
 
-Apply the migration for `vitehub_search` with `vitehub database generate` and `vitehub database migrate`. Fill an index from existing rows with `vitehub search-index rebuild <name>`, and check a query with `vitehub search-index test <name> <query>`.
+Apply the Search migration with `vitehub database generate` and `vitehub database migrate`. Fill an index from existing rows with `vitehub search-index rebuild <name>`, and check a query with `vitehub search-index test <name> <query>`. One rebuild call reads at most five pages of 200 rows or removes at most 2,500 old entries and returns `next`: the CLI and Console keep calling until it is done, while MCP callers of `search-index.rebuild` and callers of `rebuildSearch(name, cursor)` from `vite-hub/search/runtime` pass `next` as `cursor` themselves.
 ::

@@ -14,7 +14,7 @@ Each file of `server/search/` default-exports one `defineSearch()`. The file nam
 import { defineSearch } from 'vite-hub/search'
 
 export default defineSearch({
-  fields: ['title', 'summary', 'body'],
+  fields: ['title', 'body'],
   rows: ({ after, limit }) => readPosts(after, limit),
 })
 ```
@@ -44,7 +44,7 @@ await db.batch([
 ])
 ```
 
-- `put()` takes the `id` as a string and the text of each field. A missing or `null` field has no text. It replaces the text of a row that the index has.
+- `put()` takes `id` as a string and the text of each field. A field that is missing or `null` has no text. Because `put()` writes all the fields of the entry, leaving out a field of an existing entry clears its old text, so pass every field even when only one changed.
 - `remove()` takes one id or a list. An id that the index does not have is not an error.
 - In a transaction, pass it: `index.put(row, { transaction: tx })`, then await each statement in the transaction.
 
@@ -58,7 +58,7 @@ const match = useSearch('posts').match(query)
 const rows = await db.select({ id: schema.posts.id, title: schema.posts.title, snippet: match.snippet })
   .from(schema.posts)
   .innerJoin(match, eq(match.id, schema.posts.id))
-  .where(and(eq(schema.posts.published, true), eq(schema.posts.ownerId, user.id)))
+  .where(eq(schema.posts.published, true))
   .orderBy(desc(match.score))
   .limit(20)
 ```
@@ -67,7 +67,7 @@ const rows = await db.select({ id: schema.posts.id, title: schema.posts.title, s
 | --- | --- |
 | `id` | The id of the row, as `put()` stored it. |
 | `score` | How well the row matches. Higher is better. Compare scores of one query only. |
-| `snippet` | A short part of the text around the matched words. |
+| `snippet` | A short part of the text around the matched words. On Postgres, it comes from the first field that has all the words, else from the first field that has one of them. |
 
 The index keeps each `id` as text. If the `id` of your table is a number, give `put()` and `rows()` the id as a string, such as `String(post.id)`. On Postgres, also compare the id as text in the join:
 
@@ -120,9 +120,9 @@ SQLite, libSQL, and D1 use FTS5 with the `unicode61 remove_diacritics 2` tokeniz
 Run a rebuild after you add an index to a table that has rows, after you change `fields`, or after rows changed without `put()`:
 
 ```bash
-vitehub search-index rebuild posts
+pnpm vitehub search-index rebuild posts
 ```
 
-The rebuild reads `rows()` page by page. It adds the rows that the index does not have, replaces the text that is not the text of `rows()`, and removes the entries whose id `rows()` no longer gives. The app can write during the rebuild. Before it replaces a text, the rebuild reads the page again, and it replaces the text only if no `put()` wrote the entry since that read. A `put()` during the rebuild keeps its newer text.
+The rebuild reads `rows()` page by page. It adds rows that the index does not have, replaces text that differs from `rows()`, and removes entries whose id `rows()` no longer gives. The app can write during the rebuild. Before it replaces text, the rebuild reads the page again, and updates the entry only if no `put()` wrote it since that read, so a `put()` during the rebuild keeps its newer text.
 
-One call reads at most five pages or removes at most 2,500 old entries, and returns `next`. The command calls again with `next` until the rebuild is done, and then prints how many entries it added, updated, and removed. The row of each index in the Console has a **Rebuild** button that does the same.
+One call reads at most five pages of 200 rows or removes at most 2,500 old entries, and returns `next` while work remains. The CLI and the Console **Rebuild** button call again until it is done, and the CLI prints the final counts. Callers of `search-index.rebuild` over MCP must pass `next` as `cursor`, and callers of `rebuildSearch(name, cursor)` from `vite-hub/search/runtime` must pass `next` as the second argument, until `next` is absent.
