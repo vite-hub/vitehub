@@ -90,10 +90,13 @@
     "node_modules",
     // Browser code of the Console's invocation views; tsconfig.console.json checks it with the DOM library.
     "src/console/runtime/components/invocation",
+    "src/console/runtime/client/download.ts",
     "src/console/ui.ts",
     "test/console-invocation-views",
     // Browser tests for the comments overlay, dialogs, and form controls, checked by tsconfig.console.json.
     "test/console-comment-thread-dismissal.test.ts",
+    "test/console-export-html.test.ts",
+    "test/console-document-editor.test.ts",
     "test/console-account-team-access.test.ts",
     "test/console-account-trash.test.ts",
     "test/console-first-team.test.ts",
