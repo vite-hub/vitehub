@@ -992,6 +992,7 @@ watch(
   [selectedAgentName, () => detail.invocation.value, isUsageRoute],
   async ([agentName, invocation, usageRoute]) => {
     if (usageRoute || !agentName || !invocation || invocation.id !== selectedInvocationId.value) return;
+    if (routeAgent.value !== agentName || routeInvocation.value !== invocation.id) return;
     if (invocation.agentName === agentName) return;
     if (invocation.origin === "otlp" && invocation.agentName) {
       await router.replace({

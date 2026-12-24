@@ -238,13 +238,18 @@ it("keeps a copied invocation link when a late OTLP root changes the Agent", asy
   const source = consolePage.slice(start, consolePage.indexOf("watch(selectedInvocationId", start));
   const invocation = ref({ id: "otlp_trace", agentName: "demo", origin: "otlp" });
   const selected = ref(invocation.value.id);
+  const agent = ref("demo");
   const route = { name: "vitehub-console-invocation", query: { scope: "all", origin: "otlp" } };
   const router = { replace: vi.fn() };
   const scope = effectScope();
   try {
-    scope.run(() => new Function("watch", "selectedAgentName", "detail", "isUsageRoute", "selectedInvocationId", "router", "route", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", source)(
-      watch, ref("demo"), { invocation }, ref(false), selected, router, route, (_name: unknown, target: string) => target, (name: string) => name, () => route.query,
+    scope.run(() => new Function("watch", "selectedAgentName", "detail", "isUsageRoute", "selectedInvocationId", "router", "route", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", "routeAgent", "routeInvocation", source)(
+      watch, agent, { invocation }, ref(false), selected, router, route, (_name: unknown, target: string) => target, (name: string) => name, () => route.query, ref("demo"), ref("otlp_trace"),
     ));
+    agent.value = "other";
+    await nextTick();
+    expect(router.replace).not.toHaveBeenCalled();
+    agent.value = "demo";
     invocation.value = { ...invocation.value, agentName: "writer" };
     await nextTick();
     expect(selected.value).toBe("otlp_trace");
