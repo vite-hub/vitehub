@@ -84,7 +84,7 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
   })
 }
 
-/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel and AWS Lambda use `assertHostedDatabaseConnections`. */
+/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel, Netlify and AWS Lambda use `assertHostedDatabaseConnections`. */
 export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare"]) {
   if (!providers.includes("cloudflare")) return
   const unprojectedNativeDatabases = runtimeConfig.databaseNames.filter((name) => {
@@ -216,7 +216,7 @@ export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, datab
   })
 }
 
-export function assertHostedDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, host: "aws-lambda" | "vercel") {
+export function assertHostedDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, host: "aws-lambda" | "netlify" | "vercel") {
   const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
   const unsupported = new Set(getDatabasesWithoutHostedConnection(runtimeConfig))
   const databases = runtimeConfig.definitions
