@@ -55,7 +55,7 @@ export interface EmailEnvelope {
 }
 
 /**
- * A message that ViteHub Email sends. `tags`, `metadata`, and `delay` are sent only by the Resend driver.
+ * A message that ViteHub Email sends. The Resend and PostHog drivers send `tags` and `delay`, and only the Resend driver sends `metadata`.
  * `idempotencyKey` works on every driver when the app has a Database. Read `email.capabilities` to see what the driver
  * accepts.
  */

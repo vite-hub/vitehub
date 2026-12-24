@@ -1,5 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +8,7 @@ import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 
 import type { Client, InStatement } from "@libsql/client"
 import type { AgentInvocationStore, AgentInvocationStoreCreateInput } from "../src/invocations.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 type Statfs = (path: string) => Promise<{ blocks: number, bsize: number }>
 const volume = vi.hoisted(() => {
@@ -49,7 +49,7 @@ const clients: Client[] = []
 beforeEach(async () => {
   statfs.mockReset()
   statfs.mockImplementation(async path => await volume.original!(path))
-  directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-size-retention-"))
+  directory = await tempDir("vitehub-invocation-size-retention-")
   path = join(directory, "journal.sqlite")
   url = `file:${path}`
 })
@@ -57,7 +57,6 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients.splice(0)) client.close()
   vi.restoreAllMocks()
-  await rm(directory, { force: true, recursive: true })
 })
 
 function client(): Client {
@@ -175,6 +174,22 @@ describe("SQLite Agent Invocation size retention", () => {
     await reader.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     expect((await reader.execute("PRAGMA freelist_count")).rows[0]!.freelist_count).toBe(0)
     expect((await stat(path)).size).toBeLessThan(fileBefore / 2)
+  })
+
+  it("drains more than one batch after count pruning even when later writes are below budget", async () => {
+    const reader = client()
+    const seedStore = createLibsqlAgentInvocationStore({ client: reader, maxAge: false, maxRecords: false })
+    await seedStore.create(invocation("old", 0, "completed", 5_000_000))
+    await seedStore.create(invocation("recent", 1))
+    const count = createLibsqlAgentInvocationStore({ client: client(), maxAge: false, maxRecords: 1 })
+    expect((await count.prune!({})).ids).toEqual(["old"])
+    const free = async () => Number((await reader.execute("PRAGMA freelist_count")).rows[0]!.freelist_count)
+    const remaining = await free()
+    expect(remaining).toBeGreaterThan(0)
+    const size = createLibsqlAgentInvocationStore({ client: client(), maxAge: false, maxRecords: false, maxSize: "1TB" })
+    await size.create(invocation("small", 2, "running", 50))
+    await settled(size)
+    expect(await free()).toBeLessThan(remaining - 100)
   })
 
   it("keeps the auto vacuum mode of an existing file", async () => {

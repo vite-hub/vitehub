@@ -1,6 +1,4 @@
 import { createClient } from "@libsql/client"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
 
@@ -8,6 +6,7 @@ import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 
 import type { AgentInvocationStore, AgentInvocationStoreCreateInput } from "../src/invocations.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const timestamp = "2026-09-05T00:00:00.000Z"
 const record = (id: string, input: Partial<AgentInvocationStoreCreateInput> = {}): AgentInvocationStoreCreateInput => ({
@@ -20,7 +19,7 @@ const observation = (sequence: number, text = "") => ({
 const limits = (maxCount = 512, maxBytes = 1_000_000) => ({ maxCount, maxBytes, maxStringLength: 1024 * 1024, flushTimeoutMs: 1000 })
 
 async function withStore(adapter: "memory" | "sqlite", run: (store: AgentInvocationStore, reopen: () => AgentInvocationStore) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-append-retention-"))
+  const directory = await tempDir("vitehub-append-retention-")
   const clients: ReturnType<typeof createClient>[] = []
   const memory = createMemoryAgentInvocationStore()
   const open = () => {
@@ -32,7 +31,6 @@ async function withStore(adapter: "memory" | "sqlite", run: (store: AgentInvocat
   try { await run(open(), open) }
   finally {
     clients.forEach(client => client.close())
-    await rm(directory, { recursive: true, force: true })
   }
 }
 it.each(["memory", "sqlite"] as const)("preserves accepted evidence under count and byte pressure in %s", async (adapter) => {

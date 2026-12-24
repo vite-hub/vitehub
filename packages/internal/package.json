@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
@@ -347,6 +352,11 @@
       "types": "./dist/invariant.d.ts",
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
+    },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
     },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",

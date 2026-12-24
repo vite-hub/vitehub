@@ -11,24 +11,22 @@ vi.mock("#vitehub/auth/definition", () => ({
 import authRoute, { resetAuth } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest as createAuthRequest, cookieHeader, memoryTables } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 const credentials = { email: "owner@example.com", password: "correct-horse-battery" }
 
 function useDefinition(runtime: { secret?: string } = { secret }): void {
-  const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
   definition.current = defineFixedAuth({
     emailAndPassword: { enabled: true },
-    database: memoryAdapter(db),
+    database: memoryAdapter(memoryTables()),
     ...runtime,
   })
 }
 
 function authRequest(path: string, body?: unknown, headers: Record<string, string> = {}): Request {
-  return new Request(`${origin}/api/auth/${path}`, body === undefined
-    ? { headers }
-    : { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" })
+  return createAuthRequest(origin, path, body, headers)
 }
 
 function nitroRequest(request: Request, env?: Record<string, unknown>): Request {
@@ -51,7 +49,7 @@ describe("Auth route", () => {
     expect((await authRoute.fetch(authRequest("sign-up/email", { ...credentials, name: "Owner" }))).status).toBe(200)
     const signIn = await authRoute.fetch(authRequest("sign-in/email", credentials))
     expect(signIn.status).toBe(200)
-    const cookie = signIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signIn)
 
     expect(await (await authRoute.fetch(authRequest("get-session"))).json()).toBeNull()
     expect(await (await authRoute.fetch(authRequest("get-session", undefined, { cookie }))).json()).toMatchObject({ user: { email: credentials.email } })
@@ -68,7 +66,7 @@ describe("Auth route", () => {
     ))
 
     expect(response.status).toBe(200)
-    const cookie = response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(response)
     const session = await authRoute.fetch(nitroRequest(authRequest("get-session", undefined, { cookie }), env))
     expect(await session.json()).toMatchObject({ user: { email: credentials.email } })
 

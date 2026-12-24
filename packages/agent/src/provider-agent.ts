@@ -47,7 +47,7 @@ import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
 import { addProviderSandboxSkills, assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "./internal/provider-skills.ts"
-import { sourceSkillMounts } from "./internal/source-skills.ts"
+import { inlineSourceSkills, sourceSkillMounts } from "./internal/source-skills.ts"
 import { assertProviderExecutionOptions, defaultAgentProviderPermissions } from "./internal/agent-driver.ts"
 import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-packages.ts"
 import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
@@ -78,6 +78,7 @@ import type {
   AgentAdapterRunContext,
   AgentProviderCredentialContext,
   AgentProviderStatus,
+  AgentProviderUsageLimits,
   AgentProviderCredentialResolver,
   AgentProviderReadinessCheck,
   AiGateway,
@@ -1211,18 +1212,31 @@ function providerReadinessCheck(value: unknown): AgentProviderReadinessCheck | u
   }
 }
 
-function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog = true): AgentProviderReadinessCheck | undefined {
+function scopeUsageWindow(window: AgentProviderUsageLimits["windows"][number]): AgentProviderUsageLimits["windows"][number] {
+  const model = window.id.startsWith("seven_day_") ? window.id.slice("seven_day_".length) : undefined
+  return model ? { ...window, model } : window
+}
+
+function windowAppliesToModel(window: AgentProviderUsageLimits["windows"][number], configuredModel: string | undefined): boolean {
+  if (!window.model || !configuredModel) return true
+  return `_${configuredModel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_`.includes(`_${window.model}_`)
+}
+
+function providerModelSlug(value: ProviderReadinessSnapshot, configuredModel: string | undefined): string | undefined {
+  if (!configuredModel || !Array.isArray(value.models)) return undefined
+  for (const model of value.models) {
+    if (!isRuntimeRecord(model) || typeof model.slug !== "string") continue
+    if (model.slug === configuredModel || (Array.isArray(model.aliases) && model.aliases.includes(configuredModel))) return model.slug
+  }
+}
+
+function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog: boolean, slug: string | undefined): AgentProviderReadinessCheck | undefined {
   if (!configuredModel) return undefined
   const explicit = providerReadinessCheck(value.modelCompatibility)
   if (explicit) return explicit
   if (!allowCatalog) return { status: "unknown", reason: "Provider does not report configured model compatibility." }
   if (!Array.isArray(value.models)) return { status: "unknown", reason: "Provider does not report configured model compatibility." }
-  const model = value.models.find(model => {
-    if (!isRuntimeRecord(model) || typeof model.slug !== "string") return false
-    if (model.slug === configuredModel) return true
-    return Array.isArray(model.aliases) && model.aliases.some(alias => alias === configuredModel)
-  })
-  return model
+  return slug
     ? { status: "ready" }
     : { status: "unavailable", reason: `Provider does not support configured model ${configuredModel}.` }
 }
@@ -1359,8 +1373,10 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     if (requirementCapture) missingCommands = await capturedProviderRequirements(requirementCapture)
     const requirementsUnknown = requirements.length > 0 && missingCommands === undefined
     const authenticated = snapshot.auth.status === "unknown" ? undefined : snapshot.auth.status === "authenticated"
-    const exhausted = snapshot.usageLimits?.windows.some(window => window.usedPercent >= 100)
-    const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined)
+    const usageWindows = snapshot.usageLimits?.windows.map(scopeUsageWindow)
+    const slug = options.gateway === undefined ? providerModelSlug(snapshot, options.model) : undefined
+    const exhausted = usageWindows?.some(window => window.usedPercent >= 100 && windowAppliesToModel(window, slug || options.model))
+    const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined, slug)
     const workspaceCapacity = providerReadinessCheck(snapshot.workspaceCapacity)
     const signalUnavailable = modelCompatibility?.status === "unavailable" || workspaceCapacity?.status === "unavailable"
     const signalUnknown = modelCompatibility?.status === "unknown" || modelCompatibility?.status === "unsupported"
@@ -1380,7 +1396,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       reason: missingCommands?.length ? `Driver commands are missing: ${missingCommands.join(", ")}.` : signalReason || (exhausted ? "Subscription quota is exhausted." : !snapshot.installed ? "Provider executable is unavailable." : authenticated === false ? "Provider is signed out." : unavailable ? `Provider status check failed${failureMessage ? `: ${failureMessage}` : "."}` : requirementsUnknown ? "Driver requirements could not be verified." : readiness === "unknown" ? "Provider readiness could not be fully verified." : "Reported subscription quota is available. Workspace spending limits are not reported by this provider probe."),
       ...(snapshot.usageLimits ? { usageLimits: {
         checkedAt: snapshot.usageLimits.checkedAt,
-        windows: snapshot.usageLimits.windows,
+        windows: usageWindows ?? [],
         ...(snapshot.usageLimits.unavailable ? { unavailable: { reason: snapshot.usageLimits.unavailable.reason } } : {}),
       } } : {}),
       ...(modelCompatibility ? { modelCompatibility } : {}),
@@ -1982,6 +1998,10 @@ function imageMediaTypeFromBytes(declared: string, bytes: Uint8Array): string {
   return declared.toLowerCase()
 }
 
+function isPdf(part: AttachmentPart): boolean {
+  return part.type === "file" && part.mediaType.toLowerCase() === "application/pdf"
+}
+
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
 async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<Uint8Array> {
@@ -2023,7 +2043,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   let remaining = maxBytes
   const resolved = new Map<AttachmentPart, Uint8Array>()
   for (const part of current) {
-    if (part.type !== "image") throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers currently support image attachments only." })
+    if (part.type !== "image" && !(provider === "claude-code" && isPdf(part))) throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers support image attachments only. Claude Code also supports PDF files." })
     const bytes = await attachmentBytes(part, remaining)
     remaining -= bytes.byteLength
     resolved.set(part, bytes)
@@ -2048,15 +2068,16 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   for (const part of [...history, ...current]) {
     const bytes = resolved.get(part)
     if (!bytes) continue
-    const mediaType = imageMediaTypeFromBytes(part.mediaType, bytes)
-    const inline = providerInlineImageMediaTypes.has(mediaType)
+    const pdf = isPdf(part)
+    const mediaType = pdf ? "application/pdf" : imageMediaTypeFromBytes(part.mediaType, bytes)
+    const inline = pdf || providerInlineImageMediaTypes.has(mediaType)
     const staged = { ...entry(part, currentParts.has(part) ? "current" : "history"), bytes: bytes.byteLength, mediaType }
     if (!inline && provider === "claude-code") {
       report.skipped.push({ ...staged, reason: "not-inline" })
       continue
     }
     const id = attachmentId(threadId)
-    const extension = imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
+    const extension = pdf ? ".pdf" : imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
     await writeFile(join(runtime.attachmentsDirectory, `${id}${extension}`), bytes)
     if (inline) report.sent.push(staged)
     else report.skipped.push({ ...staged, reason: "not-inline" })
@@ -2065,7 +2086,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       mimeType: mediaType,
       name: part.name || basename(`${id}${extension}`),
       sizeBytes: bytes.byteLength,
-      type: "image" as const,
+      type: pdf ? "file" as const : "image" as const,
     })
   }
   return attachments.length ? { attachments, report } : { report }
@@ -2940,7 +2961,7 @@ async function startProviderDriver<
   if (state.codexCredentialHome && providerEnvironmentOverrides?.CODEX_HOME !== undefined) {
     throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
   }
-  if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
+  if (options.provider === "codex" && (options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
     && providerEnvironmentOverrides?.[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })
   }
@@ -3179,8 +3200,9 @@ async function startProviderDriver<
     }
   }
   const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
+  const colocated = context.context.get(colocatedAgentSkillsContextKey)
   const providerSkills = await selectProviderSkills({
-    colocated: context.context.get(colocatedAgentSkillsContextKey),
+    colocated: ownsRoot ? colocated : { ...inlineSourceSkills(context.workspaceDefinition?.sources), ...(isRuntimeRecord(colocated) ? colocated : {}) },
     cwd: state.providerCwd,
     privateHome: privateHome !== undefined,
     provider: options.provider,
@@ -3236,7 +3258,9 @@ async function startProviderDriver<
   const environmentLaunchArgs = state.providerRuntimeEnvironment[codexLaunchArgsEnv]
   const composeEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
   const overrideLaunchArgs = isolated && !composeEnvironmentLaunchArgs && environmentLaunchArgs?.trim() ? environmentLaunchArgs : undefined
-  const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
+  const generatedLaunchArgs = options.provider === "codex"
+    ? codexLaunchArgs(options)
+    : options.provider === "claude-code" && options.reasoningEffort ? `--effort ${options.reasoningEffort}` : undefined
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
@@ -3377,8 +3401,8 @@ async function startProviderDriver<
     () => finalizeDeferredRuntime(state),
   )
   const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
-  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
-  if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
+  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
+  if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)

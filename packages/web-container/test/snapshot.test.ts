@@ -190,6 +190,20 @@ describe("snapshots", () => {
     expect(await fetchSnapshot(urls, options)).toEqual(data)
   })
 
+  it("only reads Cache Storage on request and still loads when access is denied", async () => {
+    const data = new Uint8Array([1, 2, 3])
+    const [part] = packSnapshot(data)
+    const get = vi.fn(() => { throw new DOMException("Access denied", "SecurityError") })
+    vi.stubGlobal("caches", undefined)
+    Object.defineProperty(globalThis, "caches", { configurable: true, get })
+    vi.stubGlobal("fetch", async () => new Response(part))
+    const urls = ["https://docs.test/a.0.bin"]
+    expect(await fetchSnapshot(urls)).toEqual(data)
+    expect(get).not.toHaveBeenCalled()
+    expect(await fetchSnapshot(urls, { cache: "app" })).toEqual(data)
+    expect(get).toHaveBeenCalledOnce()
+  })
+
   it.each(["match", "keys", "delete", "put"] as const)("loads the snapshot when Cache Storage %s() throws", async (method) => {
     const data = new Uint8Array(randomBytes(1000))
     const [part] = packSnapshot(data)
