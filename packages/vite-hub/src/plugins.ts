@@ -3,8 +3,7 @@ import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cac
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
-import { isPathInside } from "@vite-hub/internal/paths"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import frameworkPackageManifest from "../package.json" with { type: "json" }
@@ -47,6 +46,7 @@ import { agentTurnQueueOffVitePlugin } from "./agent-turn-queue-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
 import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
+import { installCloudflareLayout } from "./cloudflare-layout.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
@@ -935,15 +935,6 @@ function configureCloudflarePrerender(config: Record<string, unknown>): void {
   config.rollupConfig = rollupConfig
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
-function outputRelativeArgument(outputDir: string, file: string): string {
-  const path = relative(outputDir, file).replaceAll("\\", "/")
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
-}
-
 type ResolvedBuildConfig = {
   alias: ViteAlias[]
   conditions: string[]
@@ -1021,29 +1012,7 @@ function deploymentNitroModule(
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
-      const deployCommand = () => {
-        const { dir, serverDir } = nitro.options.output
-        const config = outputRelativeArgument(dir, join(serverDir, "wrangler.json"))
-        return `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
-      }
-      const original = nitro.options.commands.deploy
-      const generated = nitro.options.cloudflare.deployConfig !== false && !isDeployCommandOwned() ? deployCommand() : undefined
-      if (generated) nitro.options.commands.deploy = generated
-      let removeLayout: (() => void) | undefined
-      nitro.hooks.beforeEach(({ name }) => {
-        if (name !== "build:before") return
-        removeLayout?.()
-        removeLayout = nitro.hooks.hookOnce("build:before", () => {
-          const { output, rootDir } = nitro.options
-          if (isPathInside(output.publicDir, output.serverDir)) {
-            const dir = resolve(rootDir, plan.output.directory)
-            nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
-          }
-          if (generated && nitro.options.commands.deploy === generated) {
-            nitro.options.commands.deploy = nitro.options.cloudflare?.deployConfig === false ? original : deployCommand()
-          }
-        })
-      })
+      installCloudflareLayout(nitro, { directory: plan.output.directory, ownsDeploy: isDeployCommandOwned, sandboxTask: sandboxTaskRequested })
     }
     let serverPackages: DenoServerPackages | undefined
     if (plan.output.packaging === "deno-node-modules") {
