@@ -78,7 +78,7 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
         throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "does not forward stdin" })
       }
       writer = child.stdin.getWriter()
-      const drained = drainText(child.stderr, () => undefined)
+      const drained = drainText(child.stderr, () => undefined).catch((error: unknown) => transport.onerror?.(toError(error)))
       const process = child
       void readLines(process.stdout, (line) => {
         try {
@@ -93,7 +93,10 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
           await drained
           if (!closing) exit = `the process exited with status ${code}`
         })
-        .catch((error: unknown) => transport.onerror?.(toError(error)))
+        .catch((error: unknown) => {
+          void process.kill("KILL").catch(() => undefined)
+          transport.onerror?.(toError(error))
+        })
         .finally(() => transport.onclose?.())
     },
     async send(message) {
@@ -113,13 +116,17 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
 async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
   let buffer = ""
   await drainText(stream, (text) => {
-    buffer += text
-    let newline = buffer.indexOf("\n")
-    while (newline !== -1) {
-      const line = buffer.slice(0, newline).trim()
-      buffer = buffer.slice(newline + 1)
+    let start = 0
+    while (start < text.length) {
+      const newline = text.indexOf("\n", start)
+      const end = newline === -1 ? text.length : newline
+      if (buffer.length + end - start > 16 * 1024 * 1024) throw pluginDiagnostics.AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE()
+      buffer += text.slice(start, end)
+      if (newline === -1) return
+      const line = buffer.trim()
+      buffer = ""
       if (line) onLine(line)
-      newline = buffer.indexOf("\n")
+      start = newline + 1
     }
   })
   if (buffer.trim()) onLine(buffer.trim())

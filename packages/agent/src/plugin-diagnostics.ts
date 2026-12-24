@@ -24,6 +24,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
     },
+    AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE: {
+      why: "[vitehub] A plugin MCP server wrote more than 16 Mi UTF-16 code units on one line.",
+      fix: "Send one JSON-RPC message per line and reduce the size of each response.",
+    },
     AGENT_PLUGIN_MCP_ORIGIN_REFUSED: {
       why: ({ from, kind, to }: { from: string, kind: string, to: string }) => `[vitehub] Refused a cross-origin ${kind} from ${from} to ${to}: configured headers stay on the origin of the server URL.`,
       fix: "Set the `url` of the MCP server in the `mcp.json` of the plugin to the origin that serves it, so that no request or redirect leaves that origin.",
