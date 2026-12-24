@@ -316,6 +316,16 @@ describe("vitehub content check --dir", () => {
     expect(failed.stdout).toContain("hello.md:8  error  CONTENT_R0062  /blog/hello links to /blog/api/feed")
   })
 
+  it.each([
+    ["Use $$", "%s · X"],
+    ["Use $$", "%s %s"],
+    ["Pandas", "%s and %s"],
+  ])("counts the rendered title for %s with template %s", async (title, template) => {
+    const root = await folder({ "posts/guide.md": page(title) })
+    const result = await cli(root, ["--dir", "posts", "--title-template", template, "--json"])
+    expect(JSON.parse(result.stdout)).toMatchObject({ sources: [{ pages: 1 }], errors: 0, warnings: 0 })
+  })
+
   it("rejects local options without --dir, and a folder that does not exist", async () => {
     const root = await folder({})
     expect(await cli(root, ["--schema", "schema.json"])).toMatchObject({ code: 1, stderr: expect.stringContaining("need --dir") })
