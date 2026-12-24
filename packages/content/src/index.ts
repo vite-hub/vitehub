@@ -637,7 +637,11 @@ export function defineContent<
 export function defineContent<
   const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
   const TCollections extends ContentCollections = {},
->(options?: DefineContentOptions<TPlugins, TCollections>): ContentRequestRuntime<TPlugins, TCollections>
+>(options?: DefineContentOptions<TPlugins, TCollections> & { tenants?: undefined }): ContentRequestRuntime<TPlugins, TCollections>
+export function defineContent<
+  const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
+  const TCollections extends ContentCollections = {},
+>(options?: DefineContentOptions<TPlugins, TCollections>): ContentRequestRuntime<TPlugins, TCollections> | ContentTenantRoot<TPlugins, TCollections>
 export function defineContent<
   const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
   const TCollections extends ContentCollections = {},
@@ -786,7 +790,11 @@ export function defineContent<
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links
    * keep, such as a signed-link token.
    */
-  const refScope = createRequestScope<{ target: ContentSourceRef, preview: ContentSourcePreview, view: ComarkContent, query?: string }>(previews !== false)
+  const refScope = createRequestScope<{ tenant: string | null, target: ContentSourceRef, preview: ContentSourcePreview, view: ComarkContent, query?: string }>(previews !== false)
+  function activeRef() {
+    const active = refScope.getStore()
+    return active && active.tenant === tenantRequests.current() ? active : undefined
+  }
   const createCollections = collectionEntries[0] && documentsRuntimeOf(collectionEntries[0][1])
   const collectionsOptions: ContentCollectionsOptions = {
     workspace: workspace!,
@@ -853,7 +861,7 @@ export function defineContent<
       const draft = documentsRuntime !== undefined && preview.active() && previewing(tenantRequests.require())
       await current.sync(draft ? "draft" : "published")
       const base = draft ? current.draft() : current.hub
-      const active = refScope.getStore()
+      const active = activeRef()
       if (!active) return await method(base, ...args)
       const result = await heads.read(active.target, view => method(viewHub(base, view), ...args))
       return rewrite ? await rewrite(result, active.preview.prefix, active.query) : result
@@ -861,7 +869,7 @@ export function defineContent<
   }
   /** The hub of a synchronous read: the commit view of a preview request, else the published hub. */
   function previewHub(): ContentHub<ComarkContent[]> {
-    const view = refScope.getStore()?.view
+    const view = activeRef()?.view
     return view ? viewHub(hubs().hub, view) : hubs().hub
   }
   function requireDocuments(): ContentCollectionsRuntime {
@@ -1230,7 +1238,7 @@ export function defineContent<
       const repo: unknown = typeof fingerprint === "object" && fingerprint !== null ? Reflect.get(fingerprint, "repo") : undefined
       return { source: name, repo: String(repo), sha: view.sha, pull: view.pull!, access, expiresAt: signed?.expiresAt ?? null, pages }
     },
-    current: () => refScope.getStore()?.preview ?? null,
+    current: () => activeRef()?.preview ?? null,
     async route(request, next, options = {}) {
       const url = new URL(request.url)
       const parsed = previews === false ? null : parseContentPreviewPath(url.pathname)
@@ -1266,7 +1274,7 @@ export function defineContent<
       const page = new URL(url)
       page.pathname = parsed.path
       const query = previewLinkQuery(request.url, access.reason)
-      const response = await heads.read(target, async view => await refScope.run({ target, preview: current, view, ...(query ? { query } : {}) }, async () => await next(requestWithUrl(request, page.href))))
+      const response = await heads.read(target, async view => await refScope.run({ tenant: tenantRequests.require(), target, preview: current, view, ...(query ? { query } : {}) }, async () => await next(requestWithUrl(request, page.href))))
       return previewResponse(response, current, access.reason, request.url, gated)
     },
   }
@@ -1340,7 +1348,7 @@ export function defineContent<
       })])
     },
     getSource: (name = "default") => {
-      const view = refScope.getStore()?.view
+      const view = activeRef()?.view
       return (view?.name === name ? view : hubs().hub.instances.find(instance => instance.name === name))?.getSource(name)
     },
     cache: {

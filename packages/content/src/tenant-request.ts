@@ -74,7 +74,7 @@ export async function serveContentTenant<TResult>(content: ContentHost<ContentRe
 /** Create the tenant scope of one Content runtime. `enabled` is false when no read can depend on a tenant. */
 export function createContentTenantRequests(tenants: true | ContentTenantsOptions | undefined, enabled: boolean): ContentTenantRequests {
   const resolve = tenants === undefined || tenants === true ? undefined : tenants.resolve
-  const scope = createRequestScope<{ tenant: string | null }>(enabled)
+  const scope = createRequestScope<{ tenant: string | null, requestTenant: string | null | undefined }>(enabled)
   const resolved = new WeakMap<Request, Promise<string | null>>()
   const current = () => scope.getStore()
   function tenantOf(request: Request, resolve: NonNullable<ContentTenantsOptions["resolve"]>): Promise<string | null> {
@@ -89,13 +89,14 @@ export function createContentTenantRequests(tenants: true | ContentTenantsOption
     resolves: resolve !== undefined,
     async run(request, callback) {
       if (!resolve || current()) return await callback()
-      return await scope.run({ tenant: await tenantOf(request, resolve) }, callback)
+      const tenant = await tenantOf(request, resolve)
+      return await scope.run({ tenant, requestTenant: tenant }, callback)
     },
     // SAFETY: The scope runs the callback synchronously and returns what it returns.
-    bind: (tenant, callback) => scope.run({ tenant }, callback) as ReturnType<typeof callback>,
+    bind: (tenant, callback) => scope.run({ tenant, requestTenant: current()?.requestTenant }, callback) as ReturnType<typeof callback>,
     async forRequest(request) {
-      const state = current()
-      if (state) return state.tenant
+      const requestTenant = current()?.requestTenant
+      if (requestTenant !== undefined) return requestTenant
       if (resolve) return await tenantOf(request, resolve)
       if (tenants === undefined) return null
       throw contentErrorDiagnostics.CONTENT_TENANT_REQUIRED({})

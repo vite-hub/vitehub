@@ -198,6 +198,21 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await content.forRequest(at("a"))).toBe(content.tenant("a"))
   })
 
+  it("requires a binding when the options type leaves tenants optional", () => {
+    const create = (options: NonNullable<Parameters<typeof defineContent>[0]>) => defineContent(options)
+    expectTypeOf<ReturnType<typeof create>>().not.toHaveProperty("list")
+  })
+
+  it("keeps the request tenant during a plugin read bound to another tenant", async () => {
+    const request = at("a")
+    const identity = defineContentPlugin(() => ({ name: "identity", setup: () => ({ requestTenant: async () => (await content.forRequest(request)).tenant }) }))
+    const content: Awaited<ReturnType<typeof setup>> = await setup({ plugins: [identity()] })
+    const read: unknown = Reflect.get(content.tenant("b"), "requestTenant")
+    if (!(read instanceof Function)) throw new Error("Missing requestTenant plugin method")
+    expect(await served(content, request, () => read())).toBe("a")
+    expect(await read()).toBe("a")
+  })
+
   it("resolves the tenant once for each request, and keeps the tenant of the request that ViteHub serves", async () => {
     const resolve = vi.fn(({ request }: { request: Request }) => site(request))
     const workspace = await historyWorkspace(cleanup)
