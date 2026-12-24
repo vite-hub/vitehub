@@ -113,7 +113,8 @@ describe("vite dev for a framework that owns its server", () => {
   })
 
   it("sends the first bytes of a page before the rest", { timeout: 120_000 }, async () => {
-    const received = Promise.withResolvers<void>()
+    let release!: () => void
+    const received = new Promise<void>(resolve => (release = resolve))
     let timedOut = false
     const framework: Plugin = {
       name: "stand-in-framework",
@@ -123,9 +124,9 @@ describe("vite dev for a framework that owns its server", () => {
           res.write("first-part")
           const timer = setTimeout(() => {
             timedOut = true
-            received.resolve()
+            release()
           }, 10_000)
-          await received.promise
+          await received
           clearTimeout(timer)
           res.end("second-part")
         })
@@ -136,7 +137,7 @@ describe("vite dev for a framework that owns its server", () => {
     const page = await ask("/stream")
     const reader = page.body!.getReader()
     const first = await reader.read()
-    received.resolve()
+    release()
     expect(timedOut, pinned.fetchNodeHandler).toBe(false)
     expect(first.done).toBe(false)
     const decoder = new TextDecoder()
