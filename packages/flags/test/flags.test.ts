@@ -398,6 +398,25 @@ describe("createFlagsState", () => {
     expect(state.values).toEqual(flags)
   })
 
+  it("returns a stored choice even when reconciliation fails", async () => {
+    const pending = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ flags: {}, signedIn: true }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const choice = state.choose("newEditor", true)
+    await state.refresh()
+    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      pending.resolve(Response.json({ flags: { newEditor: true }, signedIn: true }))
+      expect(await choice).toEqual([undefined, { flag: "newEditor", value: true }])
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: "FLAGS_REQUEST_FAILED" }))
+    }
+    finally {
+      report.mockRestore()
+    }
+  })
+
   it("applies a refresh that answers after a refused choice", async () => {
     const answers: Array<() => void> = []
     const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push(() => resolve(init?.method === "PUT"
@@ -477,6 +496,24 @@ describe("flags in Vue without a provided state", () => {
     await expect(refresh).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
     if (!loaded) next.resolve(answer)
     await switched
+    expect(state.values).toEqual({ newEditor: true })
+  })
+
+  it("reads again when a choice commits after a failed refresh and a subsequent read", async () => {
+    vi.stubGlobal("window", {})
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const pending = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ flags: { newEditor: false }, signedIn: true }))
+      .mockResolvedValueOnce(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    const state = vue.createFlagsState({ url: "/_vitehub/flags", fetch })
+    const choice = state.choose("newEditor", true)
+    await expect(vue.refreshFlags()).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    await state.refresh()
+    pending.resolve(Response.json({ flags: { newEditor: true, stale: true }, signedIn: true }))
+    await choice
     expect(state.values).toEqual({ newEditor: true })
   })
 

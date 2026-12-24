@@ -75,7 +75,7 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
   let started = 0
   let applied = 0
-  let invalidated = 0
+  let previousUserThrough = 0
   let completedChoices = 0
   const latest = async (send: () => Promise<Response>, kind: "choice" | "refresh" | "read"): Promise<ResultError | boolean> => {
     const ticket = ++started
@@ -91,7 +91,7 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
       if (kind === "refresh") reset(ticket)
       return payload
     }
-    if (ticket <= invalidated) return true
+    if (ticket <= previousUserThrough) return true
     const overlapsCompletedChoice = completedChoices !== choicesAtStart
     if (kind === "choice") completedChoices++
     if (ticket <= applied) return kind !== "choice"
@@ -107,7 +107,6 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   }
   const reset = (ticket = started) => {
     if (ticket < applied) return
-    invalidated = ticket
     applied = ticket
     for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
     state.personal = false
@@ -128,17 +127,21 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
     personal: options.initial?.personal ?? false,
     refresh: () => refresh("read"),
     async switchUser() {
+      previousUserThrough = started
       reset()
       await state.refresh()
     },
     async choose(name, value) {
-      let result = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
+      const result = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
         body: JSON.stringify({ value }),
         credentials: "same-origin",
         headers: { "accept": "application/json", "content-type": "application/json" },
         method: "PUT",
       }), "choice")
-      if (result === false) result = await read()
+      if (result === false) {
+        const error = await read()
+        if (error instanceof Error) console.error(error)
+      }
       return result instanceof Error ? [result, undefined] : [undefined, { flag: name, value }]
     },
   })
