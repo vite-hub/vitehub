@@ -49,7 +49,8 @@ function canonicalizeJson(value: unknown): unknown {
   return sorted
 }
 
-function isAnswerObject(value: object): boolean {
+function isAnswerObject(value: unknown): boolean {
+  if (!isRecord(value)) return false
   const prototype: unknown = Object.getPrototypeOf(value)
   return prototype === null || Object.getPrototypeOf(prototype) === null
 }

@@ -298,7 +298,7 @@ export function coerceFormFields(schema: StandardSchemaV1, values: Record<string
 
 export function isJsonValue(
   value: unknown,
-  isAllowedObject: (object: object) => boolean = isPlainRecord,
+  isAllowedObject: (candidate: unknown) => boolean = isPlainRecord,
   ancestors = new Set<object>(),
 ): boolean {
   if (value === null || typeof value === "string" || typeof value === "boolean") return true
@@ -313,6 +313,7 @@ export function isJsonValue(
 
 function jsonData<T>(value: T): { value: T } | undefined {
   try {
+    // SAFETY: The schema produced T, and isJsonValue checks its nested values before the JSON round trip.
     return isJsonValue(value) ? { value: JSON.parse(JSON.stringify(value)) as T } : undefined
   }
   catch {
