@@ -61,7 +61,7 @@ function expectOk<T>(result: Result<T, BlobErrorCode>): T {
   return data as T
 }
 
-export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { path?: typeof defaultPath, signedLinksReachable?: boolean } = {}): void {
+export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { path?: typeof defaultPath, signedLinksReachable?: boolean, signsContentType?: boolean } = {}): void {
   const path = options.path ?? defaultPath
   describe("round trips", () => {
     it.runIf(capabilities.createOnly && capabilities.ifMatch)("writes only when the condition holds", async () => {
@@ -118,7 +118,7 @@ export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: ()
     })
 
     it.runIf(capabilities.signPut && capabilities.signGet && options.signedLinksReachable !== false)("uploads and reads through signed links", async () => {
-      const put = expectOk(await storage().sign(path("signed.txt"), { contentType: "text/plain", expiresIn: 60, method: "PUT" }))
+      const put = expectOk(await storage().sign(path("signed.txt"), { contentType: options.signsContentType === false ? undefined : "text/plain", expiresIn: 60, method: "PUT" }))
       const uploaded = await fetch(put.url, { body: "signed body", headers: put.headers, method: "PUT" })
       expect(uploaded.ok).toBe(true)
       const get = expectOk(await storage().sign(path("signed.txt"), { expiresIn: 60, method: "GET" }))

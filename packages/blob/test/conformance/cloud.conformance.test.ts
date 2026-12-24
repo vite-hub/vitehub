@@ -14,7 +14,7 @@ import type { BlobDriverAdapter } from "../../src/types.ts"
 
 const { BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: connectionString, BLOB_CONFORMANCE_AZURE_CONTAINER: container = "vitehub-conformance", BLOB_CONFORMANCE_GCS_BUCKET: gcsBucket, BLOB_CONFORMANCE_S3_BUCKET: s3Bucket } = process.env
 
-function defineCloudStore(name: string, capabilities: BlobCapabilities, driver: BlobDriverAdapter<unknown> | undefined, options: { createBucket?: () => Promise<unknown>, signedLinksReachable?: boolean } = {}): void {
+function defineCloudStore(name: string, capabilities: BlobCapabilities, driver: BlobDriverAdapter<unknown> | undefined, options: { createBucket?: () => Promise<unknown>, signedLinksReachable?: boolean, signsContentType?: boolean } = {}): void {
   if (!driver) {
     describe.skip(name, () => {
       it("runs when the BLOB_CONFORMANCE_* variables of the provider point to a test bucket")
@@ -39,4 +39,5 @@ defineCloudStore("Google Cloud Storage", gcsCapabilities, gcsBucket ? createGcsD
 defineCloudStore("Azure Blob Storage", azureCapabilities, connectionString ? createAzureDriver({ connectionString, container, driver: "azure" }) : undefined, {
   createBucket: () => BlobServiceClient.fromConnectionString(connectionString!).getContainerClient(container).createIfNotExists(),
   signedLinksReachable: !connectionString?.includes("http://"),
+  signsContentType: false,
 })
