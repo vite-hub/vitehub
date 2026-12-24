@@ -21,6 +21,32 @@ icon: i-lucide-sliders-horizontal
 
 A build needs no key. On the dev server without a secret key, `checkout()` returns the local checkout page.
 
+## Use it with Better Auth subscriptions
+
+Payments takes one-time payments. For subscriptions, use the `stripe()` plugin of `@better-auth/stripe` in Auth. An app can use both.
+
+- Each one needs its own Stripe webhook endpoint: `/_vitehub/payments/webhook` for Payments, and `/api/auth/stripe/webhook` for the plugin, below the Auth Base Path.
+- Each endpoint has its own signing secret. `STRIPE_WEBHOOK_SECRET` belongs to Payments. Give the plugin another variable, such as `STRIPE_AUTH_WEBHOOK_SECRET`.
+- If both read the same secret, one endpoint answers 400 to every event, because the signature does not match.
+- Each one ignores the events of the other. Payments ignores sessions that it did not create, and the plugin ignores sessions that are not subscriptions.
+
+Declare the variables in [Env](/docs/auth/configure#runtime-options), such as `stripe.secretKey` from `STRIPE_SECRET_KEY` and `stripe.authWebhookSecret` from `STRIPE_AUTH_WEBHOOK_SECRET`. Then read them in the Auth callback:
+
+```ts [server/auth.ts]
+import { stripe } from '@better-auth/stripe'
+import Stripe from 'stripe'
+import { defineAuth } from 'vite-hub/auth'
+
+export default defineAuth(({ env }) => ({
+  plugins: [
+    stripe({
+      stripeClient: new Stripe(env.stripe.secretKey.unseal()),
+      stripeWebhookSecret: env.stripe.authWebhookSecret.unseal(),
+    }),
+  ],
+}))
+```
+
 ## onPaid
 
 `onPaid` receives the paid order with the fields of [`payments.get()`](/docs/payments/server-api). These are the fields that fulfilment usually reads:
