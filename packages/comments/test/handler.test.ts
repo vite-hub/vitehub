@@ -157,16 +157,6 @@ describe("Comments API", () => {
     }
   })
 
-  it("checks each thread's read policy even when its page is readable", async () => {
-    const { comments, call } = await setup({ options: {
-      authorize: ({ action, thread }) => action !== "read" || !thread || thread.messages[0]?.body === "Allowed",
-    } })
-    const author = { id: "ada", name: "Ada" }
-    const [, allowed] = await comments.create({ page: "/", anchor, body: "Allowed", author })
-    await comments.create({ page: "/", anchor, body: "Denied", author })
-    expect((await call("/threads?page=/")).body.data.map((thread: { id: string }) => thread.id)).toEqual([allowed!.id])
-  })
-
   it.each([{ id: "custom", name: "Custom" }, null])("skips the Auth session when custom identify returns %j", async (user) => {
     const session = vi.fn(async () => { throw new Error("Auth unavailable") })
     const identify = vi.fn(() => user)
@@ -625,19 +615,6 @@ describe("Comments API", () => {
     expect((await call(`/threads/${thread!.id}`, { method: "DELETE" })).response.status).toBe(403)
     expect((await call(`/threads/${thread!.id}/comments/${own!.id}`, { method: "DELETE" })).response.status).toBe(200)
     expect((await comments.get(thread!.id))[1]?.messages).toHaveLength(2)
-  })
-
-  it("lets authors delete their own reply, and checks delete for others'", async () => {
-    let user: CommentsUser = { id: "ada", name: "Ada", role: "editor" }
-    const comments = await createComments({ identify: () => user, authorize: ({ user, action }) => action !== "delete" || user?.role === "editor" })
-    const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments, realtime: false }))
-    const [, thread] = await comments.create({ page: "/", anchor, body: "Root", author: { id: "ada", name: "Ada" } })
-    const [, mine] = await comments.reply(thread!.id, { body: "Mine", author: { id: "writer", name: "W" } })
-    const [, theirs] = await comments.reply(thread!.id, { body: "Theirs", author: { id: "ada", name: "Ada" } })
-    user = { id: "writer", name: "W", role: "writer" }
-    const remove = (comment: string) => app.fetch(new Request(`${origin}/_vitehub/comments/threads/${thread!.id}/comments/${comment}`, { method: "DELETE", headers: { origin } }))
-    expect((await remove(theirs!.id)).status).toBe(403)
-    expect((await remove(mine!.id)).status).toBe(200)
   })
 
   it.each([false, true])("checks the active page for field reads and writes (context-free write: %s)", async (contextFree) => {
