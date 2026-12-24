@@ -5,6 +5,7 @@ export type { FlagsInput } from "./runtime.ts"
 export type {
   AnyFlag,
   BooleanFlag,
+  ChoiceFlagName,
   FlagContext,
   FlagExplanation,
   FlagName,
@@ -15,6 +16,7 @@ export type {
   FlagUser,
   FlagValue,
   FlagValues,
+  PublicChoiceFlagName,
   RegisteredFlags,
   ValuesFlag,
 } from "./types.ts"

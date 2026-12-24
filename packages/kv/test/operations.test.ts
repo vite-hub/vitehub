@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises"
 
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { createOperationRegistry, toOperationFailure } from "@vite-hub/internal/operations"
 import { toResponse } from "@vite-hub/runtime"
@@ -35,6 +35,7 @@ vi.mock("@vite-hub/kv", async () => await import("../src/index.ts"))
 afterAll(async () => {
   await rm(roots.base, { force: true, recursive: true })
 })
+afterEach(() => vi.restoreAllMocks())
 
 const registry = createOperationRegistry([{ operations: kvOperations }])
 const access = { mode: "local", sections: "all" } as const
@@ -102,60 +103,45 @@ describe("kv operations", () => {
     const has = vi.spyOn(kv, "has").mockResolvedValue([undefined, true])
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
     const del = vi.spyOn(kv, "delete").mockResolvedValue([undefined, undefined])
-    try {
-      expect(await run({ key: "", operation, ...(operation === "set" ? { value: "empty key" } : {}) })).toMatchObject({ status: 200, body: { key: "" } })
-      const storageCall = { get, has, set, delete: del }[operation]
-      expect(storageCall.mock.calls[0]?.[0]).toBe("")
-      expect((await run({ operation, ...(operation === "set" ? { value: "empty key" } : {}) })).status).toBe(400)
-    }
-    finally { get.mockRestore(); has.mockRestore(); set.mockRestore(); del.mockRestore() }
+    expect(await run({ key: "", operation, ...(operation === "set" ? { value: "empty key" } : {}) })).toMatchObject({ status: 200, body: { key: "" } })
+    const storageCall = { get, has, set, delete: del }[operation]
+    expect(storageCall.mock.calls[0]?.[0]).toBe("")
+    expect((await run({ operation, ...(operation === "set" ? { value: "empty key" } : {}) })).status).toBe(400)
   })
 
   it("returns large binary values through the inspection response without changing bytes", async () => {
     const source = Uint8Array.from({ length: 65_553 }, (_, index) => index % 256)
     const value = source.subarray(7, 65_544)
-    const get = vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
-    try {
-      expect(await run({ key: "binary", operation: "get" })).toEqual({
-        status: 200,
-        body: { found: true, key: "binary", store: "default", type: "bytes", encoding: "base64", value: Buffer.from(value).toString("base64") },
-      })
-    }
-    finally { get.mockRestore() }
+    vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
+    expect(await run({ key: "binary", operation: "get" })).toEqual({
+      status: 200,
+      body: { found: true, key: "binary", store: "default", type: "bytes", encoding: "base64", value: Buffer.from(value).toString("base64") },
+    })
   })
 
   it.each([undefined, new Map([["role", "admin"]]), Number.NaN, Number.POSITIVE_INFINITY, { nested: undefined }, [undefined], new Date("2026-01-01"), Object.assign(["entry"], { extra: "lost" }), Object.assign(["entry"], { [Symbol("extra")]: "lost" }), Object.defineProperty({}, "hidden", { value: "lost" })])("rejects native values that JSON would change: %j", async value => {
-    const get = vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
-    try {
-      expect(await run({ key: "native", operation: "get" })).toMatchObject({ status: 422, body: { error: { code: "KV_VALUE_UNSUPPORTED" } } })
-    }
-    finally { get.mockRestore() }
+    vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
+    expect(await run({ key: "native", operation: "get" })).toMatchObject({ status: 422, body: { error: { code: "KV_VALUE_UNSUPPORTED" } } })
   })
 
   it("represents native bigint values and rejects cyclic values with a protocol error", async () => {
     const get = vi.spyOn(kv, "get")
-    try {
-      get.mockResolvedValue([undefined, 9007199254740993n])
-      expect((await run({ key: "native", operation: "get" })).body).toMatchObject({ found: true, type: "bigint", value: "9007199254740993" })
-      expect((await run({ key: "native", operation: "get", preview: true })).body).toMatchObject({ editable: false, type: "bigint", value: "9007199254740993" })
-      get.mockResolvedValue([undefined, { nested: [42n] }])
-      expect((await run({ key: "native", operation: "get" })).body).toMatchObject({ value: { nested: ["42"] } })
-      const cyclic: { self?: unknown } = {}
-      cyclic.self = cyclic
-      get.mockResolvedValue([undefined, cyclic])
-      expect(await run({ key: "native", operation: "get" })).toMatchObject({ status: 422, body: { error: { code: "KV_VALUE_UNSUPPORTED" } } })
-    }
-    finally { get.mockRestore() }
+    get.mockResolvedValue([undefined, 9007199254740993n])
+    expect((await run({ key: "native", operation: "get" })).body).toMatchObject({ found: true, type: "bigint", value: "9007199254740993" })
+    expect((await run({ key: "native", operation: "get", preview: true })).body).toMatchObject({ editable: false, type: "bigint", value: "9007199254740993" })
+    get.mockResolvedValue([undefined, { nested: [42n] }])
+    expect((await run({ key: "native", operation: "get" })).body).toMatchObject({ value: { nested: ["42"] } })
+    const cyclic: { self?: unknown } = {}
+    cyclic.self = cyclic
+    get.mockResolvedValue([undefined, cyclic])
+    expect(await run({ key: "native", operation: "get" })).toMatchObject({ status: 422, body: { error: { code: "KV_VALUE_UNSUPPORTED" } } })
   })
 
   it("reports the effective Cloudflare TTL when fractional seconds are rounded", async () => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
-    try {
-      const response = await handle({ key: "fractional", operation: "set", ttl: 60.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
-      expect(set).toHaveBeenCalledWith("fractional", "x", { ttl: "61s" })
-      expect(await response.json()).toMatchObject({ ttl: 61, notice: expect.stringContaining("61 seconds") })
-    }
-    finally { set.mockRestore() }
+    const response = await handle({ key: "fractional", operation: "set", ttl: 60.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
+    expect(set).toHaveBeenCalledWith("fractional", "x", { ttl: "61s" })
+    expect(await response.json()).toMatchObject({ ttl: 61, notice: expect.stringContaining("61 seconds") })
   })
 
   it("lists stores in the Console order", () => {
@@ -203,12 +189,9 @@ describe("kv operations", () => {
 
   it("deletes an existing value despite a stale missing-key probe", async () => {
     expect((await run({ key: "stale-delete", operation: "set", value: "remove me" })).status).toBe(200)
-    const has = vi.spyOn(kv, "has").mockResolvedValue([undefined, false])
-    try {
-      expect((await run({ key: "stale-delete", operation: "delete" })).body).toEqual({ deleted: false, key: "stale-delete", store: "default" })
-      expect((await run({ key: "stale-delete", operation: "get" })).body).toMatchObject({ found: false })
-    }
-    finally { has.mockRestore() }
+    vi.spyOn(kv, "has").mockResolvedValue([undefined, false])
+    expect((await run({ key: "stale-delete", operation: "delete" })).body).toEqual({ deleted: false, key: "stale-delete", store: "default" })
+    expect((await run({ key: "stale-delete", operation: "get" })).body).toMatchObject({ found: false })
   })
 
   it("accepts fractional TTLs and rejects empty stores without mutating default storage", async () => {
@@ -219,23 +202,17 @@ describe("kv operations", () => {
 
   it.each([0.001, 0.5])("rejects sub-second Upstash TTL without writing: %s", async ttl => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
-    try {
-      const response = await handle({ key: "short", operation: "set", ttl, value: "x" }, [{ driver: "upstash", name: "default" }])
-      expect(response.status).toBe(400)
-      expect(await response.json()).toMatchObject({ error: { message: "Upstash TTL must be at least 1 second." } })
-      expect(set).not.toHaveBeenCalled()
-    }
-    finally { set.mockRestore() }
+    const response = await handle({ key: "short", operation: "set", ttl, value: "x" }, [{ driver: "upstash", name: "default" }])
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { message: "Upstash TTL must be at least 1 second." } })
+    expect(set).not.toHaveBeenCalled()
   })
 
   it("rounds fractional Upstash TTL before storage and reports the effective seconds", async () => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
-    try {
-      const response = await handle({ key: "rounded", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "upstash", name: "default" }])
-      expect(set).toHaveBeenCalledWith("rounded", "x", { ttl: "2s" })
-      expect(await response.json()).toMatchObject({ ttl: 2, notice: expect.stringContaining("2 seconds") })
-    }
-    finally { set.mockRestore() }
+    const response = await handle({ key: "rounded", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "upstash", name: "default" }])
+    expect(set).toHaveBeenCalledWith("rounded", "x", { ttl: "2s" })
+    expect(await response.json()).toMatchObject({ ttl: 2, notice: expect.stringContaining("2 seconds") })
   })
 
   it("refuses to write or delete the keys that ViteHub owns, and still reads them", async () => {
@@ -260,15 +237,10 @@ describe("kv operations", () => {
 
   it("clamps Cloudflare TTL before calling storage", async () => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
-    try {
-      const response = await handle({ key: "clamped", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
-      expect(response.status).toBe(200)
-      expect(set).toHaveBeenCalledWith("clamped", "x", { ttl: "60s" })
-      expect(await response.json()).toMatchObject({ ttl: 60, notice: expect.stringContaining("60 seconds") })
-    }
-    finally {
-      set.mockRestore()
-    }
+    const response = await handle({ key: "clamped", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
+    expect(response.status).toBe(200)
+    expect(set).toHaveBeenCalledWith("clamped", "x", { ttl: "60s" })
+    expect(await response.json()).toMatchObject({ ttl: 60, notice: expect.stringContaining("60 seconds") })
   })
 
   it("keeps named stores apart", async () => {

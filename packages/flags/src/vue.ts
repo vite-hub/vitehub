@@ -13,7 +13,7 @@ import { flagsErrors } from "./errors.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InjectionKey } from "vue"
-import type { FlagName, FlagValue, RegisteredFlags } from "./types.ts"
+import type { FlagValue, PublicChoiceFlagName, RegisteredFlags } from "./types.ts"
 
 /** The `public: true` flags of `server/flags.ts`. A value is `undefined` until the browser reads it. */
 export type PublicFlagValues = { readonly [K in keyof RegisteredFlags as RegisteredFlags[K] extends { public: true } ? K : never]?: FlagValue<RegisteredFlags[K]> }
@@ -30,6 +30,8 @@ export interface FlagsState {
   /** The values belong to the visitor. `false` after server rendering of a route that a cache can share. */
   personal: boolean
   refresh: () => Promise<void>
+  /** The signed-in user changed: drop the values of the previous user, ignore its pending requests, and read again. */
+  switchUser: () => Promise<void>
   choose: <V extends boolean | string | null>(name: string, value: V) => Promise<Result<{ flag: string, value: V }>>
 }
 
@@ -99,6 +101,12 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
       const error = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }))
       if (error) throw error
     },
+    async switchUser() {
+      applied = started
+      for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
+      state.personal = false
+      await state.refresh()
+    },
     async choose(name, value) {
       const error = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
         body: JSON.stringify({ value }),
@@ -113,6 +121,8 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   return state
 }
 
+declare const __VITEHUB_APP_BASE_URL__: string | undefined
+
 let browserState: FlagsState | undefined
 
 function currentState(): FlagsState | undefined {
@@ -120,7 +130,8 @@ function currentState(): FlagsState | undefined {
   if (provided) return provided
   if (!("window" in globalThis)) return undefined
   if (!browserState) {
-    browserState = createFlagsState({ url: "/_vitehub/flags" })
+    const base = typeof __VITEHUB_APP_BASE_URL__ === "undefined" ? "/" : __VITEHUB_APP_BASE_URL__
+    browserState = createFlagsState({ url: `${base.replace(/\/+$/, "")}/_vitehub/flags` })
     void browserState.refresh().catch((error: unknown) => console.error(error))
   }
   return browserState
@@ -144,7 +155,7 @@ export async function refreshFlags(): Promise<void> {
  * Store the visitor's own choice for a flag with `public: true` and `userChoice: true`, then read the flags again.
  * `null` clears it. It returns `[error, data]` with the codes of the server's `setFlagChoice()`.
  */
-export async function setFlagChoice<N extends FlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+export async function setFlagChoice<N extends PublicChoiceFlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
   const state = currentState()
   if (!state) return [flagsErrors.FLAGS_NOT_INSTALLED(), undefined]
   const [error] = await state.choose(name, value)
