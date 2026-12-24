@@ -76,16 +76,6 @@ interface PaymentsDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: PaymentsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: (context.serverDirs ?? serverDirs)?.slice() })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Payments in a ViteHub app: `server/payments.ts` that default-exports `definePayments()` gets the route
  * `POST <base>_vitehub/payments/webhook`, and its orders go to the `vitehub_payments` table of the default Database.
@@ -108,7 +98,8 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         const dirs = context.serverDirs ?? serverDirs
         if (!options.database || !usesPayments({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "paymentsPostgresSchema" : "paymentsSchema", module: imports.database },
           dialect,
