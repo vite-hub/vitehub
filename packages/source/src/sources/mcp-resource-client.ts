@@ -1,3 +1,7 @@
+/*
+ * This client negotiates MCP sessions and validates resource replies.
+ * It does not call tools or load the tool output validator.
+ */
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import {
   InitializeResultSchema,
@@ -6,6 +10,8 @@ import {
   ReadResourceResultSchema,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/sdk/types.js"
+
+import { sourceError } from "../core/errors.ts"
 
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
@@ -23,6 +29,12 @@ import type {
 type ResourceRequest = InitializeRequest | ListResourcesRequest | ReadResourceRequest
 type ResourceNotification = InitializedNotification | CancelledNotification | ProgressNotification
 
+const supportedInitializeResult = InitializeResultSchema.superRefine(({ protocolVersion }, ctx) => {
+  if (!SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
+    ctx.addIssue({ code: "custom", path: ["protocolVersion"], message: `Server's protocol version is not supported: ${protocolVersion}` })
+  }
+})
+
 export class McpResourceClient extends Protocol<ResourceRequest, ResourceNotification, EmptyResult> {
   private server?: InitializeResult
 
@@ -37,10 +49,7 @@ export class McpResourceClient extends Protocol<ResourceRequest, ResourceNotific
         capabilities: {},
         clientInfo: { name: "vitehub-source", version: "0.0.1" },
       },
-    }, InitializeResultSchema, options)
-    if (!SUPPORTED_PROTOCOL_VERSIONS.includes(result.protocolVersion)) {
-      throw new Error(`Server's protocol version is not supported: ${result.protocolVersion}`)
-    }
+    }, supportedInitializeResult, options)
     this.server = result
     transport.setProtocolVersion?.(result.protocolVersion)
     await this.notification({ method: "notifications/initialized" })
@@ -60,27 +69,27 @@ export class McpResourceClient extends Protocol<ResourceRequest, ResourceNotific
 
   protected assertCapabilityForMethod(method: ResourceRequest["method"]) {
     if (method !== "initialize" && !this.server?.capabilities.resources) {
-      throw new Error(`Server does not support resources (required for ${method})`)
+      throw sourceError(`Server does not support resources (required for ${method})`)
     }
   }
 
   protected assertNotificationCapability(method: string) {
     if (method !== "notifications/initialized" && method !== "notifications/cancelled" && method !== "notifications/progress") {
-      throw new Error(`Client does not support ${method}`)
+      throw sourceError(`Client does not support ${method}`)
     }
   }
 
   protected assertRequestHandlerCapability(method: string) {
-    if (method !== "ping") throw new Error(`Client does not support ${method}`)
+    if (method !== "ping") throw sourceError(`Client does not support ${method}`)
   }
 
   protected assertTaskCapability(method: string) {
     if (!this.server?.capabilities.tasks?.requests) {
-      throw new Error(`Server does not support task creation (required for ${method})`)
+      throw sourceError(`Server does not support task creation (required for ${method})`)
     }
   }
 
   protected assertTaskHandlerCapability(method: string) {
-    throw new Error(`Client does not support task creation (required for ${method})`)
+    throw sourceError(`Client does not support task creation (required for ${method})`)
   }
 }
