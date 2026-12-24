@@ -428,6 +428,10 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     measureLines();
     return () => {
       connected = false;
+      lookup++;
+      dismissed = undefined;
+      mentionCaret = undefined;
+      setMenu(null);
       lines?.disconnect();
       box?.removeEventListener(shakeEventName, onShake);
       document.removeEventListener("pointerdown", pointerDown, true);

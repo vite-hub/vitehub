@@ -474,6 +474,19 @@ describe("links and navigation", () => {
     expect(custom.core.actions.link(makeCommentThread(2, { subject: { id: "doc-1", kind: "doc" } }))).toBe("/docs/doc-1?c=2#top");
   });
 
+  it("keeps a consumed deep link closed across disconnected location updates", async () => {
+    const { core, view, stop } = await connected([pinned(1)], { options: { location: location("?comment=1") } });
+    core.sync.ready();
+    expect(view.openId).toBe("thread-1");
+    view.openId = null;
+    stop();
+    core.sync.location();
+    onTestFinished(core.connect());
+    await vi.waitFor(() => expect(view.status).toBe("ready"));
+    core.sync.ready();
+    expect(view.openId).toBeNull();
+  });
+
   it("opens the thread of the deep link one time, and again after the location changed", async () => {
     const { core, view } = await connected([pinned(1), pinned(2, { status: "resolved" })], { options: { location: location("?comment=2") } });
     view.filters.mine = true;

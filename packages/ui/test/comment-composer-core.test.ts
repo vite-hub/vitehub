@@ -167,6 +167,21 @@ describe("composer core: mentions", () => {
     expect(view.menu).toBeNull();
   });
 
+  it("ignores a mention lookup from a previous connection", async () => {
+    const pending = Promise.withResolvers<CommentUser[]>();
+    const { core, field, view } = setup({ search: () => () => pending.promise });
+    const stop = core.connect();
+    field.value = "@be";
+    field.setSelectionRange(3, 3);
+    core.retryLookup();
+    stop();
+    const disconnect = core.connect();
+    pending.resolve([ben]);
+    await pending.promise;
+    expect(view.menu).toBeNull();
+    disconnect();
+  });
+
   it("shows a failed lookup, and looks again on retry", async () => {
     const find = vi.fn<(query: string) => Promise<CommentUser[]>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([ben]);
     vi.spyOn(console, "warn").mockImplementation(() => {});

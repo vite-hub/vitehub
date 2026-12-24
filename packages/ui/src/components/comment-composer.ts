@@ -198,23 +198,29 @@ export const CommentComposer = defineComponent({
     const removeFile = (index: number) => composer.keepParts(fileParts.value.filter((_, at) => at !== index));
     const fileList = ({ files: list, remove }: { files: readonly FileUIPart[]; remove: (index: number) => void }) => {
       const images: CommentStackImage[] = [];
-      const others: Array<{ file: FileUIPart; index: number }> = [];
+      const others: Array<{ file: FileUIPart; index: number; key: string }> = [];
+      const indices = new Map<string, number>();
       list.forEach((file, index) => {
-        if (file.mediaType.startsWith("image/")) images.push({ key: file.url, name: file.filename ?? "Picture", url: file.url });
-        else others.push({ file, index });
+        const key = indices.has(file.url) ? `${file.url}#${index}` : file.url;
+        indices.set(key, index);
+        if (file.mediaType.startsWith("image/")) images.push({ key, name: file.filename ?? "Picture", url: file.url });
+        else others.push({ file, index, key });
       });
       return [
         h(CommentImageStack, {
           disabled: props.busy,
           images,
-          onRemove: (key: string) => remove(list.findIndex((file) => file.url === key)),
+          onRemove: (key: string) => {
+            const index = indices.get(key);
+            if (index !== undefined) remove(index);
+          },
           origin: composer.takeOrigin,
           previewImage: props.previewImage,
         }),
         others.length > 0
           ? h(AttachmentGroup, { "data-slot": "prompt-input-attachments" }, () =>
-              others.map(({ file, index }) =>
-                h(Attachment, { key: file.url, size: "xs" }, () => [
+              others.map(({ file, index, key }) =>
+                h(Attachment, { key, size: "xs" }, () => [
                   h(AttachmentMedia, { kind: "icon" }, () => h(ViteHubIcon, { name: icons.value.file })),
                   h(AttachmentContent, () => h(AttachmentTitle, () => file.filename ?? file.mediaType)),
                   h(AttachmentActions, () =>

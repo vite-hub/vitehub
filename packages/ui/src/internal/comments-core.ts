@@ -526,6 +526,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     open(thread, { scroll: true });
   }
   function locationChanged(): void {
+    if (!live) return;
     deepLinked = false;
     applyDeepLink();
   }
