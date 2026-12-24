@@ -214,6 +214,12 @@ describe("feature catalog", () => {
     expect(featureSupport("analytics", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
   })
 
+  it("registers Push as an opt-in feature that keeps subscriptions in the Database", () => {
+    expect(features.push.enabledByDefault).toBe(false)
+    expect(features.push.packages).toEqual(["@vite-hub/push"])
+    expect(featureSupport("push", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
+  })
+
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
     expect(features.compress.enabledByDefault).toBe(false)
     expect(features.compress.packages).toEqual(["@vite-hub/compress"])

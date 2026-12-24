@@ -141,6 +141,8 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/kv", "kv"],
     ["vite-hub/markdown-template", "markdown-template"],
     ["/app/server/emails/welcome.template.md", "markdown-template"],
+    ["vite-hub/push", "push"],
+    ["vite-hub/push/client", "push"],
     ["vite-hub/queue", "queue"],
     ["vite-hub/rate-limit", "rateLimit"],
     ["vite-hub/sandbox/task", "sandbox"],

@@ -22,6 +22,7 @@ export const serverPrimitiveSections = [
   "kv",
   "logs",
   "mcp",
+  "push",
   "queue",
   "rate-limit",
   "realtime",

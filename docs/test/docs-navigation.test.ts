@@ -56,7 +56,7 @@ describe("docs product navigation", () => {
       Data: ["kv", "database", "blob", "sync", "device"],
       Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
       Access: ["auth", "env", "connections", "forge", "rate-limit"],
-      Messaging: ["email", "channels", "webhooks", "realtime"],
+      Messaging: ["email", "push", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
       "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "analytics", "guides", "bundle", "compress", "codemods", "web-container"],

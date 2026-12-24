@@ -42,6 +42,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | `mcp` | MCP server |
 | `markdown-template` | Markdown templates |
 | `presets` | Agent presets |
+| `push` | Push |
 | `queue` | Queue |
 | `rate-limit` | Rate Limit |
 | `realtime` | Realtime |

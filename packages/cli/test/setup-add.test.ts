@@ -794,7 +794,7 @@ describe("vitehub add", () => {
         ...(id === "console" ? ["--option", "console.auth=false"] : []),
         ...(id === "i18n" ? ["--option", 'i18n.locales=["en","es"]'] : []),
         ...(id === "mcp" ? ["--option", "mcp.auth=false"] : []),
-        ...(featureSupport("database", host).level === "explicit" && ["analytics", "comments", "connections"].includes(id) ? ["--option", "database.connection.url=libsql://example.com"] : []),
+        ...(featureSupport("database", host).level === "explicit" && ["analytics", "comments", "connections", "push"].includes(id) ? ["--option", "database.connection.url=libsql://example.com"] : []),
       ]
 
       const first = await add([id, ...options, "--no-install", "--yes"], root)

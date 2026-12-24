@@ -425,6 +425,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-channels",
   },
   {
+    id: "push",
+    name: "Push",
+    description: "Web Push notifications",
+    text: "Notify the devices of a user",
+    to: "/docs/push",
+    icon: "i-vitehub-push",
+  },
+  {
     id: "email",
     name: "Email",
     description: "Transactional email",
@@ -535,10 +543,11 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
-  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
+  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks"] },
+  { label: "Messages", ids: ["email", "push", "channels", "realtime"] },
   { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms", "analytics"] },
-  { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
-  { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
+  { label: "Agents", ids: ["agent", "gateways", "choices", "mcp", "ui"] },
+  { label: "Content", ids: ["content", "source", "cms", "i18n", "comments"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },
 ];
 

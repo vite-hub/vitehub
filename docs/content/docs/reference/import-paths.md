@@ -169,6 +169,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
+| `vite-hub/push` | [`push`](/docs/push/server-api) sends notifications from the server, and `createPush()` does so in a script or a test. Re-exports `@vite-hub/push`. |
+| `vite-hub/push/client` | [`push`](/docs/push/client) turns the notifications of a browser on and off. Re-exports `@vite-hub/push/client`. |
+| `vite-hub/push/database` | The Push tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/push/database`. |
+| `vite-hub/push/runtime` | The browser routes and the server setup that generated files import. Re-exports `@vite-hub/push/runtime`. |
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
@@ -280,6 +284,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/email/vite` | The plugin that `vitehub({ email })` adds. It sets up one built-in Email provider and its runtime binding. |
 | `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
 | `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
+| `@vite-hub/push/vite` | The plugin that `vitehub({ push })` adds. It adds the Push tables, the browser routes, and the service worker. |
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |

@@ -201,6 +201,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`publicUrl\` must be an http or https origin without a path, but it is ${value}.`,
       fix: "Set `vitehub({ publicUrl })` to an origin such as `https://shop.example.com`, with no path, query, or user name.",
     },
+    VITE_HUB_PUSH_DATABASE_OFF: {
+      why: "Push keeps its subscriptions and keys in the default Database, but `database` is `false` in `vitehub()`.",
+      fix: "Remove `database: false`, or remove `push`.",
+    },
     VITE_HUB_R0120: withFix("Remove `dataDir` from `vitehub()`, or set `host: \"node\"`. Other hosts keep data in remote stores."),
     VITE_HUB_R0121: withFix("Set `dataDir` in `vitehub()` to a directory path, such as `dataDir: \"/var/lib/shop\"`, or remove it."),
     VITE_HUB_R0124: withFix("Remove `database: false` from `vitehub()`, or set `connections: false`."),

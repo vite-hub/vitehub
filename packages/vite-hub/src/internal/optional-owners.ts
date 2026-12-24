@@ -51,6 +51,7 @@ export const optionalFeaturePackages = {
   "markdown-template": ["@vite-hub/markdown-template"],
   "mcp": features.mcp.packages,
   "presets": ["@vite-hub/presets", "@vite-hub/agent"],
+  "push": features.push.packages,
   "queue": features.queue.packages,
   "rateLimit": features.rateLimit.packages,
   "realtime": features.realtime.packages,

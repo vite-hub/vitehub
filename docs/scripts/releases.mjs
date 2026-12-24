@@ -35,6 +35,7 @@ export const VALID_PRIMITIVES = [
   "markdown-template",
   "mcp",
   "presets",
+  "push",
   "queue",
   "rate-limit",
   "realtime",

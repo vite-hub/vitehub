@@ -342,6 +342,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Evlog runs in the Nitro output of the selected host.",
       "Evlog",
     )),
+    featureRow("push", "Web Push notifications", cell(
+      "package",
+      "Keeps subscriptions and keys in the default Database of the app.",
+      "Host database",
+    )),
   ],
 };
 

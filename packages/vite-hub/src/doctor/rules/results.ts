@@ -5,7 +5,7 @@ import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, parentOf, rea
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics, scriptMeta } from "../diagnostics.ts"
 
-type HandleKind = "analytics" | "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
+type HandleKind = "analytics" | "kv" | "blob" | "media" | "email" | "push" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
 
 const tupleMethods: Record<HandleKind, Set<string>> = {
   analytics: new Set(["funnel", "query"]),
@@ -14,6 +14,7 @@ const tupleMethods: Record<HandleKind, Set<string>> = {
   media: new Set(["createFolder", "get", "handleUpload", "list", "move", "moveFolder", "put", "remove", "removeFolder", "replaceCrop", "update", "variants"]),
   email: new Set(["send"]),
   channel: new Set(["send"]),
+  push: new Set(["publicKey", "remove", "save", "send"]),
   queueClient: new Set(["send", "sendBatch"]),
   gateway: new Set(["ask"]),
   translations: new Set(["list", "missing", "save"]),
@@ -35,6 +36,7 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (reference.module === "blob" && reference.name === "blob") return "blob"
     if (reference.module === "analytics" && reference.name === "analytics") return "analytics"
     if (reference.module === "email" && reference.name === "email") return "email"
+    if (reference.module === "push" && reference.name === "push") return "push"
   }
   if (reference?.module === "blob" && reference.name === "blob" && reference.path.length === 1 && reference.path[0] === "media") return "media"
   if (isNodeType(target, "MemberExpression") && target.computed !== true && isIdentifier(target.property, "media")) {

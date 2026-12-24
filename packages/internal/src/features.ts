@@ -22,6 +22,7 @@ export const featureConfigKeys = [
   "kv",
   "mcp",
   "observability",
+  "push",
   "queue",
   "rateLimit",
   "realtime",
@@ -561,6 +562,15 @@ export default defineForm({
     packages: ["evlog"],
     summary: "Request logs through Evlog, the logs that the Console reads, and Agent telemetry with a service name.",
     title: "Observability",
+  },
+  push: {
+    docs: "/docs/push",
+    hosts: everywhere("database", "Database", "Keeps the subscriptions and the VAPID keys in the Database of the app."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Push tables. The dev server applies it on start."],
+    packages: ["@vite-hub/push"],
+    summary: "Notifications to the browsers and native apps of a user with Web Push.",
+    title: "Push",
   },
   queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"

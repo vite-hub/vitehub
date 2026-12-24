@@ -172,6 +172,25 @@ export function withAnalytics(options: ViteHubOptions): ViteHubOptions {
   return options[driver] === undefined ? { ...options, [driver]: true } : options
 }
 
+/** Push keeps subscriptions and keys in the default Database, so it turns on `database`. `database: false` fails. */
+export function withPush(options: ViteHubOptions): ViteHubOptions {
+  if (!options.push) return options
+  if (options.database === false) throw viteHubErrorDiagnostics.VITE_HUB_PUSH_DATABASE_OFF()
+  return options.database === undefined ? { ...options, database: true } : options
+}
+
+/** What `hubPush()` needs to know of the app: whether it has Auth, and the `vite-hub` subpaths to import. */
+export function pushPluginOptions({ auth, env }: ViteHubOptions) {
+  return {
+    auth: Boolean(auth),
+    imports: {
+      database: "vite-hub/push/database",
+      env: env === false ? "vite-hub/env/server" : "#vitehub/env/server",
+      runtime: "vite-hub/push/runtime",
+    },
+  }
+}
+
 /**
  * Connections store grants and activity in the default Database, so they enable `database` when it is unset.
  * `database: false` with `connections` fails.

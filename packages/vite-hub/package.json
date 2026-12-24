@@ -782,6 +782,26 @@
       "import": "./dist/observability.js",
       "default": "./dist/observability.js"
     },
+    "./push": {
+      "types": "./dist/push.d.ts",
+      "import": "./dist/push.js",
+      "default": "./dist/push.js"
+    },
+    "./push/client": {
+      "types": "./dist/push/client.d.ts",
+      "import": "./dist/push/client.js",
+      "default": "./dist/push/client.js"
+    },
+    "./push/database": {
+      "types": "./dist/push/database.d.ts",
+      "import": "./dist/push/database.js",
+      "default": "./dist/push/database.js"
+    },
+    "./push/runtime": {
+      "types": "./dist/push/runtime.d.ts",
+      "import": "./dist/push/runtime.js",
+      "default": "./dist/push/runtime.js"
+    },
     "./queue": {
       "types": "./dist/queue.d.ts",
       "import": "./dist/queue.js",
@@ -1324,6 +1344,7 @@
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
+    "@vite-hub/push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
@@ -1415,6 +1436,7 @@
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
     "@vite-hub/presets": "workspace:*",
+    "@vite-hub/push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
@@ -1569,6 +1591,9 @@
       "optional": true
     },
     "@vite-hub/presets": {
+      "optional": true
+    },
+    "@vite-hub/push": {
       "optional": true
     },
     "@vite-hub/queue": {

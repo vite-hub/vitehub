@@ -1,0 +1,104 @@
+import { isRecord } from "@vite-hub/internal/object"
+import { readBoundedText } from "@vite-hub/internal/runtime/bounded-body"
+import { memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
+import { resolvePublicUrl } from "@vite-hub/runtime"
+
+import { createPush, installedPush, installPush } from "./index.ts"
+import { pushTableNames } from "./table-names.ts"
+import { workerSource } from "./worker.ts"
+
+import type { CreatePushOptions, PushErrorCode, PushInstance, PushSubscriptionInput } from "./index.ts"
+import type { Result } from "@vite-hub/runtime"
+
+const maxBytes = 4096
+const policy = { limit: 60, window: "1m" }
+
+function contact(): string {
+  const url = resolvePublicUrl()
+  return url?.startsWith("https:") ? url : "mailto:push@example.com"
+}
+
+/** Puts the Push of the app in place, and lets Auth delete the subscriptions of a deleted user. */
+export function installAppPush(app: unknown, options: Omit<CreatePushOptions, "subject">): void {
+  const push = createPush({ ...options, subject: contact })
+  installPush(push)
+  registerViteHubUserData(app, {
+    owner: "push",
+    tables: [pushTableNames.pushSubscriptions],
+    async delete(user) {
+      const [error] = await push.remove({ user })
+      if (error) throw error
+    },
+  })
+}
+
+export interface PushHandlerOptions {
+  /** The signed-in user of a request, from Auth. */
+  session: (request: Request) => Promise<{ user: string, session: string } | Response | null>
+}
+
+function reply(status: number, body?: object): Response {
+  return new Response(body ? JSON.stringify(body) : null, { status, headers: { "cache-control": "no-store", ...body ? { "content-type": "application/json" } : {} } })
+}
+
+function sameOrigin(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site")
+  return (!site || site === "same-origin") && request.headers.get("origin") === applicationRequestOrigin(request)
+}
+
+function parseSubscription(text: string | undefined): PushSubscriptionInput | undefined {
+  let body: unknown
+  try {
+    body = JSON.parse(text ?? "")
+  }
+  catch {
+    return undefined
+  }
+  if (!isRecord(body) || typeof body.endpoint !== "string") return undefined
+  const { auth, p256dh } = isRecord(body.keys) ? body.keys : {}
+  return { endpoint: body.endpoint, keys: { p256dh: typeof p256dh === "string" ? p256dh : "", auth: typeof auth === "string" ? auth : "" } }
+}
+
+function answer<T>([error, data]: Result<T, PushErrorCode>, body: (data: T) => object | undefined = () => undefined): Response {
+  if (!error) {
+    // SAFETY: A result without an error holds the data.
+    const value = body(data as T)
+    return reply(value ? 200 : 204, value)
+  }
+  if (error.code === "PUSH_SUBSCRIPTION_INVALID") return reply(400)
+  console.error("[vitehub] Push could not answer a browser", error)
+  return reply(502)
+}
+
+async function write(request: Request, push: PushInstance, { session, user }: { user: string, session: string }): Promise<Response> {
+  const subscription = parseSubscription(await readBoundedText(request, maxBytes))
+  if (!subscription) return reply(400)
+  if (request.method === "DELETE") return answer(await push.removeEndpoint(subscription.endpoint, user))
+  if (new URL(request.url).pathname.endsWith("/status")) return answer(await push.has(subscription.endpoint, user), saved => ({ saved }))
+  return answer(await push.save(subscription, { user, session }))
+}
+
+/**
+ * The routes of the browser client below `<base>/_vitehub/push/`: `GET worker.js`, `GET subscription` for the public
+ * key, `POST` and `DELETE subscription`, and `POST status`. All but the worker need a signed-in user.
+ */
+export function createPushHandler(options: PushHandlerOptions): { fetch: (request: Request) => Promise<Response> } {
+  const limit = memoryClientRateLimit()
+  return {
+    async fetch(request) {
+      const read = request.method === "GET"
+      if (read && new URL(request.url).pathname.endsWith("/worker.js")) return new Response(workerSource, { headers: { "cache-control": "no-cache", "content-type": "text/javascript; charset=utf-8" } })
+      if (!read && !["DELETE", "POST"].includes(request.method)) return reply(405)
+      if (!read && !sameOrigin(request)) return reply(403)
+      const push = installedPush()
+      if (!push) return reply(503)
+      const owner = await options.session(request)
+      if (owner instanceof Response) return owner
+      if (!owner) return new URL(request.url).pathname.endsWith("/status") ? reply(200, { saved: false }) : reply(401)
+      if (!limit(owner.user, policy).allowed) return reply(429)
+      return read ? answer(await push.publicKey(), publicKey => ({ publicKey })) : await write(request, push, owner)
+    },
+  }
+}
