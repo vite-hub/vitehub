@@ -1919,9 +1919,10 @@ describe("defineAgent workspace option", () => {
 
   it("preserves stream result methods when wrapping workspace fallback streams", async () => {
     class StreamResult {
+      usage = Promise.resolve({ inputTokens: 7, outputTokens: 3 })
       fullStream = (async function* () {
         yield toolOutputAvailable("client.py:7: posthog_client = Posthog()")
-        yield { finishReason: "stop", type: "finish" }
+        yield { finishReason: "stop", type: "finish", totalUsage: { inputTokens: 7, outputTokens: 3 } }
       })()
 
       toUIMessageStream() {
@@ -1933,14 +1934,20 @@ describe("defineAgent workspace option", () => {
             if (typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text-delta" && typeof (part as { id?: unknown }).id !== "string") {
               throw new Error("AI SDK text deltas require an id")
             }
-            controller.enqueue(part)
+            controller.enqueue(part && typeof part === "object" && "type" in part && part.type === "finish" ? { type: "finish" } : part)
           },
         }))
       }
     }
     agentStream.mockResolvedValueOnce(new StreamResult())
 
-    const agent = docsModelAgent()
+    generateText.mockResolvedValueOnce({ text: "fallback answer", totalUsage: { inputTokens: 4, outputTokens: 2 } })
+    const finished = vi.fn()
+    const agent = withExplicitWorkspaceName(defineAgent({
+      workspace: {},
+      driver: { model: {} as never },
+      hooks: { "agent:finish": (event) => { finished(event.invocation.usage) } },
+    }), { workspace: "docs" })
 
     const stream = await streamAgentInline(agent, context(), { messages: [] }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const messages: unknown[] = []
@@ -1951,6 +1958,7 @@ describe("defineAgent workspace option", () => {
       messages.push(value)
     }
 
+    expect(finished.mock.calls[0]?.[0]?.usage).toMatchObject({ inputTokens: 11, outputTokens: 5 })
     expect(messages).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
   })
 

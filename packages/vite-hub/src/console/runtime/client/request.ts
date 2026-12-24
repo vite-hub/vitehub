@@ -141,7 +141,7 @@ const consoleRoutes: Record<string, ConsoleRoute> = {
   "channels/export": { booleans: { media: "true" }, operation: "conversations.export", strings: ["agent", "channel", "format", "thread"] },
   "channels/threads": { numbers: ["limit"], operation: "channels.threads", strings: ["agent", "channel", "cursor"] },
   "database": { numbers: ["limit", "offset"], operation: "databases.browse", strings: ["database", "direction", "search", "sort", "table"] },
-  "definitions": { operation: "definitions.list", strings: ["section"] },
+  "definitions": { operation: "definitions.list", strings: ["section", "tenant"] },
   "env": { operation: "env.get" },
   "invocation-capabilities": { operation: "invocations.capabilities", strings: ["agent"] },
   "invocations-usage": { operation: "invocations.usage", strings: ["agent", "cursor", "search", "status", "window"] },
@@ -211,7 +211,8 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     return { input, operation: "invocations.get" }
   }
   if (route === "documents" || route === "media") {
-    return { input: { action: first(call.query.action), ...(call.body === undefined ? {} : { body: call.body }), section: first(call.query.section) }, operation: `${route}.action` }
+    const tenant = route === "documents" ? first(call.query.tenant) : undefined
+    return { input: { action: first(call.query.action), ...(call.body === undefined ? {} : { body: call.body }), section: first(call.query.section), ...(tenant ? { tenant } : {}) }, operation: `${route}.action` }
   }
   if (route === "kv") {
     if (call.method === "POST") {

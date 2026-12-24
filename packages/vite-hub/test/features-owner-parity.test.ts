@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { readSetupProject, setupStatus } from "@vite-hub/cli/setup"
-import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons } from "@vite-hub/internal/build/suffix-definitions"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { featureHosts, featureIds, features, featureSupport } from "@vite-hub/internal/features"
 
@@ -41,7 +41,7 @@ describe("feature catalog parity with owner resolution", () => {
     const hosting = resolveDeploymentPlan(host).nitroPreset
     const support = featureSupport("workflow", host)
     if (support.level === "explicit") {
-      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(/workflow.driver/)
+      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(host === "aws-lambda" ? /AWS Lambda cannot persist Workflow runs/ : /workflow.driver/)
       return
     }
     expect(support.level).toBe("native")

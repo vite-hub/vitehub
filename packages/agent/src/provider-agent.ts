@@ -12,6 +12,9 @@ import type { ChatGPTGateway } from "@vite-hub/gateways"
 import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCallbackMetadata } from "./internal/provider-callback-metadata.ts"
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
+import { installCodexPlugins } from "./internal/codex-plugins.ts"
+import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
@@ -35,10 +38,11 @@ import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { formatRuntimeDiagnosticError, getViteHubErrorShape, normalizeExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
-import { driverHarness } from "./internal/driver-harness.ts"
+import { driverCommand, driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
@@ -137,6 +141,8 @@ export interface ProviderAgentAdapterOptions<
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
   isolated?: boolean
+  /** Codex only. Keys of `agentPlugins()` that Codex loads natively. See `CodexDriverOptions.plugins`. */
+  plugins?: string[]
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
   /** Called each time a Driver fails and the next one in `fallbacks` runs. */
@@ -601,9 +607,8 @@ async function materializeProviderLauncher(
   const sourcePath = join(root, "provider-launcher.mjs")
   const path = join(root, provider === "antigravity" ? "agy" : "provider-launcher")
   const diagnosticPath = join(root, "provider-launch-failure.json")
-  const shellArgument = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
   await writeFile(sourcePath, providerLauncherSource(launch, diagnosticPath, secretEnvironmentKeys, launchSecrets, cwd, requirementCapture, clientInfo, environmentKeys), { mode: 0o600 })
-  await writeFile(path, `#!/bin/sh\nexec ${shellArgument(process.execPath)} ${shellArgument(sourcePath)} "$@"\n`, { mode: 0o700 })
+  await writeFile(path, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(sourcePath)} "$@"\n`, { mode: 0o700 })
   return { diagnosticPath, path }
 }
 
@@ -1928,11 +1933,12 @@ async function resolveInstructions<
   const configured = await resolveAgentInstructions(options.instructions, metadataContext)
   const content = [
     configured,
-    context.instructions,
+    context.instructionParts?.template ?? context.instructions,
     resolveMessageChannelInstructions(context.context, context),
     agentOutputInstructions(context.output),
   ].map(value => value?.trim()).filter((value): value is string => Boolean(value)).join("\n\n")
-  return content ? await composeInstructionDocument(content, {
+  return content || context.instructionParts ? await composeInstructionDocument(content, {
+    literal: context.instructionParts?.literal,
     context: context.context.toJSON(),
     workspace: context.workspaceInstructionBindings,
   }) : undefined
@@ -3283,7 +3289,7 @@ async function startProviderDriver<
         ...(state.toolServer ? [`-c 'mcp_servers.vitehub-invocation.url=${JSON.stringify(state.toolServer.mcp.endpoint)}'`] : []),
         '-c \'mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"\'',
         '-c \'shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""\'',
-        `-c '${(`mcp_servers.vitehub-invocation.tools={${toolNames.map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
+        `-c ${shellQuote(`mcp_servers.vitehub-invocation.tools={${toolNames.map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`)}`,
       ]
       : []),
     ...(options.provider === "codex" && (options.launch !== undefined || capabilityEnvironment?.PATH || toolchainPath.length || providerEnvironmentOverrides?.PATH)
@@ -3291,7 +3297,25 @@ async function startProviderDriver<
       : []),
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
-  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs) : combinedLaunchArgs
+  const nativePlugins = isolated && !auxiliary && options.plugins?.length ? options.plugins : undefined
+  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
+  if (nativePlugins) {
+    if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+    const loaded = new Map(getLoadedPlugins(context.context).map(plugin => [plugin.key, plugin]))
+    await installCodexPlugins({
+      codex: driverCommand({ binaryPath: providerExecutable, commandPath: options.providerSettings?.commandPath }) ?? providerCommand,
+      cwd: state.providerCwd,
+      env: state.providerRuntimeEnvironment,
+      home: isolatedCodexHome,
+      signal: effectiveSignal,
+      stage: join(temporaryRoot.root, "codex-plugins"),
+      plugins: nativePlugins.map((key) => {
+        const plugin = loaded.get(key)
+        if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_NOT_LOADED({ plugin: key })
+        return plugin
+      }),
+    })
+  }
   if (options.provider === "claude-code"
     && materializeInstructions
     && typeof options.providerSettings?.launchArgs === "string"

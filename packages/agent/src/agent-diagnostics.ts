@@ -319,8 +319,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0569: withFix("Set route.resumable.owner to a function that returns the owner of the chat."),
     AGENT_R0570: withFix("Set route.resumable.scope to \"shared\" to keep streams in the database of the Agent journal, or to \"process\" when the chat runs in one process."),
     AGENT_R0571: withFix("Make route.resumable.owner() return a non-empty string, such as the user ID."),
-    AGENT_R0607: withFix("Point the client at the Agent Invocation Stream route of an app with the same vite-hub version."),
-    AGENT_R0608: withFix("Raise the stream timeout, such as vitehub agent dev --timeout 180000, or check why the Agent sent no events during that time."),
     AGENT_R0628: withFix("Set tablePrefix of the SQLite Agent Invocation store to start with a letter or underscore and have only letters, numbers, and underscores."),
     AGENT_R0629: withFix("Pass list() a limit that is a positive integer, such as 50. The maximum is 100."),
     AGENT_R0630: withFix("Pass list() search as a string, or remove it."),
@@ -1103,8 +1101,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that all instances using the State tables run the same ViteHub version. If a queue record was modified outside ViteHub, restore it from a known-good backup.",
     },
     AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: {
-      why: ({ host }: { host: "vercel" | "netlify" }) => `VITEHUB_AGENT_STATE_URL is not visible to this ${host === "vercel" ? "Vercel" : "Netlify"} build, and agent.providers.state sets no URL. If the deployed function also lacks it, Agent State fails with AGENT_R0893.`,
-      fix: ({ host }: { host: "vercel" | "netlify" }) => host === "netlify"
+      why: ({ host }: { host: "aws-lambda" | "vercel" | "netlify" }) => `VITEHUB_AGENT_STATE_URL is not visible to this ${host === "aws-lambda" ? "AWS Lambda" : host === "vercel" ? "Vercel" : "Netlify"} build, and agent.providers.state sets no URL. If the deployed function also lacks it, Agent State fails with AGENT_R0893.`,
+      fix: ({ host }: { host: "aws-lambda" | "vercel" | "netlify" }) => host === "aws-lambda"
+        ? "Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL in the Lambda function environment."
+        : host === "netlify"
         ? "Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL in the Netlify Functions scope for the target deploy context."
         : "Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL in the Vercel runtime environment for this deployment.",
     },

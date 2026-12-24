@@ -11,7 +11,7 @@ import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -24,8 +24,7 @@ import type { PnpmBuildsChange } from "./install.ts"
 import type { SetupConfigPatch, SetupProject } from "./project.ts"
 import type { SetupStatus } from "./status.ts"
 import { isRecord } from "@vite-hub/internal/object"
-
-export { shellQuote } from "./status.ts"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 
 export interface SetupAddArgs {
   features: FeatureId[]
@@ -66,7 +65,7 @@ export interface SetupAddPlan {
 const usage = "vitehub add <feature...> [--name <definition>] [--option <key=value>]... [--dry-run] [--yes] [--no-install] [--json]"
 
 const optionChoices: Partial<Record<string, { values: readonly [string, ...string[]], requires?: FeatureId }>> = {
-  "analytics.driver": { values: ["database", "kv", "posthog"] },
+  "analytics.driver": { values: ["database", "kv", "cloudflare", "plausible", "posthog", "umami"] },
   "cache.driver": { requires: "kv", values: ["kv"] },
   "email.driver": { values: ["resend", "posthog", "log"] },
   "kv.driver": { values: ["upstash"] },
@@ -216,7 +215,7 @@ function rerunCommand(args: SetupAddArgs, extra: SetupOptions = {}, extraFeature
     "vitehub add",
     ...ids,
     ...(args.name ? ["--name", args.name] : []),
-    ...options.flatMap(option => ["--option", shellQuote(option)]),
+    ...options.flatMap(option => ["--option", shellArgument(option)]),
     ...(args.install ? [] : ["--no-install"]),
     ...(args.dryRun ? ["--dry-run"] : ["--yes"]),
     ...(args.json ? ["--json"] : []),
@@ -391,7 +390,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       }
     }
     if (id === "cache" && isRecord(value) && value.driver !== undefined) {
-      const nativeDriver = { cloudflare: "cloudflare", deno: "deno-kv", netlify: undefined, node: "fs-lite", vercel: "vercel" }[host]
+      const nativeDriver = { "aws-lambda": undefined, cloudflare: "cloudflare", deno: "deno-kv", netlify: undefined, node: "fs-lite", vercel: "vercel" }[host]
       if (value.driver !== "kv" && value.driver !== nativeDriver) {
         throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail: `cache.driver must be ${nativeDriver ? `${nativeDriver} or ` : ""}kv on this host. ${support.detail}`, feature: id, host }), setupExitCodes.conflict)
       }

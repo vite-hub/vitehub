@@ -3,7 +3,7 @@ import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-ori
 import { parseUserAgent } from "@vite-hub/internal/runtime/user-agent"
 import { getStandardContext } from "@vite-hub/runtime"
 
-import type { AnalyticsEvent } from "./types.ts"
+import type { AnalyticsClient, AnalyticsEvent } from "./types.ts"
 
 /** What the browser knows about the page and the server cannot read from the request. */
 export interface AnalyticsPage {
@@ -47,11 +47,19 @@ export function requestOf(event: unknown): Request {
   return (request ?? event) as Request
 }
 
-/** The address and browser that tell one visitor from another. It goes only into the hash of the visitor. */
-export function visitorKey(request: Request): string {
+/** The address and browser that tell one visitor from another. */
+export function clientOf(request: Request): AnalyticsClient {
   const { runtime } = getStandardContext(request)
-  const address = runtime?.clientAddress ?? (runtime?.cloudflare ? request.headers.get("cf-connecting-ip") : undefined) ?? "unknown"
-  return [new URL(applicationRequestOrigin(request)).host, addressKey(address), request.headers.get("user-agent") ?? ""].join("\n")
+  return {
+    address: runtime?.clientAddress ?? (runtime?.cloudflare ? request.headers.get("cf-connecting-ip") : undefined) ?? undefined,
+    userAgent: request.headers.get("user-agent") ?? "",
+    host: new URL(applicationRequestOrigin(request)).host,
+  }
+}
+
+/** The text whose hash is the visitor. */
+export function visitorKey({ address = "unknown", host, userAgent }: AnalyticsClient): string {
+  return [host, addressKey(address), userAgent].join("\n")
 }
 
 /** The fields of an event that come from its request, and from `page` when the browser sent the event. */

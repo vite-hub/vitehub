@@ -24,6 +24,7 @@
       "@vite-hub/agent": ["../../packages/agent/src/index.ts"],
       "@vite-hub/agent/invocations": ["../../packages/agent/src/invocations/index.ts"],
       "@vite-hub/agent/react": ["../../packages/agent/dist/react.d.ts"],
+      "@vite-hub/auth/react": ["../../packages/auth/dist/react.d.ts"],
       "@vite-hub/agent/*": ["../../packages/agent/src/*"],
       "@vite-hub/auth": ["../../packages/auth/src/index.ts"],
       "@vite-hub/auth/*": ["../../packages/auth/src/*"],
@@ -89,10 +90,13 @@
     "node_modules",
     // Browser code of the Console's invocation views; tsconfig.console.json checks it with the DOM library.
     "src/console/runtime/components/invocation",
+    "src/console/runtime/client/download.ts",
     "src/console/ui.ts",
     "test/console-invocation-views",
     // Browser tests for the comments overlay, dialogs, and form controls, checked by tsconfig.console.json.
     "test/console-comment-thread-dismissal.test.ts",
+    "test/console-export-html.test.ts",
+    "test/console-document-editor.test.ts",
     "test/console-account-team-access.test.ts",
     "test/console-account-trash.test.ts",
     "test/console-first-team.test.ts",
@@ -105,6 +109,12 @@
     "test/console-app-pages.test.ts",
     "test/console-form-controls.test.ts",
     "test/console-database-browse.test.ts",
+    // The editor reads the DOM of Tiptap views. @types/react, which Auth's React hooks need, declares empty DOM interfaces here, so tsconfig.console.json checks it with the DOM library.
+    "src/console/runtime/client/editor.ts",
+    "src/console/runtime/client/editor-paste.ts",
+    "test/console-editor.test.ts",
+    "test/console-editor-paste.test.ts",
+    "test/console-markdown-editor.test.ts",
     // Runs the IndexedDB device of `@vite-hub/device`, also checked by tsconfig.console.json.
     "test/console-stored-boot.test.ts",
     // The page pill script, also checked by tsconfig.console.json.

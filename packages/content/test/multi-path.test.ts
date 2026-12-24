@@ -4,7 +4,7 @@ import { z } from "zod"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { documents, singleton } from "../src/collections.ts"
-import { defineContent } from "../src/index.ts"
+import { defineContent, type ContentRequestRuntime } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
@@ -267,7 +267,7 @@ describe("content.resolve()", () => {
     expect(warn.mock.calls[0]![0]).toContain("failed for document \"broken\"")
   })
 
-  async function counted(collections: () => Record<string, ReturnType<typeof documents>>, seed: (content: ReturnType<typeof defineContent>) => Promise<void>) {
+  async function counted(collections: () => Record<string, ReturnType<typeof documents>>, seed: (content: ContentRequestRuntime) => Promise<void>) {
     const reads: string[] = []
     const workspace = await createHistoryWorkspace({
       wrap(store) {

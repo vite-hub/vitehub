@@ -1815,6 +1815,14 @@ describe("Provider Agent Driver", () => {
       vi.unstubAllEnvs()
     })
 
+    it("keeps inherited plugins off when Codex generates a title", async () => {
+      const threadId = "thread-isolated-title"
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+      const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, { input: { prompt: "name the thread" } }))
+      await createProviderAgentAdapter({ provider: "codex", isolated: true, plugins: ["demo"] }).generate(auxiliary as never)
+      expect(connectHarness.mock.lastCall![0].settings?.launchArgs).toContain(codexConfigArg("features.plugins", "false"))
+    })
+
     it("gives Codex a private Home and turns off the host features", async () => {
       vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
       const { environment, settings, homeMode } = await launchIsolated("thread-isolated-codex-home")

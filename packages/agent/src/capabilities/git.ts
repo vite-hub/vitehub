@@ -1,3 +1,4 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import {
   defineCapability,
   normalizeMode,
@@ -19,7 +20,6 @@ import { forgeGitEnvironment, forgeGitScope } from "../internal/forge-access.ts"
 import {
   preparePullRequestCheckout,
   pullRequestCheckoutPlan,
-  shellQuote,
 } from "../internal/pull-request-checkout.ts"
 
 export type GitCapabilityToolPolicy = AgentToolPolicyDecision | ((context: AgentToolPolicyContext) => MaybePromise<AgentToolPolicyDecision>)
@@ -312,7 +312,7 @@ async function preparePullRequestGitSession(
 function gitCommandFromArgs(args: unknown): string | undefined {
   if (!Array.isArray(args) || !args.length || !args.every(arg => typeof arg === "string" && arg.length > 0)) return
   const words = args[0] === "git" ? args : ["git", ...args]
-  return words.map(word => /^[A-Za-z0-9_./:@%+=,-]+$/.test(word) ? word : shellQuote(word)).join(" ")
+  return words.map(shellArgument).join(" ")
 }
 
 function defaultGitCwd(context: GitToolContext): string | undefined {
