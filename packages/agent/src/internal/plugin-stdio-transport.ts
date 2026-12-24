@@ -1,0 +1,143 @@
+/*
+ * Starts plugin processes and speaks MCP over their stdio (Agent Plugins specification 1.1.0, sections 7.2.1 and 9).
+ *
+ * A plugin process runs through a `SandboxSession` with `env -i`: its environment is `PATH`, `HOME`, `LANG` and
+ * `TMPDIR` from the session, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The
+ * session drops nothing else on its own, so `env -i` is what keeps the host environment out. The MCP transport writes
+ * one JSON-RPC message per line to stdin and reads one per line from stdout. Drain standard error without copying it into reports.
+ */
+import type { MCPTransport } from "@ai-sdk/mcp"
+import type { PluginDirectories, PluginRealpath } from "@vite-hub/internal/agent-plugins"
+import type { SandboxProcess, SandboxSession } from "@vite-hub/sandbox"
+
+import { commandTokenForm, resolveContainedPath, resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
+
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
+
+const launchScript = "exec env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${LANG+\"LANG=$LANG\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} \"$@\""
+
+export interface PluginProcessOptions {
+  command: string
+  args: readonly string[]
+  cwd: string
+  /** The configured environment, after placeholder expansion. */
+  env?: Readonly<Record<string, string>>
+  /** The link-resolved `PLUGIN_ROOT` and `PLUGIN_DATA`. */
+  directories: PluginDirectories
+}
+
+/**
+ * The command to start: a bare token as is, or the link-resolved path of a `./` token. `undefined` when a `./` token
+ * leaves the plugin root, before or after links are resolved, or does not exist.
+ */
+export async function resolvePluginCommand(command: string, root: string, realpath: PluginRealpath): Promise<string | undefined> {
+  if (commandTokenForm(command) !== "plugin-relative") return command
+  const contained = resolvePluginRelativePath(command, root)
+  if (!contained) return
+  return await resolveContainedPath(contained, realpath).catch(() => undefined)
+}
+
+/** Start a plugin process with stdin open. */
+export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
+  if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
+  if (options.command.includes("=")) throw pluginDiagnostics.AGENT_PLUGIN_COMMAND_INVALID()
+  const env = [...Object.entries(options.env ?? {}), ["PLUGIN_ROOT", options.directories.root], ["PLUGIN_DATA", options.directories.data]]
+  return await session.spawn("sh", ["-c", launchScript, "sh", ...env.map(([name, value]) => `${name}=${value}`), options.command, ...options.args], {
+    cwd: options.cwd,
+    env: {},
+    stdin: true,
+  })
+}
+
+export interface PluginStdioTransport extends MCPTransport {
+  /** How the process ended when it was not closed by the client, with the end of its standard error. */
+  readonly exit: string | undefined
+}
+
+/** An MCP transport over the stdio of a plugin process. The process starts on `start()` and is killed on `close()`. */
+export function createPluginStdioTransport(session: SandboxSession, options: PluginProcessOptions): PluginStdioTransport {
+  let child: SandboxProcess | undefined
+  let writer: WritableStreamDefaultWriter<Uint8Array> | undefined
+  let closing = false
+  let exit: string | undefined
+  const encoder = new TextEncoder()
+  const transport: PluginStdioTransport = {
+    get exit() {
+      return exit
+    },
+    async start() {
+      const { validateJSONRPCMessage } = await import("@ai-sdk/mcp")
+      child = await spawnPluginProcess(session, options)
+      if (closing) {
+        await child.kill("KILL")
+        throw pluginDiagnostics.AGENT_PLUGIN_MCP_PROCESS_STOPPED()
+      }
+      if (!child.stdin) {
+        await child.kill("KILL")
+        throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "does not forward stdin" })
+      }
+      writer = child.stdin.getWriter()
+      const drained = drainText(child.stderr, () => undefined).catch((error: unknown) => transport.onerror?.(toError(error)))
+      const process = child
+      void readLines(process.stdout, (line) => {
+        try {
+          transport.onmessage?.(validateJSONRPCMessage(JSON.parse(line)))
+        }
+        catch (error) {
+          transport.onerror?.(toError(error))
+        }
+      })
+        .then(async () => {
+          const { code } = await process.wait()
+          await drained
+          if (!closing) exit = `the process exited with status ${code}`
+        })
+        .catch((error: unknown) => {
+          void process.kill("KILL").catch(() => undefined)
+          transport.onerror?.(toError(error))
+        })
+        .finally(() => transport.onclose?.())
+    },
+    async send(message) {
+      if (!writer || closing) throw pluginDiagnostics.AGENT_PLUGIN_MCP_PROCESS_STOPPED()
+      await writer.write(encoder.encode(`${JSON.stringify(message)}\n`))
+    },
+    async close() {
+      if (closing) return
+      closing = true
+      void writer?.close().catch(() => undefined)
+      await child?.kill().catch(() => undefined)
+    },
+  }
+  return transport
+}
+
+async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
+  let buffer = ""
+  await drainText(stream, (text) => {
+    let start = 0
+    while (start < text.length) {
+      const newline = text.indexOf("\n", start)
+      const end = newline === -1 ? text.length : newline
+      if (buffer.length + end - start > 16 * 1024 * 1024) throw pluginDiagnostics.AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE()
+      buffer += text.slice(start, end)
+      if (newline === -1) return
+      const line = buffer.trim()
+      buffer = ""
+      if (line) onLine(line)
+      start = newline + 1
+    }
+  })
+  if (buffer.trim()) onLine(buffer.trim())
+}
+
+async function drainText(stream: ReadableStream<Uint8Array>, onText: (text: string) => void): Promise<void> {
+  const decoder = new TextDecoder()
+  for await (const chunk of stream) onText(decoder.decode(chunk, { stream: true }))
+  onText(decoder.decode())
+}
+
+function toError(error: unknown): Error {
+  return isNativeError(error) ? error : new Error(String(error))
+}

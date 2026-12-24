@@ -166,7 +166,7 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
 
   it("has no reads on content: each read names its tenant, in a request and outside one", async () => {
     const content = await setup()
-    expect(Object.keys(content).sort()).toEqual(["base", "dispose", "forRequest", "hasPolicy", "live", "preview", "robots", "route", "seo", "sources", "tenant", "tenants"])
+    expect(Object.keys(content).sort()).toEqual(["base", "dispose", "forRequest", "hasPolicy", "live", "preview", "publishDue", "robots", "route", "seo", "sources", "tenant", "tenants"])
     expect(Object.keys(content.tenants)).toEqual(["list", "remove"])
     for (const member of ["collection", "publish", "can", "get", "list", "sitemap", "history", "check", "getSource", "handler"]) {
       expect(member in content).toBe(false)

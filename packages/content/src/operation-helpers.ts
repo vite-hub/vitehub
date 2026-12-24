@@ -1,12 +1,14 @@
 import { isObject } from "@vite-hub/internal/object"
+import { defineOperation } from "@vite-hub/internal/operations"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
-import { contentRequestRuntime } from "./tenant-request.ts"
+import { contentRequestRuntime, contentTenantRequests, operationTenant } from "./tenant-request.ts"
 
-import type { OperationActor, OperationRunContext } from "@vite-hub/internal/operations"
+import type { ContentTenantRequests } from "./tenant-request.ts"
+import type { OperationActor, OperationDefinition, OperationInit, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentStatusOptions, ContentWriteOptions } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
@@ -14,7 +16,7 @@ import type { ContentDevSaveResult } from "./results.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
 
-export type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
+export type ContentOperationsRuntime = { [operationTenant]?: ContentTenantRequests["bind"] } & Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "tenant" | "tenants" | "trash" | "purgeTrash" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -51,6 +53,9 @@ const errorStatus = new Map([
   ["CONTENT_R0069", 400],
   ["CONTENT_RENAME_SCHEDULED", 409],
   ["CONTENT_RENAME_TARGET_EXISTS", 409],
+  ["CONTENT_TENANT_ID_INVALID", 400],
+  ["CONTENT_TENANT_REQUIRED", 400],
+  ["CONTENT_TENANTS_UNDEFINED", 400],
   ["CONTENT_TRASH_UNSUPPORTED", 400],
   ["WORKSPACE_CONFLICT", 409],
 ])
@@ -84,6 +89,50 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "server/content.ts does not default-export a defineContent() runtime."), 409, "Write `export default defineContent({ ... })`.")
   }
   return content
+}
+
+/** The runtime with the documents of one tenant. Its `can` asks `authorize` with that tenant. */
+export function tenantRuntime(content: ContentOperationsRuntime, tenant: string): ContentOperationsRuntime {
+  return Object.create(content, Object.getOwnPropertyDescriptors(content.tenant(tenant)))
+}
+
+async function inTenant<T>(tenant: string | undefined, ctx: OperationRunContext, work: () => Promise<T>): Promise<T> {
+  return await attempt(async () => {
+    if (tenant !== undefined) {
+      const content = await contentRuntime()
+      const runtime = content.tenant(tenant)
+      const run = content[operationTenant]
+      if (!run || runtime.tenant === null) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
+      return await run(runtime.tenant, work)
+    }
+    const { request } = ctx.app
+    return request === undefined ? await work() : await contentTenantRequests(await contentRuntime()).run(request, work)
+  })
+}
+
+const tenantText: v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.MinLengthAction<string, 1, undefined>, v.DescriptionAction<string, "The tenant whose content to use. Defaults to the tenant of the request.">]> = v.pipe(v.string(), v.minLength(1), v.description("The tenant whose content to use. Defaults to the tenant of the request."))
+const tenantEntries: { readonly tenant: v.OptionalSchema<typeof tenantText, undefined> } = { tenant: v.optional(tenantText) }
+
+function tenantOf(input: object): string | undefined {
+  const tenant: unknown = Reflect.get(input, "tenant")
+  return typeof tenant === "string" ? tenant : undefined
+}
+
+/**
+ * `defineOperation` for a Content operation that works on documents. It adds the optional `tenant` input once, so the
+ * operation reads and writes the documents of that tenant. `contentRuntime()` and `guard()` then use the tenant, and
+ * `authorize` decides with it. The body ignores the input.
+ */
+export function defineContentOperation<const Name extends string, const Entries extends v.ObjectEntries, Output>(
+  definition: Omit<OperationInit<v.InferOutput<v.StrictObjectSchema<Entries, undefined>>, Output>, "input"> & { input: v.StrictObjectSchema<Entries, undefined>, name: Name },
+): OperationDefinition<v.InferOutput<v.StrictObjectSchema<Entries & typeof tenantEntries, undefined>>, Output, Name> {
+  const { input, run, ...rest } = definition
+  return defineOperation({
+    ...rest,
+    input: v.strictObject({ ...input.entries, ...tenantEntries }),
+    // SAFETY: The input is the operation's own entries plus `tenant`, which the body ignores.
+    run: async (value, ctx) => await inTenant(tenantOf(value), ctx, async () => await run(value as v.InferOutput<v.StrictObjectSchema<Entries, undefined>>, ctx)),
+  })
 }
 
 export function trusted(ctx: OperationRunContext): boolean {

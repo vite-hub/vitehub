@@ -11,18 +11,20 @@
  * change listeners no longer hear writes made through the runtime that replaced it. `close` runs for a runtime that
  * leaves the map, to dispose what only the map uses, such as its Comark hubs.
  */
+import { contentSchedulesRef } from "./defaults.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
+import { contentTags } from "./tags.ts"
 
 import type { ContentCollectionsRuntime, ContentPublishOptions, ContentRef, ContentResolveOptions, ContentRevisionsOptions } from "./collections-types.ts"
 import type { ContentAction, ContentAuthorize, ContentAuthorizeContext, ContentCanContext, ContentDocumentsRuntime } from "./index.ts"
 import type { ContentMissingReferencesOptions, ContentReferencesOptions } from "./reference.ts"
-import type { ContentPublishDueOptions, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
+import type { ContentPublishDueOptions, ContentPublishDueResult, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
 import type { ContentSessions } from "./sessions.ts"
 import type { ContentPurgeTrashOptions } from "./trash.ts"
 
 /** The document operations of the base content or of one tenant. `tenant` is the tenant id, or null for the base content. */
-export type ContentDocumentOperations = Pick<ContentDocumentsRuntime, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
+export type ContentDocumentOperations = Pick<ContentDocumentsRuntime, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "tags" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
 
 /** `content.tenants`: the tenants of the Content Workspace. */
 export interface ContentTenants {
@@ -69,6 +71,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
     schedules: (options?: ContentSchedulesOptions) => documents().schedules(options),
     unschedule: (id: string, options?: ContentUnscheduleOptions) => documents().unschedule(id, options),
     publishDue: (options?: ContentPublishDueOptions) => documents().publishDue(options),
+    tags: (collection: string, id?: string) => tenant !== null && documents().overrides(collection) ? [...contentTags(tenant, collection, id), ...contentTags(null, collection, id)] : contentTags(tenant, collection, id),
     trash: () => documents().trash(),
     purgeTrash: (options: ContentPurgeTrashOptions) => documents().purgeTrash(options),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, options?: ContentRevisionsOptions) => {
@@ -137,5 +140,30 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
         if (removed !== undefined) await close(removed)
       },
     },
+  }
+}
+
+/**
+ * `content.publishDue()` of an app with `tenants`: it runs the due schedules of the base content and of every tenant that
+ * has a `schedules` ref, one after the other, so one Schedule Definition publishes for all sites. A tenant that throws does
+ * not stop the others; the errors are thrown together after the sweep.
+ */
+export function contentPublishDueSweep(base: ContentDocumentOperations, tenant: (id: string) => ContentDocumentOperations, partitions: () => ContentCollectionsRuntime["partitions"]): ContentDocumentOperations["publishDue"] {
+  return async (options) => {
+    const swept: ContentPublishDueResult = { published: [], failed: [] }
+    const errors: unknown[] = []
+    for (const id of [null, ...await partitions().list({ ref: contentSchedulesRef })]) {
+      try {
+        const result = await (id === null ? base : tenant(id)).publishDue(options)
+        swept.published.push(...id === null ? result.published : result.published.map(entry => ({ ...entry, tenant: id })))
+        swept.failed.push(...id === null ? result.failed : result.failed.map(schedule => ({ ...schedule, tenant: id })))
+      }
+      catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length) throw new AggregateError(errors, `[vitehub] ${errors.length} Content tenants could not run their schedules. They stay pending for the next run.`)
+    return swept
   }
 }

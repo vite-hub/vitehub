@@ -16,7 +16,6 @@ import { createRequestScope } from "./preview.ts"
 import { parseContentTenantId } from "./tenants.ts"
 
 import type { ContentHost } from "@vite-hub/internal/content-host"
-import type { ContentDocumentsRuntime } from "./index.ts"
 import type { ContentReadAccess } from "./read-gate.ts"
 import type { ContentDocumentOperations } from "./tenants.ts"
 
@@ -44,13 +43,15 @@ export interface ContentTenantRequests {
   require(): string | null
 }
 
+export const operationTenant: unique symbol = Symbol.for("vitehub.content.operationTenant")
+
 const tenantRequestsKey = Symbol.for("vitehub.content.tenant-requests")
 
 export { contentRequestRuntime, contentRequestRuntimeKey }
 export type { ContentHost }
 
 /** The request scope of the tenant of `content`. A runtime without tenants only runs the callback. */
-export function contentTenantRequests(content: ContentHost<ContentReadAccess | Pick<ContentDocumentsRuntime, "live">>): Pick<ContentTenantRequests, "run" | "current"> {
+export function contentTenantRequests(content: object): Pick<ContentTenantRequests, "run" | "current"> {
   const requests: Pick<ContentTenantRequests, "run" | "current"> | undefined = Reflect.get(contentRequestRuntime<object>(content), tenantRequestsKey)
   return requests ?? { run: async (_request, callback) => await callback(), current: () => null }
 }
@@ -115,7 +116,7 @@ export function setContentTenantRequests(runtime: object, requests: ContentTenan
 }
 
 /** The members that the root of `defineContent({ tenants })` keeps. No other member of the request runtime is on it. */
-export const contentRootKeys = ["sources", "seo", "robots", "preview", "route", "access", "live", "hasPolicy", "tenants", "tenant", "base", "forRequest", "dispose"] as const
+export const contentRootKeys = ["sources", "seo", "robots", "preview", "route", "access", "live", "hasPolicy", "tenants", "publishDue", "tenant", "base", "forRequest", "dispose"] as const
 
 const contentReadPolicyKeys = ["route", "access", "hasPolicy"] as const
 
@@ -124,12 +125,12 @@ const contentReadPolicyKeys = ["route", "access", "hasPolicy"] as const
  * A member that is a getter, such as a plugin method, is read and called with the tenant bound. It keeps the read policy
  * of `defineContent()`, so a reader that takes one tenant applies `route`, `access`, and `authorize` too.
  */
-export function contentBoundRuntime(requests: ContentTenantRequests, runtime: ContentReadAccess, operations: ContentDocumentOperations): object {
+export function contentBoundRuntime(requests: ContentTenantRequests, runtime: ContentReadAccess, operations: ContentDocumentOperations): ContentDocumentOperations {
   const { tenant } = operations
   const bind = (value: unknown, owner: unknown): unknown => typeof value === "function" ? (...args: unknown[]) => requests.bind(tenant, () => Reflect.apply(value, owner, args)) : value
   const root: Set<string> = new Set(contentRootKeys)
   for (const key of contentReadPolicyKeys) root.delete(key)
-  const bound: object = { ...operations }
+  const bound = { ...operations }
   for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(runtime))) {
     if (!descriptor.enumerable || Object.hasOwn(bound, key) || root.has(key)) continue
     if (descriptor.get) Object.defineProperty(bound, key, { enumerable: true, get: () => bind(requests.bind(tenant, () => Reflect.get(runtime, key)), runtime) })
@@ -159,7 +160,7 @@ export function contentTenantRoot(runtime: ContentReadAccess): object {
   })
 }
 
-const synchronous: ReadonlySet<string> = new Set(["collection", "collections", "onChange"])
+const synchronous: ReadonlySet<string> = new Set(["collection", "collections", "onChange", "tags"])
 
 /** The document operations of the request runtime with `resolve`: each call runs on the runtime of the scope's tenant. */
 export function contentRequestOperations(requests: ContentTenantRequests, base: ContentDocumentOperations, tenant: (id: string) => ContentDocumentOperations): Omit<ContentDocumentOperations, "tenant"> {

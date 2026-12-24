@@ -3,7 +3,7 @@ import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
-import { contentTags, dropTags, publishedTags } from "./tags.ts"
+import { dropTags, publishedTags } from "./tags.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
@@ -40,9 +40,9 @@ import { contentMarkdownPreset } from "./html.ts"
 import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile, registerContentCollectionsRuntime } from "./documents.ts"
 import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
-import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
+import { contentDocumentOperations, contentPublishDueSweep, createContentTenants } from "./tenants.ts"
 import type { ContentDocumentOperations, ContentTenants } from "./tenants.ts"
-import { contentBoundRuntime, contentRequestOperations, contentRequestRuntime, contentTenantRoot, createContentTenantRequests, serveContentTenant, setContentTenantRequests } from "./tenant-request.ts"
+import { contentBoundRuntime, contentRequestOperations, contentRequestRuntime, contentTenantRoot, createContentTenantRequests, operationTenant, serveContentTenant, setContentTenantRequests } from "./tenant-request.ts"
 import type { ContentHost, contentRequestRuntimeKey, contentRootKeys, ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -51,7 +51,7 @@ import { contentPreviewTenant, createContentPreview, createRequestScope } from "
 import { contentRefTokenParameter } from "./preview-parameters.ts"
 import { parseContentPreviewPath, previewLink, previewLinkQuery, previewResponse, requestWithUrl, rewriteContentLinks } from "./ref-routes.ts"
 import type { ContentPreviewLink, ContentPreviewLinkAccess, ContentSourcePreview, ContentSourcePreviewRoutes } from "./ref-routes.ts"
-import { contentLabel, contentMarkdownCopy, contentMarkdownCopyExists, contentMarkdownCopyPage, contentRoutedPages, contentSitemapEntries, markdownPrefix, normalizeSeoOptions, renderContentRobots, renderContentSitemap, renderMarkdownCopy, siteOrigin } from "./sitemap.ts"
+import { contentLabel, contentMarkdownCopy, contentMarkdownCopyExists, contentMarkdownCopyPage, contentRoutedPages, contentSitemapEntries, markdownPrefix, normalizeSeoOptions, renderContentRobots, renderMarkdownCopy, siteOrigin } from "./sitemap.ts"
 import { contentPageCharacters, contentPageKey, contentPagePath, contentPagesLimit, contentPageSummary, registerContentPageCatalog } from "./mcp.ts"
 import { contentSearchSections } from "./search-sections.ts"
 import { contentRssChannel, contentRssItems, contentRssLimit, renderContentRss } from "./rss.ts"
@@ -420,7 +420,7 @@ export type ContentRootKey = typeof contentRootKeys[number]
  * `content.forRequest(request)` return. It has the document operations and every read, such as `list()`, `get()`,
  * `sitemap()`, and `history()`. `tenant` is the tenant id, or null for the base content.
  */
-export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, Exclude<ContentRootKey, keyof ContentReadAccess>> & TMethods & { readonly tenant: string | null }
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, Exclude<ContentRootKey, keyof ContentReadAccess | "publishDue">> & TMethods & { readonly tenant: string | null }
 
 /** `content` without `defineContent({ tenants })`: the Sources, the document operations, and every read. */
 export type ContentRequestRuntime<TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [], TCollections extends ContentCollections = ContentCollections> = ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections, Omit<ContentMethods<TPlugins>, "search">>
@@ -446,7 +446,10 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
-  /** The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. */
+  /**
+   * The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. A tenant has its
+   * own tags, `content@<tenant>:<collection>`.
+   */
   tags(collection: CollectionName<TCollections>, id?: string): string[]
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
   publish(options?: ContentPublishOptions<CollectionName<TCollections>>): Promise<ContentPublishResult>
@@ -815,8 +818,8 @@ export function defineContent<
     return createContentInstance(name, historySource, { ...sharedOptions, ...tenant === null ? {} : { cache: tenantContentCache(sharedOptions.cache, tenant) }, plugins, basePath: "/api/content" })
   }
   const hubOptions = { basePath: "/api/content", logger: sharedOptions.logger }
-  const refreshed = async (ref: ContentRef, instance: ComarkContent, ids: string[]) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) }
-  const baseHubs = createCollectionHubs(sourceInstances, documentsRuntime, openCollection, hubOptions, refreshed)
+  const refreshed = (tenant: string | null) => async (ref: ContentRef, instance: ComarkContent, ids: string[]) => { if (ref === "published") await dropTags(invalidate, publishedTags(tenant, ids.map(id => ({ collection: instance.name, id })))) }
+  const baseHubs = createCollectionHubs(sourceInstances, documentsRuntime, openCollection, hubOptions, refreshed(null))
   const { hub } = baseHubs
   const instances = hub.instances
   const readScope = createContentReadScope(hub.names, hub.basePath)
@@ -994,16 +997,23 @@ export function defineContent<
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
+    if (tenants === undefined) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
     const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => previewing(tenant) && preview.active() ? "draft" : "published", previewFrame: () => previewing(tenant) ? preview.frame() : undefined })
     let tenantHubs: CollectionHubs | undefined
     const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
-    let bound: object | undefined
+    let bound: ContentDocumentOperations | undefined
     return {
       documents: runtime,
       api,
-      bound: () => bound ??= contentBoundRuntime(tenantRequests, ambient, api),
-      hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed),
+      bound() {
+        if (!bound) {
+          bound = contentBoundRuntime(tenantRequests, ambient, api)
+          registerContentCollectionsRuntime(bound, runtime)
+        }
+        return bound
+      },
+      hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed(tenant)),
       close: async () => await tenantHubs?.dispose(),
     }
   }, async opened => await opened.close())
@@ -1086,9 +1096,10 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    [operationTenant]: tenantRequests.bind,
+    ...tenants !== undefined ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    ...tenants === undefined ? {} : { publishDue: contentPublishDueSweep(base, id => tenantRuntimes.tenant(id).bound(), () => requireDocuments().partitions) },
     tenants: tenantRuntimes.tenants,
-    tags: contentTags,
   } as unknown as ContentDocumentsRuntime<TCollections>
   const sourceNames = Object.keys(inputs)
   /**

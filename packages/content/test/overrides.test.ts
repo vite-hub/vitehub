@@ -374,7 +374,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect(head).not.toBeNull()
     expect((await a.collection("pages").list({ revision: head! })).items.map(item => item.id)).toEqual(["about", "contact"])
 
-    const checked = await content.tenants.run(at("a", "/"), () => content.check())
+    const checked = await (await content.forRequest(at("a", "/"))).check()
     expect(checked.collections).toEqual([
       { collection: "pages", ref: "published", revision: head, documents: 2 },
       { collection: "posts", ref: "published", revision: head, documents: 0 },

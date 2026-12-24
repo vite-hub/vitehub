@@ -72,6 +72,7 @@ export default defineConfig({
       "src/source-files.ts",
       "src/standard-schema.ts",
       "src/strings.ts",
+      "src/supabase.ts",
       "src/systemd.ts",
       "src/tar.ts",
       "src/valibot.ts",
