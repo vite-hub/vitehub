@@ -696,6 +696,8 @@ describe("vitehub", () => {
   it("keeps coherent defaults and opt-in integrations", () => {
     expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
+      "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -725,6 +727,7 @@ describe("vitehub", () => {
       "@vite-hub/kv/optional-peers",
       "@vite-hub/source/vite",
       "@vite-hub/content/vite",
+      "@vite-hub/flags/vite",
       "@vite-hub/forms/vite",
       "@vite-hub/sync/vite",
       "@vite-hub/cms/vite",
@@ -762,6 +765,8 @@ describe("vitehub", () => {
       workflow: true,
       workspace: true,
     }))).toEqual([
+      "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
       "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
@@ -814,6 +819,7 @@ describe("vitehub", () => {
       "@vite-hub/workspace/vite",
       "@vite-hub/source/vite",
       "@vite-hub/content/vite",
+      "@vite-hub/flags/vite",
       "@vite-hub/forms/vite",
       "@vite-hub/sync/vite",
       "@vite-hub/cms/vite",

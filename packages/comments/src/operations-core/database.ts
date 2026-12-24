@@ -76,7 +76,7 @@ const defaultTables = commentsSqliteTables({ prefix: "vitehub_comment" })
  */
 export const commentThreads = defaultTables.commentThreads
 
-/** One Markdown message. The first message of a thread is the comment. `mentions` and `attachments` hold JSON lists. */
+/** One Markdown message. The first message of a thread is the comment. `mentions` holds ids and optional names as JSON. `attachments` holds a JSON list. */
 export const commentMessages = defaultTables.commentMessages
 
 /**

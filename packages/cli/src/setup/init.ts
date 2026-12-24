@@ -13,11 +13,11 @@ import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
-import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
+import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateDeclinedBuilds, templateManifest, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
-import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject, setupServerDirs } from "./project.ts"
+import { declaresNuxt5, detectPackageManager, nuxtReleases, readSetupProject, setupServerDirs } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
 
@@ -205,6 +205,8 @@ function appGitignore(host: InitHost): string[] {
   return ["node_modules", ".output", ...ignoredFolders(host), ".env*", "!.env.example"]
 }
 
+const sampleRoute = { path: "server/api/health.get.ts", url: "http://localhost:3000/api/health", source: "import { defineEventHandler } from \"vite-hub/server\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n" }
+
 function viteAppFiles(name: string, host: InitHost): Record<string, string> {
   return {
     ".gitignore": [...appGitignore(host), ""].join("\n"),
@@ -212,9 +214,8 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
       name,
       private: true,
       type: "module",
-      scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", start: "node .output/server/index.mjs" },
+      scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", ...(host === "node" ? { start: "node .output/server/index.mjs" } : {}) },
     }, null, 2)}\n`,
-    "server/api/health.get.ts": "import { defineEventHandler } from \"vite-hub/server\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
     "tsconfig.json": `{
   "extends": ["vite-hub/tsconfig"],
   "compilerOptions": {
@@ -235,7 +236,7 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
 
 function nuxtAppFiles(name: string, host: InitHost): Record<string, string> {
   return {
-    "nuxt.config.ts": `import viteHubNuxt from "vite-hub/nuxt"\n\nexport default defineNuxtConfig({\n  modules: [\n    [viteHubNuxt, { host: "${host}" }],\n  ],\n})\n`,
+    "nuxt.config.ts": `export default defineNuxtConfig({\n  modules: ["vite-hub/nuxt"],\n  vitehub: { host: "${host}" },\n})\n`,
     "package.json": `${JSON.stringify({ name, private: true, type: "module" }, null, 2)}\n`,
   }
 }
@@ -323,7 +324,7 @@ async function readOptional(file: string): Promise<string | undefined> {
 }
 
 function manualConfig(file: string, reason: string, host: InitHost, framework: InitFramework): SetupFailure {
-  const snippet = framework === "nuxt" ? `[viteHubNuxt, { host: "${host}" }],` : `vitehub({ host: "${host}" }),`
+  const snippet = framework === "nuxt" ? `modules: ["vite-hub/nuxt"],\nvitehub: { host: "${host}" },` : `vitehub({ host: "${host}" }),`
   return setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
 }
 
@@ -351,7 +352,7 @@ function adoptConfig(project: SetupProject, host: InitHost, framework: InitFrame
   return { after: edited.code, before, file }
 }
 
-async function planInit(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<InitPlanned> {
+async function planInit(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">, afterScaffold = false): Promise<InitPlanned> {
   const name = packageNameOf(root)
   const found = state.kind === "adopt" ? state.project.framework : undefined
   const framework: InitFramework = args.framework ?? (found === "nuxt" ? "nuxt" : "vite")
@@ -438,6 +439,9 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     base.set(".gitignore", { ...(gitignore === undefined ? {} : { before: gitignore }), after: gitignoreWith(gitignore ?? "", appGitignore(args.host)) ?? gitignore ?? "" })
   }
 
+  const created = state.kind === "create" || afterScaffold
+  if (created) base.set(sampleRoute.path, { after: sampleRoute.source })
+
   const scaffolded = state.kind === "create" && framework === "nuxt"
   const ordered = [...base.entries()]
     .filter(([path]) => !scaffolded || !Object.hasOwn(nuxtAppFiles(name, args.host), path))
@@ -453,6 +457,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
     ...(command && !args.install ? [`Install the packages: ${command}`] : []),
     `Start the dev server: ${runScript(packageManager, "dev")}`,
+    ...(created ? [`Open ${sampleRoute.url}. It answers {"ok":true}.`] : []),
     ...added.plan.nextSteps,
   ]
   const finalConfig = base.get(configFile)!.after
@@ -460,7 +465,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     ...planned,
     config: locateViteHubConfig(configFile, finalConfig),
     configSource: finalConfig,
-    packageManager: args.install && (command || scaffold) ? packageManager : detected.packageManager,
+    ...(args.pm || (args.install && (command || scaffold)) ? { packageManager, packageManagerSource: "manifest" as const } : {}),
   }
   const plan: InitPlanned["plan"] = {
     changes: [...(workspace ? [changeOf(workspace.path, workspace.before, workspace.after)] : []), ...writes.map(write => changeOf(write.path, write.before, write.after))],
@@ -746,12 +751,11 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     }
     else {
       await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root), version))
-      if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
-        await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
-      }
     }
     await mkdir(plan.root, { recursive: true })
     for (const entry of await readdir(target)) await cp(join(target, entry), join(plan.root, entry), { errorOnExist: true, force: false, recursive: true })
+    const builds = isRepositoryTemplate(plan.template) || existsSync(join(target, "pnpm-workspace.yaml")) ? undefined : planPnpmBuilds(plan, templateDeclinedBuilds[plan.template])
+    if (builds) await writePnpmBuilds(builds)
   }
   finally {
     await rm(work, { force: true, recursive: true })
@@ -922,10 +926,10 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
     })
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
-      planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context)
+      planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context, true)
     }
     await applyInit(planned, args.install, context, !!plan.scaffold)
-    const project = await readSetupProject(root, context.env)
+    const project: SetupProject = { ...await readSetupProject(root, context.env), ...(args.pm ? { packageManager: args.pm, packageManagerSource: "manifest" } : {}) }
     const applied: SetupInitPlan = {
       ...planned.plan,
       mode: plan.mode,
@@ -943,7 +947,7 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
 }
 
 export const initCommandDefinition: ViteHubCliCommand = {
-  description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app, with a host and features. --template starts a new app from a ViteHub template. --from starts from a browser demo URL or a .zip.",
+  description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app. Pick a host and features. --template starts a new app from a ViteHub template. --from starts from a browser demo URL or a .zip.",
   name: "init",
   run: (args, context) => runInit(args, context),
   usage,

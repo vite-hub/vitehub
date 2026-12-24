@@ -58,6 +58,7 @@ interface FinalizeDenoDeploymentOutputOptions {
   outputDir?: string
   preserveSymlinks?: boolean
   rootDir: string
+  serverDir?: string
   serverPackages: DenoServerPackages
 }
 
@@ -890,6 +891,9 @@ export async function finalizeDenoDeploymentOutput(
   options: FinalizeDenoDeploymentOutputOptions,
 ): Promise<void> {
   const outputDir = resolve(options.rootDir, options.outputDir ?? ".output")
+  const expected = join(outputDir, "server")
+  if (options.serverDir && resolve(options.serverDir) !== expected)
+    throw buildDiagnostics.INTERNAL_DENO_SERVER_DIR_UNSUPPORTED({ expected, serverDir: resolve(options.serverDir) })
   const releaseLock = await acquireDenoDeploymentLock(outputDir)
   try {
     await recoverInterruptedDenoDeploymentOutput(outputDir)

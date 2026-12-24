@@ -12,7 +12,9 @@ interface Hit {
 interface MemoryEntry {
   count: number
   expiresAt: number
+  head: number
   hits: Hit[]
+  hitsSorted: boolean
   id: number
   oldestHitAt: number
   resetAt: number
@@ -34,9 +36,11 @@ export interface MemoryRateLimitDriver extends RateLimitDriver {
 }
 
 const defaultMaxEntries = 100_000
+const compactMinHead = 64
 
 function entryKey(input: RateLimitDriverInput): string {
-  return JSON.stringify([input.algorithm, input.name ?? "default", input.windowMs, input.key])
+  const name = input.name ?? "default"
+  return `${input.algorithm}:${input.windowMs}:${name.length}:${name}:${input.key}`
 }
 
 function assertTimestamp(resetAt: number): number {
@@ -46,18 +50,98 @@ function assertTimestamp(resetAt: number): number {
   return resetAt
 }
 
-function replaceHits(entry: MemoryEntry, hits: Hit[]): void {
-  entry.hits = hits
+function resetHits(entry: MemoryEntry): void {
+  entry.hits.length = 0
+  entry.head = 0
   entry.count = 0
   entry.oldestHitAt = Number.POSITIVE_INFINITY
-  for (const hit of hits) {
-    entry.count += hit.cost
-    entry.oldestHitAt = Math.min(entry.oldestHitAt, hit.at)
+  entry.hitsSorted = true
+}
+
+function recomputeOldest(entry: MemoryEntry): void {
+  let oldest = Number.POSITIVE_INFINITY
+  for (let i = entry.head; i < entry.hits.length; i++) {
+    const at = entry.hits[i]!.at
+    if (at < oldest) oldest = at
+  }
+  entry.oldestHitAt = oldest
+}
+
+function compactHits(entry: MemoryEntry): void {
+  if (entry.head >= compactMinHead && entry.head * 2 >= entry.hits.length) {
+    entry.hits = entry.hits.slice(entry.head)
+    entry.head = 0
   }
 }
 
 function expireHits(entry: MemoryEntry, cutoff: number): void {
-  if (entry.oldestHitAt <= cutoff) replaceHits(entry, entry.hits.filter(hit => hit.at > cutoff))
+  if (entry.oldestHitAt > cutoff) return
+  const hits = entry.hits
+  if (entry.hitsSorted) {
+    let head = entry.head
+    while (head < hits.length && hits[head]!.at <= cutoff) {
+      entry.count -= hits[head]!.cost
+      head += 1
+    }
+    entry.head = head
+    if (head === hits.length) {
+      resetHits(entry)
+      return
+    }
+    entry.oldestHitAt = hits[head]!.at
+    compactHits(entry)
+    return
+  }
+  const kept: Hit[] = []
+  let count = 0
+  let oldest = Number.POSITIVE_INFINITY
+  let sorted = true
+  for (let i = entry.head; i < hits.length; i++) {
+    const hit = hits[i]!
+    if (hit.at > cutoff) {
+      if (kept.length > 0 && hit.at < kept[kept.length - 1]!.at) sorted = false
+      kept.push(hit)
+      count += hit.cost
+      if (hit.at < oldest) oldest = hit.at
+    }
+  }
+  entry.hits = kept
+  entry.head = 0
+  entry.count = count
+  entry.oldestHitAt = oldest
+  entry.hitsSorted = sorted
+}
+
+function removeHit(entry: MemoryEntry, targetId: number): void {
+  const hits = entry.hits
+  const last = hits.length - 1
+  if (last < entry.head) return
+  if (hits[last]!.id === targetId) {
+    const removed = hits.pop()!
+    entry.count -= removed.cost
+    if (hits.length === entry.head) resetHits(entry)
+    else if (!entry.hitsSorted && removed.at === entry.oldestHitAt) recomputeOldest(entry)
+    return
+  }
+  for (let i = last - 1; i >= entry.head; i--) {
+    if (hits[i]!.id !== targetId) continue
+    const removed = hits[i]!
+    entry.count -= removed.cost
+    if (i === entry.head) {
+      entry.head += 1
+      if (entry.head === hits.length) resetHits(entry)
+      else {
+        if (entry.hitsSorted) entry.oldestHitAt = hits[entry.head]!.at
+        else if (removed.at === entry.oldestHitAt) recomputeOldest(entry)
+        compactHits(entry)
+      }
+    }
+    else {
+      hits.splice(i, 1)
+      if (!entry.hitsSorted && removed.at === entry.oldestHitAt) recomputeOldest(entry)
+    }
+    return
+  }
 }
 
 function refillTokens(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): void {
@@ -89,14 +173,14 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
   }
 
   function track(entry: MemoryEntry, input: RateLimitDriverInput): void {
-    if (input.algorithm === "sliding-window") entry.expiresAt = entry.hits.length ? entry.hits.at(-1)!.at + input.windowMs : 0
+    if (input.algorithm === "sliding-window") entry.expiresAt = entry.hits.length > entry.head ? entry.hits[entry.hits.length - 1]!.at + input.windowMs : 0
     else entry.expiresAt = entry.resetAt
     nextExpiry = Math.min(nextExpiry, entry.expiresAt)
   }
 
   function create(input: RateLimitDriverInput, timestamp: number): MemoryEntry {
     nextId += 1
-    const entry: MemoryEntry = { count: 0, expiresAt: 0, hits: [], id: nextId, oldestHitAt: Number.POSITIVE_INFINITY, resetAt: 0, tokens: input.limit, updatedAt: timestamp }
+    const entry: MemoryEntry = { count: 0, expiresAt: 0, head: 0, hits: [], hitsSorted: true, id: nextId, oldestHitAt: Number.POSITIVE_INFINITY, resetAt: 0, tokens: input.limit, updatedAt: timestamp }
     if (input.algorithm === "fixed-window") entry.resetAt = assertTimestamp(Math.floor(timestamp / input.windowMs) * input.windowMs + input.windowMs)
     return entry
   }
@@ -115,21 +199,23 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     if (used + input.cost > input.limit) {
       let freed = 0
       let retryAt = timestamp + input.windowMs
-      for (const hit of entry.hits) {
+      for (let i = entry.head; i < entry.hits.length; i++) {
+        const hit = entry.hits[i]!
         freed += hit.cost
         if (used - freed + input.cost <= input.limit) {
           retryAt = hit.at + input.windowMs
           break
         }
       }
-      entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
+      entry.resetAt = assertTimestamp(entry.hits[entry.head]!.at + input.windowMs)
       return { allowed: false, remaining: Math.max(0, input.limit - used), resetAt: entry.resetAt, retryAfter: retryAfterSeconds(retryAt - timestamp), used }
     }
     nextId += 1
+    if (entry.hits.length > entry.head && timestamp < entry.hits[entry.hits.length - 1]!.at) entry.hitsSorted = false
     entry.hits.push({ at: timestamp, cost: input.cost, id: nextId })
     entry.count += input.cost
-    entry.oldestHitAt = Math.min(entry.oldestHitAt, timestamp)
-    entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
+    if (timestamp < entry.oldestHitAt) entry.oldestHitAt = timestamp
+    entry.resetAt = assertTimestamp(entry.hits[entry.head]!.at + input.windowMs)
     return { allowed: true, refundToken: `${entry.id}:${nextId}`, remaining: input.limit - entry.count, resetAt: entry.resetAt, used: entry.count }
   }
 
@@ -170,17 +256,18 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       const timestamp = now()
       prune(timestamp)
       const key = entryKey(input)
-      let entry = entries.get(key)
-      if (!entry && entries.size >= maxEntries) {
+      const existing = entries.get(key)
+      if (!existing && entries.size >= maxEntries) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0008({ message: `[vitehub] Memory Rate Limit driver reached maxEntries (${maxEntries}) while active counters remain.` })
       }
-      if (!entry || (input.algorithm === "fixed-window" && entry.resetAt <= timestamp)) entry = create(input, timestamp)
+      const fresh = !existing || (input.algorithm === "fixed-window" && existing.resetAt <= timestamp)
+      const entry = existing && !fresh ? existing : create(input, timestamp)
       const result = input.algorithm === "fixed-window"
         ? consumeFixed(entry, input, timestamp)
         : input.algorithm === "sliding-window"
           ? consumeSliding(entry, input, timestamp)
           : consumeBucket(entry, input, timestamp)
-      entries.set(key, entry)
+      if (fresh) entries.set(key, entry)
       track(entry, input)
       return [undefined, result]
     },
@@ -192,7 +279,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       if (input.algorithm === "fixed-window") return [undefined, { resetAt: entry.resetAt, used: entry.count }]
       if (input.algorithm === "sliding-window") {
         const used = entry.count
-        return [undefined, { remaining: Math.max(0, input.limit - used), resetAt: entry.hits[0]!.at + input.windowMs, used }]
+        return [undefined, { remaining: Math.max(0, input.limit - used), resetAt: entry.hits[entry.head]!.at + input.windowMs, used }]
       }
       const remaining = Math.floor(entry.tokens)
       return [undefined, { remaining, resetAt: tokenResetAt(entry, input, timestamp), used: input.limit - remaining }]
@@ -209,7 +296,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       if (input.algorithm === "sliding-window") {
         const [entryId, hitId] = input.token.split(":")
         if (String(entry.id) === entryId) {
-          replaceHits(entry, entry.hits.filter(hit => String(hit.id) !== hitId))
+          if (hitId !== undefined && /^\d+$/.test(hitId)) removeHit(entry, Number(hitId))
           track(entry, input)
         }
       }
