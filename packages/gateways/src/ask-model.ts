@@ -5,8 +5,6 @@ import type { Diagnostic } from "nostics"
 import type { AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAsk, AiGatewayAskOptions, AiGatewayUsage } from "./types.ts"
 
-type AiSdk = typeof import("ai")
-
 /**
  * An AI SDK model instance or gateway model id. This structural boundary keeps the optional SDK out of root declarations.
  * The SDK owns the call options and results; the adapter passes the model through without calling these hooks itself.
@@ -27,9 +25,9 @@ interface ModelReply {
   level?: number
 }
 
-async function loadAi(caller = "askWithModel()"): Promise<AiSdk> {
+async function loadAi(caller = "askWithModel()") {
   try {
-    return await import("ai")
+    return await import("./ask-sdk.ts")
   }
   catch (error) {
     throw gatewayDiagnostics.GATEWAYS_R0011({

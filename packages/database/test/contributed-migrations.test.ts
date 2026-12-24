@@ -4,7 +4,7 @@ import { basename, join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { collectDatabaseContributions } from "../src/contributions.ts"
-import { orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations } from "../src/internal/contributed-migrations.ts"
+import { extensionMigrations, orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations, writeExtensionMigrations } from "../src/internal/contributed-migrations.ts"
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { tempDir, writeProjectFile } from "./support/temp.ts"
 
@@ -21,6 +21,44 @@ async function createDirs() {
 }
 
 describe("contributed migrations", () => {
+  it("creates a generated target schema before its extension and table", async () => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    const before = await readdir(migrationsDir)
+    const generated = "20990101000001_schema"
+    const file = join(migrationsDir, generated, "migration.sql")
+    await writeProjectFile(file, 'CREATE SCHEMA "addons";--> statement-breakpoint\nCREATE TABLE items (tags addons.hstore);')
+    await writeFile(join(source, "0001_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    const early = writeExtensionMigrations(migrationsDir, pending, "postgresql", before)
+    orderGeneratedMigrations(migrationsDir, [...before, ...early])
+    const folders = (await readdir(migrationsDir)).sort()
+    expect(folders).toEqual([...before, ...early, "20990101000003_schema"])
+    expect(await readFile(join(migrationsDir, early[0]!, "migration.sql"), "utf8")).toMatch(/CREATE SCHEMA "addons";.*CREATE EXTENSION hstore/s)
+    expect((await readFile(join(migrationsDir, folders[2]!, "migration.sql"), "utf8")).trim()).toBe("CREATE TABLE items (tags addons.hstore);")
+  })
+
+  it("keeps extensions behind schema renames", async () => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0002_rename.sql"), "ALTER SCHEMA addons RENAME TO archive;")
+    await writeFile(join(source, "0003_hstore.sql"), "CREATE EXTENSION hstore SCHEMA archive;")
+    await writeFile(join(source, "0004_recreate.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0005_other.sql"), "CREATE EXTENSION citext SCHEMA addons;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    expect(extensionMigrations(pending, "postgresql")).toEqual([])
+  })
+
+  it.each([
+    "CREATE SCHEMA addons; GRANT USAGE ON SCHEMA addons TO PUBLIC;",
+    "CREATE SCHEMA addons CREATE TABLE metadata (id integer);",
+  ])("keeps an extension after mixed schema setup %s", async (setup) => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    await writeFile(join(source, "0001_setup.sql"), setup)
+    await writeFile(join(source, "0002_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    expect(extensionMigrations(pending, "postgresql")).toEqual([])
+  })
+
   it("keeps later generation after future SQL folders", async () => {
     const { migrationsDir } = await createDirs()
     const before = await readdir(migrationsDir)
@@ -35,7 +73,7 @@ describe("contributed migrations", () => {
     const { contribution, migrationsDir, source } = await createDirs()
     await writeFile(join(source, "0001_init.sql"), "SELECT 1;")
     const first = { ...contribution, name: "foo-bar" }
-    writeContributedMigrations(migrationsDir, planContributedMigrations(migrationsDir, [first], "sqlite").pending)
+    writeContributedMigrations(migrationsDir, planContributedMigrations(migrationsDir, [first], "sqlite").pending, "sqlite")
     expect(() => planContributedMigrations(migrationsDir, [first, { ...contribution, name: "foo_bar" }], "sqlite")).toThrow("identity collision")
   })
 
@@ -92,7 +130,7 @@ describe("contributed migrations", () => {
 
     const plan = planContributedMigrations(migrationsDir, [contribution], "sqlite")
     expect(plan.pending.map(migration => migration.key)).toEqual(["feedback_0001_feedback", "feedback_0002_votes"])
-    expect(writeContributedMigrations(migrationsDir, plan.pending, Date.UTC(2026, 10, 13))).toEqual([
+    expect(writeContributedMigrations(migrationsDir, plan.pending, "sqlite", Date.UTC(2026, 10, 13))).toEqual([
       "20990101000001_feedback_0001_feedback",
       "20990101000002_feedback_0002_votes",
     ])
