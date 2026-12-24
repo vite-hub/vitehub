@@ -74,11 +74,7 @@ Start the server with `pnpm dev`, then sign up and read the session as in [Creat
 
 ## Deploy Better Auth to Cloudflare
 
-Let the deploy command apply the D1 migrations. In `vitehub()`, replace `database: true` with:
-
-```ts [vite.config.ts] fragment
-database: { migrateOnDeploy: true }
-```
+To apply D1 migrations on deploy, replace `database: true` with `database: { migrateOnDeploy: true }` in the `vitehub` section of `nuxt.config.ts` or in the `vitehub()` call in `vite.config.ts`.
 
 Sign in to Cloudflare, then deploy:
 
