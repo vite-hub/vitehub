@@ -75,7 +75,7 @@ async function gated(option: PluginOption, wanted: (env: ConfigEnv) => boolean):
   return plugins
 }
 
-function writeBothPageFiles(dir: string): void {
+export function writeBothPageFiles(dir: string): void {
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".html")) continue
     if (entry.name === "index.html" && entry.parentPath === dir) continue

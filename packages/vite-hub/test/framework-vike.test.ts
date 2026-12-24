@@ -26,9 +26,11 @@ it("keeps the Nitro build when Vike removes the server after full prerendering",
 
   await mkdir(join(root, "client"))
   await writeFile(join(root, "client/index.html"), "Home")
+  await writeFile(join(root, "client/about.html"), "About")
   await rm(join(root, "server"), { recursive: true })
   await hook.handler.call({} as never, builder)
   expect(host.buildServer).toHaveBeenLastCalledWith(expect.objectContaining({ entry, publicDir: join(root, "client") }))
+  expect(await readFile(join(root, "client/about/index.html"), "utf8")).toBe("About")
   const service = await import(pathToFileURL(entry).href)
   expect(service.default.fetch().status).toBe(404)
 })

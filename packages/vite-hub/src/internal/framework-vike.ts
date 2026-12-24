@@ -20,7 +20,7 @@ import { dirname, resolve } from "node:path"
 import type { Plugin, PluginOption } from "vite"
 
 import type { ViteHubOptions } from "../index.ts"
-import { frameworkHost } from "./framework-host.ts"
+import { frameworkHost, writeBothPageFiles } from "./framework-host.ts"
 import { flattenPlugins } from "./vite-config-file.ts"
 
 export function vitehub(options: ViteHubOptions = {}, host = frameworkHost(options)): PluginOption {
@@ -34,7 +34,9 @@ export function vitehub(options: ViteHubOptions = {}, host = frameworkHost(optio
         const entry = resolve(host.root(), ".vitehub/framework/vike-entry.js")
         mkdirSync(dirname(entry), { recursive: true })
         const server = out("ssr")
-        const source = existsSync(server)
+        const hasServer = existsSync(server)
+        if (!hasServer) writeBothPageFiles(out("client"))
+        const source = hasServer
           ? `import ${JSON.stringify(resolve(server, "entry.mjs"))}\n\nexport { default } from "vike/__internal/fetch"\n`
           : `export default { fetch: () => new Response(null, { status: 404 }) }\n`
         writeFileSync(entry, source)
