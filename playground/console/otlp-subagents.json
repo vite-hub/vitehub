@@ -1,0 +1,378 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "research-lead"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "ai"
+     },
+     "spans": [
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e001111",
+       "name": "ai.streamText",
+       "startTimeUnixNano": "1797679200000000000",
+       "endTimeUnixNano": "1797679214200000000",
+       "attributes": [
+        {
+         "key": "ai.telemetry.functionId",
+         "value": {
+          "stringValue": "research-lead"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "playground-research-session"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e002222",
+       "name": "ai.streamText.doStream",
+       "startTimeUnixNano": "1797679200100000000",
+       "endTimeUnixNano": "1797679201900000000",
+       "attributes": [
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "claude-sonnet-5-5"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": 1850
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": 210
+         }
+        },
+        {
+         "key": "ai.usage.cachedInputTokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "ai.response.finishReason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e001111"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e003333",
+       "name": "ai.generateText",
+       "startTimeUnixNano": "1797679202000000000",
+       "endTimeUnixNano": "1797679209600000000",
+       "attributes": [
+        {
+         "key": "ai.telemetry.functionId",
+         "value": {
+          "stringValue": "source-checker"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e001111"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e004444",
+       "name": "ai.streamText.doStream",
+       "startTimeUnixNano": "1797679202100000000",
+       "endTimeUnixNano": "1797679203600000000",
+       "attributes": [
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": 1240
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": 95
+         }
+        },
+        {
+         "key": "ai.usage.cachedInputTokens",
+         "value": {
+          "intValue": 900
+         }
+        },
+        {
+         "key": "ai.response.finishReason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e003333"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e005555",
+       "name": "ai.toolCall",
+       "startTimeUnixNano": "1797679203700000000",
+       "endTimeUnixNano": "1797679204300000000",
+       "attributes": [
+        {
+         "key": "ai.toolCall.name",
+         "value": {
+          "stringValue": "fetch_page"
+         }
+        },
+        {
+         "key": "ai.toolCall.id",
+         "value": {
+          "stringValue": "call_fetch_1"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e003333"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e006666",
+       "name": "ai.generateText",
+       "startTimeUnixNano": "1797679204400000000",
+       "endTimeUnixNano": "1797679209400000000",
+       "attributes": [
+        {
+         "key": "ai.telemetry.functionId",
+         "value": {
+          "stringValue": "citation-checker"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e003333"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e007777",
+       "name": "ai.streamText.doStream",
+       "startTimeUnixNano": "1797679204500000000",
+       "endTimeUnixNano": "1797679205600000000",
+       "attributes": [
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": 980
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": 60
+         }
+        },
+        {
+         "key": "ai.usage.cachedInputTokens",
+         "value": {
+          "intValue": 640
+         }
+        },
+        {
+         "key": "ai.response.finishReason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e006666"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e008888",
+       "name": "ai.toolCall",
+       "startTimeUnixNano": "1797679205700000000",
+       "endTimeUnixNano": "1797679208900000000",
+       "attributes": [
+        {
+         "key": "ai.toolCall.name",
+         "value": {
+          "stringValue": "verify_doi"
+         }
+        },
+        {
+         "key": "ai.toolCall.id",
+         "value": {
+          "stringValue": "call_doi_1"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e006666",
+       "status": {
+        "code": 2,
+        "message": "The DOI service did not answer in 3 s."
+       }
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e009999",
+       "name": "ai.streamText.doStream",
+       "startTimeUnixNano": "1797679209700000000",
+       "endTimeUnixNano": "1797679212100000000",
+       "attributes": [
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "claude-sonnet-5-5"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": 4120
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": 530
+         }
+        },
+        {
+         "key": "ai.usage.cachedInputTokens",
+         "value": {
+          "intValue": 3200
+         }
+        },
+        {
+         "key": "ai.response.finishReason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e001111"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e00aaaa",
+       "name": "ai.toolCall",
+       "startTimeUnixNano": "1797679212200000000",
+       "endTimeUnixNano": "1797679212800000000",
+       "attributes": [
+        {
+         "key": "ai.toolCall.name",
+         "value": {
+          "stringValue": "write_note"
+         }
+        },
+        {
+         "key": "ai.toolCall.id",
+         "value": {
+          "stringValue": "call_note_1"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e001111"
+      },
+      {
+       "traceId": "5b0c7e2a91d44f3a8e6d12c0b7a94f31",
+       "spanId": "1a2b3c4d5e00bbbb",
+       "name": "ai.streamText.doStream",
+       "startTimeUnixNano": "1797679212900000000",
+       "endTimeUnixNano": "1797679214100000000",
+       "attributes": [
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "claude-sonnet-5-5"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": 4700
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": 180
+         }
+        },
+        {
+         "key": "ai.usage.cachedInputTokens",
+         "value": {
+          "intValue": 3900
+         }
+        },
+        {
+         "key": "ai.response.finishReason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "parentSpanId": "1a2b3c4d5e001111"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

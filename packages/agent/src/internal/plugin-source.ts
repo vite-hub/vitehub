@@ -142,9 +142,9 @@ async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource
   const encoder = new TextEncoder()
   for (const item of items) {
     if (item.content === undefined) continue
-    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content })
+    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content, mode: item.metadata?.gitMode === "100755" ? 0o755 : 0o644 })
   }
-  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.bytes.byteLength}\0`), file.bytes])
+  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.mode}\0${file.bytes.byteLength}\0`), file.bytes])
   return { digest: hex(await sha256(new Uint8Array(await new Blob(listing.flat()).arrayBuffer()))), files }
 }
 

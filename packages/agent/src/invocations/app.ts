@@ -1,5 +1,5 @@
 import { invariantError } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { agentInvocationsAreInstanceLocal, createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { createDefaultAgentInvocations, defaultAgentInvocationsUrlEnv } from "./default-core.ts"

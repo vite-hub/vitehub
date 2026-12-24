@@ -42,6 +42,11 @@ export interface WorkflowSharedOptions {
 
 export interface CloudflareWorkflowDriverOptions extends WorkflowSharedOptions {
   driver: "cloudflare"
+  /**
+   * Cloudflare only. Prefix of every generated Workflow name: `<namePrefix>workflow--<hex-name>`. Cloudflare keeps one
+   * Workflow per name in an account, so set it when two apps, or staging and production, deploy to the same account.
+   */
+  namePrefix?: string
 }
 
 export interface VercelWorkflowDriverOptions extends WorkflowSharedOptions {
@@ -99,6 +104,8 @@ export interface OpenWorkflowDriverOptions extends WorkflowSharedOptions {
 export interface InferredWorkflowDriverOptions extends WorkflowSharedOptions {
   postgres?: OpenWorkflowPostgresOptions
   driver?: undefined
+  /** See `CloudflareWorkflowDriverOptions.namePrefix`. */
+  namePrefix?: string
   /** See `OpenWorkflowProviderOptions.remote`. */
   remote?: boolean
   sqlite?: OpenWorkflowSqliteOptions
