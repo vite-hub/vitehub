@@ -107,7 +107,7 @@ function reportLimited(event: RateLimitRequestEvent, name: string, key: string, 
   if (reportedUntil.size > maxReportedClients) reportedUntil.delete(reportedUntil.keys().next().value ?? client)
   if (isRequestEvent(event)) {
     const standard = getStandardContext(event)
-    const context = Reflect.get(event, "req") === standard.req
+    const context = !standard.waitUntil && Reflect.get(event, "req") === standard.req
       ? event
       : { req: standard.req, waitUntil: standard.waitUntil?.bind(standard) }
     recordPrimitiveEvent("rate_limited", { name }, context)
