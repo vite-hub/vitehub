@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-
-import type { SecondaryStorage } from "better-auth"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { authDatabase } from "../src/database.ts"
 import { defineAuth } from "../src/definition.ts"
@@ -8,7 +6,9 @@ import type { AuthDefinition } from "../src/types.ts"
 import { createAuthForRequest, createAuthHandler, createBetterAuthOptions, handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 import { openSignUps } from "./open-sign-ups.ts"
 import { requestEvent } from "./request-event.ts"
+import { authRequest, memoryStorage, signUpRequest } from "./support/http.ts"
 
+const origin = "https://app.example.com"
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 const definition = defineAuth(() => ({ database: "memory" as const, emailAndPassword: { enabled: true }, secret }))
 let ipCounter = 0
@@ -24,11 +24,7 @@ function workerRuntime() {
 }
 
 function signIn(headers: Record<string, string> = {}): Request {
-  return new Request("https://app.example.com/api/auth/sign-in/email", {
-    body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" }),
-    headers: { "content-type": "application/json", origin: "https://app.example.com", ...headers },
-    method: "POST",
-  })
+  return authRequest(origin, "sign-in/email", { email: "nobody@example.com", password: "wrong-password" }, headers)
 }
 
 function cloudflareRequest(address: string, headers: Record<string, string> = {}): Request {
@@ -149,11 +145,7 @@ describe("Auth rate limiting", () => {
   it("records the host address on a session and drops a client-sent one", async () => {
     workerRuntime()
     const address = nextAddress()
-    const signUp = (email: string, headers: Record<string, string>) => new Request("https://app.example.com/api/auth/sign-up/email", {
-      body: JSON.stringify({ email, name: "Ada", password: "correct-horse-battery" }),
-      headers: { "content-type": "application/json", origin: "https://app.example.com", ...headers },
-      method: "POST",
-    })
+    const signUp = (email: string, headers: Record<string, string>) => signUpRequest(origin, { email, name: "Ada", password: "correct-horse-battery" }, headers)
     const auth = createAuthForRequest(definition, signIn())
     const context = await auth.$context
     const ipOf = async (token: string) => (await context.internalAdapter.findSession(token))?.session.ipAddress ?? null
@@ -298,23 +290,19 @@ describe("Auth rate limiting", () => {
   it("keeps counters of a wildcard rule for its whole window", async () => {
     workerRuntime()
     vi.useFakeTimers({ toFake: ["Date"] })
-    try {
-      const ruled = defineAuth(() => ({
-        database: "memory" as const,
-        emailAndPassword: { enabled: true },
-        rateLimit: { storage: "database" as const, customRules: { "/sign-in/*": { window: 900, max: 1 } } },
-        secret,
-      }))
-      const address = nextAddress()
-      expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
-      expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(401)
-      vi.setSystemTime(Date.now() + 120_000)
-      expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
-      expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(429)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    onTestFinished(() => { vi.useRealTimers() })
+    const ruled = defineAuth(() => ({
+      database: "memory" as const,
+      emailAndPassword: { enabled: true },
+      rateLimit: { storage: "database" as const, customRules: { "/sign-in/*": { window: 900, max: 1 } } },
+      secret,
+    }))
+    const address = nextAddress()
+    expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
+    expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(401)
+    vi.setSystemTime(Date.now() + 120_000)
+    expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
+    expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(429)
   })
 
   it("stores the counters in the app Database with authDatabase()", () => {
@@ -324,8 +312,7 @@ describe("Auth rate limiting", () => {
 
   it("keeps an explicit storage and a secondary storage", () => {
     expect(createBetterAuthOptions(defineAuth(() => ({ database: authDatabase(), rateLimit: { storage: "memory" }, secret }))).rateLimit?.storage).toBe("memory")
-    const store: SecondaryStorage = { delete: async () => {}, get: async () => null, getAndDelete: async () => null, increment: async () => 1, set: async () => {} }
-    expect(createBetterAuthOptions(defineAuth(() => ({ database: authDatabase(), secondaryStorage: store, secret }))).rateLimit?.storage).toBeUndefined()
+    expect(createBetterAuthOptions(defineAuth(() => ({ database: authDatabase(), secondaryStorage: memoryStorage().storage, secret }))).rateLimit?.storage).toBeUndefined()
   })
 
   it("reads only the host address unless the app names its own headers", () => {

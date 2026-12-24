@@ -6,7 +6,7 @@ import type { WorkspaceDefinition } from "@vite-hub/workspace"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
 import * as v from "valibot"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { AgentCallbackContext } from "../types.ts"
 import { readBuiltInEnv } from "@vite-hub/channels/server/internal"
 import { loadForge } from "./forge-module.ts"
