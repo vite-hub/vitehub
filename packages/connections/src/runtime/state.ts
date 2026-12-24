@@ -72,8 +72,9 @@ async function defaultStore(): Promise<ConnectionStore> {
   if (!database) {
     throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "database" })
   }
+  const encryptionKeys = readEncryptionKeys()
   const { createDatabaseConnectionStore } = await import("../store.ts")
-  return createDatabaseConnectionStore({ activityRetention, db: await database(), encryptionKeys: readEncryptionKeys() })
+  return createDatabaseConnectionStore({ activityRetention, db: await database(), encryptionKeys })
 }
 
 /** The active Connections runtime. */

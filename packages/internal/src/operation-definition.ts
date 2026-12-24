@@ -76,7 +76,7 @@ export interface OperationApp {
    */
   event?: unknown
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -203,7 +203,7 @@ export const defaultRequestBytes: number = 64 * 1_024
 const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access", "trash"]
 
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
-export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
+export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "plugin", "drain", "login", "logout", "update", ...consoleCommandNames]
 
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]

@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/ui",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "AI interface primitives for Vue and Nuxt.",
   "keywords": [
     "ai",
@@ -47,6 +47,11 @@
       "import": "./dist/diffs.js",
       "default": "./dist/diffs.js"
     },
+    "./diffs/core": {
+      "types": "./dist/diffs/core.d.ts",
+      "import": "./dist/diffs/core.js",
+      "default": "./dist/diffs/core.js"
+    },
     "./editor": {
       "types": "./dist/editor.d.ts",
       "import": "./dist/editor.js",
@@ -62,6 +67,11 @@
       "import": "./dist/file-tree.js",
       "default": "./dist/file-tree.js"
     },
+    "./file-tree/core": {
+      "types": "./dist/file-tree/core.d.ts",
+      "import": "./dist/file-tree/core.js",
+      "default": "./dist/file-tree/core.js"
+    },
     "./headless": {
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js",
@@ -71,6 +81,11 @@
       "types": "./dist/highlight.d.ts",
       "import": "./dist/highlight.js",
       "default": "./dist/highlight.js"
+    },
+    "./highlight/core": {
+      "types": "./dist/highlight/core.d.ts",
+      "import": "./dist/highlight/core.js",
+      "default": "./dist/highlight/core.js"
     },
     "./markdown": {
       "types": "./dist/markdown.d.ts",
@@ -152,6 +167,8 @@
   "dependencies": {
     "@comark/vue": "0.10.1",
     "@nuxt/kit": "4.6.4",
+    "@shikijs/core": "^4.6.0",
+    "@shikijs/engine-oniguruma": "^4.6.0",
     "@shikijs/langs": "4.6.0",
     "@shikijs/themes": "4.6.0",
     "@types/node": "catalog:tooling",

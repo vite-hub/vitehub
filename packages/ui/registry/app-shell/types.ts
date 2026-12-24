@@ -1,29 +1,27 @@
-import type { Component } from "vue";
-
 export interface AppShellLink {
   title: string;
   href: string;
 }
 
-export interface AppShellItem {
+export interface AppShellItem<Icon = unknown> {
   title: string;
   href?: string;
-  icon?: Component;
+  icon?: Icon;
   badge?: string | number;
   children?: AppShellLink[];
 }
 
-export interface AppShellGroup {
+export interface AppShellGroup<Icon = unknown> {
   label?: string;
-  items: AppShellItem[];
+  items: AppShellItem<Icon>[];
 }
 
-export interface AppShellProps {
+export interface AppShellProps<Icon = unknown, Link = Icon> {
   title: string;
   heading?: string;
-  groups: AppShellGroup[];
+  groups: AppShellGroup<Icon>[];
   current?: string;
-  link?: Component;
+  link?: Link;
   collapsed?: boolean;
   defaultCollapsed?: boolean;
 }

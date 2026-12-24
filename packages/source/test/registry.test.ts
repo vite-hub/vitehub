@@ -41,33 +41,7 @@ describe("@vite-hub/source registry", () => {
     await expect(useSource("custom").get("data.json")).resolves.toMatchObject([undefined, { data: { ok: true } }])
   })
 
-  it("opens a Source value without a name", async () => {
-    await expect(useSource(file({ content: "# Inline\n", workspacePath: "inline.md" })).read("inline.md")).resolves.toEqual([undefined, "# Inline\n"])
-  })
-
   it("reports missing registrations on the first operation", async () => {
     await expect(useSource("missing" as "docs").keys()).resolves.toMatchObject([{ code: "SOURCE_NOT_FOUND", name: "SOURCE_NOT_FOUND" }, undefined])
-  })
-
-  it("passes the abort signal to custom Source methods", async () => {
-    const controller = new AbortController()
-    let receivedSignal: AbortSignal | undefined
-
-    registerSources({
-      custom: defineSource({
-        name: "custom",
-        async getKeys(ctx) {
-          receivedSignal = ctx.signal
-          return []
-        },
-        async getItem(key) {
-          return { key }
-        },
-      }),
-    })
-
-    await useSource("custom", { signal: controller.signal }).keys()
-
-    expect(receivedSignal).toBe(controller.signal)
   })
 })

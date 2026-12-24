@@ -27,7 +27,7 @@ import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinit
 import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, drizzlePostgresDatabases, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertHostedDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
@@ -325,11 +325,15 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             provisionRoot,
             serverDirs,
           })
+          const host = { hosting: nuxtOptions.nitro?.preset, nitro: config }
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
           const testUtils = nuxtOptions.testUtils
           const discoveringVitestConfig = isRecord(testUtils) && testUtils._fromVitestConfig === true
           if (building && runtime && !discoveringVitestConfig) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
+          if (building && runtime && resolveHost(host) === "aws-lambda" && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) {
+            assertHostedDatabaseConnections(runtime, contributions, "aws-lambda")
+          }
           if (building && runtime) installNitroDrizzlePostgresHostCheck(config, runtime)
           if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
@@ -355,7 +359,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
             if (building && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) {
-              if (runtimeProvider === "vercel") assertVercelDatabaseConnections(runtime, contributions)
+              if (runtimeProvider === "vercel") assertHostedDatabaseConnections(runtime, contributions, runtimeProvider)
               else assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
             }
             const shipped = nodeD1Http ? resolve(root, ".vitehub", generatedNitroShippedMigrations) : undefined
@@ -363,7 +367,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(provisionRoot, ensureRecord(ensureRecord(config, "cloudflare"), "wrangler").d1_databases) : undefined
             await writeHostedDatabaseRuntimeModules(resolve(root, ".vitehub/database"), runtime, [runtimeProvider], shipped, tables)
           }
-          const host = { hosting: nuxtOptions.nitro?.preset, nitro: config }
           const preset = resolveHostPreset(host)
           const startHost = preset ? resolveHost(host) ?? preset : migrateOnStart?.explicit ? undefined : "node"
           const startDatabases = migrateOnStart ? selectMigrateOnStartDatabases(runtime, migrateOnStart, startHost) : []
@@ -419,7 +422,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
           if (runtime) {
-            if (!provider) installNitroVercelDatabase(config, root, runtime, contributions, building, migrateOnStart)
+            if (!provider) installNitroHostedDatabase(config, root, runtime, contributions, building, migrateOnStart)
             installNitroBundleStartupRule(config, runtime)
           }
         }
@@ -816,17 +819,19 @@ function installNitroDrizzlePostgresHostCheck(config: Record<string, unknown>, r
   config.modules = modules
 }
 
-function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
+function installNitroHostedDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push(async ({ options }: { options: Record<string, unknown> }) => {
-    if (resolveHost({ nitro: options }) !== "vercel") return
-    if (migrateOnStart?.explicit) assertMigrateOnStartSupported("vercel")
+    const host = resolveHost({ nitro: options })
+    if (host !== "vercel" && host !== "aws-lambda") return
+    if (migrateOnStart?.explicit) assertMigrateOnStartSupported(host)
     const directory = resolve(root, ".vitehub/database")
     const alias = ensureRecord(options, "alias")
     const registry = alias[databaseRegistryImport]
     if (registry && registry !== resolve(root, ".vitehub", generatedNitroLocalDatabaseRuntime)
       && registry !== resolve(directory, "cloudflare-runtime.mjs") && registry !== resolve(directory, "vercel-runtime.mjs")) return
-    if (building) assertVercelDatabaseConnections(runtime, contributions)
+    if (building) assertHostedDatabaseConnections(runtime, contributions, host)
+    if (host === "aws-lambda") return
     await writeHostedDatabaseRuntimeModules(directory, runtime, ["vercel"])
     alias[databaseRegistryImport] = resolve(directory, "vercel-runtime.mjs")
     mergeNitroDatabaseRuntimeAlias(options, root, "vercel")

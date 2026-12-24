@@ -1131,6 +1131,16 @@ describe("workflow runtime", () => {
     expect(newStop).toHaveBeenCalledOnce()
   })
 
+  it("rejects the SQLite fallback on AWS Lambda and accepts runtime Postgres", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "workflow")
+    const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
+    await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_LAMBDA_REQUIRES_POSTGRES" })
+    expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
+    vi.stubEnv("OPENWORKFLOW_POSTGRES_URL", "postgres://localhost/shared-workflows")
+    await getOpenWorkflowRuntime(config)
+    expect(openWorkflowMock.connect).toHaveBeenCalledWith("postgres://localhost/shared-workflows", expect.anything())
+  })
+
   it("reads OpenWorkflow Postgres connection options from runtime environment", async () => {
     process.env.OPENWORKFLOW_NAMESPACE_ID = "staging"
     process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/env"
@@ -1198,6 +1208,19 @@ describe("workflow runtime", () => {
     await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { runMigrations, schema: "jobs", url }, driver: "openworkflow" })!)
 
     expect(openWorkflowMock.connect).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ runMigrations, schema: "jobs" }))
+  })
+
+  it("migrates on a session and runs without prepared statements behind Supabase's transaction pooler", async () => {
+    const host = "aws-1-eu-west-1.pooler.supabase.com"
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: `postgres://app:pass@${host}:6543/postgres` }, driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect.mock.calls).toEqual([
+      [`postgres://app:pass@${host}:5432/postgres`, { namespaceId: "production", schema: "openworkflow" }],
+      [`postgres://app:pass@${host}:6543/postgres?prepare=false`, { namespaceId: "production", runMigrations: false, schema: "openworkflow" }],
+    ])
+
+    openWorkflowMock.connect.mockClear()
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { runMigrations: false, schema: "jobs", url: `postgres://app:pass@${host}:6543/postgres` }, driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenCalledOnce()
   })
 
   it("reports the OPENWORKFLOW_POSTGRES_URL backend used by the runtime and permits three instances", async () => {

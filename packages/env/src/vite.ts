@@ -71,7 +71,11 @@ const ENV_DESCRIPTION_ID = "#vitehub/env/description"
 const RESOLVED_DESCRIPTION_ID = `\0${ENV_DESCRIPTION_ID}`
 const RESOLVED_PUBLIC_ID = "\0virtual:vitehub/env/public"
 const RESOLVED_SERVER_ID = `\0${ENV_SERVER_ID}`
-const ID_PATTERN = /^#vitehub\/env\/(?:description|public|server)$/
+const RESOLVED_IDS = new Map<string, string>([
+  [ENV_DESCRIPTION_ID, RESOLVED_DESCRIPTION_ID],
+  [ENV_PUBLIC_ID, RESOLVED_PUBLIC_ID],
+  [ENV_SERVER_ID, RESOLVED_SERVER_ID],
+])
 const RESOLVED_ID_PATTERN = /^\0(?:#vitehub\/env\/(?:description|server)|virtual:vitehub\/env\/public)$/
 const defaultRuntimeImports = {
   secret: "@vite-hub/env",
@@ -167,12 +171,12 @@ export interface EnvGeneratedPathOptions {
 }
 
 export function createEnvImportAliases(options: EnvGeneratedPathOptions = {}): Record<string, string> {
-  return createViteHubEnvImportAliases(resolveEnvProjectRoot(options))
+  return createViteHubEnvImportAliases(resolveViteHubProjectRoot(process.cwd(), { projectRoot: options.projectRoot }))
 }
 
 export function createEnvTypeScriptPaths(options: EnvGeneratedPathOptions = {}): Record<string, string[]> {
-  const root = resolveEnvProjectRoot(options)
-  const toTypeScriptPath = (path: string) => stripModuleExtension(options.relativeTo ? relative(resolve(options.relativeTo), path) : path)
+  const root = resolveViteHubProjectRoot(process.cwd(), { projectRoot: options.projectRoot })
+  const toTypeScriptPath = (path: string) => (options.relativeTo ? relative(resolve(options.relativeTo), path) : path).replace(/\.mjs$/, "")
   return {
     [ENV_PUBLIC_ID]: [toTypeScriptPath(viteHubEnvPublicModulePath(root))],
     [ENV_SERVER_ID]: [toTypeScriptPath(viteHubEnvServerModulePath(root))],
@@ -407,17 +411,9 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     },
     resolveId: {
       order: "pre",
-      filter: { id: ID_PATTERN },
+      filter: { id: /^#vitehub\/env\/(?:description|public|server)$/ },
       handler(id) {
-        if (id === ENV_DESCRIPTION_ID) {
-          return RESOLVED_DESCRIPTION_ID
-        }
-        if (id === ENV_PUBLIC_ID) {
-          return RESOLVED_PUBLIC_ID
-        }
-        if (id === ENV_SERVER_ID) {
-          return RESOLVED_SERVER_ID
-        }
+        return RESOLVED_IDS.get(id)
       },
     },
     transform: {
@@ -457,14 +453,6 @@ async function prepareEnvGeneratedTypes(
     writeFileIfChanged(viteHubEnvDescriptionModulePath(root, owner), createServerEnvDescriptionModule(serverRegistry)),
     writeFileIfChanged(viteHubEnvServerModuleTypesPath(root), createServerEnvModuleTypes(serverRegistry, runtimeImports, schemaModules, viteHubEnvServerModuleTypesPath(root))),
   ])
-}
-
-function resolveEnvProjectRoot(options: EnvGeneratedPathOptions): string {
-  return resolveViteHubProjectRoot(process.cwd(), { projectRoot: options.projectRoot })
-}
-
-function stripModuleExtension(path: string): string {
-  return path.replace(/\.mjs$/, "")
 }
 
 function resolveRuntimeImports(imports: EnvRuntimeImportSpecifiers | undefined): Required<EnvRuntimeImportSpecifiers> {
@@ -510,11 +498,14 @@ function resolveSchemaModules(registry: EnvRuntimeRegistry, root: string): Recor
   return output
 }
 
+function relativeModuleSpecifier(fromFile: string, toFile: string): string {
+  const target = relative(dirname(fromFile), toFile).replace(/\\/g, "/")
+  return target.startsWith(".") ? target : `./${target}`
+}
+
 function schemaModuleTypeSpecifier(specifier: string, outputPath: string): string {
   const typed = specifier.replace(/\.([cm]?)tsx?$/, ".$1js")
-  if (!isAbsolute(typed)) return typed
-  const target = relative(dirname(outputPath), typed).replace(/\\/g, "/")
-  return target.startsWith(".") ? target : `./${target}`
+  return isAbsolute(typed) ? relativeModuleSpecifier(outputPath, typed) : typed
 }
 
 const generatedSecretPattern = /^[0-9a-f]{64}$/
@@ -635,9 +626,7 @@ async function refreshEnvGeneratedFiles(
 }
 
 function createAmbientTypesReference(packageRoot: string, projectRoot: string): string {
-  const target = relative(dirname(viteHubEnvAmbientTypesPath(packageRoot)), viteHubEnvAmbientTypesPath(projectRoot)).replace(/\\/g, "/")
-  const specifier = target.startsWith(".") ? target : `./${target}`
-  return `/// <reference path=${JSON.stringify(specifier)} />\n`
+  return `/// <reference path=${JSON.stringify(relativeModuleSpecifier(viteHubEnvAmbientTypesPath(packageRoot), viteHubEnvAmbientTypesPath(projectRoot)))} />\n`
 }
 
 function packageEnvModuleWrites(
@@ -696,15 +685,19 @@ function createPublicEnvModule(publicConfig: Record<string, unknown>): string {
   ].join("\n")
 }
 
-function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string {
+function createPublicEnvBodyTypes(publicTypes: Record<string, string>, indent: number): string[] {
+  const prefix = " ".repeat(indent)
   return [
-    "export interface PublicEnv {",
-    ...createPublicTypeFields(publicTypes, 2),
-    "}",
-    "export const publicEnv: PublicEnv",
-    "export function usePublicEnv(): PublicEnv",
-    "",
-  ].join("\n")
+    `${prefix}export interface PublicEnv {`,
+    ...createPublicTypeFields(publicTypes, indent + 2),
+    `${prefix}}`,
+    `${prefix}export const publicEnv: PublicEnv`,
+    `${prefix}export function usePublicEnv(): PublicEnv`,
+  ]
+}
+
+function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string {
+  return [...createPublicEnvBodyTypes(publicTypes, 0), ""].join("\n")
 }
 
 /** Keep only the source metadata that a server startup presence check needs. */
@@ -804,23 +797,36 @@ interface ServerSchemaTypes {
   outputPath: string
 }
 
+function createServerEnvBodyTypes(
+  indent: number,
+  serverRegistry: EnvRuntimeRegistry,
+  runtimeImports: Required<EnvRuntimeImportSpecifiers>,
+  schemaTypes: ServerSchemaTypes,
+  secretType: string,
+): string[] {
+  const prefix = " ".repeat(indent)
+  const server = JSON.stringify(runtimeImports.server)
+  return [
+    ...createServerEnvInspectionTypes(indent),
+    `${prefix}export interface ServerEnv {`,
+    ...createServerTypeFields(serverRegistry, indent + 2, schemaTypes, secretType),
+    `${prefix}}`,
+    `${prefix}export function useServerEnv(event?: import(${server}).ViteHubContext): ServerEnv`,
+    `${prefix}export function deriveSecret(purpose: string, options?: { event?: import(${server}).ViteHubContext; root?: string }): Promise<string>`,
+    `${prefix}export const seal: typeof import(${server}).seal`,
+    `${prefix}export const unseal: typeof import(${server}).unseal`,
+    ...createReadonlyServerEnvTypes(indent, secretType),
+    `${prefix}export function loadServerEnv(event?: import(${server}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${server}).EnvAccessContext }): Promise<ReadonlyServerEnv>`,
+    `${prefix}export function inspectServerEnv(event?: import(${server}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${server}).EnvAccessContext }): Promise<ServerEnvInspection>`,
+    `${prefix}export function runWithServerEnv<T>(event: import(${server}).ViteHubContext | undefined, callback: (env: ReadonlyServerEnv) => T | Promise<T>, options?: { signal?: AbortSignal; access?: import(${server}).EnvAccessContext }): Promise<T>`,
+  ]
+}
+
 function createServerEnvModuleTypes(serverRegistry: EnvRuntimeRegistry, runtimeImports: Required<EnvRuntimeImportSpecifiers>, schemaModules: Record<string, string>, outputPath: string): string {
-  const schemaTypes = { modules: schemaModules, outputPath }
   return [
     `import type { SecretEnv } from ${JSON.stringify(runtimeImports.secret)}`,
     "",
-    ...createServerEnvInspectionTypes(0),
-    "export interface ServerEnv {",
-    ...createServerTypeFields(serverRegistry, 2, schemaTypes),
-    "}",
-    `export function useServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext): ServerEnv`,
-    `export function deriveSecret(purpose: string, options?: { event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext; root?: string }): Promise<string>`,
-    `export const seal: typeof import(${JSON.stringify(runtimeImports.server)}).seal`,
-    `export const unseal: typeof import(${JSON.stringify(runtimeImports.server)}).unseal`,
-    ...createReadonlyServerEnvTypes(0, "SecretEnv"),
-    `export function loadServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<ReadonlyServerEnv>`,
-    `export function inspectServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<ServerEnvInspection>`,
-    `export function runWithServerEnv<T>(event: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext | undefined, callback: (env: ReadonlyServerEnv) => T | Promise<T>, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<T>`,
+    ...createServerEnvBodyTypes(0, serverRegistry, runtimeImports, { modules: schemaModules, outputPath }, "SecretEnv"),
     "",
   ].join("\n")
 }
@@ -857,28 +863,12 @@ function createViteTypes(
   schemaModules: Record<string, string>,
   outputPath: string,
 ): string {
-  const schemaTypes = { modules: schemaModules, outputPath }
   return [
     "declare module \"#vitehub/env/public\" {",
-    "  export interface PublicEnv {",
-    ...createPublicTypeFields(publicTypes, 4),
-    "  }",
-    "  export const publicEnv: PublicEnv",
-    "  export function usePublicEnv(): PublicEnv",
+    ...createPublicEnvBodyTypes(publicTypes, 2),
     "}",
     "declare module \"#vitehub/env/server\" {",
-    ...createServerEnvInspectionTypes(2),
-    "  export interface ServerEnv {",
-    ...createServerTypeFields(serverRegistry, 4, schemaTypes, `import(${JSON.stringify(runtimeImports.secret)}).SecretEnv`),
-    "  }",
-    `  export function useServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext): ServerEnv`,
-    `  export function deriveSecret(purpose: string, options?: { event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext; root?: string }): Promise<string>`,
-    `  export const seal: typeof import(${JSON.stringify(runtimeImports.server)}).seal`,
-    `  export const unseal: typeof import(${JSON.stringify(runtimeImports.server)}).unseal`,
-    ...createReadonlyServerEnvTypes(2, `import(${JSON.stringify(runtimeImports.secret)}).SecretEnv`),
-    `  export function loadServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<ReadonlyServerEnv>`,
-    `  export function inspectServerEnv(event?: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<ServerEnvInspection>`,
-    `  export function runWithServerEnv<T>(event: import(${JSON.stringify(runtimeImports.server)}).ViteHubContext | undefined, callback: (env: ReadonlyServerEnv) => T | Promise<T>, options?: { signal?: AbortSignal; access?: import(${JSON.stringify(runtimeImports.server)}).EnvAccessContext }): Promise<T>`,
+    ...createServerEnvBodyTypes(2, serverRegistry, runtimeImports, { modules: schemaModules, outputPath }, `import(${JSON.stringify(runtimeImports.secret)}).SecretEnv`),
     "}",
     "",
   ].join("\n")

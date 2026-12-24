@@ -566,6 +566,16 @@ describe("hubDatabase", () => {
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
   }
 
+  it("requires a remote connection for implicit and explicit SQLite on AWS Lambda", async () => {
+    const rootDir = await createTempProject()
+    const error = expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION", why: expect.stringContaining("AWS Lambda") })
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).toThrow(error)
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).toThrow(error)
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { connection: "url: 'libsql://database.example'," })
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).not.toThrow()
+  })
+
   it("uses the preset that Nitro resolved when Vite builds", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts")

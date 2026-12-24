@@ -159,7 +159,7 @@ function parseRuntimeValue(entry: RuntimeEnvEntry | RuntimeProviderEntry, value:
   catch (error) {
     return { message: `The schema threw: ${error instanceof Error ? error.message : String(error)}`, success: false }
   }
-  if (isPromiseLike(result)) {
+  if ((typeof result === "object" || typeof result === "function") && result !== null && typeof Reflect.get(result, "then") === "function") {
     Promise.resolve(result).catch(() => undefined)
     return { message: "The schema is async. Server Env runs schemas synchronously.", success: false }
   }
@@ -167,10 +167,6 @@ function parseRuntimeValue(entry: RuntimeEnvEntry | RuntimeProviderEntry, value:
   if (issues) return { message: formatStandardIssues(issues), success: false }
   if (!hasResultValue(result)) return { message: "The schema returned no value.", success: false }
   return { data: result.value, success: true }
-}
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function"
 }
 
 function resolvedRuntimeValue(entry: RuntimeEnvEntry | RuntimeProviderEntry, value: unknown, found: boolean, path: string, snapshot = false): unknown {
@@ -457,19 +453,6 @@ function inspectionPath(path: string): { path?: string } {
 
 const hostVariableName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
-function inspectionNames(entry: RuntimeEnvEntry): { names?: readonly string[] } {
-  const names = (entry.source.names || [entry.source.name]).filter(name => hostVariableName.test(name))
-  return names.length ? { names } : {}
-}
-
-function inspectionDescription(entry: RuntimeEnvEntry | RuntimeProviderEntry): { description?: string } {
-  return typeof entry.description === "string" ? { description: entry.description } : {}
-}
-
-function inspectionProvider(entry: RuntimeProviderEntry): { provider?: string } {
-  return /^[A-Za-z0-9_-]{1,64}$/.test(entry.source.provider) ? { provider: entry.source.provider } : {}
-}
-
 async function inspectRegistryEntry(
   value: unknown,
   env: RuntimeEnv,
@@ -582,12 +565,13 @@ export function describeServerEnv(registry: EnvRuntimeRegistry): ServerEnvDescri
 
 function describeRegistryEntry(value: RuntimeEnvEntry | RuntimeProviderEntry | RuntimeLiteralEntry, path: string): ServerEnvDescriptionEntry {
   if (isRuntimeLiteralEntry(value)) return { ...inspectionPath(path), source: "literal", secret: false, required: false, hasDefault: false }
+  const names = isRuntimeEnvEntry(value) ? (value.source.names || [value.source.name]).filter(name => hostVariableName.test(name)) : []
   return {
     ...inspectionPath(path),
-    ...inspectionDescription(value),
-    ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
+    ...(typeof value.description === "string" ? { description: value.description } : {}),
+    ...(names.length ? { names } : {}),
     source: value.source.kind,
-    ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
+    ...(isRuntimeProviderEntry(value) && /^[A-Za-z0-9_-]{1,64}$/.test(value.source.provider) ? { provider: value.source.provider } : {}),
     secret: value.secret,
     required: value.required,
     hasDefault: value.default !== undefined,
