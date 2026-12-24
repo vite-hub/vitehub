@@ -63,7 +63,7 @@ export function LineChart({ label, description, series, max, ticks = [], bands =
             </g>
           ))}
         </svg>
-        {lines.map((line) => line.dots.map((dot) => <span key={`${line.series.id}-${dot.x}`} data-slot="line-chart-dot" style={vars({ "--line-chart-x": `${dot.x}%`, "--line-chart-y": `${dot.y}%`, "--line-chart-color": color(line.series) })} />))}
+        {lines.map((line) => line.dots.map((dot, index) => <span key={`${line.series.id}-${index}`} data-slot="line-chart-dot" style={vars({ "--line-chart-x": `${dot.x}%`, "--line-chart-y": `${dot.y}%`, "--line-chart-color": color(line.series) })} />))}
         {markers.map((marker, position) => (
           <span
             key={`marker-${position}`}

@@ -68,7 +68,7 @@
       {/each}
     </svg>
     {#each lines as line (line.series.id)}
-      {#each line.dots as dot (dot.x)}
+      {#each line.dots as dot}
         <span data-slot="line-chart-dot" style:--line-chart-x="{dot.x}%" style:--line-chart-y="{dot.y}%" style:--line-chart-color={color(line.series)}></span>
       {/each}
     {/each}
