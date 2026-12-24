@@ -17,4 +17,6 @@ icon: i-lucide-circle-alert
 
 `useFlags()` never fails a request. When the Database fails, each flag uses its default, and when the Auth user read fails, the request gets the values of a visitor who is not signed in. Flags logs one error per request. `setFlagChoice()` and the operations return `[error, data]`. Errors in `server/flags.ts` stop the build.
 
-See [Flags diagnostics](/docs/flags/diagnostics) for the cause and fix of each error.
+## Diagnostics
+
+See [Flags diagnostics](/docs/flags/diagnostics) for each error and how to fix it.

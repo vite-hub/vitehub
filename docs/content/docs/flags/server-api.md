@@ -10,8 +10,13 @@ icon: i-lucide-code
 
 ```ts
 import { useFlags } from 'vite-hub/flags'
+import { defineEventHandler } from 'vite-hub/server'
 
-const flags = await useFlags(event)
+export default defineEventHandler(async (event) => {
+  const flags = await useFlags(event)
+  return { newEditor: flags.newEditor }
+})
+
 const forJob = await useFlags({ user: { id: 'user_1', role: 'admin' } })
 ```
 
@@ -21,9 +26,13 @@ Pass the request event, or `{ user }` in jobs and scripts. With an event, Flags 
 
 ```ts
 import { setFlagChoice } from 'vite-hub/flags'
+import { defineEventHandler } from 'vite-hub/server'
 
-const [error] = await setFlagChoice(event, 'newEditor', true)
-if (error) throw error
+export default defineEventHandler(async (event) => {
+  const [error] = await setFlagChoice(event, 'newEditor', true)
+  if (error) throw error
+  return { saved: true }
+})
 ```
 
 Stores the signed-in user's value for a flag with `userChoice: true`. `null` clears it. It returns `[error, data]`:

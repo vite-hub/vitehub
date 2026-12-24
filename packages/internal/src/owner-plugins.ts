@@ -19,6 +19,7 @@ export interface OwnerPlugin {
  */
 export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubAgent: { sources: ["@vite-hub/agent/vite", "vite-hub/agent/vite"], key: "agent", form: "feature" },
+  hubAnalytics: { sources: ["@vite-hub/analytics/vite"], key: "analytics", form: "feature" },
   hubAuth: { sources: ["@vite-hub/auth/vite"], key: "auth", form: "boolean" },
   hubBlob: { sources: ["@vite-hub/blob/vite"], key: "blob", form: "feature" },
   hubBrowser: { sources: ["@vite-hub/browser/vite"], key: "browser", form: "feature" },

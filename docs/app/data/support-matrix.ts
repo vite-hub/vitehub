@@ -267,6 +267,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Agent chat and webhook routes run through generated Nitro handlers.",
       "Agent routes",
     )),
+    featureRow("analytics", "Page views and app events", cell(
+      "package",
+      "Keeps events in the default Database of the app, in KV, or in PostHog.",
+      "Host database",
+    )),
     featureRow("auth", "Sign-in, sessions, and organizations", cell(
       "package",
       "The Auth route runs through a generated Nitro handler.",

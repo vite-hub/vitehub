@@ -34,33 +34,6 @@ export default defineNuxtPlugin({
   if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
-/** The client plugin of Sync, which follows the signed-in user and clears synced rows at sign-out. */
-export async function addSyncSignOutPlugin(nuxt: NuxtPluginsLike, projectRoot: string): Promise<void> {
-  const src = join(projectRoot, ".vitehub/sync/nuxt-sign-out.mjs")
-  await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
-import { onSignOut, useUserSession } from "vite-hub/auth/vue"
-import { clearSync, setSyncUser } from "vite-hub/sync/client"
-
-export default defineNuxtPlugin({
-  name: "vite-hub:sync-sign-out",
-  dependsOn: ["vitehub:auth"],
-  setup() {
-    const session = useUserSession()
-    // A session read that failed names nobody, so an offline reload keeps the user.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (id) => {
-      if (id !== undefined) setSyncUser(id)
-    }, { immediate: true, flush: "sync" })
-    onSignOut(async () => {
-      await clearSync({ keepWrites: true })
-      setSyncUser(null)
-    })
-  },
-})
-`)
-  const plugins = (nuxt.options.plugins ??= [])
-  if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
-}
-
 /**
  * The flags of the visitor in Vue. The server renders the visitor's values, except on a route that a cache can share
  * (`cache`, `swr`, `isr`, or `prerender`): there it renders the values of a visitor who is not signed in, and the
