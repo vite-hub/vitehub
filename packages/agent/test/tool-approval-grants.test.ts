@@ -7,6 +7,7 @@ import {
   executeApprovedAgentTool,
   withAgentToolStepReporting,
   withJsonCompatibleToolOutputs,
+  withPluginToolHooks,
 } from "../src/tool-runtime.ts"
 
 import type { AgentToolApprovalGrant } from "../src/tool-runtime.ts"
@@ -30,6 +31,17 @@ async function requestApproval(tool: AgentToolDefinition, input: unknown): Promi
 }
 
 describe("tool approval grants", () => {
+  it("pairs one pre-hook with one post-hook across approval", async () => {
+    const beforeTool = vi.fn(async () => {})
+    const afterTool = vi.fn(async (_call: { id: string }) => [])
+    const { email_send: tool } = withPluginToolHooks({ email_send: approvalTool().tool }, { beforeTool, afterTool })
+    const request = await requestApproval(tool, { recipient: "team@example.com" })
+    await executeApprovedAgentTool(tool, approveAgentToolRequest(request)!)
+    expect(beforeTool).toHaveBeenCalledOnce()
+    expect(afterTool).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.any(String) }))
+    expect(beforeTool).toHaveBeenCalledWith(expect.objectContaining({ id: afterTool.mock.calls[0]![0].id }))
+  })
+
   it("runs the approved call once with the approved input", async () => {
     const { execute, tool } = approvalTool()
     const input = { recipient: "team@example.com" }

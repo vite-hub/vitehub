@@ -466,10 +466,14 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
       return [name, tool]
     }
 
+    const pendingHookIds = new WeakMap<AgentToolApprovalBinding, string>()
     const execute = tool.execute
     const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      const call = { context, id: context?.toolCallId || crypto.randomUUID(), input, name, tool }
-      await hooks.beforeTool(call)
+      const grant = (context as AgentToolApprovalExecutionContext | undefined)?.[toolApprovalGrantContextKey]
+      const binding = toolApproval.check(grant)
+      const approvedId = binding && pendingHookIds.get(binding)
+      const call = { context, id: approvedId || context?.toolCallId || crypto.randomUUID(), input, name, tool }
+      if (!approvedId) await hooks.beforeTool(call)
       signal?.throwIfAborted()
       context?.abortSignal?.throwIfAborted()
       let output: unknown
@@ -478,6 +482,10 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
       }
       catch (error) {
         const code = error instanceof ViteHubError ? error.code : undefined
+        if (code === "APPROVAL_REQUIRED" && error instanceof Error && error.cause && typeof error.cause === "object") {
+          const pending = pendingToolApproval.check(pendingToolApproval.attached(error.cause))
+          if (pending) pendingHookIds.set(pending, call.id)
+        }
         if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") {
           const added = await hooks.afterTool({ ...call, error })
           if (withContext && added.length) throw new PluginToolFailure(error, added)
