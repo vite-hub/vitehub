@@ -53,7 +53,7 @@ export default defineConfig({
 })
 ```
 
-`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
+`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, S3 on AWS, GCS, and Azure check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
 
 To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A Worker streams the bytes to R2. The Node dev runner buffers the upload in memory before writing it to the emulated binding. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
 

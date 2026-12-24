@@ -358,6 +358,11 @@
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
     },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
+    },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",
       "import": "./dist/runtime/random.js",

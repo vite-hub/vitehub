@@ -1,3 +1,4 @@
+import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { ConnectionApiCatalog, ConnectionApiKeyFallback, ConnectionApiKeyProvider, ConnectionApiKeyVerification, ConnectionApiKeyVerifyContext, ConnectionDefinition, ConnectionRequestPolicy } from "./types.ts"
@@ -37,11 +38,6 @@ export interface ApiKeyProviderOptions<TApis extends object = object> {
 
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
-/** Whether a host name is a loopback host. Plain `http` is allowed only for these hosts. */
-export function isLoopbackHost(hostname: string): boolean {
-  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname)
-}
-
 /** Normalize an API key origin. Returns `undefined` for a URL with a path, query, credentials, or plain `http` to a remote host. */
 export function apiKeyOrigin(value: string): string | undefined {
   let url: URL
@@ -52,7 +48,7 @@ export function apiKeyOrigin(value: string): string | undefined {
     return undefined
   }
   if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return undefined
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname))) return undefined
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLocalHostname(url.hostname))) return undefined
   return url.origin
 }
 
