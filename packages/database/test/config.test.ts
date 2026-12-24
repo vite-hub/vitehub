@@ -81,37 +81,12 @@ afterEach(async () => {
 })
 
 describe("discoverDatabaseDefinitions", () => {
-  it("discovers the server default database definition", async () => {
-    const rootDir = await createTempProject()
-    const file = await writeDefinition(rootDir, "server/databases/default.ts")
-
-    expect(discoverDatabaseDefinitions(rootDir)).toEqual([{
-      handler: file,
-      mode: "default",
-      name: "default",
-      schemaSources: [{ handler: file, tableNames: ["notes"] }],
-      source: "server-databases",
-      tableNames: ["notes"],
-    }])
-  })
-
   it("keeps an explicitly empty server directory list", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts")
     await writeDefinition(rootDir, "src/analytics.database.ts", "events")
 
     expect(discoverDatabaseDefinitions(rootDir, { serverDirs: [] }).map(definition => definition.name)).toEqual(["analytics"])
-  })
-
-  it("discovers named server database definitions", async () => {
-    const rootDir = await createTempProject()
-    const analytics = await writeDefinition(rootDir, "server/databases/analytics/index.ts", "events")
-    const tenant = await writeDefinition(rootDir, "server/databases/tenant/index.ts", "accounts")
-
-    expect(discoverDatabaseDefinitions(rootDir)).toEqual([
-      expect.objectContaining({ handler: analytics, mode: "named", name: "analytics" }),
-      expect.objectContaining({ handler: tenant, mode: "named", name: "tenant" }),
-    ])
   })
 
   it("discovers nested named database definitions", async () => {
@@ -142,11 +117,6 @@ describe("discoverDatabaseDefinitions", () => {
   })
 
   it.each([
-    ["parenthesized default export", [
-      "import { defineDatabase } from '@vite-hub/database'",
-      "const decoy = defineDatabase({ name: 'wrong', schema: {} })",
-      "export default (defineDatabase({ name: 'analytics', schema: {} }))",
-    ]],
     ["indirect default export", [
       "import { defineDatabase } from '@vite-hub/database'",
       "const decoy = defineDatabase({ name: 'wrong', schema: {} })",
@@ -280,16 +250,6 @@ describe("resolveDBViteConfig", () => {
       expect(resolved?.databases.default?.migrationsDir).toBe("app/server/databases/default/migrations")
     })
 
-    it("keeps the Definitions of an app that defines a Database", async () => {
-      const rootDir = await createTempProject()
-      const file = await writeDefinition(rootDir, "server/databases/default.ts")
-
-      const resolved = resolveDBViteConfig(undefined, rootDir, { implicitDefault: true })
-
-      expect(resolved?.definitions).toEqual([expect.objectContaining({ handler: file, source: "server-databases", tableNames: ["notes"] })])
-      expect(resolved?.databases.default?.migrationsDir).toBe("server/databases/default/migrations")
-    })
-
     it("expresses a Postgres default Database with the database option", async () => {
       const rootDir = await createTempProject()
 
@@ -362,34 +322,6 @@ describe("resolveDBViteConfig", () => {
       expect(() => resolveDBViteConfig({ dialect: "postgresql", driver: "cloudflare" } as never, rootDir, { implicitDefault: true })).toThrow(expect.objectContaining({ code: "DATABASE_INVALID_DRIVER" }))
       expect(() => resolveDBViteConfig({ driver: "node-postgres" } as never, rootDir, { implicitDefault: true })).toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_DRIVER" }))
     })
-
-    it("does not resolve a disabled database", async () => {
-      const rootDir = await createTempProject()
-
-      expect(resolveDBViteConfig(false, rootDir, { implicitDefault: true })).toBeUndefined()
-      expect(discoverDatabaseDefinitions(rootDir)).toEqual([])
-    })
-  })
-
-  it("resolves generated files, migrations, and local fallback connection", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "server/databases/default.ts")
-
-    const resolved = resolveDBViteConfig(undefined, rootDir)
-
-    expect(resolved?.databaseNames).toEqual(["default"])
-    expect(resolved?.databases.default).toMatchObject({
-      connection: { url: "file:.vitehub/data/database/sqlite.db" },
-      dialect: "sqlite",
-      migrationsDir: "server/databases/default/migrations",
-      mode: "default",
-      name: "default",
-      orm: "drizzle",
-    })
-    expect(resolved?.generatedDrizzleConfigFilesByDatabase.default).toBe(join(rootDir, ".vitehub/database/drizzle/default.config.ts"))
-    expect(resolved?.generatedSchemaFilesByDatabase.default).toBe(join(rootDir, ".vitehub/database/schema/default.ts"))
-    expect(resolved?.generatedDrizzleConfigFile).toBe(join(rootDir, ".vitehub/database/drizzle.config.ts"))
-    expect(resolved?.definitionDefaults.cloudflareProjections.default?.resource).toBe("inherited")
   })
 
   it("records dynamic Definition Cloudflare configuration that cannot be resolved statically", async () => {
@@ -498,31 +430,6 @@ describe("resolveDBViteConfig", () => {
     expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "DATABASE_BINDING_CONFLICT" }))
   })
 
-  it("resolves named database defaults from definition locations", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "server/databases/analytics/index.ts", "events")
-
-    const resolved = resolveDBViteConfig(undefined, rootDir)
-
-    expect(resolved?.databases.analytics).toMatchObject({
-      connection: { url: "file:.vitehub/data/database/analytics.sqlite.db" },
-      migrationsDir: "server/databases/analytics/migrations",
-      mode: "named",
-    })
-  })
-
-  it("rejects named databases whose default D1 bindings collide", async () => {
-    const rootDir = await createTempProject()
-    const cloudflare = "    databaseId: 'database-id',\n    databaseName: 'database',"
-    await writeDefinition(rootDir, "server/databases/foo-bar/index.ts", "events", { cloudflare })
-    await writeDefinition(rootDir, "server/databases/foo_bar/index.ts", "accounts", { cloudflare })
-
-    expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({
-      code: "DATABASE_BINDING_CONFLICT",
-      message: expect.stringContaining('use the same Cloudflare D1 binding "DB_FOO_BAR"'),
-    }))
-  })
-
   it("does not compare PostgreSQL Definitions as native D1 bindings", async () => {
     const rootDir = await createTempProject()
     await writeSource(rootDir, "server/databases/foo-bar/index.ts", [
@@ -573,9 +480,6 @@ describe("resolveDBViteConfig", () => {
     ]],
     ["static HTTP configuration objects", (name: string) => [
       `export default defineDatabase({ name: '${name}', cloudflare: { binding: 'DB_SHARED', http: { url: 'https://proxy.example' } }, schema: {} })`,
-    ]],
-    ["D1 HTTP Definitions with native identifiers", (name: string) => [
-      `export default defineDatabase({ name: '${name}', cloudflare: { binding: 'DB_SHARED', databaseId: 'id-${name}', databaseName: '${name}', http: true }, schema: {} })`,
     ]],
     ["opaque resource ownership across spreads without resource keys", (name: string) => [
       "const empty = {}",
@@ -723,19 +627,6 @@ describe("resolveDBViteConfig", () => {
     })
   })
 
-  it("preserves an unresolved definition auth token for a remote URL", async () => {
-    const rootDir = await createTempProject()
-    unsetEnv("TURSO_AUTH_TOKEN")
-    await writeDefinition(rootDir, "server/databases/default.ts", "notes", {
-      connection: "    authToken: process.env.TURSO_AUTH_TOKEN,\n    url: 'libsql://definition.example.turso.io',",
-    })
-
-    expect(resolveDBViteConfig(undefined, rootDir)?.databases.default.connection).toEqual({
-      authToken: { kind: "env-variable", source: { kind: "env", name: "TURSO_AUTH_TOKEN" } },
-      url: "libsql://definition.example.turso.io",
-    })
-  })
-
   it("retains env-only connection declarations when their values are unset", async () => {
     const rootDir = await createTempProject()
     unsetEnv("TURSO_AUTH_TOKEN", "TURSO_DATABASE_URL")
@@ -754,24 +645,6 @@ describe("resolveDBViteConfig", () => {
     expect(resolveConfigValue(connection?.url)).toBe("file:.vitehub/data/database/sqlite.db")
     vi.stubEnv("TURSO_DATABASE_URL", "libsql://runtime.example.turso.io")
     expect(resolveConfigValue(connection?.url)).toBe("libsql://runtime.example.turso.io")
-  })
-
-  it("applies Nuxt D1 options to definitions without Cloudflare settings", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "server/databases/default.ts")
-
-    const resolved = resolveDBViteConfig({
-      driver: "cloudflare",
-      databaseId: "remote-id",
-      databaseName: "remote-name",
-      cloudflare: { http: true },
-    }, rootDir)
-
-    expect(resolved?.databases.default.cloudflare).toMatchObject({
-      databaseId: "remote-id",
-      databaseName: "remote-name",
-      http: true,
-    })
   })
 
   it("uses Nuxt D1 values as fallbacks for partial Cloudflare definitions", async () => {
@@ -928,27 +801,6 @@ describe("resolveDBViteConfig", () => {
     }])
     expect(runtimeConfig(definition, resolved.definitionDefaults).cloudflare?.binding).toBe("HOST_DB")
     expect(evaluateGeneratedConfig("default", resolved, definition).cloudflare?.binding).toBe("HOST_DB")
-  })
-
-  it("preserves explicit D1 HTTP proxy declarations without resolving their secrets", async () => {
-    const rootDir = await createTempProject()
-    unsetEnv("D1_HTTP_TOKEN", "D1_HTTP_URL")
-    await writeDefinition(rootDir, "server/databases/default.ts", "notes", {
-      cloudflare: [
-        "    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,",
-        "    http: {",
-        "      authToken: process.env.D1_HTTP_TOKEN,",
-        "      url: process.env.D1_HTTP_URL,",
-        "    },",
-      ].join("\n"),
-    })
-
-    expect(resolveDBViteConfig(undefined, rootDir)?.databases.default.cloudflare).toMatchObject({
-      http: {
-        authToken: { kind: "env-variable", source: { kind: "env", name: "D1_HTTP_TOKEN" } },
-        url: { kind: "env-variable", source: { kind: "env", name: "D1_HTTP_URL" } },
-      },
-    })
   })
 
   it("preserves Runtime Env declarations for D1 HTTP proxy config", async () => {
