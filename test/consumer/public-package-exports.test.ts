@@ -982,12 +982,13 @@ describe("published declaration diagnostics", () => {
     expect(fixtureSpecs).not.toHaveProperty("playwright-core")
   })
 
-  it("uses the packed Shell peer of Workspace in mixed Agent fixtures", async () => {
+  it("uses local tarballs for transitive workspace peers in mixed fixtures", async () => {
     const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
     const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
-    expect(dependencies.has("@vite-hub/shell")).toBe(true)
-    const required = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
-    expect(required.has("@vite-hub/shell")).toBe(false)
+    const fixture = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...dependencies, "@emulators/ai"], specs, { "@types/node": "1.0.0" })
+    expect(fixture["@vite-hub/shell"]).toBe("file:shell.tgz")
+    expect(fixture).not.toHaveProperty("@emulators/ai")
+    expect(await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())).not.toContain("@vite-hub/shell")
   })
 
   it("provides install specs for Agent's optional runtime peers", async () => {

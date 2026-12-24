@@ -214,7 +214,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
         define: resolved.define,
         plugins: [own, vitehub(options)],
         nitro: mergeConfig(resolved.nitro ?? {}, {
-          ...input.base ? { baseURL: input.base } : {},
+          ...input.base && !resolved.nitro?.baseURL ? { baseURL: input.base } : {},
           services: { ssr: { entry: input.entry } },
           publicAssets: [{ dir: input.publicDir, baseURL: "/" }],
         }),
