@@ -394,7 +394,10 @@ async function main(argv) {
   if (!budget) return 0
   const rows = checkBudget(results, budget)
   console.error(`\nBudget from ${values.budget}:\n${formatBudget(rows)}`)
-  return rows.every(row => row.ok) ? 0 : 1
+  const failures = rows.filter(row => !row.ok)
+  if (!failures.length) return 0
+  console.error("Dev-start budget failed:", failures.map(row => `${row.definitions} ${row.metric} ${row.value}${row.unit} (limit ${row.limit ?? "missing"})`).join(", "))
+  return 1
 }
 
 if (process.argv[2] === "--child") await child(process.argv[3])

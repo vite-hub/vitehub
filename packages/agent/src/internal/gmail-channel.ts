@@ -3,7 +3,7 @@ import * as v from "valibot"
 
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
 import type { agentEnvIdentity } from "./env-identity.ts"

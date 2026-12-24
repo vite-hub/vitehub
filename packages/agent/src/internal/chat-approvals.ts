@@ -181,6 +181,10 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     if (!authenticated && submitted.some((part) => part.record.state === "approval-responded")) {
       throw approvalError(400, "Agent chat approval responses require an authenticated invoker.")
     }
+    const current = submitted.filter((part) => !part.historical)
+    if (current.some((part) => part.record.state === "approval-responded") && current.some((part) => part.record.state === "approval-requested")) {
+      throw approvalError(400, "Answer every approval request of the message before you send it.")
+    }
     if (!submitted.length) return { grant: grantFor(await approvedTools()), messages }
 
     return await withApprovalLock(async (writes) => {

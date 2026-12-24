@@ -1,6 +1,7 @@
 import type { DemoSpec } from "./types";
 import type { LandingDemoName } from "./runtime";
 import agents from "./specs/agents";
+import analytics from "./specs/analytics";
 import auth from "./specs/auth";
 import blob from "./specs/blob";
 import browser from "./specs/browser";
@@ -18,6 +19,7 @@ import docsSite from "./specs/docs-site";
 import email from "./specs/email";
 import env from "./specs/env";
 import forge from "./specs/forge";
+import flags from "./specs/flags";
 import forms from "./specs/forms";
 import gateways from "./specs/gateways";
 import i18n from "./specs/i18n";
@@ -40,6 +42,7 @@ export * from "./runtime";
 
 export const landingDemos = {
   agents,
+  analytics,
   auth,
   blob,
   browser,
@@ -57,6 +60,7 @@ export const landingDemos = {
   email,
   env,
   forge,
+  flags,
   forms,
   gateways,
   i18n,
