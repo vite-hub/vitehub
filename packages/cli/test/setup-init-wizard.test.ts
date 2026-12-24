@@ -35,6 +35,12 @@ describe("vitehub init wizard", () => {
     expect(await snapshot(join(again, "my-app"))).toEqual(await snapshot(join(parent, "my-app")))
   })
 
+  it("keeps the package manager from --pm in the Stack command of an app without a lockfile", async () => {
+    const wizard = await runWizard(["app", "--framework", "vite", "--host", "node", "--features", "kv", "--pm", "bun", "--yes"], await createProject(), {})
+    expect(wizard.exitCode, wizard.stderr).toBe(0)
+    expect(wizard.stdout).toContain("Stack: pnpm dlx vite-hub init app --host node --features kv --framework vite --pm bun --yes\n")
+  })
+
   it("asks only for what the flags did not give", async () => {
     const parent = await createProject()
     const wizard = await runWizard(["app", "--host", "node"], parent, { confirm: [true], multiselect: [[]], select: ["vite"] })
