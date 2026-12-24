@@ -1363,6 +1363,8 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         return result
       }
       const refreshHost = (file: string) => {
+        if (serverClosed) return
+        devGlobReload.reload(server, root, file)
         if (!root || !sourceDefinitionPath(file, root, lifecycleServerDirs)) return
         clearHostRefreshRetry()
         hostRefreshRetryDelay = initialHostRefreshRetryDelay
@@ -1371,7 +1373,6 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       server.watcher.on("add", refreshHost)
       server.watcher.on("change", refreshHost)
       server.watcher.on("unlink", refreshHost)
-      devGlobReload.watch(server, root)
     },
     buildStart() {
       // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to the hook config.

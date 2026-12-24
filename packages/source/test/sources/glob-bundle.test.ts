@@ -141,6 +141,12 @@ describe("glob() calls in a module", () => {
     for (const event of ["change", "add", "unlink"]) watcher.emit(event, join(root, "docs/guide/intro.md"))
     for (const path of ["docs-old/intro.md", "docs/logo.svg", "docs/.data/notes.md", "docs/node_modules/pkg/readme.md"]) watcher.emit("change", join(root, path))
     expect(send.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ type: "full-reload", triggeredBy: module }]))
+    send.mockClear()
+    transform.call({ parse, environment }, code.replace('"docs"', String.raw`"content\\posts"`), module)
+    watcher.emit("change", join(root, "docs/old.md"))
+    expect(send).not.toHaveBeenCalled()
+    watcher.emit("change", join(root, "content/posts/new.md"))
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it("rewrites literal calls in a legacy SSR build hook without an environment", async () => {
