@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createServer } from "vite"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { normalizeKVOptions } from "../src/store-options.ts"
 import { disposeKVStores, kv } from "../src/index.ts"
 import { hubKV } from "../src/vite.ts"
+import { createCloudflareNamespace, pluginHook, tempDir } from "./fixtures/setup.ts"
 
 import type { KVOptions, ResolvedKVModuleOptions } from "../src/types.ts"
 
@@ -21,15 +21,15 @@ vi.mock("#vitehub/kv/config", () => ({
 const upstashEnv = { KV_REST_API_TOKEN: "test-token", KV_REST_API_URL: "https://upstash.test" }
 let directory: string
 
-function hook<T>(value: unknown): T {
-  return (Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value) as T
+function stubUpstashEnv() {
+  for (const [name, value] of Object.entries(upstashEnv)) vi.stubEnv(name, value)
 }
 
 async function resolvePlugin(command: "build" | "serve", options?: KVOptions, hosting?: string, nitro: { cloudflare?: { wrangler?: { kv_namespaces?: unknown[] } } } = {}) {
   const plugin = hubKV(options, { hosting })
-  await hook<(config: object, env: { command: string }) => unknown>(plugin.config)({ nitro, root: directory }, { command })
-  await hook<(config: object) => unknown>(plugin.configResolved)({ build: { outDir: "dist" }, command, nitro, root: directory })
-  const resolveId = hook<(id: string, importer?: string, options?: { ssr: boolean }) => unknown>(plugin.resolveId)
+  await pluginHook<(config: object, env: { command: string }) => unknown>(plugin.config)({ nitro, root: directory }, { command })
+  await pluginHook<(config: object) => unknown>(plugin.configResolved)({ build: { outDir: "dist" }, command, nitro, root: directory })
+  const resolveId = pluginHook<(id: string, importer?: string, options?: { ssr: boolean }) => unknown>(plugin.resolveId)
   return { kv: plugin.api.getConfig().kv, nitro, plugin, runtime: await resolveId("@vite-hub/kv", undefined, { ssr: true }) }
 }
 
@@ -63,7 +63,7 @@ function stubUpstash() {
 }
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(process.env.TMPDIR || tmpdir(), "vitehub-kv-dev-remote-"))
+  directory = await tempDir("vitehub-kv-dev-remote-")
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Unexpected network request") }))
 })
 
@@ -73,12 +73,11 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  await rm(directory, { force: true, recursive: true })
 })
 
 describe("KV in vite dev", () => {
   it("keeps the store local when Upstash env is set", async () => {
-    for (const [name, value] of Object.entries(upstashEnv)) vi.stubEnv(name, value)
+    stubUpstashEnv()
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
 
     const { kv: config } = await resolvePlugin("serve")
@@ -103,7 +102,7 @@ describe("KV in vite dev", () => {
   })
 
   it("uses Upstash with `remote: true` and prints the notice once", async () => {
-    for (const [name, value] of Object.entries(upstashEnv)) vi.stubEnv(name, value)
+    stubUpstashEnv()
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const upstash = stubUpstash()
 
@@ -139,16 +138,10 @@ describe("KV in vite dev", () => {
   it("uses the Cloudflare binding when the dev runtime has one", async () => {
     const { kv: config } = await resolvePlugin("serve", undefined, "cloudflare-module")
     fixture.kv = inDirectory(config)
-    const values = new Map<string, string>()
-    const binding = {
-      delete: async (key: string) => { values.delete(key) },
-      get: async (key: string) => values.get(key) ?? null,
-      list: async () => ({ keys: [...values.keys()].map(name => ({ name })), list_complete: true }),
-      put: async (key: string, value: string) => { values.set(key, value) },
-    }
+    const binding = createCloudflareNamespace()
 
     expect(await runWithActiveCloudflareEnv({ KV: binding }, () => kv.set("theme", "dark"))).toEqual([undefined, undefined])
-    expect(values.get("theme")).toBe("dark")
+    expect(binding.values.get("theme")).toBe("dark")
     expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV/key-theme"))).toBe(false)
   })
 
@@ -205,16 +198,26 @@ describe("KV in vite dev", () => {
 })
 
 describe("KV in a Vite dev server", () => {
+  async function linkPackage(name: string) {
+    await mkdir(join(directory, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, ".."), join(directory, "node_modules/@vite-hub/kv"), "dir")
+    await writeFile(join(directory, "package.json"), JSON.stringify({ name, private: true, type: "module" }))
+  }
+
+  async function startServer(plugin: ReturnType<typeof hubKV>, extra?: { envDir?: string, mode?: string }) {
+    const server = await createServer({ appType: "custom", configFile: false, logLevel: "silent", plugins: [plugin], root: directory, server: { middlewareMode: true, ws: false }, ...extra })
+    onTestFinished(() => server.close())
+    return server
+  }
+
   it.each(["inferred", "explicit", "named"])("uses mode-specific .env credentials for a remote %s store", async (kind) => {
     for (const name of [...Object.keys(upstashEnv), "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]) vi.stubEnv(name, undefined)
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const upstash = stubUpstash()
-    await mkdir(join(directory, "node_modules/@vite-hub"), { recursive: true })
-    await symlink(resolve(import.meta.dirname, ".."), join(directory, "node_modules/@vite-hub/kv"), "dir")
+    await linkPackage("kv-env-fixture")
     await mkdir(join(directory, "env"))
     await writeFile(join(directory, "env/.env"), "KV_REST_API_URL=https://wrong.test\nKV_REST_API_TOKEN=wrong-token\n")
     await writeFile(join(directory, "env/.env.remote"), `KV_REST_API_URL=${upstashEnv.KV_REST_API_URL}\nKV_REST_API_TOKEN=${upstashEnv.KV_REST_API_TOKEN}\n`)
-    await writeFile(join(directory, "package.json"), JSON.stringify({ name: "kv-env-fixture", private: true, type: "module" }))
     await writeFile(join(directory, "worker.ts"), [
       `import { kv, disposeKVStores } from "@vite-hub/kv"`,
       `export { disposeKVStores }`,
@@ -229,37 +232,27 @@ describe("KV in a Vite dev server", () => {
       : kind === "explicit" ? { driver: "upstash" }
         : { stores: { default: { driver: "fs-lite" }, remote: { driver: "upstash" } } }
     const plugin = hubKV(options)
-    const server = await createServer({ appType: "custom", configFile: false, envDir: "env", logLevel: "silent", mode: "remote", plugins: [plugin], root: directory, server: { middlewareMode: true, ws: false } })
-    try {
-      const worker = await server.ssrLoadModule("/worker.ts") as { disposeKVStores: () => Promise<void>, handle: () => Promise<unknown> }
-      try {
-        await expect(worker.handle()).resolves.toEqual([undefined, "dark"])
-        expect(upstash.data.get(`vitehub:kv:${kind === "named" ? "remote" : "default"}:theme`)).toBe("dark")
-        expect(String(upstash.fetch.mock.calls[0]![0])).toContain(upstashEnv.KV_REST_API_URL)
-        expect(new Headers(upstash.fetch.mock.calls[0]![1].headers).get("authorization")).toBe(`Bearer ${upstashEnv.KV_REST_API_TOKEN}`)
-        expect(warn).toHaveBeenCalledTimes(1)
-        expect(process.env.KV_REST_API_TOKEN).toBeUndefined()
-        expect(JSON.stringify(plugin.api.getConfig())).not.toContain(upstashEnv.KV_REST_API_TOKEN)
-        const load = hook<(id: string, options: { ssr: boolean }) => unknown>(plugin.load)
-        expect(await load("\0#vitehub/kv/config", { ssr: false })).not.toContain(upstashEnv.KV_REST_API_TOKEN)
-      }
-      finally {
-        await worker.disposeKVStores()
-      }
-    }
-    finally {
-      await server.close()
-    }
+    const server = await startServer(plugin, { envDir: "env", mode: "remote" })
+    const worker = await server.ssrLoadModule("/worker.ts") as { disposeKVStores: () => Promise<void>, handle: () => Promise<unknown> }
+    onTestFinished(() => worker.disposeKVStores())
+
+    await expect(worker.handle()).resolves.toEqual([undefined, "dark"])
+    expect(upstash.data.get(`vitehub:kv:${kind === "named" ? "remote" : "default"}:theme`)).toBe("dark")
+    expect(String(upstash.fetch.mock.calls[0]![0])).toContain(upstashEnv.KV_REST_API_URL)
+    expect(new Headers(upstash.fetch.mock.calls[0]![1].headers).get("authorization")).toBe(`Bearer ${upstashEnv.KV_REST_API_TOKEN}`)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(process.env.KV_REST_API_TOKEN).toBeUndefined()
+    expect(JSON.stringify(plugin.api.getConfig())).not.toContain(upstashEnv.KV_REST_API_TOKEN)
+    const load = pluginHook<(id: string, options: { ssr: boolean }) => unknown>(plugin.load)
+    expect(await load("\0#vitehub/kv/config", { ssr: false })).not.toContain(upstashEnv.KV_REST_API_TOKEN)
   })
 
   it.each([
     ["the Cloudflare preset", undefined, "cloudflare-module"],
     ["an explicit Cloudflare store", { driver: "cloudflare" } satisfies KVOptions, undefined],
   ])("serves %s from the local store when the runtime has no binding", async (_name, options, hosting) => {
-    await mkdir(join(directory, "node_modules/@vite-hub"), { recursive: true })
-    await symlink(resolve(import.meta.dirname, ".."), join(directory, "node_modules/@vite-hub/kv"), "dir")
+    await linkPackage("kv-dev-fixture")
     await mkdir(join(directory, "src"))
-    await writeFile(join(directory, "package.json"), JSON.stringify({ name: "kv-dev-fixture", private: true, type: "module" }))
     await writeFile(join(directory, "src/worker.ts"), [
       `import { kv } from "@vite-hub/kv"`,
       `export async function handle() {`,
@@ -272,18 +265,15 @@ describe("KV in a Vite dev server", () => {
     ].join("\n"))
     const cwd = process.cwd()
     process.chdir(directory)
-    const server = await createServer({ appType: "custom", configFile: false, logLevel: "silent", plugins: [hubKV(options, { hosting })], root: directory, server: { middlewareMode: true, ws: false } })
-    try {
-      const worker = await server.ssrLoadModule("/src/worker.ts") as { handle: () => Promise<unknown> }
-      await expect(worker.handle()).resolves.toEqual({ ok: true })
-      expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV/key-settings"))).toBe(true)
-    }
-    finally {
+    onTestFinished(() => process.chdir(cwd))
+    const server = await startServer(hubKV(options, { hosting }))
+    onTestFinished(async () => {
       const { disposeKVStores: disposeServerStores } = await server.ssrLoadModule("@vite-hub/kv") as { disposeKVStores: () => Promise<void> }
       await disposeServerStores()
-      await server.close()
-      process.chdir(cwd)
-    }
+    })
+    const worker = await server.ssrLoadModule("/src/worker.ts") as { handle: () => Promise<unknown> }
+    await expect(worker.handle()).resolves.toEqual({ ok: true })
+    expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV/key-settings"))).toBe(true)
   })
 })
 
@@ -307,7 +297,7 @@ describe("KV in a build", () => {
   })
 
   it("ignores `remote` and keeps env inference", async () => {
-    for (const [name, value] of Object.entries(upstashEnv)) vi.stubEnv(name, value)
+    stubUpstashEnv()
     expect((await resolvePlugin("build")).kv).toEqual({ store: { base: "vitehub:kv:default", driver: "upstash", token: "********", url: "********" } })
     expect((await resolvePlugin("build", { remote: false })).kv).toEqual({ store: { base: "vitehub:kv:default", driver: "upstash", token: "********", url: "********" } })
   })

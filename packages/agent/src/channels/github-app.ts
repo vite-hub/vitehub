@@ -7,7 +7,7 @@
  */
 import type { Forge } from "@vite-hub/forge"
 import { forgeEnv, forgeErrorStatus } from "@vite-hub/internal/forge"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelEnv } from "@vite-hub/channels/server"
 import { sameGitHubHost } from "../internal/forge-access.ts"
 import { loadForge } from "../internal/forge-module.ts"

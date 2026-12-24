@@ -82,15 +82,17 @@ function begin(id: number | "key", event: PointerEvent | KeyboardEvent, path: Ev
   if (started.some(item => item.press.move)) document.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
 }
 
+function finishItem(item: PressItem, cancelled: boolean): void {
+  if (item.leave) item.element.removeEventListener("pointerleave", item.leave);
+  if (cancelled && item.press.cancel) item.press.cancel();
+  else item.press.release();
+}
+
 function end(id: number | "key", cancelled = false): void {
   const items = presses.get(id);
   if (!items) return;
   presses.delete(id);
-  for (const { element, press, leave } of items) {
-    if (leave) element.removeEventListener("pointerleave", leave);
-    if (cancelled && press.cancel) press.cancel();
-    else press.release();
-  }
+  for (const item of items) finishItem(item, cancelled);
   stopPointerMoveIfIdle();
 }
 
@@ -98,11 +100,9 @@ function endItem(id: number | "key", item: PressItem, cancelled = false): void {
   const items = presses.get(id);
   const index = items?.indexOf(item) ?? -1;
   if (!items || index === -1) return;
-  if (item.leave) item.element.removeEventListener("pointerleave", item.leave);
   items.splice(index, 1);
   if (!items.length) presses.delete(id);
-  if (cancelled && item.press.cancel) item.press.cancel();
-  else item.press.release();
+  finishItem(item, cancelled);
   stopPointerMoveIfIdle();
 }
 
@@ -261,8 +261,14 @@ function syncWatchers(root: MotionRoot, watchers: Map<MotionEffect, () => void>)
   }
 }
 
+function cancelPresses(): void {
+  splitterPointer = undefined;
+  for (const id of presses.keys()) end(id, true);
+}
+
 function startDocument(): void {
-  const options = { capture: true, passive: true };
+  const listeners = new AbortController();
+  const options = { capture: true, passive: true, signal: listeners.signal };
   document.addEventListener("pointerdown", onPointerDown, options);
   document.addEventListener("pointerup", onPointerUp, options);
   document.addEventListener("pointercancel", onPointerUp, options);
@@ -270,18 +276,11 @@ function startDocument(): void {
   document.addEventListener("keyup", onKeyUp, options);
   stopWatching = [
     () => {
-      document.removeEventListener("pointerdown", onPointerDown, options);
-      document.removeEventListener("pointerup", onPointerUp, options);
-      document.removeEventListener("pointercancel", onPointerUp, options);
-      document.removeEventListener("keydown", onKeyDown, options);
-      document.removeEventListener("keyup", onKeyUp, options);
-      splitterPointer = undefined;
-      for (const id of presses.keys()) end(id, true);
+      listeners.abort();
+      cancelPresses();
     },
     onReducedMotionChange((reduced) => {
-      if (!reduced) return;
-      splitterPointer = undefined;
-      for (const id of presses.keys()) end(id, true);
+      if (reduced) cancelPresses();
     }),
   ];
 }

@@ -17,6 +17,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | Name | Use |
 | --- | --- |
 | `agent` | Agents |
+| `analytics` | Analytics |
 | `auth` | Auth |
 | `blob` | Blob |
 | `browser` | Browser |

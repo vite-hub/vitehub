@@ -586,8 +586,8 @@ export function editViteHubConfig(file: string, code: string, edits: readonly Co
 }
 
 /**
- * Registers ViteHub with `options` in a config that has no ViteHub yet: `vitehub()` in the Vite `plugins`, or the
- * `[viteHubNuxt, options]` tuple in the Nuxt `modules`, and the import. Keeps the rest of the file byte for byte.
+ * Registers ViteHub with `options` in a config that has no ViteHub yet: `vitehub()` in the Vite `plugins` and its
+ * import, or `"vite-hub/nuxt"` in the Nuxt `modules` and a `vitehub` key. Keeps the rest of the file byte for byte.
  * A config that already registers ViteHub comes back unchanged.
  */
 export function insertViteHubConfig(file: string, code: string, options: { readonly [key: string]: JsonValue }): EditResult {
@@ -603,11 +603,14 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
   if (root.type !== "ObjectExpression") return fail("dynamic-options", root)
 
   const nuxt = isNuxtFile(file)
+  if (nuxt) {
+    const existing = root.properties.find(member => member.type !== "SpreadElement" && keyName(member.key, member.computed) === "vitehub")
+    if (existing) return fail("dynamic-options", existing)
+  }
   const style = detectStyle(code, program)
-  const source = nuxt ? nuxtModule : viteModule
-  const imported = importedNames(program, source, name => nuxt ? name === undefined : name === "vitehub")
-  const local = [...imported][0] ?? (nuxt ? "viteHubNuxt" : "vitehub")
-  const item = nuxt ? `[${local}, ${serialize(options, style)}]` : `${local}(${serialize(options, style)})`
+  const imported = importedNames(program, viteModule, name => name === "vitehub")
+  const local = [...imported][0] ?? "vitehub"
+  const item = nuxt ? quoteString(nuxtModule, style) : `${local}(${serialize(options, style)})`
   const key = nuxt ? "modules" : "plugins"
   const output = new MagicString(code)
 
@@ -627,16 +630,26 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
     appendMember(output, code, root, `${key}: [${item}]`, style)
   }
 
-  if (!imported.size) {
+  if (!nuxt && !imported.size) {
     const semicolon = style.semicolons ? ";" : ""
-    const statement = nuxt ? `import ${local} from ${quoteString(source, style)}${semicolon}` : `import { ${local} } from ${quoteString(source, style)}${semicolon}`
+    const statement = `import { ${local} } from ${quoteString(viteModule, style)}${semicolon}`
     const imports = program.program.body.filter(node => node.type === "ImportDeclaration")
     const lastImport = imports.at(-1)
     if (lastImport) output.appendLeft(end(lastImport), `${code.includes("\r\n") ? "\r\n" : "\n"}${statement}`)
     else output.prepend(`${statement}\n\n`)
   }
 
-  const next = output.toString()
+  let next = output.toString()
+  if (nuxt) {
+    const edited = parse(next)
+    if ("ok" in edited) return edited
+    const config = unwrap(defaultExport(edited)!)
+    const object = config.type === "CallExpression" ? unwrap(config.arguments[0]!) : config
+    if (object.type !== "ObjectExpression") return fail("parse-error")
+    const keyed = new MagicString(next)
+    appendMember(keyed, next, object, `vitehub: ${serialize(options, style)}`, style)
+    next = keyed.toString()
+  }
   const after = locate(file, next)
   if ("ok" in after || !sameKeys(after.site.keys, Object.fromEntries(Object.entries(options).map(([name, value]) => [name, { kind: "literal", value }])))) return fail("parse-error")
   return { ok: true, code: next }

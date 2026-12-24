@@ -1,4 +1,5 @@
 import { connectionEnvAccess } from "@vite-hub/env/internal/connections"
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
 import * as v from "valibot"
 import { decodeJwt } from "jose"
@@ -1095,7 +1096,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const registration = chatgpt ? await connections.state.get(input.name) : undefined
     const redirect = new URL(input.redirectUri)
     if (chatgpt) assertChatGPTCallback(input.redirectUri)
-    else if (redirect.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(redirect.hostname)) {
+    else if (redirect.protocol !== "https:" && !isLoopbackHostname(redirect.hostname)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "redirect-uri" })
     }
     if (input.via === "console") {
