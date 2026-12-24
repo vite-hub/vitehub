@@ -75,17 +75,27 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
   let started = 0
   let applied = 0
-  const latest = async (send: () => Promise<Response>): Promise<ResultError | boolean> => {
+  let invalidated = 0
+  let completedChoices = 0
+  const latest = async (send: () => Promise<Response>, kind: "choice" | "refresh" | "read"): Promise<ResultError | boolean> => {
     const ticket = ++started
+    const choicesAtStart = completedChoices
     let payload: FlagsPayload | ResultError
     try {
       payload = await readPayload(await send())
     }
     catch (cause) {
-      return flagsErrors.FLAGS_REQUEST_FAILED({ cause })
+      payload = flagsErrors.FLAGS_REQUEST_FAILED({ cause })
     }
-    if (payload instanceof Error) return payload
-    if (ticket <= applied) return false
+    if (payload instanceof Error) {
+      if (kind === "refresh") reset(ticket)
+      return payload
+    }
+    if (ticket <= invalidated) return true
+    const overlapsCompletedChoice = completedChoices !== choicesAtStart
+    if (kind === "choice") completedChoices++
+    if (ticket <= applied) return kind !== "choice"
+    if (overlapsCompletedChoice) return false
     applied = ticket
     apply(payload)
     return true
@@ -95,19 +105,28 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
     Object.assign(values, payload.flags)
     state.personal = true
   }
-  const reset = () => {
-    applied = started
+  const reset = (ticket = started) => {
+    if (ticket < applied) return
+    invalidated = ticket
+    applied = ticket
     for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
     state.personal = false
   }
-  const read = () => latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }))
+  const read = async (kind: "read" | "refresh" = "read") => {
+    let result: ResultError | boolean
+    do {
+      result = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }), kind)
+    } while (result === false)
+    return result
+  }
+  const refresh = async (kind: "read" | "refresh") => {
+    const result = await read(kind)
+    if (result instanceof Error) throw result
+  }
   const state: FlagsState = reactive({
     values,
     personal: options.initial?.personal ?? false,
-    async refresh() {
-      const result = await read()
-      if (result instanceof Error) throw result
-    },
+    refresh: () => refresh("read"),
     async switchUser() {
       reset()
       await state.refresh()
@@ -118,12 +137,12 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
         credentials: "same-origin",
         headers: { "accept": "application/json", "content-type": "application/json" },
         method: "PUT",
-      }))
+      }), "choice")
       if (result === false) result = await read()
       return result instanceof Error ? [result, undefined] : [undefined, { flag: name, value }]
     },
   })
-  resets.set(state, reset)
+  explicitRefreshes.set(state, () => refresh("refresh"))
   if ("window" in globalThis) browserState = state
   return state
 }
@@ -131,7 +150,7 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
 declare const __VITEHUB_APP_BASE_URL__: string | undefined
 
 let browserState: FlagsState | undefined
-const resets = new WeakMap<FlagsState, () => void>()
+const explicitRefreshes = new WeakMap<FlagsState, () => Promise<void>>()
 
 function currentState(): FlagsState | undefined {
   const provided = getCurrentInstance() ? inject(flagsStateKey, undefined) : undefined
@@ -160,13 +179,7 @@ export function useFlags(): PublicFlagValues {
  */
 export async function refreshFlags(): Promise<void> {
   const state = currentState()
-  try {
-    await state?.refresh()
-  }
-  catch (error) {
-    if (state) resets.get(state)?.()
-    throw error
-  }
+  if (state) await (explicitRefreshes.get(state)?.() ?? state.refresh())
 }
 
 /**

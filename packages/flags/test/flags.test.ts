@@ -328,6 +328,16 @@ describe("readPublicFlags", () => {
   })
 })
 
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<Response>((accept, fail) => {
+    resolve = accept
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
 describe("createFlagsState", () => {
   it("keeps the answer of the latest request when an older one answers last", async () => {
     const answers: Array<(flags: Record<string, boolean>) => void> = []
@@ -370,6 +380,22 @@ describe("createFlagsState", () => {
     answers[2]!.resolve(Response.json({ flags: { newEditor: true, listLayout: "grid" }, signedIn: true }))
     expect(await first).toEqual([undefined, { flag: "newEditor", value: true }])
     expect(state.values).toEqual({ newEditor: true, listLayout: "grid" })
+  })
+
+  it("reconciles overlapping choices when the older snapshot arrives last in request order", async () => {
+    const second = pendingResponse()
+    const flags = { newEditor: true, listLayout: "grid" }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ flags, signedIn: true }))
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce(Response.json({ flags, signedIn: true }))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const first = state.choose("newEditor", true)
+    const last = state.choose("listLayout", "grid")
+    await first
+    second.resolve(Response.json({ flags: { newEditor: false, listLayout: "grid" }, signedIn: true }))
+    await last
+    expect(state.values).toEqual(flags)
   })
 
   it("applies a refresh that answers after a refused choice", async () => {
@@ -430,6 +456,28 @@ describe("flags in Vue without a provided state", () => {
     vue.useFlags()
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
     expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/flags", expect.anything())
+  })
+
+  it.each([true, false])("preserves a newer user read when an old refresh fails (already loaded: %s)", async (loaded) => {
+    vi.stubGlobal("window", {})
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const old = pendingResponse()
+    const next = pendingResponse()
+    const fetch = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const state = vue.createFlagsState({ url: "/_vitehub/flags", fetch })
+    const refresh = vue.refreshFlags()
+    const switched = state.switchUser()
+    const answer = Response.json({ flags: { newEditor: true }, signedIn: true })
+    if (loaded) {
+      next.resolve(answer)
+      await switched
+    }
+    old.reject(new TypeError("Failed to fetch"))
+    await expect(refresh).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    if (!loaded) next.resolve(answer)
+    await switched
+    expect(state.values).toEqual({ newEditor: true })
   })
 
   it("drops the previous user's values when refreshFlags() fails after sign-out", async () => {
