@@ -3954,13 +3954,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect.objectContaining({
         nitro: expect.objectContaining({ preset: "cloudflare_module" }),
         resolve: {
-          alias: [
-            { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
-            { find: "~", replacement: `${tmp}/vitehub-nuxt/app` },
-            { find: "#vitehub/env/public", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs` },
-            { find: "#vitehub/env/server", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs` },
-            { find: "#vitehub/env/description", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs` },
-          ],
+          alias: {
+            "~": `${tmp}/vitehub-nuxt/app`,
+            "#vitehub/env/public": `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs`,
+            "#vitehub/env/server": `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs`,
+            "#vitehub/env/description": `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`,
+          },
         },
         root: `${tmp}/vitehub-nuxt`,
       }),

@@ -6783,7 +6783,14 @@
         "."
       ],
       "source": "registry/prompt-input/PromptInputSubmit.vue",
-      "props": [],
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        }
+      ],
       "events": [],
       "slots": [
         "default"
