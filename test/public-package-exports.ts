@@ -107,7 +107,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["vite-hub", { "vite": "both" }],
   ["vite-hub/agent/react", { "@ai-sdk/react": "both", "react": "both" }],
   ["vite-hub/agent/svelte", { "@ai-sdk/svelte": "both", "svelte": "both" }],
-  ["vite-hub/auth/react", { "@types/react": "declaration", "react": "both" }],
+  ["vite-hub/auth/react", { "react": "both" }],
   ["vite-hub/auth/svelte", { "svelte": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
