@@ -15,6 +15,7 @@ import type { Plugin } from "vite"
 
 const [
   agentVite,
+  analyticsVite,
   authConsole,
   authVite,
   blobVite,
@@ -52,6 +53,7 @@ const [
   workspaceVite,
 ] = await Promise.all([
   importOptionalOwner("@vite-hub/agent", () => import("@vite-hub/agent/vite")),
+  importOptionalOwner("@vite-hub/analytics", () => import("@vite-hub/analytics/vite")),
   importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/console")),
   importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/vite")),
   importOptionalOwner("@vite-hub/blob", () => import("@vite-hub/blob/vite")),
@@ -89,8 +91,16 @@ const [
   importOptionalOwner("@vite-hub/workspace", () => import("@vite-hub/workspace/vite")),
 ])
 
+export const flagsImports = {
+  runtime: "vite-hub/flags/runtime",
+  operations: "vite-hub/flags/operations",
+  database: "vite-hub/flags/database",
+  types: "vite-hub/flags",
+}
+
 export const ownerModules = {
   agentVite,
+  analyticsVite,
   authConsole,
   authVite,
   blobVite,
@@ -199,6 +209,7 @@ export function commentsOffPlugin(): Plugin {
 }
 
 const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
+  "analytics": "analytics",
   "blob": "blob",
   "browser": "browser",
   "channels": "channels",
@@ -211,6 +222,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "email": "email",
   "events": "database",
   "forge": "forge",
+  "flags": "flags",
   "forms": "forms",
   "quotas": "quotas",
   "gateways": "gateways",

@@ -1,4 +1,5 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
@@ -43,7 +44,7 @@ import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-not
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
 import { addViteHubUIStyles } from "./internal/nuxt-ui-styles.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
-import { addDevicePlugin, addFlagsPlugins, addSyncSignOutPlugin } from "./internal/nuxt-user-plugins.ts"
+import { addDevicePlugin, addFlagsPlugins } from "./internal/nuxt-user-plugins.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
 import { discoverConsoleBuildCatalog, type ConsoleBuildCatalog } from "./console/build.ts"
 import { consoleAppModuleHasDocumentEditors, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./console/app-module.ts"
@@ -831,10 +832,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
-  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withComments(resolveDefinitionFeatures({
+  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withAnalytics(withComments(resolveDefinitionFeatures({
     ...moduleOptions,
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
-  } as ViteHubOptions, discoveryProject)), discoveryProject))))
+  } as ViteHubOptions, discoveryProject))), discoveryProject))))
   const consoleOptions = resolveConsoleOptions(options.console, nuxt.options.dev && !nuxt.options.vitehubCliDiscovery && !nuxt.options._prepare)
   const plan = resolveDeploymentPlan(moduleOptions.host)
   const configuredDatabase = options.database === true ? {} : options.database
@@ -1530,6 +1531,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   addNuxtVueImports(nuxt, "vite-hub/source/client", ["useCollection"])
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
+  if (options.analytics && (options.analytics === true || options.analytics.pageviews !== false)) await addAnalyticsPlugin(nuxt, projectRoot)
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
   if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
@@ -1647,7 +1649,7 @@ async function resolveNuxtContentDatabaseDependencies(nuxtInstance: NuxtDependen
   if (!nuxtOptions || nuxtOptions.dev) return {}
   if (resolveNuxtBuildHost(configured.host, nuxtOptions.nitro) === "cloudflare") return {}
   const project = resolveNuxtCmsDiscoveryProject(nuxtOptions)
-  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withComments(configured), project))
+  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withAnalytics(withComments(configured)), project))
   if (!database || (database !== true && database.driver !== undefined)) return {}
   const owner = await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt"))
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}

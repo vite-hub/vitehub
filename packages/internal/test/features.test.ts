@@ -60,6 +60,7 @@ describe("feature catalog", () => {
       }
     }
     expect(installSpecifier("@vite-hub/database")).toBe("@vite-hub/database")
+    expect(installSpecifier("constructor")).toBe("constructor")
   })
 
   it("lists drizzle-orm for Auth, which requires it as a peer", () => {
@@ -221,6 +222,12 @@ describe("feature catalog", () => {
     expect(impliedFeatures(["quotas"])).toEqual(["database"])
     expect(features.quotas.definition?.named).toBe(false)
     expect(features.quotas.definition?.file("")).toBe("server/quotas.ts")
+  })
+
+  it("registers Analytics as an opt-in feature that keeps events in the Database", () => {
+    expect(features.analytics.enabledByDefault).toBe(false)
+    expect(features.analytics.packages).toEqual(["@vite-hub/analytics"])
+    expect(featureSupport("analytics", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {

@@ -41,6 +41,32 @@ function expectEqual(actual: unknown, expected: unknown, what: string) {
 
 export const storage: PrimitiveRow[] = [
   {
+    id: "payments",
+    packages: ["@vite-hub/payments"],
+    files: {
+      "server/payments.ts": `
+        import { definePayments, stripe } from "vite-hub/payments"
+        export default definePayments({ provider: stripe(), onPaid: () => {} })
+      `,
+      "server/api/primitives/payments.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { payments } from "vite-hub/payments"
+        export default defineEventHandler(async () => {
+          const [error] = await payments.checkout({
+            order: "sample", amount: 1.5, currency: "eur", name: "Sample",
+            successUrl: "https://example.com/success", cancelUrl: "https://example.com/cancel",
+          })
+          return { code: error?.code }
+        })
+      `,
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/payments"), { code: "PAYMENTS_INPUT_INVALID" })
+      const response = await fetch("/_vitehub/payments/webhook")
+      if (response.status !== 405 || response.headers.get("allow") !== "POST") throw new Error("The Payments webhook must accept POST only.")
+    },
+  },
+  {
     id: "kv",
     packages: ["@vite-hub/kv"],
     vitehub: () => ({ kv: true }),

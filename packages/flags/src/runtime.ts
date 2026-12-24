@@ -15,7 +15,7 @@ import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
 import type { AnyFlag, FlagExplanation, FlagName, FlagRule, FlagUser, FlagValue, FlagValues, RegisteredFlags } from "./types.ts"
 
-type FlagsRequest = object
+export type FlagsRequest = Request | { readonly req: Request }
 
 /** What `useFlags()` reads: a Nitro or H3 event or a `Request` with a ViteHub Auth session, or a user for jobs and scripts. */
 export type FlagsInput = FlagsRequest | { user: FlagUser | null }
@@ -48,8 +48,8 @@ interface RequestState {
 }
 
 const installedKey = Symbol.for("vitehub.flags.installed")
-const requests = new WeakMap<object, Promise<RequestState>>()
-const users = new WeakMap<object, Promise<UserRead>>()
+const requests = new WeakMap<FlagsRequest, Promise<RequestState>>()
+const users = new WeakMap<FlagsRequest, Promise<UserRead>>()
 const emptySnapshot = (): FlagsSnapshot => ({ rules: new Map(), choices: new Map() })
 
 /** Install the flags of the app. The generated Nitro plugin calls it; a test calls it with a store. */

@@ -146,6 +146,7 @@ describe("landing page", () => {
       "sandbox",
       "env",
       "logs",
+      "analytics",
       "content",
       "source",
       "connections",

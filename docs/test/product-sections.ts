@@ -1,4 +1,5 @@
 export const serverPrimitiveSections = [
+  "analytics",
   "auth",
   "blob",
   "browser",

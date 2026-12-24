@@ -1,6 +1,6 @@
 ---
 title: Search limits and errors
-description: Which words a query finds, what a rebuild does during writes, and every SEARCH diagnostic code.
+description: Which words a query finds, what a rebuild does during writes, and how to handle errors.
 navigation.title: Limits and errors
 navigation.order: 6
 icon: i-lucide-circle-alert
@@ -26,14 +26,4 @@ icon: i-lucide-circle-alert
 
 `put()`, `remove()`, and `match()` build statements and throw when their input is wrong. The Database errors come from your own `db.batch()` and query. The operations return `[error, data]`. Errors in `server/search/` stop the build.
 
-## Diagnostics
-
-| Code | When |
-| --- | --- |
-| [`SEARCH_DATABASE_FAILED`](/docs/search/diagnostics/search_database_failed) | The Database did not answer an operation, for example because the Search tables are missing. |
-| [`SEARCH_DATABASE_OFF`](/docs/search/diagnostics/search_database_off) | The app has `server/search/` and `database: false`. |
-| [`SEARCH_DEFINITION_INVALID`](/docs/search/diagnostics/search_definition_invalid) | A file of `server/search/` has a wrong name, field list, or `rows`. |
-| [`SEARCH_INDEX_UNKNOWN`](/docs/search/diagnostics/search_index_unknown) | No index has this name. |
-| [`SEARCH_NOT_INSTALLED`](/docs/search/diagnostics/search_not_installed) | Code calls Search before the app installs it. |
-| [`SEARCH_ROW_INVALID`](/docs/search/diagnostics/search_row_invalid) | `put()`, `remove()`, or `match()` got a wrong id, field, or query. |
-| [`SEARCH_ROWS_INVALID`](/docs/search/diagnostics/search_rows_invalid) | `rows()` failed, gave a row two times, or gave too many rows during a rebuild. |
+See [Search diagnostics](/docs/search/diagnostics) for causes and fixes.

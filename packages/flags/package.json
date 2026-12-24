@@ -65,6 +65,7 @@
     "test": "vp run --cache -t @vite-hub/flags#build && vp test"
   },
   "dependencies": {
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"

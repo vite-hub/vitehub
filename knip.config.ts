@@ -88,6 +88,7 @@ const packageEntries = [
 
 const bundledInternal: Record<string, string[]> = {
   agent: ["@sqlite.org/sqlite-wasm", "@valibot/to-json-schema", "@vercel/nft"],
+  analytics: ["@valibot/to-json-schema"],
   blob: ["@valibot/to-json-schema"],
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema"],
@@ -99,6 +100,7 @@ const bundledInternal: Record<string, string[]> = {
   database: ["@sqlite.org/sqlite-wasm"],
   email: ["@valibot/to-json-schema"],
   env: ["@valibot/to-json-schema"],
+  flags: ["@valibot/to-json-schema"],
   forms: ["@valibot/to-json-schema"],
   kv: ["@valibot/to-json-schema"],
   payments: ["@valibot/to-json-schema"],
@@ -107,6 +109,7 @@ const bundledInternal: Record<string, string[]> = {
   "rate-limit": ["@valibot/to-json-schema"],
   runtime: ["@valibot/to-json-schema", "valibot"],
   schedule: ["@valibot/to-json-schema"],
+  search: ["@valibot/to-json-schema"],
   sync: ["@valibot/to-json-schema"],
   "vite-hub": ["@valibot/to-json-schema"],
   webhooks: ["@valibot/to-json-schema"],
@@ -158,6 +161,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
     entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
+    ignore: ["frameworks/**", "registry/*/{react,svelte}/**", "registry/core/contract.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [

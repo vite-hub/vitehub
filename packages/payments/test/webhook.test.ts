@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { parseStripeEvent } from "../src/stripe.ts"
 import { completed, dialects, makeRuntime, order, signedRequest, webhookSecret } from "./setup.ts"
 
 import type { Payment } from "../src/index.ts"
@@ -257,4 +258,10 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     await runtime.fetch(await signedRequest(completed(checkout!.session)))
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", email: "payer@example.com" })
   })
+})
+
+it("ignores event names inherited from Object.prototype", () => {
+  const type = "constructor"
+  const body = JSON.stringify({ type, data: { object: { id: "cs_test" } } })
+  expect(parseStripeEvent(body)).toEqual({ kind: "ignored", type })
 })

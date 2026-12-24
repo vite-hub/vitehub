@@ -1,4 +1,5 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { applyCloudflareCompatibilityDate, type NitroCompatibilityDateOptions } from "./internal/cloudflare-compatibility-date.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
@@ -18,7 +19,7 @@ import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
 import { collectDeploymentEnv, collectDeploymentWriteTargets, describeDeploymentPlanOutput, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
@@ -32,7 +33,8 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
+import { generatedOwnerPackageNames } from "./internal/generated-owner-packages.ts"
+import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
@@ -92,6 +94,7 @@ import { resolveConsoleSectionIds } from "./console/runtime/sections.ts"
 import type { AgentOptions as AgentPluginOptions } from "@vite-hub/agent"
 import type { AgentInvocationsDefault } from "@vite-hub/agent"
 import type { BlobOptions } from "@vite-hub/blob/types"
+import type { AnalyticsOptions } from "@vite-hub/analytics/vite"
 import type { BrowserOptions } from "@vite-hub/browser/vite"
 import type { ChannelsOptions } from "@vite-hub/channels/vite"
 import type { CompressOption } from "@vite-hub/compress"
@@ -136,6 +139,7 @@ export type { SameOriginWritesOptions } from "./request-policy-vite.ts"
 export type { SecurityHeaders, SecurityOptions } from "./security-vite.ts"
 export type { SystemdOptions } from "./systemd.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal } from "@vite-hub/agent"
+export type { AnalyticsOptions } from "@vite-hub/analytics/vite"
 export type { AuthOptions } from "@vite-hub/auth"
 export type { BlobOptions } from "@vite-hub/blob/types"
 export type { BrowserOptions } from "@vite-hub/browser/vite"
@@ -156,7 +160,6 @@ export type { WebContainerOptions } from "@vite-hub/web-container/vite"
 export type { WorkflowOptions } from "@vite-hub/workflow"
 export type { WorkspaceOptions } from "@vite-hub/workspace"
 
-type FrameworkDependencyName = Extract<keyof typeof frameworkPackageManifest.dependencies | keyof typeof frameworkPackageManifest.peerDependencies, `@vite-hub/${string}`>
 type DeploymentServicesManifest = Record<DeploymentService, object>
 
 function resolveServerOptions(config: ResolvedConfig) {
@@ -173,58 +176,6 @@ function resolveServerOptions(config: ResolvedConfig) {
     preserveSymlinks: serverResolve?.preserveSymlinks ?? false,
   }
 }
-
-const generatedOwnerPackageAccess = {
-  "@vite-hub/agent": true,
-  "@vite-hub/auth": true,
-  "@vite-hub/blob": true,
-  "@vite-hub/bundle": false,
-  "@vite-hub/browser": true,
-  "@vite-hub/sandbox": true,
-  "@vite-hub/channels": true,
-  "@vite-hub/cli": false,
-  "@vite-hub/cms": true,
-  "@vite-hub/comments": true,
-  "@vite-hub/compress": true,
-  "@vite-hub/connections": true,
-  "@vite-hub/content": true,
-  "@vite-hub/daemon": true,
-  "@vite-hub/database": true,
-  "@vite-hub/choices": true,
-  "@vite-hub/device": false,
-  "@vite-hub/docs": true,
-  "@vite-hub/email": true,
-  "@vite-hub/env": true,
-  "@vite-hub/forge": true,
-  "@vite-hub/flags": true,
-  "@vite-hub/forms": true,
-  "@vite-hub/gateways": true,
-  "@vite-hub/i18n": true,
-  "@vite-hub/kv": true,
-  "@vite-hub/markdown-template": true,
-  "@vite-hub/mcp": true,
-  "@vite-hub/payments": true,
-  "@vite-hub/presets": true,
-  "@vite-hub/quotas": true,
-  "@vite-hub/queue": true,
-  "@vite-hub/rate-limit": true,
-  "@vite-hub/realtime": true,
-  "@vite-hub/runtime": true,
-  "@vite-hub/schedule": true,
-  "@vite-hub/search": true,
-  "@vite-hub/shell": true,
-  "@vite-hub/source": true,
-  "@vite-hub/sync": true,
-  "@vite-hub/ui": true,
-  "@vite-hub/web-container": false,
-  "@vite-hub/webhooks": true,
-  "@vite-hub/workflow": true,
-  "@vite-hub/workspace": true,
-} satisfies Record<FrameworkDependencyName, boolean>
-
-const generatedOwnerPackageNames = Object.entries(generatedOwnerPackageAccess)
-  .filter(([, allowed]) => allowed)
-  .map(([name]) => name)
 
 let generatedOwnerProviderImportAliases: Record<string, string> | undefined
 
@@ -597,6 +548,12 @@ export interface ViteHubOptions {
    */
   webContainer?: WebContainerOptions
   agent?: boolean | AgentOptions
+  /**
+   * Page views and the events that `analytics.track()` and `track()` of `vite-hub/analytics/client` record. `true` keeps
+   * them in the default Database and enables `database` when it is unset. `{ driver: "kv" }` keeps them in KV, and
+   * `{ driver: "posthog" }` sends them to PostHog.
+   */
+  analytics?: boolean | AnalyticsOptions
   /** `false` turns Auth off. `server/auth.ts` turns it on, and `defineAuth()` in that file holds every Auth option. */
   auth?: boolean
   blob?: boolean | BlobOptions
@@ -947,24 +904,6 @@ type ResolvedBuildConfig = {
 
 interface BundlerConfig { plugins?: unknown }
 
-interface NitroCompatibilityDateOptions {
-  _c12?: { layers?: ReadonlyArray<{ config?: { compatibilityDate?: unknown } | null }> }
-  _config?: { compatibilityDate?: unknown }
-  compatibilityDate: Record<string, string>
-}
-
-function applyCloudflareCompatibilityDate(options: NitroCompatibilityDateOptions): void {
-  if (options._config?.compatibilityDate !== undefined
-    || options._c12?.layers?.some(layer => layer.config?.compatibilityDate !== undefined)) return
-  const value = process.env.NITRO_COMPATIBILITY_DATE || process.env.SERVER_COMPATIBILITY_DATE || process.env.COMPATIBILITY_DATE
-  const date = value === "latest" ? new Date() : new Date(value ?? "")
-  const cloudflare = process.env.COMPATIBILITY_DATE_CLOUDFLARE && options.compatibilityDate.cloudflare
-  options.compatibilityDate = {
-    default: Number.isNaN(date.getTime()) ? defaultCloudflareCompatibilityDate : date.toISOString().slice(0, 10),
-    ...(cloudflare ? { cloudflare } : {}),
-  }
-}
-
 export function applyCloudflareNodeCompatOptOut(cloudflare: Record<string, unknown>, rootDir: string): void {
   if (cloudflare.nodeCompat === false) return
   const inline = isRecordOrFunction(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
@@ -1047,13 +986,13 @@ function deploymentNitroModule(
       }
       if (plan.output.packaging === "deno-node-modules") {
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
-        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
+        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverDir: nitro.options.output.serverDir, serverPackages, ...resolvedBuildConfig() })
       }
       const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       const writeTargets = collectDeploymentWriteTargets(resolvedPlugins(), { host: plan.host })
-      await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services, ...(writeTargets.length || plan.host === "netlify" ? { writeTargets } : {}) })
+      await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, serverDir: nitro.options.output.serverDir, services, ...(writeTargets.length || plan.host === "netlify" ? { writeTargets } : {}) })
       if (systemd) {
         const unit = resolveSystemdUnit({
           drainMs: systemd.drainMs,
@@ -1634,6 +1573,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const netlifyTurns = plan.host === "netlify" && queueEnabled && plan.services.queue.supported && !workflowEnabled && Boolean(options.agent)
   const enabledFeatures = ([
     ["agent", options.agent || telemetry],
+    ["analytics", options.analytics],
     ["auth", options.auth],
     ["blob", blobEnabled],
     ["browser", options.browser],
@@ -2064,14 +2004,23 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
-    imports: {
-      runtime: "vite-hub/flags/runtime",
-      operations: "vite-hub/flags/operations",
-      database: "vite-hub/flags/database",
-      databases: "@vite-hub/database/runtime/registry",
-      types: "vite-hub/flags",
-    },
+    imports: flagsImports,
   }))
+  if (options.analytics) {
+    plugins.push(requireOptionalOwner(ownerModules.analyticsVite, "analytics").hubAnalytics({
+      ...options.analytics === true ? {} : options.analytics,
+      auth: Boolean(options.auth),
+      imports: {
+        client: "vite-hub/analytics/client",
+        database: "vite-hub/analytics/database",
+        databases: "@vite-hub/database/runtime/registry",
+        drivers: "vite-hub/analytics/drivers",
+        kv: "vite-hub/kv",
+        operations: "vite-hub/analytics/operations",
+        runtime: "vite-hub/analytics/runtime",
+      },
+    }))
+  }
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2147,7 +2096,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.quotasVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())
@@ -2178,7 +2127,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withAnalytics(withComments(resolved)), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

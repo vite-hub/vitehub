@@ -26,6 +26,7 @@ export type OptionalOwnerPackage = Exclude<Extract<keyof typeof import("../../pa
  */
 export const optionalFeaturePackages = {
   "agent": features.agent.packages,
+  "analytics": features.analytics.packages,
   "auth": features.auth.packages,
   "blob": features.blob.packages,
   "browser": features.browser.packages,

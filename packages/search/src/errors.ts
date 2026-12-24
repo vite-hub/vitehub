@@ -27,14 +27,14 @@ export const searchErrors = /*#__PURE__*/ defineErrors({
       why: "The app has no search indexes. The code runs outside the ViteHub server, or the app has no `server/search/` files.",
       fix: "Add `server/search/<name>.ts` that default-exports `defineSearch({ ... })`, then start the app again. In a test, call `installSearch({ indexes, useDatabase })` from `@vite-hub/search/runtime` first.",
     },
+    SEARCH_ROWS_INVALID: {
+      ...message,
+      fix: "Make `rows({ after, limit })` return at most `limit` rows that come after the row whose id is `after`, in the same order each time. An empty list ends the rebuild.",
+    },
     SEARCH_ROW_INVALID: {
       ...message,
       fix: "Pass `{ id, ...fields }` with a string `id` that is not empty, and a string, `null`, or `undefined` for each field of `defineSearch()`.",
       status: 400,
-    },
-    SEARCH_ROWS_INVALID: {
-      ...message,
-      fix: "Make `rows({ after, limit })` return at most `limit` rows that come after the row whose id is `after`, in the same order each time. An empty list ends the rebuild.",
     },
   },
 })

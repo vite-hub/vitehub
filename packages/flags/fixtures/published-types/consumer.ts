@@ -29,7 +29,7 @@ export async function read(): Promise<"list" | "grid"> {
   void editor
   return flags.listLayout
 }
-export async function choose(event: object): Promise<string | undefined> {
+export async function choose(event: { req: Request }): Promise<string | undefined> {
   const [error] = await setFlagChoice(event, "newEditor", true)
   return error?.code
 }

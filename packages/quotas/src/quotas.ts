@@ -70,6 +70,10 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   const connect = typeof database === "function" ? database : () => database
   const meters: Record<string, QuotaMeter> = definition.meters
 
+  function meterFor(name: string) {
+    return Object.hasOwn(meters, name) ? meters[name] : undefined
+  }
+
   function adapter() {
     const db = connect()
     if (is(db, PgAsyncDatabase)) {
@@ -138,7 +142,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   }
 
   function used(postgres: boolean, subject: string, name: string, now: number): SQL {
-    const meter = meters[name]!
+    const meter = meterFor(name)!
     const base = "per" in meter
       ? sql`(SELECT coalesce(sum(used), 0) FROM vitehub_quota_usage WHERE subject = ${subject} AND meter = ${name} AND "window" = ${windowOf(meter.per, now)})`
       : sql`(${meter.current(subject)})`
@@ -155,7 +159,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
 
   function countQueries(subject: string, amounts: QuotaAmounts, time: number): SQL[] {
     return Object.entries(amounts).flatMap(([name, amount]) => {
-      const period = periodOf(meters[name])
+      const period = periodOf(meterFor(name))
       if (!period || amount === 0) return []
       const window = windowOf(period, time)
       return [
@@ -166,7 +170,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   }
 
   function exceeded(name: string, value: number, limit: number, requested: number, now: number) {
-    const period = periodOf(meters[name])
+    const period = periodOf(meterFor(name))
     const resetAt = period ? windowEnd(period, now) : null
     return quotasExceeded({ meter: name, used: value, limit, requested, resetAt, ...(resetAt ? { retryAfter: Math.max(1, Math.ceil((resetAt.getTime() - now) / 1000)) } : {}) })
   }
@@ -259,7 +263,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       return [quotasFailed("reserve", new Error("The usage changed during the reserve.")), undefined]
     },
     async record(subject, amounts) {
-      const issue = check(amounts, name => defined(name) ?? (periodOf(meters[name]) ? undefined : `\`${name}\` is a stock meter. The rows of the app hold its value, so \`record()\` cannot count it.`))
+      const issue = check(amounts, name => defined(name) ?? (periodOf(meterFor(name)) ? undefined : `\`${name}\` is a stock meter. The rows of the app hold its value, so \`record()\` cannot count it.`))
       if (issue) return [issue, undefined]
       return await attempt("record usage", () => adapter().run(countQueries(subject, amounts, Date.now())))
     },
@@ -275,25 +279,25 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
           meters: Object.fromEntries(Object.keys(meters).map((name) => {
             const limit = limits[name] ?? null
             const value = values[name] ?? 0
-            const period = periodOf(meters[name])
+            const period = periodOf(meterFor(name))
             return [name, { used: value, limit, remaining: limit === null ? null : Math.max(0, limit - value), resetAt: period ? windowEnd(period, now) : null }]
           })),
         }
       })
     },
     async list(listOptions = {}) {
-      const names = listOptions.meter === undefined ? Object.keys(meters).filter(name => periodOf(meters[name])) : [listOptions.meter]
-      const issue = names.map(name => defined(name) ?? (periodOf(meters[name]) ? undefined : `\`${name}\` is a stock meter.`)).find(Boolean)
+      const names = listOptions.meter === undefined ? Object.keys(meters).filter(name => periodOf(meterFor(name))) : [listOptions.meter]
+      const issue = names.map(name => defined(name) ?? (periodOf(meterFor(name)) ? undefined : `\`${name}\` is a stock meter.`)).find(Boolean)
       if (issue) return [quotasInvalid(issue), undefined]
       const limit = Math.min(Math.max(listOptions.limit ?? 20, 1), 500)
       if (!names.length) return [undefined, []]
       const now = Date.now()
-      const where = sql.join(names.map(name => sql`(meter = ${name} AND "window" = ${windowOf(periodOf(meters[name])!, now)})`), sql` OR `)
+      const where = sql.join(names.map(name => sql`(meter = ${name} AND "window" = ${windowOf(periodOf(meterFor(name))!, now)})`), sql` OR `)
       return await attempt("list the usage", async () => (await adapter().rows(sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE ${where} ORDER BY used DESC, subject ASC LIMIT ${limit}`))
         .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) })))
     },
     async reset(subject, meter) {
-      const period = periodOf(meters[meter])
+      const period = periodOf(meterFor(meter))
       if (!period) return [quotasInvalid(defined(meter) ?? `\`${meter}\` is a stock meter. Remove the rows of the app to lower it.`), undefined]
       return await attempt("reset a meter", () => adapter().run([sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject} AND meter = ${meter} AND "window" = ${windowOf(period, Date.now())}`]))
     },

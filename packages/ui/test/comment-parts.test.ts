@@ -577,6 +577,14 @@ describe("composer attachments", () => {
     expect(chips.map((chip) => chip.get("[data-slot=attachment-title]").text())).toEqual(["notes.txt"]);
   });
 
+  it("removes the selected occurrence of a repeated picture", async () => {
+    const wrapper = mountComposer({ files: [shot, notes, shot] });
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-image-stack-toggle]").trigger("click");
+    await wrapper.findAll("button[aria-label='Remove shot.png']")[1]!.trigger("click");
+    expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[shot, notes]]);
+  });
+
   it("removes a picture from the stack", async () => {
     const wrapper = mountComposer({ files: [shot, notes] });
     await flushPromises();
@@ -1394,7 +1402,7 @@ describe("agent messages and replies since resolved", () => {
     const authors = wrapper.findAll("[data-slot=comment-reply-author]");
     expect(authors.map(author => author.text())).toEqual(["Ana Ruiz", "Claude (Ana Ruiz)"]);
     expect(authors[1]!.attributes("data-agent")).toBe("true");
-    const images = wrapper.findAll("[data-slot=comment-reply] [data-slot=avatar-stack-image]");
+    const images = wrapper.findAll("[data-slot=comment-reply] [data-slot=avatar-stack-image] img");
     expect(images.map(image => image.attributes("src"))).toEqual(["/agents/claude.svg"]);
   });
 

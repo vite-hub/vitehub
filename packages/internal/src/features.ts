@@ -1,10 +1,10 @@
 import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
-export { formatInstallArgument, installSpecifier, quoteSupportedInstallSpecifier } from "./install-specifiers.ts"
 
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -257,6 +257,15 @@ export default defineAgent({
     packages: ["@vite-hub/agent"],
     summary: "Agents in `server/agents/` with tools, Capabilities, channels, and invocations.",
     title: "Agent",
+  },
+  analytics: {
+    docs: "/docs/analytics",
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
+    packages: ["@vite-hub/analytics"],
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    title: "Analytics",
   },
   auth: {
     docs: "/docs/auth",
@@ -749,11 +758,8 @@ export default defineSchedule({
   search: {
     definition: starter("server/search", () => `import { defineSearch } from "vite-hub/search"
 
-export default defineSearch({
-  fields: ["title", "text"],
-  // Return the rows of your table in id order: the rows after \`after\`, at most \`limit\` of them.
-  rows: async () => [],
-})
+// Return at most \`limit\` rows after \`after\`, in id order.
+export default defineSearch({ fields: ["title", "text"], rows: async () => [] })
 `, { defaultName: "posts" }),
     docs: "/docs/search",
     discovery: { entries: ["search"], layout: "flat" },
@@ -952,6 +958,8 @@ const vercelProviderPackages = {
   queue: ["@vercel/queue", "@vercel/functions"],
   workflow: ["@vercel/functions"],
 } as const
+
+export { formatInstallArgument, installSpecifier, quoteSupportedInstallSpecifier } from "./install-specifier.ts"
 
 /** Additional Console owners selected by its enabled Agent integration. */
 export const consoleFeaturePackages = {
