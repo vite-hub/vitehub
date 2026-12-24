@@ -320,15 +320,25 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   if (value.plugins !== undefined && provider !== "claude-code" && provider !== "codex") {
     throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support option: plugins.` })
   }
-  if (value.plugins !== undefined && (!Array.isArray(value.plugins) || !value.plugins.every(name => typeof name === "string" && /^[\w-][\w.-]*$/.test(name)))) {
-    throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] ${provider === "codex" ? "codexDriver" : "claudeCodeDriver"}({ plugins }) must be a list of agentPlugins() keys, such as ["release"].` })
-  }
   const codexOptions = ["credentialProfile", "credentials", "isolated", "reasoningEffort", "reasoningSummary", "workspaceWrite"]
     .filter(key => (key !== "reasoningEffort" || !profile.reasoningEfforts) && Object.hasOwn(value, key) && value[key] !== undefined)
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
-  if (provider === "codex" && value.plugins !== undefined && (value.isolated !== true || (Array.isArray(value.plugins) && value.plugins.length > 0 && value.launch !== undefined))) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+  let plugins: string[] | undefined
+  if (value.plugins !== undefined) {
+    const invalidSelection = () => provider === "codex"
+      ? pluginDiagnostics.AGENT_PLUGIN_CODEX_SELECTION_INVALID()
+      : agentDiagnostics.AGENT_R0454({ message: '[vitehub] claudeCodeDriver({ plugins }) must be a list of agentPlugins() keys, such as ["release"].' })
+    if (!Array.isArray(value.plugins)) throw invalidSelection()
+    plugins = []
+    for (const key of value.plugins) {
+      if (typeof key !== "string" || !key.trim() || (provider === "claude-code" && !/^[\w-][\w.-]*$/.test(key))) throw invalidSelection()
+      plugins.push(key)
+    }
+    if (provider === "codex" && (value.isolated !== true || (plugins.length > 0 && value.launch !== undefined))) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+    if (provider === "claude-code" && !plugins.length) plugins = undefined
+  }
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
       ? "[vitehub] acpDriver({ agentId }) needs the agent's id in the ACP registry, such as \"cline\"."
@@ -411,8 +421,6 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   }
   // SAFETY: Only fallbackDriver() sets this symbol, and it sets it to the Drivers that run next.
   const fallback = Reflect.get(value, providerDriverFallbacks) as ProviderDriverFallbacks | undefined
-  // SAFETY: plugins is either absent or validated as a list of plugin keys above.
-  const plugins = Array.isArray(value.plugins) && value.plugins.length ? [...value.plugins as string[]] : undefined
   const fallbacks = fallback?.drivers.map(normalizeFallbackDriver)
   if (fallbacks?.length) {
     const native = new Set(provider === "claude-code" ? plugins : [])

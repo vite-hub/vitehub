@@ -166,10 +166,16 @@ describe("codexDriver({ plugins })", () => {
     expect(existsSync(join(directory, "calls.jsonl"))).toBe(false)
   })
 
-  posix.each(["-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
+  posix.each(["-c plugins.demo@vitehub.enabled=false", "--config='plugins.demo@vitehub={enabled=false}'", "-c 'plugins={\"demo@vitehub\"={enabled=false}}'", "-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
     const driver = codexDriver({ isolated: true, plugins: ["demo"], env: { VITEHUB_CODEX_LAUNCH_ARGS: launchArgs } })
     const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
     expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })
+  })
+
+  it.each([{ plugins: "demo" }, { plugins: ["demo", 1] }])("rejects malformed plugin selections $plugins", ({ plugins }) => {
+    // @ts-expect-error JavaScript callers can supply invalid plugin keys.
+    const driver = codexDriver({ isolated: true, plugins })
+    expect(() => defineAgent({ runtime: false, driver })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_SELECTION_INVALID" }))
   })
 
   it("needs an isolated run", () => {
