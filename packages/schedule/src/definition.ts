@@ -40,7 +40,7 @@ export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = T
   assertOwnDefinitionFields(input, scheduleDefinitionKeys, "`defineSchedule()` does not accept inherited options.", scheduleErrorDiagnostics.SCHEDULE_C0004)
 
   const unknownKey = Object.keys(input).find(key => !scheduleDefinitionKeys.has(key))
-  if (unknownKey) {
+  if (unknownKey !== undefined) {
     throw scheduleErrorDiagnostics.SCHEDULE_C0004({ message: `\`defineSchedule()\` does not support the "${unknownKey}" option.` })
   }
 
