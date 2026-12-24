@@ -84,6 +84,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ agent }: { agent: string }) => `Queue is off, so the Vercel build has no Agent turn queue. A turn of the Agent "${agent}" runs in the function that accepted it, and it stops when that function stops.`,
       fix: "Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share. An Agent with `runtime: false` always runs in the function that accepted it.",
     },
+    VITE_HUB_ANALYTICS_STORE_OFF: {
+      why: (p: { driver: string }) => `[vitehub] Analytics keeps its events in \`${p.driver}\`, but \`${p.driver}\` is false.`,
+      fix: (p: { driver: string }) => `Remove \`${p.driver}: false\` from \`vitehub()\`, or choose another \`analytics.driver\`.`,
+    },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
       why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
       fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
@@ -250,7 +254,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_R0076: withFix("Set `vitehub({ name })` to a name that has at least one letter or digit, such as `name: \"shop\"`."),
     VITE_HUB_R0077: withFix("Set `WRANGLER_CI_OVERRIDE_NAME` to a name that has at least one letter or digit, or unset it."),
     VITE_HUB_R0078: withFix("Make `vitehub({ name })` and `WRANGLER_CI_OVERRIDE_NAME` the same name, or remove one of them."),
-    VITE_HUB_R0079: withFix("Set `blob: true` in `vitehub()`, or remove the Blob import that the message names."),
+    VITE_HUB_R0079: withFix("Set the key that the message names in `vitehub()`, such as `kv: true` or `blob: true`, or remove the import that the message names."),
     VITE_HUB_R0080: withFix("Make `vitehub({ host })` and the `VITEHUB_HOST` variable name the same host, or remove one of them."),
     VITE_HUB_R0081: withFix("Remove `nitro.preset` from the config. ViteHub sets the Nitro preset from `vitehub({ host })`."),
     VITE_HUB_R0082: withFix("Unset the `NITRO_PRESET` or `SERVER_PRESET` variable that the message names, or set `vitehub({ host })` to the host that it selects."),

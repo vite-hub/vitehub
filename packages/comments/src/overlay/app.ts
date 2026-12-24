@@ -18,7 +18,8 @@ import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNames
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
-import { captureMarked, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { captureMarked, markerAvailable, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { loadRealtime, roomsAvailable } from "./rooms.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
 import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
@@ -205,13 +206,16 @@ const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2
 const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
 const checkPath = "M20 6 9 17l-5-5"
 
-const highlightIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: highlightPath }))
+const svgIcon = (children: VNode | VNode[]) => () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, children)
+const pathIcon = (d: string) => svgIcon(h("path", { d }))
+
+const highlightIcon = pathIcon(highlightPath)
 
 const tipIcons: Record<MarkerTip, () => VNode> = {
   marker: highlightIcon,
-  pen: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" })),
-  arrow: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M7 17 17 7M7 7h10v10" })),
-  text: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 7V4h16v3M9 20h6M12 4v16" })),
+  pen: pathIcon("M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"),
+  arrow: pathIcon("M7 17 17 7M7 7h10v10"),
+  text: pathIcon("M4 7V4h16v3M9 20h6M12 4v16"),
 }
 
 function tipOfKey(event: KeyboardEvent): MarkerTip | undefined {
@@ -219,11 +223,9 @@ function tipOfKey(event: KeyboardEvent): MarkerTip | undefined {
   return (Object.keys(markerTips) as MarkerTip[]).find(tip => markerTips[tip].key === event.key.toUpperCase())
 }
 
-const undoIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }))
-
-const editIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: editPath }))
-
-const eyeOffIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: eyeOffPath }))
+const undoIcon = pathIcon("M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11")
+const editIcon = pathIcon(editPath)
+const eyeOffIcon = pathIcon(eyeOffPath)
 
 const visibilityKey = "vitehub-comments-visibility"
 function readVisibility(): CommentVisibility {
@@ -244,8 +246,8 @@ function saveVisibility(value: CommentVisibility) {
   }
 }
 
-const copyIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [h("rect", { width: 14, height: 14, x: 8, y: 8, rx: 2 }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })])
-const checkIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M20 6 9 17l-5-5" }))
+const copyIcon = svgIcon([h("rect", { width: 14, height: 14, x: 8, y: 8, rx: 2 }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })])
+const checkIcon = pathIcon(checkPath)
 
 function areaContainer(box: MarkerBox, slack = 1): Element | undefined {
   const under = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2).find(element => !ignored(element) && element !== document.documentElement)
@@ -506,33 +508,32 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   let state!: ReturnType<typeof useComments>
 
+  function askName(mode: "comment" | "mark", quote?: Range) {
+    namedMode.value = mode
+    namedQuote = quote
+    naming.value = true
+  }
+
+  function closeInlineEdit() {
+    editing.value = false
+    void edit.finish(true)
+  }
+
   function setMode(next: Mode) {
     if (next !== "mark") stopMarking()
     if (resolving.value) paused.value = next === "comment" && canComment.value
     if (resolving.value && next !== "edit" && next !== "view") return
     if (next === "mark") {
-      if (!canAttach.value || marking.value) return
-      if (needsName.value) {
-        namedMode.value = next
-        namedQuote = undefined
-        naming.value = true
-        return
-      }
-      void edit.finish(true)
-      editing.value = false
+      if (!markerAvailable || !canAttach.value || marking.value) return
+      if (needsName.value) return askName(next)
+      closeInlineEdit()
       state.exit()
       startMarking()
     }
     else if (next === "comment") {
       if (!canComment.value) return
-      if (needsName.value) {
-        namedMode.value = next
-        namedQuote = undefined
-        naming.value = true
-        return
-      }
-      void edit.finish(true)
-      editing.value = false
+      if (needsName.value) return askName(next)
+      closeInlineEdit()
       if (panelOpen.value) pageWindow?.hide()
       state.enter()
     }
@@ -546,8 +547,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       naming.value = false
       namedQuote = undefined
       state.exit()
-      editing.value = false
-      void edit.finish(true)
+      closeInlineEdit()
     }
     hover.value = undefined
   }
@@ -615,9 +615,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   async function joinRoom(reconnect = false) {
-    if (!session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
+    if (!roomsAvailable || !session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
     const join = ++joins
-    const realtime = await import("@vite-hub/realtime/client").catch(() => undefined)
+    const realtime = await loadRealtime().catch(() => undefined)
     if (!realtime || join !== joins || !host.isConnected || context?.signal.aborted) return
     room?.destroy()
     noticeRoom?.destroy()
@@ -766,9 +766,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     pressingBar = false
     if (!range) return false
     if (needsName.value) {
-      namedMode.value = "comment"
-      namedQuote = range
-      naming.value = true
+      askName("comment", range)
       return true
     }
     void edit.finish(true)
@@ -855,21 +853,23 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
       if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
-      let cursorList: { element: HTMLElement; motion: MotionList } | undefined
-      const moveCursors = () => {
-        const element = cursorLayer.value
-        if (cursorList && cursorList.element !== element) {
-          cursorList.motion.destroy()
-          cursorList = undefined
+      if (roomsAvailable) {
+        let cursorList: { element: HTMLElement; motion: MotionList } | undefined
+        const moveCursors = () => {
+          const element = cursorLayer.value
+          if (cursorList && cursorList.element !== element) {
+            cursorList.motion.destroy()
+            cursorList = undefined
+          }
+          if (!element) return
+          if (cursorList) cursorList.motion.play()
+          else cursorList = { element, motion: createMotionList(element) }
+          cursorList.motion.measure()
         }
-        if (!element) return
-        if (cursorList) cursorList.motion.play()
-        else cursorList = { element, motion: createMotionList(element) }
-        cursorList.motion.measure()
+        onMounted(moveCursors)
+        onUpdated(moveCursors)
+        onBeforeUnmount(() => cursorList?.motion.destroy())
       }
-      onMounted(moveCursors)
-      onUpdated(moveCursors)
-      onBeforeUnmount(() => cursorList?.motion.destroy())
       watch(panelStatus, (status) => {
         state.filters.resolved = status === "resolved"
       })
@@ -895,7 +895,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
           nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions("layer") }))
-          nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
+          if (roomsAvailable) nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
           const bar = selected.value
@@ -1020,8 +1020,8 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function toolbar(): VNode {
     void tick.value
-    if (marking.value) return markerToolbar()
-    const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
+    if (markerAvailable && marking.value) return markerToolbar()
+    const people = roomsAvailable && showPresence ? others(room?.people() ?? [], me.value?.id) : []
     const avatars = people.slice(0, 5).map(({ person, tabs }) =>
       h("span", { class: "avatar", key: person.id, title: tabs > 1 ? `${person.name} · ${tabs} tabs` : person.name, style: { background: person.color } }, person.image ? h("img", { src: person.image, alt: "" }) : initials(person.name)))
     const peopleLabel = `${people.length} other ${people.length === 1 ? "person" : "people"} on this page`
@@ -1070,7 +1070,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     return [
       comments,
       canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
-      canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
+      markerAvailable && canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
       session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
       canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
@@ -1262,7 +1262,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const field = target ? fieldElementOf(target) : undefined
         if (field !== hover.value) hover.value = field
       }
-      if (!room || !target || !showPresence) return
+      if (!roomsAvailable || !room || !target || !showPresence) return
       const box = target.getBoundingClientRect()
       room.setLocal("cursor", {
         selector: selectorOf(target),
@@ -1297,7 +1297,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         return
       }
       if (pillFolded && !modified && /^[a-z]$/i.test(event.key)) return
-      if (marking.value && !(event.key === "b" && markTip.value === "marker")) {
+      if (markerAvailable && marking.value && !(event.key === "b" && markTip.value === "marker")) {
         const tip = tipOfKey(event)
         if (tip) pickTip(tip)
         else if (event.key === "Escape") setMode("view")
@@ -1312,7 +1312,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")
       }
-      if (event.key === "b" && canAttach.value) {
+      if (markerAvailable && event.key === "b" && canAttach.value) {
         keepFromPage(event)
         setMode(mode.value === "mark" ? "view" : "mark")
       }

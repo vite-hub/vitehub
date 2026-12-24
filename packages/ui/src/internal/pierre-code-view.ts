@@ -40,27 +40,33 @@ function trackArrayItems<T extends readonly unknown[] | undefined>(values: T): T
   return toRaw(values);
 }
 
+function usePierreHost() {
+  let host: HTMLElement | null = null;
+  const setHost: VNodeRef = (node) => {
+    host = node instanceof HTMLElement ? node : null;
+  };
+  return { get: () => host, setHost };
+}
+
 function usePierreView<Input, Instance>(
   create: (requestRender: () => void) => PierreView<Input, Instance>,
   read: () => Input,
 ) {
-  let host: HTMLElement | null = null;
+  const host = usePierreHost();
   const requests = shallowRef(0);
   const view = create(() => {
     requests.value++;
   });
-  const setHost: VNodeRef = (node) => {
-    host = node instanceof HTMLElement ? node : null;
-  };
   watchEffect(
     () => {
       void requests.value;
-      if (host) view.render(host, read());
+      const container = host.get();
+      if (container) view.render(container, read());
     },
     { flush: "post" },
   );
   onBeforeUnmount(view.destroy);
-  return { getInstance: view.getInstance, setHost };
+  return { getInstance: view.getInstance, setHost: host.setHost };
 }
 
 function trackDiffOptions<T extends { parseDiffOptions?: { headerOptions?: unknown } }>(
