@@ -6,7 +6,7 @@
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve, sep } from "node:path"
-import { parseArgs } from "node:util"
+import { parseArgs, types } from "node:util"
 
 import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
@@ -229,7 +229,7 @@ export async function emitPlugin(files: PluginPackageFiles, directory: string, e
   const validation = validatePluginPackage(entries, extra)
   if (!validation.valid) return validation
   const existing = await readdir(directory).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
+    if (types.isNativeError(error) && "code" in error && error.code === "ENOENT") return []
     throw error
   })
   if (existing.length > 0) throw cliErrorDiagnostics.CLI_PLUGIN_OUT_NOT_EMPTY({ directory })

@@ -7,6 +7,10 @@ const dynamicError = {
 export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
+    INTERNAL_TAR_INVALID: {
+      why: ({ field }: { field: string }) => `Invalid tar ${field}.`,
+      fix: "Recreate the archive with tar and check that the download completed before reading it.",
+    },
     INTERNAL_R0012: { ...dynamicError, fix: "Check the URL, the headers, and the credentials of the HTTP request. `error.status` holds the status that the server sent." },
     INTERNAL_R0013: { ...dynamicError, fix: "Check that the provider token can manage the resource in the path that the message names. `error.kind` and `error.codes` hold the provider failure." },
     INTERNAL_R0014: {

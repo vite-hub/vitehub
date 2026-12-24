@@ -15,16 +15,11 @@
  *   limits the event to the modes where the client implements continuation.
  * A handler that fails gives no decision and no context and adds a report to its plugin. It never stops the turn.
  */
-import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
-
-import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { runPluginHookEvent } from "./plugin-hook-runner.ts"
-import { openPluginHostSession } from "./plugin-mcp.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
 import type { AgentToolExecutionContext } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
-import type { LoadedPlugin } from "./plugin-loader.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
@@ -64,48 +59,6 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
-/** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks | undefined {
-  const byKey = new Map(plugins.filter(plugin => plugin.hooks).map(plugin => [plugin.key, plugin]))
-  if (!byKey.size) return
-  let host: ReturnType<typeof openPluginHostSession> | undefined
-  const report = (plugin: string, entry: PluginReport) => byKey.get(plugin)?.reports.push(entry)
-  return {
-    async run(event, fields, signal) {
-      const targets = [...byKey.values()].flatMap((plugin) => {
-        const handlers = Object.hasOwn(plugin.hooks!.hooks, event) ? plugin.hooks!.hooks[event] : undefined
-        return handlers?.length ? [{ handlers, plugin }] : []
-      })
-      const input = buildPluginHookInput(event, fields).value
-      if (!targets.length || !input) return
-      try {
-        host ??= openPluginHostSession(undefined)
-        const { path, session } = await host
-        const run = await runPluginHookEvent({
-          event,
-          input,
-          plugins: targets.map(({ handlers, plugin }) => ({ dataDir: path(plugin.data), handlers, key: plugin.key, root: path(plugin.root) })),
-          session,
-          signal,
-        })
-        for (const handler of run.handlers) {
-          if (handler.outcome.kind === "failed" || handler.outcome.kind === "skipped") for (const entry of handler.outcome.reports) report(handler.plugin, entry)
-        }
-        return run
-      }
-      catch (error) {
-        host = undefined
-        const message = `The ${event} hook handlers could not run: ${error instanceof Error ? error.message : String(error)}`
-        for (const { plugin } of targets) report(plugin.key, { code: "hooks.invocation-failed", message, path: ["hooks", event] })
-      }
-    },
-    report,
-    async close() {
-      await (await host?.catch(() => undefined))?.close()
-    },
-  }
-}
-
 export interface PluginHookTurnOptions {
   /** Absolute working directory of the Agent. */
   cwd: string
@@ -132,7 +85,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     async submit(prompt) {
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
-      if ("denied" in reviewed) throw agentDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
+      if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
       options.addContext([...started, ...reviewed.context])
     },
     review,
@@ -143,7 +96,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         tool_profile: await projectPluginToolProfile(call.tool, call.input),
         tool_use_id: call.id,
       }))?.result
-      if (result?.decision === "deny") throw agentDiagnostics.AGENT_PLUGIN_TOOL_DENIED({ reasons: result.reasons.join("\n"), tool: call.name })
+      if (result?.decision === "deny") throw pluginDiagnostics.AGENT_PLUGIN_TOOL_DENIED({ reasons: result.reasons.join("\n"), tool: call.name })
     },
     async afterTool(call) {
       const completion = "output" in call
