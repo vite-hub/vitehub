@@ -1,80 +1,28 @@
 import { computed, defineComponent, h, onMounted, type PropType, ref, type Slots, type VNode, watch } from "vue";
+import {
+  activeTab,
+  builtInTabs,
+  compactWidth,
+  defaultSplits,
+  filesLimit,
+  layoutSlots,
+  readSplits,
+  selectedTabEntry,
+  separatorKey,
+  separatorRange,
+  shellTabEntries,
+  splitLimits,
+  withSplit,
+  type WorkspaceLayout,
+  type WorkspacePane,
+  type WorkspaceSplits,
+  type WorkspaceTab,
+  type WorkspaceTabItem,
+  writeSplits,
+} from "../internal/workspace-shell-core.ts";
 import { ViteHubTabs } from "../ui-sdk/components.ts";
 
-/**
- * Where the guide, the code, and the output go.
- * - `side`: the code, and the output at the side.
- * - `guide-top`: the guide over the code, and the output at the side. Drag the line under the guide to resize it.
- * - `guide-side`: the guide in a column on the left, up to 360px and at most half the shell width. On the right, the
- *   output takes 40% at the top and the code sits under it.
- */
-export type WorkspaceLayout = "side" | "guide-top" | "guide-side";
-/** A built-in panel or the value of a panel that the page adds. */
-export type WorkspaceTab = "preview" | "terminal" | "connect" | (string & {});
-/** The pane that a narrow shell shows. `output` is the visible tab of the output. */
-export type WorkspacePane = "guide" | "files" | "code" | "output";
-
-/** One tab of the panel group. */
-export interface WorkspaceTabItem {
-  value: WorkspaceTab;
-  label: string;
-  /** A short count or state next to the label, such as the number of connected accounts. */
-  badge?: string | number;
-}
-
-/**
- * Split sizes. `files` is the width of the files in pixels. `code` is the width of the code column in percent of the
- * shell, in `side` and `guide-top`. `guide` is the height of the guide in percent of the code column, in `guide-top`.
- */
-export interface WorkspaceSplits {
-  files: number;
-  code: number;
-  guide: number;
-}
-
-const defaultSplits: Record<WorkspaceLayout, WorkspaceSplits> = {
-  "side": { files: 224, code: 50, guide: 46 },
-  "guide-top": { files: 224, code: 54, guide: 46 },
-  "guide-side": { files: 224, code: 50, guide: 46 },
-};
-
-const limits: Record<keyof WorkspaceSplits, [number, number, number]> = {
-  files: [120, 420, 16],
-  code: [25, 75, 5],
-  guide: [15, 75, 5],
-};
-const editorReserve = 120;
-const compactWidth = 640;
-
-const builtInTabs: readonly WorkspaceTabItem[] = [
-  { label: "Preview", value: "preview" },
-  { label: "Terminal", value: "terminal" },
-  { label: "Connect", value: "connect" },
-];
-
-const layoutSlots = new Set(["banner", "bar", "editor", "editor-head", "files", "guide", "overlay", "status"]);
-
-function clamp(key: keyof WorkspaceSplits, value: number) {
-  const [min, max] = limits[key];
-  return Math.round(Math.min(max, Math.max(min, value)));
-}
-
-function readSplits(key: string | false, layout: WorkspaceLayout): WorkspaceSplits {
-  const fallback = { ...defaultSplits[layout] };
-  if (!key || typeof window === "undefined") return fallback;
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
-    if (!value || typeof value !== "object") return fallback;
-    for (const name of Object.keys(fallback) as (keyof WorkspaceSplits)[]) {
-      const size = Reflect.get(value, name);
-      if (typeof size === "number" && Number.isFinite(size)) fallback[name] = clamp(name, size);
-    }
-  }
-  catch {
-    // A blocked or malformed localStorage keeps the default splits.
-  }
-  return fallback;
-}
+export type { WorkspaceLayout, WorkspacePane, WorkspaceSplits, WorkspaceTab, WorkspaceTabItem };
 
 function separator(options: {
   name: keyof WorkspaceSplits
@@ -87,27 +35,21 @@ function separator(options: {
   measure: (event: PointerEvent, rect: DOMRect) => number
 }): VNode {
   const { name, orientation, splits } = options;
-  const [defaultMin, defaultMax, step] = limits[name];
-  const max = options.max ?? defaultMax;
-  const min = Math.min(defaultMin, max);
-  const decrease = orientation === "vertical" ? "ArrowLeft" : "ArrowUp";
-  const increase = orientation === "vertical" ? "ArrowRight" : "ArrowDown";
+  const range = separatorRange(name, options.max);
   return h("div", {
     "aria-label": options.label,
     "aria-orientation": orientation,
-    "aria-valuemax": max,
-    "aria-valuemin": min,
+    "aria-valuemax": range.max,
+    "aria-valuemin": range.min,
     "aria-valuenow": splits[name],
     class: ["vh-ws-separator", `vh-ws-separator--${orientation}`],
     "data-split": name,
     role: "separator",
     tabindex: 0,
     onKeydown(event: KeyboardEvent) {
-      if (event.key === decrease) options.set(name, splits[name] - step);
-      else if (event.key === increase) options.set(name, splits[name] + step);
-      else if (event.key === "Home") options.set(name, min);
-      else if (event.key === "End") options.set(name, max);
-      else return;
+      const size = separatorKey(event.key, orientation, splits[name], range);
+      if (size === undefined) return;
+      options.set(name, size);
       event.preventDefault();
     },
     onPointerdown(event: PointerEvent) {
@@ -167,7 +109,7 @@ export const WorkspaceShell = defineComponent({
   setup(props, { emit, slots }) {
     const root = ref<HTMLElement | null>(null);
     const codePane = ref<HTMLElement | null>(null);
-    const filesMax = ref(limits.files[1]);
+    const filesMax = ref(splitLimits.files[1]);
     const key = computed(() => props.storageKey === false ? false : props.storageKey ?? `vitehub:workspace:${props.layout}`);
     const splits = ref<WorkspaceSplits>({ ...defaultSplits[props.layout] });
     const localTab = ref<WorkspaceTab>();
@@ -178,10 +120,7 @@ export const WorkspaceShell = defineComponent({
     watch(() => props.layout, () => { splits.value = readSplits(key.value, props.layout); });
     watch(codePane, (pane, _, onCleanup) => {
       if (!pane || typeof ResizeObserver === "undefined") return;
-      const measure = (width: number) => {
-        const available = width - Math.min(editorReserve, width / 2) - 1;
-        filesMax.value = Math.max(0, Math.min(limits.files[1], Math.floor(available)));
-      };
+      const measure = (width: number) => { filesMax.value = filesLimit(width); };
       measure(pane.clientWidth);
       const observer = new ResizeObserver(([entry]) => {
         if (entry) measure(entry.contentRect.width);
@@ -199,20 +138,13 @@ export const WorkspaceShell = defineComponent({
     }, { flush: "post" });
 
     function set(name: keyof WorkspaceSplits, value: number) {
-      const size = clamp(name, value);
-      splits.value = { ...splits.value, [name]: name === "files" ? Math.min(filesMax.value, size) : size };
-      if (!key.value) return;
-      try { window.localStorage.setItem(key.value, JSON.stringify(splits.value)); }
-      catch { /* The split still applies for this page. */ }
+      splits.value = withSplit(splits.value, name, value, filesMax.value);
+      writeSplits(key.value, splits.value);
     }
 
     const items = computed(() => props.tabs ?? builtInTabs.filter(item => slots[item.value]));
     const tabs = computed(() => items.value.map(item => item.value));
-    const active = computed(() => {
-      const wanted = props.tab ?? localTab.value;
-      if (wanted && tabs.value.includes(wanted)) return wanted;
-      return tabs.value[0];
-    });
+    const active = computed(() => activeTab(props.tab ?? localTab.value, tabs.value));
 
     function select(tab: WorkspaceTab) {
       localTab.value = tab;
@@ -236,16 +168,12 @@ export const WorkspaceShell = defineComponent({
 
     /** The tab bar: the tabs of the output, and in a narrow shell a tab for each other pane before them. */
     function strip(): VNode {
-      const paneTab = (name: WorkspacePane, label: string) => ({ badge: undefined, label, pane: name, tab: undefined, value: `pane:${name}` });
-      const outputs = items.value.map(({ badge, label, value }) => ({ badge: badge === "" ? undefined : badge, label, pane: "output" as const, tab: value, value: compact.value ? `tab:${value}` : value }));
-      const entries = compact.value
-        ? [...guided() ? [paneTab("guide", "Guide")] : [], ...slots.files ? [paneTab("files", "Files")] : [], paneTab("code", "Code"), ...outputs]
-        : outputs;
+      const entries = shellTabEntries({ compact: compact.value, files: !!slots.files, guided: guided(), items: items.value });
       return h(ViteHubTabs, {
         "aria-label": "Workspace panels",
         class: "vh-ws-tab-list",
         items: entries.map(({ badge, label, value }) => ({ badge, label, value })),
-        modelValue: entries.find(entry => compact.value && pane.value !== "output" ? entry.pane === pane.value : entry.tab === active.value)?.value,
+        modelValue: selectedTabEntry(entries, compact.value, pane.value, active.value)?.value,
         "onUpdate:modelValue": (value: string | number) => {
           const entry = entries.find(item => item.value === value);
           if (!entry) return;

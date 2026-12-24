@@ -1,7 +1,7 @@
 import type { App, Component, ComputedRef, Directive, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
 import { vRing } from "./components/motion.ts";
-import { buttonLinkKey } from "../registry/button/types.ts";
+import { buttonLinkKey } from "../registry/button/link.ts";
 import { iconComponentKey } from "./internal/icon-component.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";

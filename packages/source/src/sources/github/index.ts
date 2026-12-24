@@ -135,7 +135,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         const key = keyForRepoPath(entry.path)
         if (!key || !shouldInclude(key)) return undefined
         return {
-          content: entry.content,
+          ...entry,
           key,
           path: key,
           ref,
@@ -168,7 +168,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
 
   const cachedLoadFiles = createCachedLoader(
     "github-source-archive",
-    (resolvedRef: string | undefined, token: string | undefined) => cacheKey("archive", token, "", resolvedRef),
+    (resolvedRef: string | undefined, token: string | undefined) => cacheKey("archive-v2", token, "", resolvedRef),
     (resolvedRef, token) => loadFiles(token, resolvedRef),
   )
 
@@ -259,6 +259,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       path: file.path,
       content: fetchContent(key, file),
       metadata: {
+        ...(file.executable ? { gitMode: "100755" } : {}),
         ref: file.ref,
         sha: file.sha,
       },

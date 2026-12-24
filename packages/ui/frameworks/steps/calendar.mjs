@@ -1,0 +1,16 @@
+export default [
+  { name: "Tab to previous", run: page => page.keyboard.press("Tab") },
+  { name: "Tab to next", run: page => page.keyboard.press("Tab") },
+  { name: "Enter shows the next month", run: page => page.keyboard.press("Enter") },
+  { name: "Tab to the days", run: page => page.keyboard.press("Tab") },
+  { name: "ArrowRight moves a day", run: page => page.keyboard.press("ArrowRight") },
+  { name: "ArrowDown moves a week", run: page => page.keyboard.press("ArrowDown") },
+  { name: "Home moves to the start of the week", run: page => page.keyboard.press("Home") },
+  { name: "End moves to the end of the week", run: page => page.keyboard.press("End") },
+  { name: "Enter selects the day", run: page => page.keyboard.press("Enter") },
+  { name: "PageUp moves a month back", run: page => page.keyboard.press("PageUp") },
+  { name: "PageUp stops at the minimum", run: page => page.keyboard.press("PageUp") },
+  { name: "ArrowLeft moves a day back", run: page => page.keyboard.press("ArrowLeft") },
+  { name: "Space selects the day", run: page => page.keyboard.press("Space") },
+  { name: "Shift+Tab returns to next", run: page => page.keyboard.press("Shift+Tab") },
+];
