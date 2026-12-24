@@ -97,10 +97,13 @@ the same behavior.
 | `vite-hub/analytics` | [`analytics`](/docs/analytics/server-api) records and reads events on the server, and `createAnalytics()` does so over a driver you pass. Re-exports `@vite-hub/analytics`. |
 | `vite-hub/analytics/client` | [`track()` and `trackPageviews()`](/docs/analytics/client) for the browser. Re-exports `@vite-hub/analytics/client`. |
 | `vite-hub/analytics/database` | The Analytics tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/analytics/database`. |
+| `vite-hub/analytics/drivers/cloudflare` | `createCloudflareAnalyticsDriver()`: events in Cloudflare Analytics Engine, read back with its SQL API. |
 | `vite-hub/analytics/drivers/database` | `createDatabaseAnalyticsDriver()`: events in two tables of a SQLite or Postgres Database. |
 | `vite-hub/analytics/drivers/kv` | `createKVAnalyticsDriver()`: events in a KV store, for small sites. |
 | `vite-hub/analytics/drivers/memory` | `createMemoryAnalyticsDriver()`: events in one process, for local runs and tests. |
+| `vite-hub/analytics/drivers/plausible` | `createPlausibleAnalyticsDriver()`: events in Plausible, read back with its Stats API. |
 | `vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()`: events in PostHog, read back with HogQL. |
+| `vite-hub/analytics/drivers/umami` | `createUmamiAnalyticsDriver()`: events in Umami, read back with its API. |
 | `vite-hub/analytics/operations` | The `analytics.query` and `analytics.funnel` operations of `vitehub analytics`, the Console, and MCP. Re-exports `@vite-hub/analytics/operations`. |
 | `vite-hub/analytics/runtime` | The browser route and the server setup that generated files import. Re-exports `@vite-hub/analytics/runtime`. |
 | `vite-hub/auth` and `vite-hub/auth/server` | Auth Definitions and server runtime helpers. |

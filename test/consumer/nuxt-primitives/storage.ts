@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import { syncTables } from "../../../packages/sync/src/database.ts"
 import { expectJson, type PrepareContext, type PrimitiveRow } from "./row.ts"
@@ -43,7 +44,7 @@ async function waitUntilEarlyInClockMinute() {
 }
 
 function expectEqual(actual: unknown, expected: unknown, what: string) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
+  if (!isDeepStrictEqual(actual, expected)) throw new Error(`${what}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
 }
 
 export const storage: PrimitiveRow[] = [

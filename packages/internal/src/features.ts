@@ -242,11 +242,11 @@ export default defineAgent({
   },
   analytics: {
     docs: "/docs/analytics",
-    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV, Cloudflare Analytics Engine, Plausible, PostHog, or Umami instead."),
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
     packages: ["@vite-hub/analytics"],
-    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog, Umami, Plausible, or Cloudflare.",
     title: "Analytics",
   },
   auth: {

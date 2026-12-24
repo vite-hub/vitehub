@@ -1,12 +1,12 @@
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   mergeDefinitions,
   normalizePathDefinitionName,
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { resolve } from "pathe"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -34,7 +34,7 @@ export function discoverConnectionDefinitions(options: { rootDir: string, scanDi
   const serverScanDirs = options.serverDirs ?? roots.map(root => resolve(root, "server"))
   const connectionDirectories = serverScanDirs.map(directory => `${resolve(directory, "connections").replace(/\\/g, "/")}/`)
   const suffixDefinitions = discoverDefinitions("connection", [
-    createSuffixDefinitionSource("vite-suffix", roots, connectionSuffixPattern, (rootDir, file) => normalizeSuffixDefinitionName(rootDir, file, connectionSuffixPattern, { stripPrefix: "src/" }), {
+    createModuleSuffixDefinitionSource("vite-suffix", roots, connectionSuffixPattern, (rootDir, file) => normalizeSuffixDefinitionName(rootDir, file, connectionSuffixPattern, { stripPrefix: "src/" }), {
       createDefinition: createDiscoveredConnectionDefinition("vite-suffix"),
     }),
   ]).filter((definition) => {
