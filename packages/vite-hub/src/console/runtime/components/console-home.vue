@@ -86,7 +86,8 @@ const primitiveRows = computed(() =>
 );
 const skeletonRows = computed(() => projects.info.value?.navigation?.sections.length || projects.info.value?.sections.length || 6);
 const agentsEnabled = computed(() => loading.value ? Boolean(projects.info.value?.sections.includes("agents")) : sections.value.includes("agents"));
-const activityLoading = computed(() => loading.value || (recentSessions.pending.value && !sessionItems.value.length));
+const sessionsLoaded = ref(false);
+const activityLoading = computed(() => loading.value || (recentSessions.pending.value && !sessionsLoaded.value));
 const activityShown = computed(() => agentsEnabled.value && (activityLoading.value || sessionItems.value.length > 0 || Boolean(recentSessions.error.value)));
 const local = import.meta.env.MODE === "console-local";
 const build = computed(() => projects.info.value?.build);
@@ -148,6 +149,7 @@ watchEffect((onCleanup) => {
 async function loadRecentSessions(): Promise<void> {
   sessionsLoadedAt.value = Date.now();
   await recentSessions.refresh();
+  sessionsLoaded.value = true;
 }
 
 const signedOut = computed(() => !loading.value && !availableSections.value.length && isConsoleSignInRequired(error.value));
