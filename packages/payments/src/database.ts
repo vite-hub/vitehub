@@ -5,7 +5,7 @@
  * same statement, with a new token and a lease. Only the holder of the token can finish or release the claim, so a
  * process that lost its lease cannot overwrite the work of the next one. The lease ends by time: a process that stops
  * inside `onPaid` leaves the row claimed until then. `forgotten_at` marks a row whose user was deleted: no later event
- * stores an email on it again.
+ * or `onPaid` run stores an email or an error, which can quote the email, on it again.
  */
 import { and, desc, eq, inArray, is, isNull, lte, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
@@ -110,6 +110,7 @@ function toPayment(row: Row): Payment {
     currency: row.currency,
     name: row.name,
     email: row.email,
+    user: row.user,
     session: row.session,
     paymentIntent: row.paymentIntent,
     attempts: row.attempts,
@@ -134,6 +135,12 @@ function toRecord(row: Row): PaymentRecord {
   return { ...toPayment(row), checkoutAttempt: row.checkoutAttempt, sessionUrl: row.sessionUrl, sessionExpiresAt: row.sessionExpiresAt, claimToken: row.claimToken, claimedUntil: row.claimedUntil }
 }
 
+export interface CheckoutPayer {
+  name: string
+  email: string | null
+  user: string | null
+}
+
 export interface PaidFields {
   paidAmount: number
   email?: string | null
@@ -145,7 +152,7 @@ export interface RefundFields {
   paymentIntent: string
   order: { id: string, createdAt: number } | null
   refundedAmount: number
-  full: boolean
+  full: boolean | undefined
 }
 
 export interface ListPaymentsOptions {
@@ -161,12 +168,16 @@ export interface PaymentsStore {
   open: (row: { order: string, amount: number, currency: string, name: string, email: string | null, user: string | null }, now: number) => Promise<void>
   /** Starts the next checkout attempt of an open row whose session expired, or of a failed row. */
   reopen: (order: string, attempt: number, now: number) => Promise<boolean>
-  /** Stores the session of an attempt. A concurrent call of the same attempt stores the same session. */
-  setSession: (order: string, attempt: number, session: { id: string, url: string, expiresAt: number | null }, now: number) => Promise<boolean>
+  /** Stores the session of an attempt and the payer fields that went to Stripe with it. The first session of an attempt wins. */
+  setSession: (order: string, attempt: number, session: { id: string, url: string, expiresAt: number | null }, payer: CheckoutPayer, now: number) => Promise<boolean>
   /** The session completed, and the money is on its way: keep the row open, and stop offering its URL. */
   processing: (session: string, now: number) => Promise<void>
+  /** The payer paid, but ViteHub cannot fulfil the order: keep the row open with the reason, so that no new checkout charges again. */
+  hold: (session: string, reason: string, now: number) => Promise<void>
   /** Marks the row of `session` paid and takes it for `onPaid`. A failed row can still get its paid event. Returns the row, or `undefined` when it is fulfilled, refunded, or claimed. */
   claim: (session: string, paid: PaidFields, token: string, now: number, claimMs?: number) => Promise<PaymentRecord | undefined>
+  /** A full refund came before the paid event: store the facts of the payment, and keep the row refunded with no `onPaid`. */
+  paidRefunded: (session: string, paid: PaidFields, now: number) => Promise<void>
   /** Takes a paid row for `onPaid` by order, for `payments.retry`. */
   claimOrder: (order: string, token: string, now: number, claimMs?: number) => Promise<PaymentRecord | undefined>
   finish: (order: string, token: string, now: number) => Promise<boolean>
@@ -175,7 +186,7 @@ export interface PaymentsStore {
   fail: (session: string, now: number) => Promise<boolean>
   /** Finds the row by payment intent, or by the order and creation time in the charge metadata when the refund comes before the paid event. */
   refund: (refund: RefundFields, now: number) => Promise<boolean>
-  /** Clears the user and the email of the orders of one user, and marks the rows so that no event stores an email again. The rows stay for the accounts. */
+  /** Clears the user, the email, and the last error, which can quote the email, of the orders of one user. The mark stops later events and runs from storing them again. The rows stay for the accounts. */
   forgetUser: (user: string, now: number) => Promise<void>
 }
 
@@ -208,17 +219,22 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
   }
   const changed = (rows: readonly unknown[]) => rows.length > 0
 
+  const paidFacts = (paid: PaidFields, now: number) => {
+    const t = table()
+    return {
+      paidAmount: sql`coalesce(${t.paidAmount}, ${paid.paidAmount})`,
+      ...paid.email ? { email: sql`case when ${t.forgottenAt} is null then coalesce(${t.email}, ${paid.email}) end` } : {},
+      ...paid.paymentIntent ? { paymentIntent: sql`coalesce(${t.paymentIntent}, ${paid.paymentIntent})` } : {},
+      paidAt: sql`coalesce(${t.paidAt}, ${now})`,
+      sessionUrl: null,
+    }
+  }
+
   async function claimWhere(where: ReturnType<typeof and>, paid: PaidFields | undefined, token: string, now: number, claimMs: number) {
     const t = table()
     const rows = await db().update(t).set({
       status: "paid",
-      ...paid ? {
-        paidAmount: sql`coalesce(${t.paidAmount}, ${paid.paidAmount})`,
-        ...paid.email ? { email: sql`case when ${t.forgottenAt} is null then coalesce(${t.email}, ${paid.email}) end` } : {},
-        ...paid.paymentIntent ? { paymentIntent: sql`coalesce(${t.paymentIntent}, ${paid.paymentIntent})` } : {},
-        paidAt: sql`coalesce(${t.paidAt}, ${now})`,
-        sessionUrl: null,
-      } : {},
+      ...paid ? paidFacts(paid, now) : {},
       claimToken: token,
       claimedUntil: now + claimMs,
       attempts: sql`${t.attempts} + 1`,
@@ -243,18 +259,34 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       return changed(await db().update(t).set({ status: "open", checkoutAttempt: attempt + 1, session: null, sessionUrl: null, sessionExpiresAt: null, updatedAt: now })
         .where(and(eq(t.order, order), eq(t.checkoutAttempt, attempt), inArray(t.status, ["open", "failed"]))).returning({ order: t.order }))
     }),
-    setSession: (order, attempt, session, now) => guarded("store a checkout session", async () => {
+    setSession: (order, attempt, session, payer, now) => guarded("store a checkout session", async () => {
       const t = table()
-      return changed(await db().update(t).set({ session: session.id, sessionUrl: session.url, sessionExpiresAt: session.expiresAt, updatedAt: now })
+      return changed(await db().update(t).set({
+        session: session.id,
+        sessionUrl: session.url,
+        sessionExpiresAt: session.expiresAt,
+        name: payer.name,
+        email: sql`case when ${t.forgottenAt} is null then ${payer.email} end`,
+        user: sql`case when ${t.forgottenAt} is null then ${payer.user} end`,
+        updatedAt: now,
+      })
         .where(and(eq(t.order, order), eq(t.checkoutAttempt, attempt), eq(t.status, "open"), or(isNull(t.session), eq(t.session, session.id)))).returning({ order: t.order }))
     }),
     processing: (session, now) => guarded("mark a payment as processing", async () => {
       const t = table()
       await db().update(t).set({ sessionUrl: null, updatedAt: now }).where(and(eq(t.session, session), eq(t.status, "open")))
     }),
+    hold: (session, reason, now) => guarded("hold a payment", async () => {
+      const t = table()
+      await db().update(t).set({ status: "open", sessionUrl: null, lastError: reason, updatedAt: now }).where(and(eq(t.session, session), inArray(t.status, ["open", "failed"])))
+    }),
     claim: (session, paid, token, now, claimMs = paymentsClaimMs) => guarded("claim a payment", () => {
       const t = table()
       return claimWhere(and(eq(t.session, session), inArray(t.status, ["open", "failed", "paid"])), paid, token, now, claimMs)
+    }),
+    paidRefunded: (session, paid, now) => guarded("record a payment", async () => {
+      const t = table()
+      await db().update(t).set({ ...paidFacts(paid, now), updatedAt: now }).where(and(eq(t.session, session), eq(t.status, "refunded")))
     }),
     claimOrder: (order, token, now, claimMs = paymentsClaimMs) => guarded("claim a payment", () => {
       const t = table()
@@ -273,7 +305,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
     }),
     release: (order, token, error, now) => guarded("release a payment", async () => {
       const t = table()
-      return changed(await db().update(t).set({ claimToken: null, claimedUntil: null, lastError: error.slice(0, 2000), updatedAt: now })
+      return changed(await db().update(t).set({ claimToken: null, claimedUntil: null, lastError: sql`case when ${t.forgottenAt} is null then ${error.slice(0, 2000)} end`, updatedAt: now })
         .where(and(eq(t.order, order), eq(t.claimToken, token))).returning({ order: t.order }))
     }),
     fail: (session, now) => guarded("fail a payment", async () => {
@@ -286,13 +318,15 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       return changed(await db().update(t).set({
         paymentIntent: sql`coalesce(${t.paymentIntent}, ${paymentIntent})`,
         refundedAmount: sql`case when ${t.refundedAmount} > ${refundedAmount} then ${t.refundedAmount} else ${refundedAmount} end`,
-        status: full ? "refunded" : sql`case when ${refundedAmount} >= coalesce(${t.paidAmount}, ${t.amount}) then 'refunded' else ${t.status} end`,
+        status: full === undefined
+          ? sql`case when ${refundedAmount} >= ${t.paidAmount} then 'refunded' else ${t.status} end`
+          : full ? "refunded" : sql`${t.status}`,
         updatedAt: now,
       }).where(order ? or(byIntent, and(eq(t.order, order.id), eq(t.createdAt, order.createdAt), isNull(t.paymentIntent))) : byIntent).returning({ order: t.order }))
     }),
     forgetUser: (user, now) => guarded("forget a user", async () => {
       const t = table()
-      await db().update(t).set({ email: null, user: null, forgottenAt: now, updatedAt: now }).where(eq(t.user, user))
+      await db().update(t).set({ email: null, user: null, lastError: null, forgottenAt: now, updatedAt: now }).where(eq(t.user, user))
     }),
   }
 }

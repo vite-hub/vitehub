@@ -12,7 +12,7 @@ import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
 import { defineQuotas } from "../src/define.ts"
-import { createQuotas, quotaHoldTtlMs } from "../src/quotas.ts"
+import { createQuotas, deleteQuotaSubject, quotaHoldTtlMs } from "../src/quotas.ts"
 
 import type { QuotasDatabase } from "../src/quotas.ts"
 
@@ -101,7 +101,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", (_, open) => {
+describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", (name, open) => {
   it("never lets concurrent reserves pass the limit", async () => {
     const { db } = await open()
     const quotas = createQuotas(definition, { db })
@@ -314,6 +314,113 @@ describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)
     expect((await quotas.read("a"))[1]?.meters.runs?.used).toBe(0)
     setNow(Date.parse("2026-12-23T11:00:00Z"))
     expect((await quotas.read("b"))[1]?.meters.runs?.used).toBe(0)
+  })
+
+  it("counts the statements of a hold once when the app runs them twice", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { publishes: 2 })
+    const statements = hold!.statements()
+    await harness.batch(statements)
+    await harness.batch(statements)
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(2)
+  })
+
+  it("counts once when a batch and a commit of one hold run at the same time", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    const results = await Promise.allSettled([harness.batch(hold!.statements()), hold!.commit()])
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "fulfilled"])
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("counts nothing when the user was deleted before the commit", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { publishes: 1 })
+    await deleteQuotaSubject(harness.db, "user")
+    expect(await hold!.commit()).toEqual([undefined, undefined])
+    expect(await harness.rows(sql`SELECT subject FROM vitehub_quota_usage`)).toEqual([])
+  })
+
+  it("counts a pending hold in a `per` window only when the hold was created in it", async () => {
+    setNow(Date.parse("2026-12-23T09:59:00Z"))
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const [, hold] = await quotas.reserve("user", { runs: 2, bytes: 60 })
+    setNow(Date.parse("2026-12-23T10:00:00Z"))
+    expect((await quotas.read("user"))[1]?.meters).toMatchObject({ runs: { used: 0 }, bytes: { used: 60 } })
+    const [error, next] = await quotas.reserve("user", { runs: 2, bytes: 60 })
+    expect(next).toBeUndefined()
+    expect(error).toMatchObject({ code: "QUOTAS_EXCEEDED", data: { meter: "bytes" } })
+    expect((await quotas.reserve("user", { runs: 2 }))[1]).toBeDefined()
+    await hold!.release()
+  })
+
+  it("keeps the amounts of the reserve when the caller changes its object later", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db })
+    const amounts = { publishes: 1 }
+    const reserved = quotas.reserve("user", amounts)
+    amounts.publishes = 4
+    const [, hold] = await reserved
+    amounts.publishes = 5
+    expect(hold!.amounts).toEqual({ publishes: 1 })
+    await hold!.commit()
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(1)
+  })
+
+  it("refuses a subject that is empty or not a string before it calls `plan()`", async () => {
+    const harness = await open()
+    const plan = vi.fn(() => "free" as const)
+    const quotas = createQuotas({ ...definition, plan }, { db: harness.db })
+    for (const subject of ["", undefined, 1]) {
+      // @ts-expect-error The test passes subjects that are not strings.
+      const results = await Promise.all([quotas.reserve(subject, { publishes: 1 }), quotas.record(subject, { runs: 1 }), quotas.read(subject), quotas.reset(subject, "runs")])
+      expect(results.map(([error]) => error)).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ code: "QUOTAS_INPUT_INVALID", status: 400 })))
+    }
+    expect(plan).not.toHaveBeenCalled()
+    expect(await harness.rows(sql`SELECT subject FROM vitehub_quota_usage`)).toEqual([])
+  })
+
+  it("answers 500 with the plan name when `plans` does not have the plan", async () => {
+    const { db } = await open()
+    const quotas = createQuotas({ ...definition, plan: () => "team" }, { db })
+    const [error] = await quotas.reserve("user", { publishes: 1 })
+    expect(error).toMatchObject({ code: "QUOTAS_PLAN_UNKNOWN", status: 500, data: { plan: "team" }, docs: "https://vitehub.dev/docs/quotas/diagnostics/quotas_plan_unknown" })
+    expect(error?.why).toContain("\"team\"")
+  })
+
+  it("answers 503 with the cause when `plan()` throws", async () => {
+    const { db } = await open()
+    const cause = new Error("billing is down")
+    const quotas = createQuotas({ ...definition, plan: () => { throw cause } }, { db })
+    const [error] = await quotas.read("user")
+    expect(error).toMatchObject({ code: "QUOTAS_DATABASE_FAILED", status: 503, cause, data: { action: "read the plan" } })
+  })
+
+  it.skipIf(name === "D1")("counts a hold in a transaction of the app only when the transaction commits", async () => {
+    const harness = await open()
+    const quotas = createQuotas(definition, { db: harness.db, afterBatchCommit })
+    const transaction = (run: (tx: object) => Promise<void>) => Reflect.apply(Reflect.get(harness.db, "transaction"), harness.db, [run]) as Promise<void>
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 2 }))[1]!
+      const failed = await transaction(async (tx) => {
+        for (const statement of hold.statements({ transaction: tx })) await statement
+        throw new Error("the app write failed")
+      }).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message: "the app write failed" })
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(0)
+    {
+      await using hold = (await quotas.reserve("user", { publishes: 3 }))[1]!
+      await transaction(async (tx) => {
+        for (const statement of hold.statements({ transaction: tx })) await statement
+      })
+    }
+    expect((await quotas.read("user"))[1]?.meters.publishes?.used).toBe(3)
+    expect(await harness.rows(sql`SELECT id FROM vitehub_quota_holds`)).toEqual([])
   })
 
   it("refuses unknown meters and negative amounts", async () => {

@@ -4,7 +4,7 @@
  * table, so a choice counts also when the flag has no stored rule. The store keeps raw JSON: the runtime checks each
  * value against the flag, because a stored value can be older than the code.
  */
-import { eq, is, sql } from "drizzle-orm"
+import { and, eq, inArray, is, sql } from "drizzle-orm"
 import { bigint, PgAsyncDatabase, pgTable, primaryKey as pgPrimaryKey, text as pgText } from "drizzle-orm/pg-core"
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
@@ -84,6 +84,10 @@ export interface FlagsStore {
   setRule: (name: string, rule: FlagRule) => Promise<void>
   clearRule: (name: string) => Promise<boolean>
   setChoice: (flag: string, userId: string, value: boolean | string | null) => Promise<void>
+  /**
+   * Delete the user's choices and remove the user from the `users` of each stored rule. An empty `users` stays, because a
+   * rule without the condition applies to everyone. A rule that changes during the call keeps the change.
+   */
   deleteUser: (userId: string) => Promise<void>
 }
 
@@ -99,7 +103,7 @@ function parseJson(value: string): unknown {
 
 function view(db: FlagsDatabase): { db: FlagsSqliteDatabase, rules: typeof flagRules, choices: typeof flagChoices } {
   if (!is(db, PgAsyncDatabase)) return { db, rules: flagRules, choices: flagChoices }
-  // SAFETY: Drizzle's SQLite and Postgres builders have the same select, insert, delete, and union calls that the
+  // SAFETY: Drizzle's SQLite and Postgres builders have the same select, insert, update, delete, and union calls that the
   // store uses, and the Postgres tables have the same columns, so one query text runs on both dialects.
   return { db, rules: flagRulesPostgres, choices: flagChoicesPostgres } as unknown as { db: FlagsSqliteDatabase, rules: typeof flagRules, choices: typeof flagChoices }
 }
@@ -144,8 +148,22 @@ export function createDrizzleFlagsStore(database: FlagsDatabase | (() => FlagsDa
       await db.insert(choices).values(row).onConflictDoUpdate({ target: [choices.userId, choices.flag], set: { value: row.value, updatedAt: row.updatedAt } })
     },
     async deleteUser(userId) {
-      const { db, choices } = open()
+      const { db, rules, choices } = open()
       await db.delete(choices).where(eq(choices.userId, userId))
+      let rows = await db.select().from(rules)
+      while (rows.length) {
+        const changed: string[] = []
+        for (const row of rows) {
+          const rule = parseJson(row.rule)
+          if (typeof rule !== "object" || rule === null) continue
+          const users: unknown = Reflect.get(rule, "users")
+          if (!Array.isArray(users) || !users.includes(userId)) continue
+          const next = JSON.stringify({ ...rule, users: users.filter(id => id !== userId) })
+          const updated = await db.update(rules).set({ rule: next, updatedAt: Date.now() }).where(and(eq(rules.name, row.name), eq(rules.rule, row.rule))).returning({ name: rules.name })
+          if (!updated.length) changed.push(row.name)
+        }
+        rows = changed.length ? await db.select().from(rules).where(inArray(rules.name, changed)) : []
+      }
     },
   }
 }

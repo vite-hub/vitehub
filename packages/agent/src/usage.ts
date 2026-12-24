@@ -1,7 +1,7 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentUsageCostParts, agentUsageFractionDigits, agentUsageMetrics, agentUsageStatement, usageIdBindings } from "./invocations/usage-sql.ts"
@@ -489,7 +489,8 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
     if (!observation) continue
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
-    if (!partial && observation.name !== "agent.invocation.finish") continue
+    const importedError = observation.name === "agent.invocation.error" && observation.attributes?.["runtime.name"] === "import"
+    if (!partial && !importedError && observation.name !== "agent.invocation.finish") continue
     const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
     const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
     return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }
@@ -887,7 +888,7 @@ export async function readAgentUsage(
   settings: { table?: string } = {},
 ): Promise<AgentUsageSummary> {
   const table = settings.table ?? "vitehub_agent_invocations"
-  if (!/^[A-Za-z_]\w*$/.test(table)) throw agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+  if (!/^[A-Za-z_]\w*$/.test(table)) throw journalDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
   const idBindings = options.search === undefined ? undefined : usageIdBindings(await searchedUsageIds(client, table, options, period))
   const readEvidence = async () => {
     const exact = await client.execute(agentUsageStatement(table, options, period, idBindings, "exact"))

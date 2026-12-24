@@ -71,19 +71,19 @@ describe("hubSearch", () => {
     expect(contributions).toEqual([{ migrations: searchMigrations, name: "search", reason: expect.any(String) }])
   })
 
-  it("does not write the generated files again when their text is the same", async () => {
+  it("does not write the generated files of a dev server again, also from a CLI run", async () => {
     const root = await project({ "server/search/posts.ts": definition })
     const plugin = hubSearch({ database: true })
-    const run = (plugin.config as { handler: (config: UserConfig, env: { command: "serve", mode: string }) => Promise<void> }).handler
-    const generate = async () => {
-      await run({ root }, { command: "serve", mode: "development" })
+    const run = (plugin.config as { handler: (config: UserConfig, env: { command: "build" | "serve", mode: string }) => Promise<void> }).handler
+    const generate = async (command: "build" | "serve") => {
+      await run({ root }, { command, mode: "development" })
       await plugin.vitehub.databases({ projectRoot: root, rootDir: root })
     }
-    await generate()
+    await generate("serve")
     const files = [".vitehub/search.d.ts", ".vitehub/nitro/search/install.mjs", ".vitehub/nitro/search/plugin.mjs"].map(file => join(root, file))
     const past = new Date("2026-01-01T00:00:00Z")
     await Promise.all(files.map(file => utimes(file, past, past)))
-    await generate()
+    await generate("build")
     expect(await Promise.all(files.map(async file => (await stat(file)).mtimeMs))).toEqual(files.map(() => past.getTime()))
   })
 

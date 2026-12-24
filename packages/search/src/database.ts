@@ -13,8 +13,10 @@
  * that ran during the rebuild.
  *
  * `seen` is the number of the last rebuild whose `rows()` gave the id. Each rebuild takes a number higher than every
- * `seen` of the index, sets it on each id that `rows()` gives, and then removes the entries with a lower `seen`. A
- * write never lowers `seen`, so two rebuilds at the same time do not remove the ids of each other.
+ * `seen` of the index, sets it on each id that `rows()` gives, and then removes the entries with a lower `seen` and a
+ * `row` up to the last `row` at its start. A rebuild never lowers `seen`, so two rebuilds at the same time do not remove
+ * the ids of each other. On SQLite, `put()` makes a new entry with `seen` 0. That is safe, because its new `row` is higher
+ * than the last `row` at the start of each running rebuild.
  */
 import { and, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
 import { bigint, customType, integer as pgInteger, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"

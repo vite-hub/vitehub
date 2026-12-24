@@ -13,3 +13,11 @@ export function windowEnd(period: QuotaPeriod, time: number): Date {
   if (period === "day") return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1))
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours() + 1))
 }
+
+/** The start of the window of `time`, in milliseconds. */
+export function windowStart(period: QuotaPeriod, time: number): number {
+  const date = new Date(time)
+  if (period === "month") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)
+  if (period === "day") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours())
+}
