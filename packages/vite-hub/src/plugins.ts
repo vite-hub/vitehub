@@ -32,7 +32,7 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
+import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
@@ -2071,13 +2071,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
-    imports: {
-      runtime: "vite-hub/flags/runtime",
-      operations: "vite-hub/flags/operations",
-      database: "vite-hub/flags/database",
-      databases: "@vite-hub/database/runtime/registry",
-      types: "vite-hub/flags",
-    },
+    imports: flagsImports,
   }))
   if (options.analytics) {
     plugins.push(requireOptionalOwner(ownerModules.analyticsVite, "analytics").hubAnalytics({
