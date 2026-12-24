@@ -633,8 +633,8 @@ async function addOptionalPeers(appDir: string) {
   const agentManifest = await readManifest(join(appDir, "node_modules/@vite-hub/agent/package.json"))
   const tiptapVersion = await installedVersion(join(repoRoot, "packages/ui/node_modules/@tiptap/vue-3/package.json"))
   const peers = {
-    "@ai-sdk/react": agentManifest.peerDependencies!["@ai-sdk/react"]!,
-    "@ai-sdk/svelte": agentManifest.peerDependencies!["@ai-sdk/svelte"]!,
+    "@ai-sdk/react": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/react/package.json")),
+    "@ai-sdk/svelte": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/svelte/package.json")),
     "@emulators/ai": agentManifest.peerDependencies!["@emulators/ai"]!,
     "@emulators/core": agentManifest.peerDependencies!["@emulators/core"]!,
     "@formisch/vue": await installedVersion(join(repoRoot, "packages/forms/node_modules/@formisch/vue/package.json")),
@@ -815,6 +815,18 @@ describe("published declaration diagnostics", () => {
     }
   })
 
+  it("uses packed optional workspace peers in mixed fixtures only", async () => {
+    const specs = {
+      "@vite-hub/agent": "file:agent.tgz",
+      "@vite-hub/workspace": "file:workspace.tgz",
+      "@vite-hub/shell": "file:shell.tgz",
+    }
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@emulators/ai")
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(mixed).toContain("@vite-hub/shell")
+    expect(absent).not.toContain("@vite-hub/shell")
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
@@ -992,10 +1004,13 @@ describe("published declaration diagnostics", () => {
     expect(fixtureSpecs).not.toHaveProperty("playwright-core")
   })
 
-  it("uses the Shell tarball for Workspace in mixed Agent fixtures", async () => {
+  it("uses local tarballs for transitive workspace peers in mixed fixtures", async () => {
     const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
     const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@emulators/ai")
-    expect(dependencies.has("@vite-hub/shell")).toBe(true)
+    const fixture = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...dependencies, "@emulators/ai"], specs, { "@types/node": "1.0.0" })
+    expect(fixture["@vite-hub/shell"]).toBe("file:shell.tgz")
+    expect(fixture).not.toHaveProperty("@emulators/ai")
+    expect(await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())).not.toContain("@vite-hub/shell")
     const withoutShell = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@vite-hub/shell")
     expect(withoutShell.has("@vite-hub/shell")).toBe(false)
   })

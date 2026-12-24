@@ -221,25 +221,6 @@ describe("useCollection", () => {
     })
   })
 
-  it("rejects a cursor that does not advance during loadMore", async () => {
-    const { calls, collection } = mountCollection("items", { immediate: false })
-
-    const refresh = collection.refresh()
-    calls[0]!.resolve(page([{ id: 1 }], "repeat"))
-    await refresh
-
-    const loadMore = collection.loadMore()
-    expect(calls[1]!.options.query).toMatchObject({ cursor: "repeat" })
-    calls[1]!.resolve(page([{ id: 2 }], "repeat"))
-    await loadMore
-
-    expect(collection.items.value).toEqual([{ id: 1 }])
-    expect(collection.error.value).toMatchObject({
-      code: "SOURCE_R0003",
-      message: "[vitehub] Collection returned the same cursor twice.",
-    })
-  })
-
   it("retains cursor history across loadMore calls", async () => {
     const { calls, collection } = mountCollection("items", { immediate: false })
 

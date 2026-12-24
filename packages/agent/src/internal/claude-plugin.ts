@@ -20,7 +20,7 @@ import { expandPluginArgs, expandStdioServer, resolveContainedPath } from "@vite
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { resolvePluginCommand } from "./plugin-stdio-transport.ts"
-import { shellQuote } from "./pull-request-checkout.ts"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 
 import type { PluginHookEvent, PluginMcpServer } from "@vite-hub/internal/agent-plugins"
 import type { LoadedPlugin } from "./plugin-loader.ts"

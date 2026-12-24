@@ -47,11 +47,6 @@ const addArgs: Record<SetupPackageManager, { dev: readonly string[], prod: reado
   yarn: { dev: ["add", "-D"], prod: ["add"] },
 }
 
-/** Quotes `value` for a POSIX shell when it needs quotes. */
-export function shellQuote(value: string): string {
-  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 /** The arguments of the `packageManager` command that installs `packages`, such as `["add", "-D", "drizzle-kit"]`. */
 export function installArgs(packageManager: SetupPackageManager, packages: readonly string[], dev: boolean): string[] {
   return [...addArgs[packageManager][dev ? "dev" : "prod"], ...packages]

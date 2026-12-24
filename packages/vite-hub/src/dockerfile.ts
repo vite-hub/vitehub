@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { formatDiagnostic } from "nostics"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
@@ -114,10 +115,6 @@ export function resolveDockerfile(options: DockerfileBuild & { nativePackages: r
     imageName: imageName(options.name),
     ...(arch ? { platform: `linux/${arch}` } : {}),
   }
-}
-
-function shellArgument(value: string): string {
-  return /^[\w./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 }
 
 export function renderDockerfile(dockerfile: Dockerfile): string {

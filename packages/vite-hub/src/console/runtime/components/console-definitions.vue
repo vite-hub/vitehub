@@ -323,6 +323,7 @@ onBeforeUnmount(() => request?.abort());
               variant="naked"
               size="xs"
               icon="i-lucide-search"
+              data-export-omit
               :title="`No match for “${search.trim()}”`"
               :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
              />

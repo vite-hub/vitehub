@@ -1,3 +1,4 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { agentPrompt, agentPromptProblems } from "@vite-hub/ui"
 
 import { consoleDocsBase } from "../../sections"
@@ -67,10 +68,6 @@ export function consoleLoginPrompt(origin: string): string {
       : "Ask for my Console URL, run `vitehub login --console <url>` and show me the approval code.",
     docs: loginDocs,
   })
-}
-
-function shellArgument(value: string): string {
-  return /^[\w:/.-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 }
 
 export function consoleEnvPullCommand(project: string, stage: string, origin: string): string {

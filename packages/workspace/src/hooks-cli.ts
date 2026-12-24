@@ -4,6 +4,7 @@ import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/pr
 import { join, relative, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { assertNoSymlinks, checkoutFailure, conflictMarkerPatterns, folderOf, formatWorkspaceStatus, ignoredName, localCheckoutStatus, workspaceLockFile } from "./checkout.ts"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 import { workspaceCheckoutFeatures } from "./checkout-cli.ts"
@@ -55,10 +56,6 @@ async function readHook(path: string): Promise<string | undefined> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
     throw error
   }
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
 }
 
 function script(hook: HookName, project: string): string {

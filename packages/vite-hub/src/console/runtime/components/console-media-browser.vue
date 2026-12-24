@@ -542,7 +542,7 @@ defineExpose({
         <div v-for="index in 12" :key="index" data-slot="skeleton" aria-hidden="true" class="aspect-square rounded-md" />
       </div>
       <template v-else>
-        <p v-if="searching" class="mb-3 text-xs text-muted">
+        <p v-if="searching" :data-export-omit="!items.length || undefined" class="mb-3 text-xs text-muted">
           {{ items.length ? `${items.length} ${items.length === 1 ? "file" : "files"} in ${folderLabel(folder)} and its folders` : `No file names match “${query}”` }}{{ truncated ? ". Search stopped early; open a folder to narrow it." : "" }}
         </p>
 

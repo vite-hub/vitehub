@@ -14,6 +14,8 @@ Each provider lists the API origins that may get its credential. For any other o
 | --- | --- | --- |
 | `google()` | `vite-hub/connections/google` | Root URL origins of its API catalogs, such as `https://gmail.googleapis.com`. |
 | `apiKey()` | `vite-hub/connections` | Its `origins` and the root URL origins of its `apis`. |
+| [`aws()`](/docs/connections/aws-google-cloud) | `vite-hub/connections/aws` | Its `origins` and the root URL origins of its `apis`. |
+| [`googleCloud()`](/docs/connections/aws-google-cloud) | `vite-hub/connections/google-cloud` | Its `origins` and the root URL origins of its `apis`. |
 
 An origin is `https://host` or `https://host:port`. Origins must match exactly, so list each host. `http` works only for loopback hosts such as `localhost` and `127.0.0.1`.
 

@@ -25,6 +25,10 @@ export function recordDriverUsage(context: AgentInvocationContextStore, usage: A
   append(driverUsage, context, usage)
 }
 
+export function hasRecordedDriverUsage(context: AgentInvocationContextStore) {
+  return driverUsage.has(context)
+}
+
 export function invocationUsageWithAuxiliaryCalls(context: AgentInvocationContextStore, primary: AgentUsageRecord | undefined): AgentUsageRecord | undefined {
   const driver = driverUsage.get(context) ?? []
   const auxiliary = auxiliaryUsage.get(context) ?? []

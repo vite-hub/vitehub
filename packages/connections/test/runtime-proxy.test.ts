@@ -26,7 +26,10 @@ declare global {
   }
 }
 
-afterEach(() => setConnectionsRuntimeConfig(undefined))
+afterEach(() => {
+  setConnectionsRuntimeConfig(undefined)
+  vi.unstubAllEnvs()
+})
 
 it("exports the same useConnection from both entry points", () => {
   expect(connections.useConnection).toBe(useConnection)
@@ -103,6 +106,7 @@ it("reports a store outage unless the fallback supplies a key", async () => {
 })
 
 it("uses the registry that the vite dev Nitro plugin installs", async () => {
+  vi.stubEnv("VITEHUB_CONNECTIONS_KEY", "11".repeat(32))
   const { getConnectionsRuntime, installConnectionsRegistry } = await import("../src/runtime/state.ts")
   await expect(getConnectionsRuntime().inspect("mail")).rejects.toMatchObject({ code: "CONNECTIONS_NOT_FOUND" })
   installConnectionsRegistry({
