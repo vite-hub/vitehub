@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { resolveConfig } from "vite"
 
 import { applyAuthClientExtensions, extendAuthClient } from "../src/client-extension.ts"
@@ -12,12 +11,10 @@ import { applyAuthExtensions, extendAuth } from "../src/extension.ts"
 import hubAuthNuxt from "../src/nuxt.ts"
 import { resolveAuthTableSpecs } from "../src/table-specs.ts"
 import { AUTH_VITE_PLUGIN_NAME, type AuthVitePlugin } from "../src/vite.ts"
-
-const tempDirs: string[] = []
+import { tempDirSync } from "./support/temp-dir.ts"
 
 function createLayeredProject(layerNames: string[]) {
-  const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-layers-"))
-  tempDirs.push(rootDir)
+  const rootDir = tempDirSync("vitehub-auth-layers-")
   const write = (path: string, source: string[]) => {
     const file = join(rootDir, path)
     mkdirSync(dirname(file), { recursive: true })
@@ -38,10 +35,6 @@ const definition = (options: string[], imports: string[] = []) => [
   ...options,
   "})",
 ]
-
-afterEach(() => {
-  for (const directory of tempDirs.splice(0)) rmSync(directory, { force: true, recursive: true })
-})
 
 describe("Auth Definitions of Nuxt layers", () => {
   it("fails when the app Definition drops the columns of a layer Definition", () => {

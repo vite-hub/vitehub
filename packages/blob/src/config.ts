@@ -31,6 +31,7 @@ import type {
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { readBlobDownloadTimeout } from "./internal/download-timeout.ts"
+import { assertAzureIdentityOptions } from "./internal/azure-identity-options.ts"
 import { KEYLESS_S3_MAX_EXPIRES_IN } from "./internal/keyless-store.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 import { assertSeparateStoreLocations } from "./store-locations.ts"
@@ -66,7 +67,7 @@ interface BlobDriverOptions {
 
 const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> = {
   azure: {
-    options: ["accountName", "container", "endpoint", "publicBaseUrl"],
+    options: ["accountName", "clientId", "container", "endpoint", "publicBaseUrl", "tenantId"],
     secrets: { accountKey: "AZURE_STORAGE_KEY", connectionString: "AZURE_STORAGE_CONNECTION_STRING", sasToken: "AZURE_STORAGE_SAS_TOKEN" },
   },
   "cloudflare": { ...S3_COMPATIBLE_OPTIONS("R2"), options: ["accountId", "binding", "bucketName", "jurisdiction", "publicBaseUrl"] },
@@ -379,6 +380,7 @@ function resolveExplicitStore(
       assertKeylessOptions(store, path)
       return store
     case "azure":
+      assertAzureIdentityOptions(store, path)
       return store
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
@@ -389,7 +391,7 @@ function resolveExplicitStore(
 }
 
 const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = {
-  "azure": ["accountKey", "accountName", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "sasToken"],
+  "azure": ["accountKey", "accountName", "clientId", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "managedIdentity", "publicBaseUrl", "sasToken", "tenantId"],
   "cloudflare": ["accessKeyId", "accountId", "binding", "bucketName", "defaultUrlExpiresIn", "jurisdiction", "publicBaseUrl", "secretAccessKey"],
   "fs": ["base", "urlBaseUrl"],
   "gcs": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "keyFilename", "projectId", "publicBaseUrl", "serviceAccount", "workloadIdentityProvider"],
@@ -662,6 +664,17 @@ export function normalizeBlobOptions(
   }
 
   return inferred("fs", () => resolveFsStore({}, env))
+}
+
+/**
+ * The stores that a build reads while a framework prerenders in plain Node: a filesystem store as the app set it, and
+ * the local folder in place of a hosted store. A build never calls a hosted store.
+ */
+export function prerenderBlobOptions(config: ResolvedBlobModuleOptions, env: Record<string, string | undefined> = process.env): ResolvedBlobModuleOptions {
+  const local = (store: ResolvedBlobStoreConfig, name?: string) => store.driver === "fs" ? store : resolveFsStore({}, env, name)
+  const stores = config.stores && Object.fromEntries(Object.entries(config.stores).map(([name, store]) => [name, local(store, name)]))
+  if (stores) assertSeparateStoreLocations(stores, env, MASKED_BLOB_RUNTIME_VALUE)
+  return { ...config, store: local(config.store), ...(stores ? { stores } : {}) }
 }
 
 export function warnVercelBlobFallback(
