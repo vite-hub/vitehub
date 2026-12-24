@@ -40,6 +40,8 @@ export interface ContentBaseRevision {
 /** Reads the base content for tenant runtimes. Undefined before the base publishes. */
 export interface ContentBaseReader {
   published(): Promise<ContentBaseRevision | undefined>
+  /** Calls `listener` with the new revision after the base publishes on this server, until the returned function runs. */
+  onPublish(listener: (revision: string) => void): () => void
   /** The base documents at one revision of the base content, for a tenant's merged revision read by its key. */
   revision(id: string): Promise<ContentBaseRevision>
   /** The text that a base document had when its digest was `digest`, from the published history of the base. */
@@ -103,4 +105,12 @@ export async function openRead(
     overlays.set(revision, opened)
   }
   return opened
+}
+
+export async function baseOf(reader: ContentBaseReader | undefined, own: OpenedRevision | undefined, path: string): Promise<{ digest: string | null, base: string } | undefined> {
+  if (!reader) return
+  const digest = (await reader.published())?.files.get(path) ?? null
+  const recorded = own?.metadata?.get(path)?.base
+  const base = typeof recorded === "string" ? recorded : digest
+  return base === null ? undefined : { digest, base }
 }
