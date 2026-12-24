@@ -550,7 +550,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Name the tenant of the call: `(await content.forRequest(request)).list()` in a request, or `content.tenant(id).list()` and `content.base.list()` anywhere, such as in a Schedule, a Queue job, or a cached function. `forRequest()` needs `defineContent({ tenants: { resolve } })`.",
       why: ({ member }: { member?: string }) => member === undefined
         ? "[vitehub] A Content read ran without a tenant. With defineContent({ tenants }), each read names its tenant, and Content never falls back to the base content."
-        : `[vitehub] content.${member}() does not exist with defineContent({ tenants }): each read names its tenant, and Content never falls back to the base content.`,
+        : `[vitehub] content.${member} does not exist with defineContent({ tenants }): each read names its tenant, and Content never falls back to the base content.`,
     },
     CONTENT_TRASH_UNSUPPORTED: {
       fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",

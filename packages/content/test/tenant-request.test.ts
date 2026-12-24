@@ -3,7 +3,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
-import { contentPreviewFrameParameter, defineContent, defineContentHandler, defineContentLlmsHandler, defineContentPreviewPlugin, defineContentSitemapHandler } from "../src/index.ts"
+import { contentPreviewFrameParameter, defineContent, defineContentChangesHandler, defineContentHandler, defineContentLlmsHandler, defineContentMarkdownHandler, defineContentMcpHandler, defineContentPreviewPlugin, defineContentRssHandler, defineContentSitemapHandler } from "../src/index.ts"
 import { contentRefGrant, signContentRefToken } from "../src/preview.ts"
 import { defineContentTenantsPlugin } from "../src/tenant-plugin.ts"
 import { contentTenantRequests } from "../src/tenant-request.ts"
@@ -23,7 +23,7 @@ const at = (tenant: string | null, path = "/api/content/get/posts/hello", cookie
   headers: { ...(tenant === null ? {} : { "x-site": tenant }), ...(cookie ? { cookie } : {}) },
 })
 
-type SetupOptions = Partial<Pick<NonNullable<Parameters<typeof defineContent>[0]>, "cache" | "plugins" | "seo">> & { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean }
+type SetupOptions = Partial<Pick<NonNullable<Parameters<typeof defineContent>[0]>, "cache" | "plugins" | "route" | "seo">> & { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean }
 
 async function setup(options: SetupOptions = {}) {
   const workspace = await historyWorkspace(cleanup)
@@ -172,6 +172,10 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
       expect(member in content).toBe(false)
       expect(() => Reflect.get(content, member)()).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED", fix: expect.stringMatching(/content\.forRequest\(request\).*content\.tenant\(id\).*content\.base/) }))
     }
+    for (const member of ["cache", "sessions", "instances"]) {
+      expect(member in content).toBe(false)
+      expect(() => Reflect.get(content, member)).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
+    }
     expect(Reflect.get(content, "then")).toBeUndefined()
     // @ts-expect-error with tenants, content has no reads
     void content.list
@@ -272,6 +276,53 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const invalid = await nitroApp.fetch(at("Not a tenant"))
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toMatchObject({ code: "CONTENT_TENANT_ID_INVALID" })
+  })
+
+  it("serves the tenant of the request from each reader without the tenants plugin", async () => {
+    const content = await setup({ seo: { sitemap: true, rss: true, llms: true, markdown: true, mcp: true } })
+    for (const tenant of ["a", "b"]) {
+      await content.tenant(tenant).collection("posts").save(`only-${tenant}`, { data: { title: `Only in ${tenant}` } })
+      await content.tenant(tenant).publish()
+    }
+    const markdown = defineContentMarkdownHandler(content)
+    const call = (tenant: string) => new Request(at(tenant, "/mcp"), {
+      method: "POST",
+      headers: { "x-site": tenant, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list-pages", arguments: {} } }),
+    })
+    const readers: Array<(tenant: string) => unknown> = [
+      tenant => defineContentSitemapHandler(content).fetch(at(tenant, "/sitemap.xml")),
+      tenant => defineContentRssHandler(content).fetch(at(tenant, "/rss.xml")),
+      tenant => defineContentLlmsHandler(content).fetch(at(tenant, "/llms.txt")),
+      tenant => defineContentMcpHandler(content).fetch(call(tenant)),
+      tenant => markdown({ req: at(tenant, `/blog/only-${tenant}.md`) }),
+    ]
+    for (const read of readers) {
+      for (const [tenant, other] of [["a", "b"], ["b", "a"]] as const) {
+        const response = await read(tenant)
+        if (!(response instanceof Response)) throw new TypeError("The reader gave no Response.")
+        const text = await response.text()
+        expect(text).toMatch(new RegExp(`only[- ](?:in )?${tenant}`, "i"))
+        expect(text).not.toMatch(new RegExp(`only[- ](?:in )?${other}`, "i"))
+      }
+    }
+    expect((await defineContentSitemapHandler(content).fetch(at("Not a tenant", "/sitemap.xml"))).status).toBe(400)
+    expect(await markdown({ req: at("Not a tenant", "/blog/hello.md") })).toMatchObject({ status: 400 })
+    const changes = await defineContentChangesHandler(content).fetch(at("a", "/api/content/changes"))
+    expect(changes.status).toBe(200)
+    await changes.body?.cancel()
+  })
+
+  it("keeps the read policy on the content of one tenant", async () => {
+    const gated = await setup({ authorize: ({ user, tenant }) => user?.id === tenant })
+    const handler = defineContentHandler(gated.tenant("a"), { user: request => request.headers.has("x-user") ? { id: request.headers.get("x-user")! } : null })
+    const signedIn = (user: string) => new Request("https://site.test/api/content/get/posts/hello", { headers: { "x-user": user } })
+    expect((await handler.fetch(new Request("https://site.test/api/content/get/posts/hello"))).status).toBe(401)
+    expect((await handler.fetch(signedIn("b"))).status).toBe(403)
+    expect(await (await handler.fetch(signedIn("a"))).json()).toMatchObject({ data: { title: "In a" } })
+
+    const closed = await setup({ route: false })
+    expect((await defineContentHandler(closed.tenant("a")).fetch(at("a"))).status).toBe(404)
   })
 
   it("serves the pages, SEO files, history, check, cache, and sources of the request's tenant", async () => {

@@ -2,7 +2,7 @@ import { prefersType } from "whoasks/preference"
 
 import { contentReadDenied, contentReadGated } from "./read-gate.ts"
 
-import { contentRequestRuntime } from "./tenant-request.ts"
+import { contentRequestRuntime, contentTenantRequests, serveContentTenant } from "./tenant-request.ts"
 import type { ContentHost } from "./tenant-request.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 import type { DefineContentSeoOptions } from "./sitemap.ts"
@@ -256,7 +256,7 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
       const headers = resultHeaders(result)?.has("content-type") ? resultHeaders(result) : event.res.headers
       const html = status === 200 && isHtml(headers)
       const converted = html && render !== undefined && convertsPages(seo) && !noindex(resultHeaders(result)) && !noindex(event.res.headers)
-      const exists = converted || (runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
+      const exists = converted || await contentTenantRequests(runtime).run(request, async () => runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
       if (!exists) return result
       if (!varies) vary(result, seo)
       if (!html) return result
@@ -277,7 +277,7 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
     const runtime = await load()
     const seo = runtime.seo
     if (!seo?.markdown) return
-    const denied = await contentReadDenied(runtime, request, options)
+    const denied = await serveContentTenant(runtime, request, () => contentReadDenied(runtime, request, options))
     if (denied) {
       if (negotiated) vary(denied, seo)
       setHeader("cache-control", "private, no-store")
@@ -331,7 +331,7 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
       if (link && prepared && prepared !== link) event.res!.headers.set("link", `${prepared}, ${link}`)
       return response
     }
-    const markdown = await runtime.markdown(copy ? url.pathname : twin, { site })
+    const markdown = await contentTenantRequests(runtime).run(request, () => runtime.markdown(copy ? url.pathname : twin, { site }))
     if (markdown !== null) return await respond(markdown)
     const missing = async () => await respond(renderContentMarkdownNotFound({ path: url.pathname, site, links: contentMarkdownErrorLinks(seo) }), 404)
     /** Send a request through the app for the same reader. It passes through this middleware. */

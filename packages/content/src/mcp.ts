@@ -3,7 +3,7 @@ import { contentReadDenied, contentReadResponse } from "./read-gate.ts"
 import { siteOrigin } from "./sitemap.ts"
 
 import type { McpServer, McpTool, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
-import { contentRequestRuntime } from "./tenant-request.ts"
+import { contentRequestRuntime, serveContentTenant } from "./tenant-request.ts"
 
 import type { ContentHandler } from "./index.ts"
 import type { ContentHost } from "./tenant-request.ts"
@@ -203,11 +203,13 @@ export function defineContentMcpHandler(host: ContentHost<ContentMcpRuntime>, op
   const content = contentRequestRuntime(host)
   return {
     async fetch(request) {
-      const mcp = content.seo?.mcp
-      if (mcp === undefined || mcp === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      return await serveContentTenant(content, request, async () => {
+        const mcp = content.seo?.mcp
+        if (mcp === undefined || mcp === false) return new Response("Not Found", { status: 404 })
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      })
     },
   }
 }

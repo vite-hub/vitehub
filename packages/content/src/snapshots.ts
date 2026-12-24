@@ -2,6 +2,8 @@ import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
 import { contentRequestRuntime } from "./tenant-request.ts"
+import type { ContentReadAccess } from "./read-gate.ts"
+import type { ContentHost } from "./tenant-request.ts"
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 
 import type { StoredCommit } from "./commit-cache.ts"
@@ -254,10 +256,10 @@ export interface BuiltContentSnapshot {
  * each `github()` Source when the build has a GitHub token. Returns each snapshot by instance name, and why an instance
  * has none. A `github()` Source without a token has no snapshot and no warning: the server loads it as it would anyway.
  */
-export async function buildContentSnapshots(runtime: object): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> }> {
+export async function buildContentSnapshots(runtime: ContentHost<ContentReadAccess>): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> }> {
   const snapshots: Record<string, BuiltContentSnapshot> = {}
   const skipped: Record<string, string> = {}
-  for (const { name, instance, keys: sourceKeys, commit } of targets.get(contentRequestRuntime(runtime)) ?? []) {
+  for (const { name, instance, keys: sourceKeys, commit } of targets.get(contentRequestRuntime<ContentReadAccess>(runtime)) ?? []) {
     if (commit) {
       try {
         const built = await commit()

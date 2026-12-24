@@ -16,6 +16,8 @@ import { createRequestScope } from "./preview.ts"
 import { parseContentTenantId } from "./tenants.ts"
 
 import type { ContentHost } from "@vite-hub/internal/content-host"
+import type { ContentDocumentsRuntime } from "./index.ts"
+import type { ContentReadAccess } from "./read-gate.ts"
 import type { ContentDocumentOperations } from "./tenants.ts"
 
 /** `defineContent({ tenants })` as an object. */
@@ -48,9 +50,24 @@ export { contentRequestRuntime, contentRequestRuntimeKey }
 export type { ContentHost }
 
 /** The request scope of the tenant of `content`. A runtime without tenants only runs the callback. */
-export function contentTenantRequests(content: object): Pick<ContentTenantRequests, "run" | "current"> {
-  const requests: Pick<ContentTenantRequests, "run" | "current"> | undefined = Reflect.get(contentRequestRuntime(content), tenantRequestsKey)
+export function contentTenantRequests(content: ContentHost<ContentReadAccess | Pick<ContentDocumentsRuntime, "live">>): Pick<ContentTenantRequests, "run" | "current"> {
+  const requests: Pick<ContentTenantRequests, "run" | "current"> | undefined = Reflect.get(contentRequestRuntime<object>(content), tenantRequestsKey)
   return requests ?? { run: async (_request, callback) => await callback(), current: () => null }
+}
+
+/**
+ * Serve a request of a Content reader, such as `/api/content/**` or `/sitemap.xml`, in the tenant of the request, so a
+ * reader mounted without the ViteHub tenants plugin answers for its tenant too. A tenant error answers with its status.
+ */
+export async function serveContentTenant<TResult>(content: ContentHost<ContentReadAccess>, request: Request, serve: () => TResult | Promise<TResult>): Promise<TResult | Response> {
+  try {
+    return await contentTenantRequests(content).run(request, serve)
+  }
+  catch (error) {
+    const response = contentTenantErrorResponse(error)
+    if (response) return response
+    throw error
+  }
 }
 
 /** Create the tenant scope of one Content runtime. `enabled` is false when no read can depend on a tenant. */
@@ -100,14 +117,18 @@ export function setContentTenantRequests(runtime: object, requests: ContentTenan
 /** The members that the root of `defineContent({ tenants })` keeps. No other member of the request runtime is on it. */
 export const contentRootKeys = ["sources", "seo", "robots", "preview", "route", "access", "live", "hasPolicy", "tenants", "tenant", "base", "forRequest", "dispose"] as const
 
+const contentReadPolicyKeys = ["route", "access", "hasPolicy"] as const
+
 /**
  * The runtime of one tenant: its document operations, and every read of the request runtime with the tenant bound.
- * A member that is a getter, such as a plugin method, is read and called with the tenant bound.
+ * A member that is a getter, such as a plugin method, is read and called with the tenant bound. It keeps the read policy
+ * of `defineContent()`, so a reader that takes one tenant applies `route`, `access`, and `authorize` too.
  */
-export function contentBoundRuntime(requests: ContentTenantRequests, runtime: object, operations: ContentDocumentOperations): object {
+export function contentBoundRuntime(requests: ContentTenantRequests, runtime: ContentReadAccess, operations: ContentDocumentOperations): object {
   const { tenant } = operations
-  const bind = (value: unknown, owner: object): unknown => value instanceof Function ? (...args: unknown[]) => requests.bind(tenant, () => Reflect.apply(value, owner, args)) : value
-  const root: ReadonlySet<string> = new Set(contentRootKeys)
+  const bind = (value: unknown, owner: unknown): unknown => typeof value === "function" ? (...args: unknown[]) => requests.bind(tenant, () => Reflect.apply(value, owner, args)) : value
+  const root: Set<string> = new Set(contentRootKeys)
+  for (const key of contentReadPolicyKeys) root.delete(key)
   const bound: object = { ...operations }
   for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(runtime))) {
     if (!descriptor.enumerable || Object.hasOwn(bound, key) || root.has(key)) continue
@@ -120,16 +141,20 @@ export function contentBoundRuntime(requests: ContentTenantRequests, runtime: ob
 
 /**
  * The root that `defineContent({ tenants })` returns: the members of `runtime` that need no tenant. A call of a read
- * that the root does not have throws `CONTENT_TENANT_REQUIRED`; the read is not a key of the root.
+ * that the root does not have throws `CONTENT_TENANT_REQUIRED`; the read is not a key of the root. Other members, such
+ * as `cache` and `sessions`, throw it when they are read.
  */
-export function contentTenantRoot(runtime: object): object {
+export function contentTenantRoot(runtime: ContentReadAccess): object {
   const root: object = Object.fromEntries(contentRootKeys.flatMap(key => key in runtime ? [[key, Reflect.get(runtime, key)]] : []))
   Object.defineProperty(root, contentRequestRuntimeKey, { value: runtime })
-  const removed = new Set(Object.entries(Object.getOwnPropertyDescriptors(runtime)).flatMap(([key, descriptor]) => descriptor.value instanceof Function && !(key in root) ? [key] : []))
+  const removed = new Map(Object.entries(Object.getOwnPropertyDescriptors(runtime)).filter(([key]) => !Object.hasOwn(root, key)))
   return new Proxy(root, {
     get(target, key, receiver) {
-      if (String(key) === key && removed.has(key)) return () => { throw contentErrorDiagnostics.CONTENT_TENANT_REQUIRED({ member: key }) }
-      return Reflect.get(target, key, receiver)
+      const member = String(key)
+      const descriptor = member === key ? removed.get(member) : undefined
+      if (!descriptor) return Reflect.get(target, key, receiver)
+      const required = (): never => { throw contentErrorDiagnostics.CONTENT_TENANT_REQUIRED({ member }) }
+      return typeof descriptor.value === "function" ? required : required()
     },
   })
 }

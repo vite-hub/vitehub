@@ -3,7 +3,7 @@ import manifest from "#docs/manifest"
 import parser from "#docs/parser"
 import { expectTypeOf } from "vitest"
 
-import type { ContentHost } from "@vite-hub/content"
+import type { ContentHost } from "@vite-hub/internal/content-host"
 import type { DocsContentRuntime } from "../src/draft.ts"
 import type { DocsParserOptions } from "../src/markdown.ts"
 import type { DocsManifest } from "../src/types.ts"

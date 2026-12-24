@@ -4,7 +4,7 @@ declare module "#docs/manifest" {
 }
 
 declare module "#docs/content" {
-  export const content: import("@vite-hub/content").ContentHost<import("../../draft.ts").DocsContentRuntime> | undefined
+  export const content: import("@vite-hub/internal/content-host").ContentHost<import("../../draft.ts").DocsContentRuntime> | undefined
 }
 
 declare module "#docs/parser" {

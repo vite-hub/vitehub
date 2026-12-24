@@ -42,7 +42,7 @@ import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
 import type { ContentDocumentOperations, ContentTenants } from "./tenants.ts"
-import { contentBoundRuntime, contentRequestOperations, contentRequestRuntime, contentTenantErrorResponse, contentTenantRequests, contentTenantRoot, createContentTenantRequests, setContentTenantRequests } from "./tenant-request.ts"
+import { contentBoundRuntime, contentRequestOperations, contentRequestRuntime, contentTenantRoot, createContentTenantRequests, serveContentTenant, setContentTenantRequests } from "./tenant-request.ts"
 import type { ContentHost, contentRequestRuntimeKey, contentRootKeys, ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -420,7 +420,7 @@ export type ContentRootKey = typeof contentRootKeys[number]
  * `content.forRequest(request)` return. It has the document operations and every read, such as `list()`, `get()`,
  * `sitemap()`, and `history()`. `tenant` is the tenant id, or null for the base content.
  */
-export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, ContentRootKey> & TMethods & { readonly tenant: string | null }
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, Exclude<ContentRootKey, keyof ContentReadAccess>> & TMethods & { readonly tenant: string | null }
 
 /** `content` without `defineContent({ tenants })`: the Sources, the document operations, and every read. */
 export type ContentRequestRuntime<TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [], TCollections extends ContentCollections = ContentCollections> = ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections, Omit<ContentMethods<TPlugins>, "search">>
@@ -1397,20 +1397,12 @@ export function defineContentHandler(
   return {
     async fetch(request) {
       if (content.route === false) return new Response("Not Found", { status: 404 })
-      const serve = async () => {
+      return await serveContentTenant(content, request, async () => {
         const denied = await contentReadDenied(content, request, options)
         if (denied) return denied
         const dispatch = () => content.handler(request)
         return contentReadResponse(content, await (content.preview ? content.preview.run(request, dispatch) : dispatch()))
-      }
-      try {
-        return await contentTenantRequests(content).run(request, serve)
-      }
-      catch (error) {
-        const response = contentTenantErrorResponse(error)
-        if (response) return response
-        throw error
-      }
+      })
     },
   }
 }
