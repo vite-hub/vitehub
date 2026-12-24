@@ -6,16 +6,19 @@ import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import { Miniflare } from "miniflare"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts"
 
+import { flagsConsoleSection } from "../src/console.ts"
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
 import { percentBucket } from "../src/evaluate.ts"
 import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
 import { flagsOperations } from "../src/operations.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
 import { createFlagsState } from "../src/vue.ts"
+
+import type { InStatement } from "@libsql/client"
 
 import type { FlagsStore } from "../src/database.ts"
 
@@ -86,6 +89,16 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
       await expect(set.run({ flag: "mode", value }, {} as never)).resolves.toMatchObject({ rule: { value } })
       await expect(set.run({ flag: "enabled", value }, {} as never)).resolves.toMatchObject({ rule: { value: value === "true" } })
     }
+  })
+
+  it("says in flags.explain when the role of the user was not given", async () => {
+    await install()
+    await setFlagRule("newEditor", { value: true, roles: ["admin"] })
+    const explain = flagsOperations.find(operation => operation.name === "flags.explain")!
+    const print = async (input: object) => explain.cli?.format?.(await explain.run(input, {} as never)) ?? ""
+    expect(await print({ flag: "newEditor", user: "grace" })).toContain("Role: not given")
+    expect(await print({ flag: "newEditor", user: "grace", role: "admin" })).not.toContain("Role:")
+    expect(await print({ flag: "newEditor" })).not.toContain("Role:")
   })
 
   it("excludes the bucket at the exact rollout boundary", async () => {
@@ -171,6 +184,18 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     expect(typeof snapshot.choices.get("newEditor")).toBe("boolean")
   })
 
+  it("removes a deleted user from the users of stored rules and keeps the rule for nobody else", async () => {
+    const store = await install()
+    await setFlagRule("newEditor", { value: true, users: ["ada"] })
+    await setFlagRule("betaSearch", { value: true, users: ["ada", "grace"], roles: ["admin"] })
+    await setFlagRule("listLayout", { value: "grid" })
+    await store.deleteUser("ada")
+    const rules = Object.fromEntries((await store.listRules()).map(row => [row.name, row.rule]))
+    expect(rules).toEqual({ betaSearch: { value: true, users: ["grace"], roles: ["admin"] }, listLayout: { value: "grid" }, newEditor: { value: true, users: [] } })
+    expect((await useFlags({ user: grace })).newEditor).toBe(false)
+    expect((await useFlags({ user: grace })).betaSearch).toBe(true)
+  })
+
   it("lists stale stored rules and removes a user's choices on deletion", async () => {
     const store = await install()
     await store.setRule("oldBanner", { value: true })
@@ -178,8 +203,37 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     const [, rows] = await listFlags()
     expect(rows?.find(row => row.name === "oldBanner")?.stale).toBe(true)
     expect(rows?.find(row => row.name === "newEditor")?.stale).toBe(false)
+    const clear = flagsConsoleSection.view.actions?.find(action => action.operation === "flags.clear")
+    const cleared = rows?.filter(row => Object.entries(clear?.when ?? {}).every(([path, values]) => values.includes(String(Reflect.get(row, path)))))
+    expect(cleared?.map(row => row.name)).toEqual(["oldBanner"])
     await store.deleteUser("ada")
     expect((await useFlags({ user: ada })).newEditor).toBe(false)
+  })
+})
+
+describe("deleting a user", () => {
+  it("keeps a rule edit that lands while the user is removed from the rule", async () => {
+    const client = createClient({ url: ":memory:" })
+    await client.executeMultiple(`${flagsTables.join(";\n")};`)
+    const direct = createDrizzleFlagsStore(drizzle({ client }))
+    let raced = false
+    const racing = new Proxy(client, {
+      get(target, key) {
+        if (key !== "execute") return Reflect.get(target, key)
+        return async (statement: InStatement) => {
+          const text = typeof statement === "string" ? statement : statement.sql
+          if (!raced && text.startsWith("update")) {
+            raced = true
+            await direct.setRule("newEditor", { value: true, users: ["ada", "grace"] })
+          }
+          return await target.execute(statement)
+        }
+      },
+    })
+    await direct.setRule("newEditor", { value: true, users: ["ada"] })
+    await createDrizzleFlagsStore(drizzle({ client: racing })).deleteUser("ada")
+    expect(raced).toBe(true)
+    expect((await direct.listRules())[0]?.rule).toEqual({ value: true, users: ["grace"] })
   })
 })
 
@@ -288,6 +342,20 @@ describe("createFlagsState", () => {
     expect(state.values.newEditor).toBe(true)
   })
 
+  it("discards the previous user's pending answer at sign-out, also when the new read fails", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    const fetch = () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer)))
+    const state = createFlagsState({ url: "/_vitehub/flags", initial: { values: { newEditor: true }, personal: true }, fetch })
+    const pending = state.refresh()
+    const switched = state.switchUser()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(switched).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await pending
+    expect(state.values).toEqual({})
+    expect(state.personal).toBe(false)
+  })
+
   it("applies a refresh that answers after a refused choice", async () => {
     const answers: Array<() => void> = []
     const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push(() => resolve(init?.method === "PUT"
@@ -327,6 +395,25 @@ describe("createFlagsState", () => {
     expect(error).toMatchObject({ code: "FLAGS_CHOICE_REFUSED", why: "No.", status: 403 })
     expect(await state.choose("newEditor", true)).toEqual([undefined, { flag: "newEditor", value: true }])
     expect(state.values.newEditor).toBe(true)
+  })
+})
+
+describe("flags in Vue without a provided state", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it("reads the flags route below the base path of the app", async () => {
+    const fetch = vi.fn(async () => Response.json({ flags: { newEditor: true }, signedIn: true }))
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", fetch)
+    vi.stubGlobal("__VITEHUB_APP_BASE_URL__", "/portal/")
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    vue.useFlags()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/flags", expect.anything())
   })
 })
 
