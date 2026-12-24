@@ -1,8 +1,7 @@
 <script lang="ts">
   import { MarkdownDocument } from "@comark/svelte";
-  import { markdownPlugins, markdownPresetOptions } from "@vite-hub/ui/markdown/core";
+  import { createMarkdownFeed, markdownParser, markdownPresetOptions } from "@vite-hub/ui/markdown/core";
   import type { MarkdownDocument as ParsedDocument, MarkdownNodeTransform, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
-  import { createSerializedMarkdownParser } from "comark";
   import { plugins as presetOf } from "comark-ui/svelte/plugins";
   import type { Component } from "svelte";
   import MarkdownMath from "./MarkdownMath.svelte";
@@ -19,7 +18,7 @@
   } = $props();
 
   const preset = presetOf(markdownPresetOptions);
-  const parse = $derived(createSerializedMarkdownParser({ ...options, registerDefaultPlugins: false, plugins: markdownPlugins(preset, plugins) }));
+  const parse = $derived(markdownParser(preset, options, plugins));
   const withMath = $derived({ math: MarkdownMath, ...components });
 
   let document = $state.raw<ParsedDocument>();
@@ -29,22 +28,15 @@
     return document;
   });
 
-  $effect(() => {
-    const run = parse;
-    const text = value.trim();
-    const live = streaming;
-    let active = true;
-    run(text, { streaming: live }).then(result => {
-      if (!active) return;
-      failure = undefined;
-      document = result;
-    }, error => {
-      if (active) failure = error;
-    });
-    return () => {
-      active = false;
-    };
+  const feed = createMarkdownFeed((result) => {
+    failure = undefined;
+    document = result;
+  }, (error) => {
+    failure = error;
   });
+
+  $effect(() => feed.connect());
+  $effect(() => feed.feed(parse, value, streaming));
 </script>
 
 {#if parsed}

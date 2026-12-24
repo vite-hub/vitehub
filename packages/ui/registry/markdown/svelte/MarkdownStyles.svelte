@@ -2,4 +2,4 @@
   import { criticCss, typesetCss } from "comark-ui";
 </script>
 
-<svelte:element this={"style"} data-comark-typeset="">{@html typesetCss + criticCss}</svelte:element>
+{@html `<style data-comark-typeset="">${typesetCss + criticCss}</style>`}

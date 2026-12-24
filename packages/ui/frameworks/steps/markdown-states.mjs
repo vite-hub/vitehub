@@ -42,11 +42,8 @@ export default quiet([
     if (!back) throw new Error("focus did not return to the image trigger")
   } },
   { name: "a broken image says so", run: async (page) => {
-    await page.evaluate(() => {
-      const image = [...document.querySelectorAll("[data-slot=\"example-document\"] img")].find(element => element.alt === "Missing file")
-      image.dispatchEvent(new Event("error"))
-    })
-    await page.waitForSelector(`${document} button[data-markdown-image] [data-slot="markdown-image-unavailable"]`)
+    await page.click("[data-slot=\"example-missing-button\"]")
+    await page.waitForSelector("[data-slot=\"example-missing\"] button[data-markdown-image] [data-slot=\"markdown-image-unavailable\"]:text-is(\"Image unavailable\")")
   } },
   { name: "an unsafe address shows the label, not an image", run: async (page) => {
     if (await page.locator(`${document} img[src^="javascript"]`).count()) throw new Error("an unsafe address became an image")
@@ -56,20 +53,27 @@ export default quiet([
     if (await page.locator("[data-slot=\"example-caller\"] [data-slot=\"code-block\"]").count()) throw new Error("the built-in block is still there")
     await page.waitForSelector("[data-slot=\"example-caller\"] [data-slot=\"caller-pre\"] figcaption:text-is(\"ts\")")
   } },
-  { name: "motion off: a press inside data-motion none does not animate", run: async (page) => {
+  { name: "motion off: a copy inside data-motion none draws no animation frames", run: async (page) => {
     await page.emulateMedia({ reducedMotion: "no-preference" })
-    await untilQuiet(page, 400)
-    await page.hover(copy(still))
-    await page.mouse.down()
-    const inside = await page.evaluate(() => document.getAnimations().length)
-    await page.mouse.up()
-    await page.hover(copy(document))
-    await page.mouse.down()
-    const outside = await page.evaluate(() => document.getAnimations().length)
-    await page.mouse.up()
+    for (const root of [document, still]) await page.waitForSelector(`${copy(root)}:not([data-copied])`)
+    const styleWrites = root => page.evaluate(selector => new Promise((resolve) => {
+      const host = document.querySelector(selector)
+      let writes = 0
+      const observer = new MutationObserver((list) => {
+        writes += list.length
+      })
+      observer.observe(host, { attributeFilter: ["style"], attributes: true, subtree: true })
+      host.querySelector("[data-slot=\"copy-button\"]").click()
+      setTimeout(() => {
+        observer.disconnect()
+        resolve(writes)
+      }, 600)
+    }), root)
+    const inside = await styleWrites(still)
+    const outside = await styleWrites(document)
     await page.emulateMedia({ reducedMotion: "reduce" })
-    if (inside !== 0) throw new Error(`${inside} animations ran inside data-motion none`)
-    if (outside === 0) throw new Error("the press check cannot tell motion on from motion off")
+    if (inside !== 0) throw new Error(`${inside} style writes inside data-motion none`)
+    if (outside === 0) throw new Error("the check cannot tell motion on from motion off")
   } },
   { name: "the html plugin is refused with UI_R0002", run: async (page) => {
     await page.click("[data-slot=\"example-html-button\"]")

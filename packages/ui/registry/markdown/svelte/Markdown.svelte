@@ -30,7 +30,7 @@
     if (typeof value === "string" && !StringRenderer) void import("./MarkdownString.svelte").then(module => (StringRenderer ??= module.default));
   });
 
-  const resolved = $derived(resolveMarkdownComponents({ ...lazyComponents, "typeset-styles": MarkdownStyles }, { pre: MarkdownCodeBlock, img: MarkdownImage, ...components }));
+  const resolved = $derived(resolveMarkdownComponents<Component<any>>({ ...lazyComponents, "typeset-styles": MarkdownStyles }, { pre: MarkdownCodeBlock, img: MarkdownImage, ...components }));
   const withNode: MarkdownNodeTransform = ({ tag, props, node }) => (tag === "pre" ? { props: { ...props, __node: node } } : undefined);
   const transforms = $derived([...(resolved.Pre === MarkdownCodeBlock ? [withNode] : []), ...(Array.isArray(transformNode) ? transformNode : transformNode ? [transformNode] : [])]);
   const classes = $derived(className ? `${className} vh-typeset vh-typeset-chat` : "vh-typeset vh-typeset-chat");

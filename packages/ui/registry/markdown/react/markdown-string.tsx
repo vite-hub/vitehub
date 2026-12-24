@@ -1,8 +1,8 @@
 "use client";
 
-import { MarkdownClient } from "@comark/react";
-import { loadKatex, markdownPlugins, markdownPresetOptions, mathView } from "@vite-hub/ui/markdown/core";
-import type { Katex, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
+import { MarkdownDocument } from "@comark/react";
+import { createMarkdownFeed, loadKatex, markdownParser, markdownPresetOptions, mathView } from "@vite-hub/ui/markdown/core";
+import type { Katex, MarkdownDocument as ParsedDocument, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
 import { plugins as presetOf } from "comark-ui/react/plugins";
 import { useEffect, useMemo, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
@@ -23,16 +23,25 @@ function Math({ content = "", className = "" }: { content?: string; className?: 
   return block ? <div className={className} dangerouslySetInnerHTML={{ __html: html }} /> : <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-type Props = Omit<ComponentProps<typeof MarkdownClient>, "components" | "options" | "plugins" | "value"> & {
+type Props = Omit<ComponentProps<typeof MarkdownDocument>, "components" | "value"> & {
   value: string;
   components: Record<string, ComponentType<any>>;
   plugins?: MarkdownPlugin[];
   options?: MarkdownOptions;
 };
 
-export default function MarkdownString({ components, options, plugins, ...rest }: Props) {
-  const parserPlugins = useMemo(() => markdownPlugins(preset, plugins), [plugins]);
-  const parserOptions = useMemo(() => ({ ...options, registerDefaultPlugins: false }), [options]);
+export default function MarkdownString({ value, components, options, plugins, streaming = false, ...rest }: Props) {
+  const parse = useMemo(() => markdownParser(preset, options, plugins), [options, plugins]);
   const withMath = useMemo(() => ({ math: Math, ...components }), [components]);
-  return <MarkdownClient {...rest} components={withMath} options={parserOptions} plugins={parserPlugins} />;
+  const [document, setDocument] = useState<ParsedDocument>();
+  const [failure, setFailure] = useState<{ error: unknown }>();
+  const feed = useMemo(() => createMarkdownFeed((result) => {
+    setFailure(undefined);
+    setDocument(result);
+  }, error => setFailure({ error })), []);
+  useEffect(() => feed.connect(), [feed]);
+  useEffect(() => feed.feed(parse, value, streaming), [feed, parse, value, streaming]);
+  if (failure) throw failure.error;
+  if (!document) return <div {...rest}>{value}</div>;
+  return <MarkdownDocument {...rest} value={document} components={withMath} streaming={streaming} />;
 }

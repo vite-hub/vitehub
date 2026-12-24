@@ -12,8 +12,13 @@ export const document = {
     ]],
     ["img", { src: pixel, alt: "Safe pixel", "data-zoom": "", tabindex: "0" }],
     ["img", { src: "javascript:alert(1)", alt: "Unsafe address" }],
-    ["img", { src: "https://example.invalid/missing.png", alt: "Missing file" }],
   ],
+} as never;
+
+export const missing = {
+  frontmatter: {},
+  meta: {},
+  nodes: [["img", { src: "data:image/png;base64,AAAA", alt: "Missing file" }]],
 } as never;
 
 export const text = "A caller block:\n\n```ts [src/caller.ts]\nconst answer = 42;\n```\n";

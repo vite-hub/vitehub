@@ -18,7 +18,7 @@ function lines(view: MarkdownCodeView) {
 function vnode(node: Node): VNode | string {
   if (typeof node === "string") return node;
   const [tag, props, ...children] = node;
-  return h(tag, props, children.map(vnode));
+  return h(tag as string, props, children.map(vnode));
 }
 
 describe("markdownCodeView", () => {

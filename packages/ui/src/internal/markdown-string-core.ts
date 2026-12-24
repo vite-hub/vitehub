@@ -8,11 +8,12 @@
  */
 import alert from "comark/plugins/alert";
 import attributes from "comark/plugins/attributes";
+import { createSerializedMarkdownParser } from "comark";
 import components from "comark/plugins/components";
 import frontmatter from "comark/plugins/frontmatter";
 import linkify from "comark/plugins/linkify";
 import taskList from "comark/plugins/task-list";
-import { rejectHtmlPlugin, type MarkdownPlugin } from "./markdown-core.ts";
+import { rejectHtmlPlugin, type MarkdownDocument, type MarkdownOptions, type MarkdownPlugin } from "./markdown-core.ts";
 import { markdownMath } from "./markdown-math.ts";
 
 export type Katex = typeof import("katex").default;
@@ -34,6 +35,50 @@ export function markdownPlugins(preset: readonly MarkdownPlugin[], own: readonly
     else plugins.push(plugin);
   }
   return plugins.filter(plugin => plugin.name !== "html");
+}
+
+export type MarkdownParse = (text: string, options: { streaming: boolean }) => Promise<MarkdownDocument>;
+
+/** The parser of one render: the plugins of `markdownPlugins`, and none of Comark's own defaults. */
+export function markdownParser(preset: readonly MarkdownPlugin[], options: MarkdownOptions | undefined, own: readonly MarkdownPlugin[] | undefined): MarkdownParse {
+  return createSerializedMarkdownParser({ ...options, registerDefaultPlugins: false, plugins: markdownPlugins(preset, own) });
+}
+
+export interface MarkdownFeed {
+  /** Starts the feed and returns its cleanup. It can start again after it, as React StrictMode does. */
+  connect: () => () => void;
+  /** Parses `text` and hands the document to the feed's `apply`. */
+  feed: (parse: MarkdownParse, text: string, streaming: boolean) => void;
+}
+
+/**
+ * Parses each text that a stream feeds and shows every result in order, also when a newer text came in while it parsed.
+ * A renderer that drops the result of a superseded text shows nothing until a stream that arrives faster than one
+ * parse has stopped. A result that is older than the one already shown is dropped, which only happens when the parser
+ * changes between two texts.
+ */
+export function createMarkdownFeed(apply: (document: MarkdownDocument) => void, fail: (error: unknown) => void): MarkdownFeed {
+  let issued = 0;
+  let shown = 0;
+  let live = false;
+  return {
+    connect() {
+      live = true;
+      return () => {
+        live = false;
+      };
+    },
+    feed(parse, text, streaming) {
+      const turn = ++issued;
+      parse(text.trim(), { streaming }).then((document) => {
+        if (!live || turn < shown) return;
+        shown = turn;
+        apply(document);
+      }, (error: unknown) => {
+        if (live) fail(error);
+      });
+    },
+  };
 }
 
 let katexModule: Promise<Katex> | undefined;
