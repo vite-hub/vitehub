@@ -42,6 +42,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubMarkdownTemplate: { sources: ["@vite-hub/markdown-template/vite"] },
   hubMcp: { sources: ["@vite-hub/mcp/vite"], key: "mcp", form: "feature" },
   hubPayments: { sources: ["@vite-hub/payments/vite"] },
+  hubWebPush: { sources: ["@vite-hub/web-push/vite"], key: "webPush", form: "feature" },
   hubQueue: { sources: ["@vite-hub/queue/vite"], key: "queue", form: "feature" },
   hubRateLimit: { sources: ["@vite-hub/rate-limit/vite"], key: "rateLimit", form: "feature" },
   hubRealtime: { sources: ["@vite-hub/realtime/vite"], key: "realtime", form: "feature" },

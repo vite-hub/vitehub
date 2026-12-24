@@ -132,6 +132,20 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     expect(invalid?.status).toBe(400)
   })
 
+  it("rejects edited local return URLs before payment or cancellation", async () => {
+    vi.stubEnv("STRIPE_SECRET_KEY", "")
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid)
+    const [, checkout] = await runtime.checkout(order())
+    for (const action of ["cancel", "pay"]) {
+      const url = new URL(checkout!.url)
+      url.searchParams.set(action === "pay" ? "success" : "cancel", "mailto:a@b.com")
+      const response = await runtime.fetch(new Request(url, { method: "POST", body: new URLSearchParams({ action }) }))
+      expect(response.status).toBe(400)
+    }
+    expect(onPaid).not.toHaveBeenCalled()
+  })
+
   it("pays on the local page and sends the payer to the success URL", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "")
     const onPaid = vi.fn()

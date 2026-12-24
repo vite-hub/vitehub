@@ -37,6 +37,7 @@ export const VALID_PRIMITIVES = [
   "mcp",
   "payments",
   "presets",
+  "web-push",
   "queue",
   "quotas",
   "rate-limit",

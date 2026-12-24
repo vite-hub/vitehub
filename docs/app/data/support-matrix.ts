@@ -362,6 +362,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Checkout and the signed Stripe webhook run in the generated Nitro handler. Orders are rows in the host database.",
       "Stripe + host database",
     )),
+    featureRow("webPush", "Web Push notifications", cell(
+      "package",
+      "Keeps subscriptions and keys in the default Database of the app.",
+      "Host database",
+    ), "web-push"),
   ],
 };
 

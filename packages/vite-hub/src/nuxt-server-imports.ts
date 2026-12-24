@@ -27,6 +27,7 @@ interface ServerImportEntries {
   "vite-hub/i18n/server": typeof import("./i18n/server.ts")
   "vite-hub/kv": typeof import("./kv.ts")
   "vite-hub/payments": typeof import("./payments.ts")
+  "vite-hub/web-push": typeof import("./web-push.ts")
   "vite-hub/queue": typeof import("./queue.ts")
   "vite-hub/quotas": typeof import("./quotas.ts")
   "vite-hub/rate-limit": typeof import("./rate-limit.ts")

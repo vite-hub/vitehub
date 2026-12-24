@@ -50,6 +50,7 @@ Start with [Installation](/docs/getting-started/installation) and [your first Se
 | You need | Start with |
 | --- | --- |
 | Outbound transactional messages with provider-neutral delivery | [Email](/docs/email) |
+| Notifications on the phones and computers of a user, with the page closed | [Web Push](/docs/web-push) |
 | Named outbound destinations, such as Telegram or Teams, behind selected connectors | [Channels](/docs/channels) |
 | Outbound app events to outside URLs with HMAC signatures, retries, and debouncing on [supported hosts](/docs/webhooks/hosts) | [Webhooks](/docs/webhooks) |
 | Collaborative Markdown editing, presence, and Workspace checkpoints | [Realtime](/docs/realtime) |

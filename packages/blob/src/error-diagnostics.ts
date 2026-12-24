@@ -169,6 +169,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ left, location, right }: { left: string, location: string, right: string }) => `The Blob stores "${left}" and "${right}" use the same storage: ${location}. Each store reads, lists, and serves the objects of the other.`,
       fix: "Give each store of `blob.stores` its own storage: another `base` folder that is not inside the folder of another `fs` store, another R2 `binding` and `bucketName`, another bucket or container, or another Vercel Blob store with its own token. Or remove one of the two stores and use one store for both.",
     },
+    BLOB_SUPABASE_CONFIG_INVALID: withFix("Set `bucket` to an existing bucket. Copy the S3 endpoint and region from Supabase Storage settings into `SUPABASE_S3_ENDPOINT` and `SUPABASE_S3_REGION`."),
     BLOB_UNKNOWN_STORE_OPTION: {
       why: ({ driver, key, path }: { drivers: readonly string[], driver?: string, key: string, path: string }) => driver
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`

@@ -34,6 +34,7 @@ export const diagnosticSections: Record<string, string> = {
   "mcp": "mcp",
   "payments": "payments",
   "presets": "presets",
+  "web-push": "web-push",
   "queue": "queue",
   "quotas": "quotas",
   "rate-limit": "rate-limit",

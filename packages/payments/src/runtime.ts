@@ -257,10 +257,12 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     if (request.method === "GET") return new Response(localPage(row, `${route}/local/${id}${search}`), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } })
     const action = (await request.formData()).get("action")
-    if (action !== "pay") return Response.redirect(new URL(returns.get("cancel") ?? "/", request.url), 303)
+    const destination = URL.parse(returns.get(action === "pay" ? "success" : "cancel") ?? "/", request.url)
+    if (!destination || !webProtocols.has(destination.protocol)) return new Response("Invalid return URL.", { status: 400 })
+    if (action !== "pay") return Response.redirect(destination, 303)
     const response = await complete({ id, payment_status: "paid", amount_total: row.amount, currency: row.currency })
     if (!response.ok) return new Response("onPaid failed. Read the server log, then press Pay again.", { status: response.status })
-    return Response.redirect(new URL(returns.get("success") ?? "/", request.url), 303)
+    return Response.redirect(destination, 303)
   }
 
   async function routeRequest(request: Request): Promise<Response> {

@@ -28,6 +28,7 @@ export const viteHubServerImports = {
   i18n: { "vite-hub/i18n/server": ["getRequestI18n", "useTranslations"] },
   kv: { "vite-hub/kv": ["kv"] },
   payments: { "vite-hub/payments": ["payments"] },
+  webPush: { "vite-hub/web-push": ["webPush"] },
   queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
   quotas: { "vite-hub/quotas": ["defineQuotas", "quotas"] },
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"] },

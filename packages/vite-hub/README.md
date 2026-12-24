@@ -62,6 +62,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
 | `server/payments.ts` | `@vite-hub/payments @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |

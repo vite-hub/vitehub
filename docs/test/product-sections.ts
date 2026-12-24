@@ -24,6 +24,7 @@ export const serverPrimitiveSections = [
   "logs",
   "mcp",
   "payments",
+  "web-push",
   "queue",
   "quotas",
   "rate-limit",

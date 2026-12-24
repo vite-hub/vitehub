@@ -152,17 +152,19 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
   const statements = searchStatements(db)
   const ids = entries.map(entry => entry.id)
   const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
-  const absent = entries.filter(entry => !stored.has(entry.id))
+  const needsWrite = entries.some(entry => {
+    const current = stored.get(entry.id)
+    return !current || !sameText(current.fields, entry)
+  })
+  const latest = needsWrite ? await readPage(name, definition, cursor.after) : entries
+  if (latest.length !== ids.length || latest.some((entry, position) => entry.id !== ids[position])) return false
+  const absent = latest.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
-  if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
-    const latest = await readPage(name, definition, cursor.after)
-    if (latest.length !== ids.length || latest.some((entry, position) => entry.id !== ids[position])) return false
-    for (const entry of latest) {
-      const current = stored.get(entry.id)
-      if (!current || sameText(current.fields, entry)) continue
-      writes.push(...statements.replace(current, entry))
-      cursor.updated++
-    }
+  for (const entry of latest) {
+    const current = stored.get(entry.id)
+    if (!current || sameText(current.fields, entry)) continue
+    writes.push(...statements.replace(current, entry))
+    cursor.updated++
   }
   writes.push(...statements.mark(name, ids, cursor.mark))
   await db.batch(writes)
@@ -172,12 +174,12 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
 
 /**
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
- * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
+ * entries whose id `rows()` no longer gives. Before it adds or replaces text, it reads the page again, and it replaces the
  * text only if no `put()` and no other rebuild changed the entry since it read the index, so a write during the rebuild
  * keeps its newer text.
  *
  * One call writes at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
- * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it replaces a text. While
+ * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it adds or replaces text. While
  * work remains, the result has `next`: call `rebuildSearch(name, next)` until it has none. Another index refuses `next`.
  */
 export async function rebuildSearch(name: string, cursor?: SearchRebuildCursor): Promise<Result<SearchRebuildResult>> {

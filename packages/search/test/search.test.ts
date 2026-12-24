@@ -222,6 +222,17 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await testSearch("drops", "block"))[1]?.map(row => row.id).sort()).toEqual(["1", "2"])
   })
 
+  it("does not restore text removed after rows() read the page", async () => {
+    source = drops.map(entry)
+    onPage = async () => {
+      onPage = async () => {}
+      source = source.filter(row => row.id !== "2")
+      await harness.batch(useSearch("drops").remove("2"))
+    }
+    expect((await rebuildSearch("drops"))[1]).toMatchObject({ added: 0, rows: 2 })
+    expect((await testSearch("drops", "secret"))[1]).toEqual([])
+  })
+
   it("retries a page when an insert moves a changed row past its end", async () => {
     pageCap = 2
     source = drops.map(entry).map(row => row.id === "2" ? { ...row, title: "Revised" } : row)
@@ -295,7 +306,7 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
       { added: 2000, updated: 0, removed: 0, rows: 2000, done: false },
       { added: 2600, updated: 0, removed: 3, rows: 2600, done: true },
     ])
-    expect(pages.map(page => page.after)).toEqual([undefined, ...Array.from({ length: 13 }, (_, position) => `row-${String(position * 200 + 199).padStart(4, "0")}`)])
+    expect(pages.map(page => page.after)).toEqual([undefined, ...Array.from({ length: 13 }, (_, position) => `row-${String(position * 200 + 199).padStart(4, "0")}`)].flatMap((after, index) => index === 13 ? [after] : [after, after]))
     source = []
     expect((await rebuildAll("drops")).map(counts)).toEqual([
       { added: 0, updated: 0, removed: 2000, rows: 0, done: false },
@@ -429,7 +440,7 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
       pages.push(page)
     }
     expect((await rebuildSearch("drops"))[1]).toEqual({ index: "drops", added: 450, updated: 0, removed: 3, rows: 450 })
-    expect(pages).toEqual([{ after: undefined, limit: 200 }, { after: "row-199", limit: 200 }, { after: "row-399", limit: 200 }, { after: "row-449", limit: 200 }])
+    expect(pages).toEqual([undefined, undefined, "row-199", "row-199", "row-399", "row-399", "row-449"].map(after => ({ after, limit: 200 })))
   })
 
   it("keeps the entries of later rows when rows() gives fewer rows than the limit", async () => {

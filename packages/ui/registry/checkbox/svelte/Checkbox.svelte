@@ -1,7 +1,8 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../checkbox.css";
-  import { Check, Minus } from "@lucide/svelte";
+  import Check from "@lucide/svelte/icons/check";
+  import Minus from "@lucide/svelte/icons/minus";
   import { Checkbox as CheckboxPart, CheckboxIndicator } from "@ui-sdk/svelte/checkbox";
   import type { ComponentProps, Snippet } from "svelte";
   import type { NoEmits } from "../../core/contract.ts";
