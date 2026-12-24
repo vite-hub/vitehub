@@ -160,7 +160,7 @@ function normalizePublicError(code: unknown, message: unknown, options: unknown)
   return { cause, code, details, message, name: "ViteHubError", requestId, shape }
 }
 
-function normalizeOwnPublicError(target: object): NormalizedPublicError {
+function normalizeOwnPublicError(target: Partial<Record<keyof ViteHubErrorShape, unknown>>): NormalizedPublicError {
   return normalizePublicError(
     readOwnDataProperty(target, "code"),
     readOwnDataProperty(target, "message"),

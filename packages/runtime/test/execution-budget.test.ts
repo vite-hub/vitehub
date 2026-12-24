@@ -256,7 +256,7 @@ describe("ExecutionBudget", () => {
   })
 
   it("rejects undefined byte amounts on recordInputBytes and recordOutputBytes while defaulting consume()", () => {
-    const budget = createExecutionBudget()
+    const budget = createTrackedBudget()
     expect(() => Reflect.apply(budget.recordInputBytes, budget, [undefined]))
       .toThrow(expect.objectContaining({ code: "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID" }))
     expect(() => Reflect.apply(budget.recordOutputBytes, budget, [undefined]))
