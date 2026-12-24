@@ -140,6 +140,7 @@ export function writeContributedMigrations(migrationsDir: string, pending: reado
 const extensionStatement = /^CREATE\s+EXTENSION\b/i
 const postgresName = String.raw`(?:"(?:[^"]|"")+"|[\w$]+)`
 const schemaStatement = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(${postgresName})(?:\s+AUTHORIZATION\s+${postgresName})?|AUTHORIZATION\s+(${postgresName}))\s*;?$`, "i")
+const renameSchema = new RegExp(String.raw`^ALTER\s+SCHEMA\s+${postgresName}\s+RENAME\s+TO\s+(${postgresName})\s*;?$`, "i")
 const extensionToken = new RegExp(String.raw`${postgresName}|'(?:[^']|'')*'`, "g")
 
 function schemaName(name: string) {
@@ -147,7 +148,7 @@ function schemaName(name: string) {
 }
 
 /** Include earlier schema files only when an extension names their schema. Keep the original file order. */
-export function extensionMigrations(pending: readonly ContributedMigration[], dialect: DatabaseDialect): ContributedMigration[] {
+export function extensionMigrations(pending: readonly ContributedMigration[], dialect: DatabaseDialect, targets = new Set<string>()): ContributedMigration[] {
   if (dialect !== "postgresql") return []
   const providers = new Map<string, ContributedMigration | null>()
   const early = new Set<ContributedMigration>()
@@ -155,6 +156,7 @@ export function extensionMigrations(pending: readonly ContributedMigration[], di
     const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
     const schemas: string[] = []
     const prerequisites = new Set<ContributedMigration>()
+    const names = new Set<string>()
     let hasExtension = false
     let eligible = true
     for (const statement of statements) {
@@ -164,6 +166,8 @@ export function extensionMigrations(pending: readonly ContributedMigration[], di
         continue
       }
       if (!extensionStatement.test(statement)) {
+        const rename = renameSchema.exec(statement)
+        if (rename) providers.set(schemaName(rename[1]!), null)
         eligible = false
         continue
       }
@@ -172,6 +176,7 @@ export function extensionMigrations(pending: readonly ContributedMigration[], di
       const index = tokens.findIndex(token => token.toUpperCase() === "SCHEMA")
       if (index < 0 || !tokens[index + 1]) continue
       const name = schemaName(tokens[index + 1]!)
+      names.add(name)
       if (schemas.includes(name)) continue
       const provider = providers.get(name)
       if (provider === null) eligible = false
@@ -179,11 +184,41 @@ export function extensionMigrations(pending: readonly ContributedMigration[], di
     }
     for (const name of schemas) providers.set(name, eligible ? migration : null)
     if (eligible && hasExtension) {
+      for (const name of names) targets.add(name)
       for (const prerequisite of prerequisites) early.add(prerequisite)
       early.add(migration)
     }
   }
   return pending.filter(migration => early.has(migration))
+}
+
+/** Move generated target schemas into the first extension migration, leaving committed SQL unchanged. */
+export function writeExtensionMigrations(migrationsDir: string, pending: readonly ContributedMigration[], dialect: DatabaseDialect, foldersBefore: readonly string[]): string[] {
+  const targets = new Set<string>()
+  const early = extensionMigrations(pending, dialect, targets)
+  if (!early.length) return []
+  const generated = existsSync(migrationsDir) ? readdirSync(migrationsDir).filter(folder => /^\d{14}_/.test(folder) && !foldersBefore.includes(folder)).sort() : []
+  const folders = writeContributedMigrations(migrationsDir, early, dialect)
+  if (!targets.size) return folders
+  const schemas: string[] = []
+  const updates = new Map<string, string>()
+  for (const folder of generated) {
+    const file = join(migrationsDir, folder, "migration.sql")
+    const parts = readFileSync(file, "utf8").split(statementBreakpoint)
+    const remaining = parts.filter((part) => {
+      const match = schemaStatement.exec(part.trim())
+      if (!match || !targets.has(schemaName(match[1] ?? match[2]!))) return true
+      schemas.push(part.trim())
+      return false
+    })
+    if (remaining.length !== parts.length) updates.set(file, remaining.join(statementBreakpoint))
+  }
+  if (schemas.length) {
+    const file = join(migrationsDir, folders[0]!, "migration.sql")
+    writeFileSync(file, [...schemas, readFileSync(file, "utf8")].join(`\n${statementBreakpoint}\n`))
+    for (const [path, sql] of updates) writeFileSync(path, sql)
+  }
+  return folders
 }
 
 /** Describes a contributed migration file for messages, such as `0001_feedback.sql from "feedback" (plugin "x")`. */

@@ -715,7 +715,6 @@ async function runDrizzleKit(
       if (!args.includes("--custom") && tables.length && !await checkPostgresContributedTableBaseline(context, drizzleKitBin, run.database.name, migrationsDir, tables)) return 1
       await markConvertedCasedUniques(context, run.database.name, migrationsDir)
     }
-    if (feature === "generate" && migrationsDir && run.database) await addContributedMigrations(config, run.database, migrationsDir, context, { extensionsOnly: true })
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
     const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
     const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
@@ -737,7 +736,7 @@ async function runDrizzleKit(
       if (snapshot !== 0) return snapshot
     }
     if (feature === "generate" && migrationsDir && run.database) {
-      await addContributedMigrations(config, run.database, migrationsDir, context)
+      await addContributedMigrations(config, run.database, migrationsDir, context, foldersBefore)
       if (run.database.dialect === "sqlite" && run.database.cloudflare) {
         const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
         recordD1MigrationNames(migrationsDir)
@@ -747,15 +746,19 @@ async function runDrizzleKit(
   return 0
 }
 
-async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, options: { extensionsOnly?: boolean } = {}): Promise<void> {
+async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[]): Promise<void> {
   const contributed = config?.migrationContributionsByDatabase?.[database.name] ?? []
   if (!config || !contributed.length) return
-  const { describeContributedMigration, extensionMigrations, planContributedMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
+  const { describeContributedMigration, orderGeneratedMigrations, planContributedMigrations, writeExtensionMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
   const plan = planContributedMigrations(migrationsDir, contributed, database.dialect)
-  const pending = options.extensionsOnly ? extensionMigrations(plan.pending, database.dialect) : plan.pending
-  writeContributedMigrations(migrationsDir, pending, database.dialect).forEach((folder, index) => {
-    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(migrationsDir, folder))} from ${describeContributedMigration(pending[index]!)}.\n`)
-  })
+  const early = writeExtensionMigrations(migrationsDir, plan.pending, database.dialect, foldersBefore)
+  if (early.length) orderGeneratedMigrations(migrationsDir, [...foldersBefore, ...early])
+  const { pending } = early.length ? planContributedMigrations(migrationsDir, contributed, database.dialect) : plan
+  const folders = writeContributedMigrations(migrationsDir, pending, database.dialect)
+  for (const folder of [...early, ...folders]) {
+    const migration = plan.pending.find(item => item.key === folder.slice(15))!
+    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(migrationsDir, folder))} from ${describeContributedMigration(migration)}.\n`)
+  }
 }
 
 function listOldLayoutFolders(config: ResolvedDBViteConfig) {

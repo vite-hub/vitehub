@@ -4,7 +4,7 @@ import { basename, join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { collectDatabaseContributions } from "../src/contributions.ts"
-import { extensionMigrations, orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations } from "../src/internal/contributed-migrations.ts"
+import { extensionMigrations, orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations, writeExtensionMigrations } from "../src/internal/contributed-migrations.ts"
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { tempDir, writeProjectFile } from "./support/temp.ts"
 
@@ -21,6 +21,31 @@ async function createDirs() {
 }
 
 describe("contributed migrations", () => {
+  it("creates a generated target schema before its extension and table", async () => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    const before = await readdir(migrationsDir)
+    const generated = "20990101000001_schema"
+    const file = join(migrationsDir, generated, "migration.sql")
+    await writeProjectFile(file, 'CREATE SCHEMA "addons";--> statement-breakpoint\nCREATE TABLE items (tags addons.hstore);')
+    await writeFile(join(source, "0001_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    const early = writeExtensionMigrations(migrationsDir, pending, "postgresql", before)
+    orderGeneratedMigrations(migrationsDir, [...before, ...early])
+    const folders = (await readdir(migrationsDir)).sort()
+    expect(folders).toEqual([...before, ...early, "20990101000003_schema"])
+    expect(await readFile(join(migrationsDir, early[0]!, "migration.sql"), "utf8")).toMatch(/CREATE SCHEMA "addons";.*CREATE EXTENSION hstore/s)
+    expect((await readFile(join(migrationsDir, folders[2]!, "migration.sql"), "utf8")).trim()).toBe("CREATE TABLE items (tags addons.hstore);")
+  })
+
+  it("keeps extensions behind schema renames", async () => {
+    const { contribution, migrationsDir, source } = await createDirs()
+    await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0002_rename.sql"), "ALTER SCHEMA addons RENAME TO archive;")
+    await writeFile(join(source, "0003_hstore.sql"), "CREATE EXTENSION hstore SCHEMA archive;")
+    const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
+    expect(extensionMigrations(pending, "postgresql")).toEqual([])
+  })
+
   it("keeps an extension after a schema file that also grants access", async () => {
     const { contribution, migrationsDir, source } = await createDirs()
     await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons; GRANT USAGE ON SCHEMA addons TO PUBLIC;")
