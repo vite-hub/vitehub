@@ -139,7 +139,14 @@ for (const [name, url] of cases) {
       assert.ok(grown.height > 400, `turn ${turn}: the older messages did not render`)
       assert.ok(Math.abs(grown.top - grown.height) <= 1, `turn ${turn}: the content grew by ${grown.height}px above the reader and scrollTop moved by ${grown.top}px`)
       await settled(page)
-      assert.equal(await page.locator(`[data-message-id="${before.id}"]`).count(), 1)
+      const reader = page.locator(`[data-message-id="${before.id}"]`)
+      const offset = () => reader.evaluate(item => item.getBoundingClientRect().top - item.closest('[data-slot="message-scroller-viewport"]').getBoundingClientRect().top)
+      assert.ok(Math.abs(await offset() - before.offset) <= 1)
+      const height = await page.locator(viewport).evaluate(node => node.scrollHeight)
+      await page.evaluate(text => window.scroller.grow(document.querySelector('[data-slot="message-scroller-item"]').dataset.messageId, text), growth)
+      await page.waitForFunction(start => document.querySelector('[data-slot="message-scroller-viewport"]').scrollHeight > start, height)
+      await settled(page)
+      assert.ok(Math.abs(await offset() - before.offset) <= 1, "late growth above the reader shifted the visible message")
     }
     assert.deepEqual(errors, [])
     await page.close()
@@ -171,3 +178,15 @@ for (const [name, url] of cases) {
     await page.close()
   })
 }
+
+test("React refreshes the end state when only the threshold changes", async () => {
+  const page = await browser.newPage()
+  const errors = await open(page, "scroller-react.html")
+  await wheelUp(page)
+  assert.equal(await atEnd(page), false)
+  await page.evaluate(() => window.scroller.setEdgeThreshold(10000))
+  await frame(page)
+  assert.equal(await atEnd(page), true)
+  assert.deepEqual(errors, [])
+  await page.close()
+})

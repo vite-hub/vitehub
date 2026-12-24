@@ -27,11 +27,11 @@
   const part = $derived({ "aria-relevant": "additions text" as const, role: "log", ...rest, "data-slot": "message-scroller-content", [attachment]: attach });
 
   $effect.pre(() => {
-    void items;
+    void items[0];
     untrack(content.measure);
   });
   $effect(() => {
-    void items;
+    void items[0];
     untrack(content.rendered);
   });
 </script>

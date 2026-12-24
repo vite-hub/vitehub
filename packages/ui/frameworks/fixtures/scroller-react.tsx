@@ -8,17 +8,19 @@ import { extend, initial, message, older } from "./scroller-messages.ts";
 function App() {
   const [messages, setMessages] = useState<UIMessage[]>(initial);
   const [status, setStatus] = useState<ChatStatus>("ready");
+  const [edgeThreshold, setEdgeThreshold] = useState(8);
   Object.assign(window, {
     scroller: {
       grow: (id: string, text: string) => setMessages(list => extend(list, id, text)),
       prepend: (count: number) => setMessages(list => older(list, count)),
       send: (id: string, text: string) => setMessages(list => [...list, message(id, "user", text)]),
       setStatus,
+      setEdgeThreshold,
     },
   });
   return (
     <div style={{ height: "20rem", minWidth: 0 }}>
-      <Chat messages={messages} status={status} />
+      <Chat edgeThreshold={edgeThreshold} messages={messages} status={status} />
     </div>
   );
 }

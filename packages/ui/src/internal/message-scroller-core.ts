@@ -101,6 +101,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
 
+  // The old first message can move again when prepended Markdown or images finish loading.
+  let anchor: { id: string; offset: number; scrollTop: number } | undefined;
+  const offset = (item: HTMLElement, viewport: HTMLElement) => item.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+
   const refresh = () => {
     const node = view.viewport;
     if (!node) return;
@@ -111,6 +115,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const scrollToEnd: MessageScrollerCore["scrollToEnd"] = (scroll = {}) => {
     const node = view.viewport;
     if (!node) return;
+    anchor = undefined;
     following = true;
     node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
     host.afterRender(refresh);
@@ -118,6 +123,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
     const item = items.get(id);
     if (!item) return;
+    anchor = undefined;
     following = scroll.block === "end";
     item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
     host.afterRender(refresh);
@@ -133,6 +139,16 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let pointerScrolling = false;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const follow = () => {
+        const node = view.viewport;
+        if (anchor && node) {
+          const item = items.get(anchor.id);
+          if (!item || following || node.scrollTop !== anchor.scrollTop) anchor = undefined;
+          else {
+            const shift = offset(item, node) - anchor.offset;
+            if (Math.abs(shift) > 0.5) node.scrollTop += shift;
+            anchor.scrollTop = node.scrollTop;
+          }
+        }
         refresh();
         if (following) scrollToEnd({ behavior: "instant" });
       };
@@ -176,6 +192,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = false;
         },
         onScroll() {
+          if (anchor && anchor.scrollTop !== view.viewport?.scrollTop) anchor = undefined;
           refresh();
           if (view.atEnd) following = true;
           else if (pointerScrolling) following = false;
@@ -208,11 +225,15 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           const first = ids[0];
           if (!options.jumpOnPrepend() && viewport && previousFirst && first !== previousFirst && ids.includes(previousFirst) && !following) {
             viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
-          }
+            const id = anchor && items.has(anchor.id) ? anchor.id : previousFirst;
+            const item = items.get(id);
+            anchor = item ? { id, offset: offset(item, viewport), scrollTop: viewport.scrollTop } : undefined;
+          } else if (first !== previousFirst) anchor = undefined;
           previousFirst = first;
           refresh();
         },
         setElement(node) {
+          if (!node) anchor = undefined;
           content = elementOf(node);
         },
       };
