@@ -1887,6 +1887,13 @@ describe("agent Vite plugin", () => {
     ]) } })
   })
 
+  it("lets a webhook alias sit next to the framework host's pass-through, not next to an application catch-all", async () => {
+    const plugin = hubAgent({ routes: { aliases: { "/api/hook": { agent: "support", webhook: "github" } } } })
+    const resolve = (handler: string) => resolveAgentViteConfig(plugin, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers: [{ route: "/**", handler }] } }, { command: "serve", mode: "development" })
+    await expect(resolve(join(hostedAgentRoot, ".vitehub/framework/pass.ts"))).resolves.toMatchObject({ nitro: { handlers: expect.arrayContaining([expect.objectContaining({ route: "/api/hook" })]) } })
+    await expect(resolve("/app/catch-all.ts")).rejects.toThrow("webhook alias route conflicts")
+  })
+
   it.each(["webhook alias", "readiness", "inspection"] as const)("reserves the dev invocation route against %s collisions", async (kind) => {
     const route = "/_vitehub/agent/invocations/dev"
     const plugin = hubAgent(kind === "webhook alias"

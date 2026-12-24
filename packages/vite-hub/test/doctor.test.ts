@@ -135,6 +135,8 @@ describe("vitehub/no-server-imports-in-client", () => {
       "app/pages/index.vue": [
         "<script setup lang=\"ts\">",
         'import { useAgent } from "vite-hub/agent/vue"',
+        'import { useChat } from "vite-hub/agent/react"',
+        'import { useAgentInvocations } from "vite-hub/agent/svelte"',
         'import { useUpload } from "vite-hub/blob/vue"',
         'import { useRealtimeTiptap } from "vite-hub/realtime/vue"',
         'import { useUpload as useBlobUpload } from "vite-hub/blob/client"',
