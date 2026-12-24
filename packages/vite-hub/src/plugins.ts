@@ -1043,13 +1043,13 @@ function deploymentNitroModule(
       }
       if (plan.output.packaging === "deno-node-modules") {
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
-        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
+        await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverDir: nitro.options.output.serverDir, serverPackages, ...resolvedBuildConfig() })
       }
       const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       const writeTargets = collectDeploymentWriteTargets(resolvedPlugins(), { host: plan.host })
-      await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services, ...(writeTargets.length || plan.host === "netlify" ? { writeTargets } : {}) })
+      await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, serverDir: nitro.options.output.serverDir, services, ...(writeTargets.length || plan.host === "netlify" ? { writeTargets } : {}) })
       if (systemd) {
         const unit = resolveSystemdUnit({
           drainMs: systemd.drainMs,

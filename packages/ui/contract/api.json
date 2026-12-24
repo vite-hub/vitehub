@@ -2336,7 +2336,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         }
       ],
@@ -2513,7 +2513,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -3265,7 +3265,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -6356,6 +6356,11 @@
           "name": "open",
           "type": "boolean | undefined",
           "required": false
+        },
+        {
+          "name": "pinned",
+          "type": "boolean | undefined",
+          "required": false
         }
       ],
       "events": [
@@ -6379,7 +6384,8 @@
         "data-dismissed",
         "data-expanded",
         "data-motion-panel",
-        "data-open"
+        "data-open",
+        "data-pinned"
       ],
       "types": [
         "PrimitiveRailProps",
