@@ -24,8 +24,12 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
         const handlers = Object.hasOwn(plugin.hooks!.hooks, event) ? plugin.hooks!.hooks[event] : undefined
         return handlers?.length ? [{ handlers, plugin }] : []
       })
-      const input = buildPluginHookInput(event, fields).value
-      if (!targets.length || !input) return
+      if (!targets.length) return
+      const { value: input, reports } = buildPluginHookInput(event, fields)
+      for (const { plugin } of targets) {
+        for (const entry of reports) await report(plugin.key, entry)
+      }
+      if (!input) return
       try {
         host ??= openPluginHostSession(undefined)
         const { path, session } = await host

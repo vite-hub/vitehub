@@ -50,7 +50,7 @@ import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observe
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
+import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, selectFinalChannelOutput, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { durableChatErrorFallbackTimeout, getChatCapabilityOptions, resolveChatMessageContextInstructions, resolveChatMessageRunMetadata } from "./chat-trigger.ts"
 import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "./internal/workflow-execution.ts"
 import { consumeParsedAgentWorkflowInput, transferParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
@@ -70,8 +70,7 @@ import {
   hasResolvedAgentInvokerInput,
   resolveAgentInvoker,
 } from "./invoker.ts"
-import { finalChannelOutputContextKey, finalChannelOutputSelectedSymbol, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
-import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
+import { finalChannelOutputContextKey, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
 import {
   colocatedAgentSkillsContextKey,
   colocatedAgentSkillsSymbol,
@@ -2760,12 +2759,7 @@ async function executeAgentInvocationWithCapacityLease<
     && !hasTraceableStreamResult(result)) {
     const text = finalTextFromAgentOutput(result)
     if (text !== undefined && !(result instanceof Response)) {
-      const synthesizedRaw = typeof result === "object" && result !== null
-        && Object.getOwnPropertyDescriptor(result, synthesizedAgentOutputSymbol)?.value === true
-        ? Object.getOwnPropertyDescriptor(result, "raw")?.value
-        : undefined
-      result = { raw: synthesizedRaw ?? result, text }
-      Object.defineProperty(result, finalChannelOutputSelectedSymbol, { enumerable: true, value: true })
+      result = selectFinalChannelOutput(result, text)
     }
   }
 

@@ -18,6 +18,7 @@
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
+import type { ModelMessage } from "ai"
 import type { AgentToolExecutionContext } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -59,6 +60,16 @@ export function setPluginHooks(invocationContext: object, hooks: PluginHooks): v
 
 export function getPluginHooks(invocationContext: object): PluginHooks | undefined {
   return hooksByInvocation.get(invocationContext)
+}
+
+export function submittedPrompt(input: { prompt?: string, messages?: ModelMessage[] }) {
+  if (!input.messages) return input.prompt ?? ""
+  const lastAssistant = input.messages.findLastIndex(message => message.role === "assistant")
+  return input.messages.slice(lastAssistant + 1).flatMap(message => {
+    if (message.role !== "user") return []
+    if (typeof message.content === "string") return [message.content]
+    return [message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")]
+  }).join("\n\n")
 }
 
 export interface PluginHookTurnOptions {

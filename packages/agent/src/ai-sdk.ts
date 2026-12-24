@@ -26,7 +26,7 @@ import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } fro
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, submittedPrompt, type PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
 import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -1413,13 +1413,6 @@ async function stepLogDefinition(model: unknown, tools: Record<string, unknown>)
   return await boundedIdentity(JSON.stringify([identity, visibleTools]))
 }
 
-function submittedPrompt(input: Awaited<ReturnType<typeof getCallInput>>) {
-  if ("prompt" in input) return input.prompt ?? ""
-  const content = input.messages.findLast(message => message.role === "user")?.content
-  if (typeof content === "string") return content
-  return content?.flatMap(part => part.type === "text" ? [part.text] : []).join("\n") ?? ""
-}
-
 async function createAgent(
   callInput: Awaited<ReturnType<typeof getCallInput>>,
   options: AiSdkAdapterOptions,
@@ -1545,7 +1538,12 @@ async function createAgent(
         ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
       })
     : undefined
-  const toolRepairUsageCaptures: Array<ReturnType<typeof createUsageCapture>> = []
+  const auxiliaryCalls: Array<{ capture: ReturnType<typeof createUsageCapture>, result?: unknown }> = []
+  function trackCall(capture: ReturnType<typeof createUsageCapture>) {
+    const call: typeof auxiliaryCalls[number] = { capture }
+    auxiliaryCalls.push(call)
+    return call
+  }
   let repairBudgetError: ExecutionBudgetExceededError | undefined
   const guardedModel = typeof observedModel === "object"
     ? new Proxy(instrumentedModel as object, {
@@ -1565,7 +1563,7 @@ async function createAgent(
         try {
           const schema = await inputSchema({ toolName: toolCall.toolName })
           const usageCapture = createUsageCapture(context.executionBudget)
-          toolRepairUsageCaptures.push(usageCapture)
+          const call = trackCall(usageCapture)
           // SAFETY: AI SDK adapter normalization establishes the ToolLoopAgent settings contract assembled below.
           const toolRepairAgent = new ToolLoopAgent({
             ...repairSettings,
@@ -1584,6 +1582,7 @@ async function createAgent(
             onStepEnd: usageCapture.onStepEnd,
             prompt: toolCallRepairPrompt(toolCall, schema, error),
           } as never)
+          call.result = result
           return { ...toolCall, input: JSON.stringify(result.output) }
         }
         catch (error) {
@@ -1680,7 +1679,7 @@ async function createAgent(
     }),
     model: instrumentedModel,
     repairOutput,
-    toolRepairUsageCaptures,
+    auxiliaryCalls, trackCall,
     tools: Object.keys(toolSet).length ? toolSet : undefined,
   }
 }
@@ -1699,7 +1698,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, repairOutput, auxiliaryCalls, trackCall, tools } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1730,18 +1729,16 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         },
       })
       const originalCallInput = { ...callInput, ...generationCallbacks(usageCapture) }
-      const continuationCaptures: Array<ReturnType<typeof createUsageCapture>> = []
       let generated: GenerateTextResult<ToolSet, never, never>
       let originalGenerated: GenerateTextResult<ToolSet, never, never> | undefined
       let repaired = false
       const synthesizedOutput = async (synthesized: { result: unknown, text: string }, original?: unknown, repairResult?: unknown) => {
-        const captures = [usageCapture, ...continuationCaptures, ...toolRepairUsageCaptures, ...repairUsageCaptures, fallbackUsageCapture]
+        const captures = [usageCapture, ...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures, fallbackUsageCapture]
         let usageRecord: AgentUsageRecord | undefined
         if (fallbackUsageCapture.captured) {
           const calls = [
             { capture: usageCapture, result: originalGenerated ?? original },
-            ...continuationCaptures.map(capture => ({ capture })),
-            ...toolRepairUsageCaptures.map(capture => ({ capture })),
+            ...auxiliaryCalls,
             { capture: fallbackUsageCapture, result: synthesized.result },
             ...repairUsageCaptures.map((capture, index) => ({
               capture,
@@ -1789,10 +1786,12 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
         originalGenerated = generated
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, (input) => {
+        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, async (input) => {
           const capture = createUsageCapture(context.executionBudget)
-          continuationCaptures.push(capture)
-          return generate({ ...input, ...generationCallbacks(capture) })
+          const call = trackCall(capture)
+          const result = await generate({ ...input, ...generationCallbacks(capture) })
+          call.result = result
+          return result
         })
       }
       catch (error) {
@@ -1828,13 +1827,14 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
         }
       }
-      const auxiliaryUsageCaptures = [...continuationCaptures, ...toolRepairUsageCaptures, ...repairUsageCaptures]
+      const auxiliaryUsageCaptures = [...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures]
       const usageRecord = auxiliaryUsageCaptures.some(capture => capture.captured)
         ? await combinedUsageRecord([
             { capture: usageCapture, result: originalGenerated },
-            ...auxiliaryUsageCaptures.map((capture, index) => ({
+            ...auxiliaryCalls,
+            ...repairUsageCaptures.map((capture, index) => ({
               capture,
-              ...(index === auxiliaryUsageCaptures.length - 1 ? { result: generated } : {}),
+              ...(index === repairUsageCaptures.length - 1 ? { result: generated } : {}),
             })),
           ], combinedCapturedUsage([usageCapture, ...auxiliaryUsageCaptures]))
         : undefined

@@ -191,6 +191,15 @@ export function finalTextFromAgentOutput(value: unknown): string | undefined {
   return text && structuredText !== text ? text : final
 }
 
+export function selectFinalChannelOutput(value: unknown, text: string) {
+  const synthesized = isRuntimeRecord(value) && Object.getOwnPropertyDescriptor(value, synthesizedAgentOutputSymbol)?.value === true
+  const raw = synthesized ? ownValue(value, "raw") ?? value : value
+  const usageRecord = isRuntimeRecord(value) ? ownValue(value, "usageRecord") : undefined
+  const result = { raw, text, ...(isUsageRecord(usageRecord) ? { usageRecord } : {}) }
+  Object.defineProperty(result, finalChannelOutputSelectedSymbol, { enumerable: true, value: true })
+  return result
+}
+
 export function toAgentRunResult(value: unknown): AgentRunResult {
   if (!isRuntimeRecord(value)) {
     return { raw: value, text: typeof value === "string" ? value : undefined }

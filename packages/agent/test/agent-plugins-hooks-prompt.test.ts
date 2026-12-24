@@ -56,7 +56,10 @@ it("processes the request when UserPromptSubmit fails", async () => {
 it("reviews model-visible data in messages even with a separate prompt", async () => {
   plugin = await hookedPlugin({ UserPromptSubmit: 'if (input.prompt.includes("Sunday")) print({ decision: "deny", reason: "No trips on Sunday." })' })
   const [error] = await runAgent(hookedAgent(plugin.root).agent, {
-    messages: [{ id: "trip", parts: [{ data: { day: "Sunday" }, type: "data" }], role: "user" }],
+    messages: [
+      { id: "trip", parts: [{ data: { day: "Sunday" }, type: "data" }], role: "user" },
+      { id: "follow-up", parts: [{ text: "Which train?", type: "text" }], role: "user" },
+    ],
     prompt: "Plan my trip.",
   })
   expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
