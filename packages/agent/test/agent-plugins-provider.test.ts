@@ -7,6 +7,7 @@ import type { HarnessEvent, Session } from "ai-harnesses"
 
 const harness = vi.hoisted(() => ({
   turns: [] as Array<(mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<HarnessEvent[]>>,
+  resumed: false,
   prompts: [] as string[],
   usage: [] as Array<Extract<HarnessEvent, { type: "terminal" }>["usage"]>,
 }))
@@ -23,7 +24,7 @@ vi.mock("ai-harnesses", () => ({
         capabilities: { steer: false },
         close,
         id: options.threadId,
-        resumed: false,
+        resumed: harness.resumed,
         async start(input) {
           harness.prompts.push(input.text)
           const events = await (harness.turns.shift() ?? (async () => [{ id: "answer", phase: "final", text: "Done.", type: "text" }]))(mcp)
@@ -63,6 +64,7 @@ let plugin: HookedPlugin | undefined
 
 beforeEach(() => {
   harness.turns.length = 0
+  harness.resumed = false
   harness.prompts.length = 0
   harness.usage.length = 0
 })
@@ -220,11 +222,13 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
   expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
 })
 
-it("counts a cumulative usage snapshot only once across Stop continuations", async () => {
+it.each([false, true])("counts cumulative usage once across Stop continuations (resumed %s)", async (resumed) => {
+  harness.resumed = resumed
   plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
-  for (const totalProcessedTokens of [10, 17]) {
+  const snapshots = resumed ? [{ usedTokens: 10, totalProcessedTokens: 100 }, { totalProcessedTokens: 107 }] : [{ totalProcessedTokens: 10 }, { totalProcessedTokens: 17 }]
+  for (const tokens of snapshots) {
     harness.turns.push(async () => [
-      { type: "usage", scope: "response", tokens: { totalProcessedTokens }, raw: { totalProcessedTokens } },
+      { type: "usage", scope: "response", tokens, raw: tokens },
       { type: "text", id: "answer", phase: "final", text: "Done." },
     ])
   }

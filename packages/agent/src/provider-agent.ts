@@ -2152,7 +2152,6 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
 }): StreamEvent {
   const partitionedUsage = event.scope === "response"
@@ -2291,7 +2290,7 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
     ? options.accumulator.inputTokens + options.accumulator.outputTokens
     : partitionedUsage && options.accumulator.observedPartition
       ? undefined
-      : partitionTotal ?? usedTokens ?? (options.resumed ? undefined : cumulativeTurnTokens)
+      : partitionTotal ?? usedTokens ?? cumulativeTurnTokens
   const includePartition = partitionedUsage ? accumulatedPartition : partitionTotal !== undefined
   const normalizedInputTokens = partitionedUsage ? options.accumulator.inputTokens : inputTokens
   const normalizedOutputTokens = partitionedUsage ? options.accumulator.outputTokens : outputTokens
@@ -2361,7 +2360,6 @@ function providerEvent(event: HarnessEvent, tools: AgentToolSet | undefined, opt
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
   toolTitles: Map<string, string>
 }): StreamEvent[] {
@@ -2648,7 +2646,7 @@ async function* runProvider<
       reasoningOutputTokensComplete: true,
       observedPartition: false,
     })
-    let usageAccumulator = newAccumulator(0)
+    let usageAccumulator = newAccumulator(resumed ? undefined : 0)
     if (effectiveSignal?.aborted) abort()
     else effectiveSignal?.addEventListener("abort", abort, { once: true })
     await Promise.race([traceAgentInputAttachments({
@@ -2692,7 +2690,6 @@ async function* runProvider<
         accumulator: usageAccumulator,
         model: options.model,
         provider: options.provider,
-        resumed,
         transport: gateway ? "gateway" : undefined,
         toolTitles,
       }).map(event => event.type === "usage" && gateway?.keyLabel
