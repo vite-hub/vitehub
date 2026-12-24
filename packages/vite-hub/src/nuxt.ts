@@ -1616,7 +1616,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     const index = transpile.length
     nuxt.hook?.("modules:done", () => {
       if (transpile[index] === "vite-hub")
-        transpile[index] = /(?:^|[\\/]node_modules[\\/])vite-hub(?:[\\/]|$)/
+        transpile[index] = /(?:^|[\\/]node_modules[\\/])vite-hub(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
     })
   }
 }
