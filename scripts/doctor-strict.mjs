@@ -10,6 +10,7 @@ const codemodInputApps = ["packages/codemods/examples/nuxt-safe-runtime-config"]
 const appRoots = globSync([
   "fixtures/tutorials/*/package.json",
   "packages/*/examples/*/package.json",
+  "packages/*/frameworks/package.json",
   "playground/*/package.json",
 ], { cwd: root }).map(dirname).filter(app => !codemodInputApps.includes(app)).sort()
 

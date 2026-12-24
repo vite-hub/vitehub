@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -15,11 +12,10 @@ import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { checkGlobCwd, globCwdPaths, seedGlobCwdStore } from "./glob-cwd-checks.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("Workspace glob cwd", () => {
@@ -59,8 +55,7 @@ describe("Workspace glob cwd", () => {
   })
 
   it("matches relative patterns in the local Store", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-glob-cwd-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-glob-cwd-")
     const store = createLocalWorkspaceStore(root)
     await seedGlobCwdStore(store)
     await checkGlobCwd(store)

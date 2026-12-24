@@ -7,7 +7,7 @@ import { join, posix, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { expect } from "vitest"
-import { parse as parseYaml } from "yaml"
+import { parseAllDocuments } from "yaml"
 
 import { featureIds } from "../../packages/internal/src/features.ts"
 import { packedWorkspacePackages } from "../../packages/internal/test-utils/published-types.ts"
@@ -396,7 +396,11 @@ export function workspaceConfig(specs: Record<string, string>, additionalOverrid
 
 export async function installApp(appDir: string, peers: "--strict-peer-dependencies" | "--no-strict-peer-dependencies") {
   await run("pnpm", ["install", "--no-hoist", peers], appDir)
-  const lockfile = parseYaml(await readFile(join(appDir, "pnpm-lock.yaml"), "utf8")) as { snapshots?: Record<string, { optional?: boolean }> }
+  await assertPackedLockfile(appDir)
+}
+
+export async function assertPackedLockfile(dir: string) {
+  const lockfile = parseAllDocuments(await readFile(join(dir, "pnpm-lock.yaml"), "utf8")).at(-1)!.toJS() as { snapshots?: Record<string, { optional?: boolean }> }
   const fromRegistry = Object.entries(lockfile.snapshots ?? {})
     .filter(([id, snapshot]) => /^(?:vite-hub|@vite-hub\/[^@]+)@\d/.test(id) && !snapshot.optional)
     .map(([id]) => id)

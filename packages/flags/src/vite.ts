@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
@@ -75,7 +76,8 @@ export function renderFlagsInstall(file: string, options: { imports: FlagsImport
       "const session = authDefinition && withAnonymousAuthorization(() => true, (_, { user }) => user ?? null, authDefinition)",
       "const readUser = session && (async (request) => {",
       "  const user = await session(request)",
-      "  return user instanceof Response ? null : user",
+      "  if (user instanceof Response) throw user",
+      "  return user",
       "})",
     ] : [],
     "export const flags = installFlags({",
@@ -127,16 +129,6 @@ interface FlagsDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: FlagsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: (context.serverDirs ?? serverDirs)?.slice() })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Flags in a ViteHub app: `server/flags.ts` default-exports `defineFlags()`. The plugin installs the flags at server
  * start, adds the route `<base>_vitehub/flags`, adds the Flags tables to the default Database, and writes
@@ -158,7 +150,8 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         const dirs = context.serverDirs ?? serverDirs
         if (!options.database || !usesFlags({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "flagsPostgresSchema" : "flagsSchema", module: imports.database },
           dialect,
@@ -183,14 +176,14 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
           return
         }
         if (!options.database) throw flagsErrors.FLAGS_DATABASE_OFF()
-        await mkdir(directory, { recursive: true })
         const route = join(directory, "route.mjs")
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(join(directory, "install.mjs"), renderFlagsInstall(file, { imports, auth: options.auth }))
-        await writeFile(route, renderFlagsRoute({ imports, auth: options.auth }))
-        await writeFile(plugin, "import { flags } from \"./install.mjs\"\nexport default app => flags.registerUserData(app)\n")
-        await writeFile(typesFile, renderFlagsTypes(typesFile, file, imports.types))
-        const { mount } = viteHubPageToolsBase(config)
+        await writeFileIfChanged(join(directory, "install.mjs"), renderFlagsInstall(file, { imports, auth: options.auth }))
+        await writeFileIfChanged(route, renderFlagsRoute({ imports, auth: options.auth }))
+        await writeFileIfChanged(plugin, "import { flags } from \"./install.mjs\"\nexport default app => flags.registerUserData(app)\n")
+        await writeFileIfChanged(typesFile, renderFlagsTypes(typesFile, file, imports.types))
+        const { base, mount } = viteHubPageToolsBase(config)
+        config.define = { ...config.define, __VITEHUB_APP_BASE_URL__: JSON.stringify(`${base}/`) }
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler: route, lazy: false, route: `${mount}${flagsRoute}/**` })
         kit.addHandler({ handler: route, lazy: false, route: `${mount}${flagsRoute}` })

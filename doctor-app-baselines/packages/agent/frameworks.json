@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "fingerprintScheme": 6,
+  "doctorVersion": "0.9.4",
+  "projectRoot": "../../../packages/agent/frameworks",
+  "diagnostics": [
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "react.tsx",
+      "fingerprint": "b5715685d5b15da02620906f695ef05382f842b6abb2d831e13998bec959060d"
+    },
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "svelte.svelte.ts",
+      "fingerprint": "fdd8fa1ce22913652e98e66a5c147847989d2445a4f2fa6783d47813c208b6d7"
+    }
+  ]
+}

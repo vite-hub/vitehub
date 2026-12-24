@@ -1248,6 +1248,16 @@
       "types": "./dist/logs/client.d.ts",
       "import": "./dist/logs/client.js",
       "default": "./dist/logs/client.js"
+    },
+    "./agent/react": {
+      "types": "./dist/agent/react.d.ts",
+      "import": "./dist/agent/react.js",
+      "default": "./dist/agent/react.js"
+    },
+    "./agent/svelte": {
+      "types": "./dist/agent/svelte.d.ts",
+      "import": "./dist/agent/svelte.js",
+      "default": "./dist/agent/svelte.js"
     }
   },
   "scripts": {
@@ -1466,7 +1476,11 @@
     "posthog-node": "^6.0.6",
     "vite": "catalog:vite-compat",
     "vite-doctor": "*",
-    "vue": "catalog:vue-compat"
+    "vue": "catalog:vue-compat",
+    "@ai-sdk/react": "^4.0.194",
+    "@ai-sdk/svelte": "^5.0.194",
+    "react": "^18 || ~19.0.1 || ~19.1.2 || ^19.2.1",
+    "svelte": "^5.31.0"
   },
   "peerDependenciesMeta": {
     "@ai-sdk/mcp": {
@@ -1671,6 +1685,18 @@
       "optional": true
     },
     "vue": {
+      "optional": true
+    },
+    "@ai-sdk/react": {
+      "optional": true
+    },
+    "@ai-sdk/svelte": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "svelte": {
       "optional": true
     }
   },

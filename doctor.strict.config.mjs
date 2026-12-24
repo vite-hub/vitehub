@@ -15,6 +15,8 @@ export default {
     "docs/**",
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
     "packages/flags/examples/nuxt/**",
+    "packages/agent/frameworks/**",
+    "packages/ui/frameworks/**",
     "packages/docs/playground/**",
     "playground/chatgpt/**",
     "playground/docs/**",

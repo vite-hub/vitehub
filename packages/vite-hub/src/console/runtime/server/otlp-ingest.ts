@@ -13,7 +13,7 @@ import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { isConsoleDevelopmentBuild } from "./development.ts"
-import { loadConsoleInvocations } from "./invocations.ts"
+import { isEmptyConsoleJournal, loadConsoleInvocations } from "./invocations.ts"
 import { isConsoleLoopbackRequest } from "./loopback.ts"
 
 import type { AgentTelemetryContentOptions } from "@vite-hub/agent"
@@ -122,7 +122,9 @@ export function createOtlpIngestHandler(options: OtlpIngestHandlerOptions = {}):
       catch {
         return failure(400, "The OTLP body is not valid JSON.")
       }
-      const result = await ingestOtlpTraces(await loadConsoleInvocations(), payload, { content: options.content, maxSpans: options.maxSpans })
+      const journal = await loadConsoleInvocations()
+      if (isEmptyConsoleJournal(journal)) return failure(409, "The Agent Invocation journal is disabled.")
+      const result = await ingestOtlpTraces(journal, payload, { content: options.content, maxSpans: options.maxSpans })
       if (!result.ok) return failure(result.code === "too-many-spans" || result.code === "payload-too-large" ? 413 : 400, result.message)
       return reply(200, result.rejectedSpans ? { partialSuccess: { errorMessage: "Some spans were not valid.", rejectedSpans: String(result.rejectedSpans) } } : {})
     },
