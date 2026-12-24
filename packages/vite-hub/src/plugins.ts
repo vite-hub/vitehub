@@ -990,10 +990,9 @@ function deploymentNitroModule(
   return async (nitro: {
     hooks: {
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
-        & ((name: "build:before", callback: () => void) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
       beforeEach: (callback: (event: { name: string }) => void) => void
-      hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
+      hookOnce: (name: "compiled" | "build:before", callback: () => Promise<void> | void) => () => void
     }
     logger: { warn(message: string): void }
     options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, publicDir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
@@ -1017,12 +1016,18 @@ function deploymentNitroModule(
       }
       const generated = nitro.options.cloudflare.deployConfig !== false && !isDeployCommandOwned() ? deployCommand() : undefined
       if (generated) nitro.options.commands.deploy = generated
-      nitro.hooks.hook("build:before", () => {
-        const { output, rootDir } = nitro.options
-        if (!isPathInside(output.publicDir, output.serverDir)) return
-        const dir = resolve(rootDir, plan.output.directory)
-        nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
-        if (generated && nitro.options.commands.deploy === generated && nitro.options.cloudflare?.deployConfig !== false) nitro.options.commands.deploy = deployCommand()
+      let removeLayout: (() => void) | undefined
+      nitro.hooks.beforeEach(({ name }) => {
+        if (name !== "build:before") return
+        removeLayout?.()
+        removeLayout = nitro.hooks.hookOnce("build:before", () => {
+          const { output, rootDir } = nitro.options
+          if (isPathInside(output.publicDir, output.serverDir)) {
+            const dir = resolve(rootDir, plan.output.directory)
+            nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
+          }
+          if (generated && nitro.options.commands.deploy === generated && nitro.options.cloudflare?.deployConfig !== false) nitro.options.commands.deploy = deployCommand()
+        })
       })
     }
     let serverPackages: DenoServerPackages | undefined

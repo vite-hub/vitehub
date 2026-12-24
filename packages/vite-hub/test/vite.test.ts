@@ -1718,7 +1718,7 @@ describe("vitehub", () => {
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
     const nitro = {
-      hooks: { beforeEach: vi.fn(), hook: vi.fn() },
+      hooks: { beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
       options: {
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
@@ -1732,9 +1732,22 @@ describe("vitehub", () => {
     return { commands: nitro.options.commands, modules: nitroConfig.modules, nitro }
   }
 
-  function runBuildBefore(nitro: { hooks: { hook: ReturnType<typeof vi.fn> } }) {
-    for (const [name, callback] of nitro.hooks.hook.mock.calls) if (name === "build:before") callback()
+  function runBuildBefore(nitro: Awaited<ReturnType<typeof cloudflareCommands>>["nitro"]) {
+    const { beforeEach, hook, hookOnce } = nitro.hooks
+    for (const [callback] of beforeEach.mock.calls) callback({ name: "build:before" })
+    for (const [name, callback] of [...hook.mock.calls, ...hookOnce.mock.calls]) if (name === "build:before") callback()
   }
+
+  it("uses the final Wrangler path when a later hook separates the Cloudflare folders", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/build", publicDir: "/app/build/public", serverDir: "/app/build/worker" }
+    })
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./worker/wrangler.json")
+  })
 
   it("updates the Sandbox deploy command when the Cloudflare server starts inside the public folder", async () => {
     const { nitro } = await cloudflareCommands(
@@ -1753,7 +1766,9 @@ describe("vitehub", () => {
 
   it("moves a Cloudflare server folder that another plugin put inside the public folder to the standard layout", async () => {
     const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
-    nitro.options.output = { dir: "/app/dist", publicDir: "/app/dist", serverDir: "/app/dist/_worker.js" }
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/dist", publicDir: "/app/dist", serverDir: "/app/dist/_worker.js" }
+    })
 
     runBuildBefore(nitro)
 
