@@ -120,7 +120,7 @@ import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { stageClaudePlugins } from "./internal/claude-plugin.ts"
+import { stageClaudePlugins, validateClaudePluginArgs } from "./internal/claude-plugin.ts"
 
 export interface ProviderAgentAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -3082,7 +3082,8 @@ async function startProviderDriver<
       if (!plugin) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNKNOWN({ driver: "claudeCodeDriver", plugin: key })
       return plugin
     })
-    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"))
+    const callerArgs = options.providerSettings?.launchArgs
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), typeof callerArgs === "string" ? shellArgTokens(callerArgs) : [], state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
     state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
     claudePluginArgs = staged.launchArgs
   }
@@ -3135,6 +3136,7 @@ async function startProviderDriver<
       throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
     }
     const requiredEnvironment = Object.freeze([
+      ...(claudePluginArgs ? ["CLAUDE_CONFIG_DIR"] : []),
       "VITEHUB_BROWSER_ACTIVE",
       ...(state.codexCredentialHome || emulatedCodexHome || isolatedCodexHome ? ["CODEX_HOME"] : []),
       ...(isolatedHome ? ["HOME"] : []),
@@ -3154,6 +3156,7 @@ async function startProviderDriver<
       Promise.resolve(resolveRuntimeValue(options.launch, launchContext)),
       effectiveSignal,
     ))
+    if (claudePluginArgs) validateClaudePluginArgs(launch.args)
     if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: effectiveSignal })), effectiveSignal)
     effectiveSignal?.throwIfAborted()
     state.providerLaunchDiagnosticSecrets = providerLaunchSecretValues(launch)

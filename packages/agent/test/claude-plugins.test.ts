@@ -8,7 +8,7 @@ import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { agentPlugins } from "../src/capabilities.ts"
+import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 import { claudeCodeDriver, codexDriver, fallbackDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
@@ -92,6 +92,17 @@ describe("stageClaudePlugins()", () => {
     staged = await stageClaudePlugins([plugin], join(scratch, "stage"))
     wrapper = join(scratch, "stage/plugins/release")
     hooks = JSON.parse(await readFile(join(wrapper, ".claude-plugin/hooks.json"), "utf8")).hooks
+  })
+
+  it("rejects extra plugin directories for primary and auxiliary launches", async () => {
+    await expect(stageClaudePlugins([plugin], scratch, ["--plugin-dir", "/extra"])).rejects.toThrow("--plugin-dir")
+    await expect(stageClaudePlugins([], scratch, ["--plugin-dir=/extra"])).rejects.toThrow("--plugin-dir")
+    for (const selected of [[plugin], []]) {
+      await expect(stageClaudePlugins(selected, scratch, ["--plugin-url=https://example.com/plugin"])).rejects.toThrow("--plugin-url")
+      await expect(stageClaudePlugins(selected, scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
+    }
+    const auxiliary = await stageClaudePlugins([], join(scratch, "auxiliary"), ["--verbose"])
+    expect(auxiliary.launchArgs).toBe(`--settings ${JSON.stringify(join(scratch, "auxiliary/settings.json"))}`)
   })
 
   it("writes a native manifest that points at generated MCP and hooks files, and the valid Skills", async () => {
@@ -206,6 +217,10 @@ describe("claudeCodeDriver({ plugins })", () => {
     })
     try {
       expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native })])
+      if (native) {
+        await stageClaudePlugins(getLoadedPlugins(context), join(scratch, "resolved"))
+        expect(getPluginReports(resolved.input)).toContainEqual(expect.objectContaining({ code: "mcp.server-invalid", plugin: "release" }))
+      }
       await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(!native)
       expect(Object.keys(resolved.tools ?? {}).filter(tool => tool.startsWith("plugin_"))).toEqual([])
     }

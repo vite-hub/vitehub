@@ -18,6 +18,7 @@ import { dirname, join } from "node:path"
 
 import { expandPluginArgs, expandStdioServer, resolveContainedPath } from "@vite-hub/internal/agent-plugins"
 
+import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { resolvePluginCommand } from "./plugin-stdio-transport.ts"
 import { shellQuote } from "./pull-request-checkout.ts"
 
@@ -52,8 +53,15 @@ export interface StagedClaudePlugins {
 
 const toolEvents: ReadonlySet<PluginHookEvent> = new Set(["PreToolUse", "PostToolUse"])
 
+export function validateClaudePluginArgs(callerArgs: readonly string[] = [], environmentPluginDirs?: string) {
+  if (environmentPluginDirs || callerArgs.some(arg => /^--plugin-(?:dir|url)(?:=|$)/.test(arg))) {
+    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-url and CLAUDE_CODE_PLUGIN_DIRS. Select plugins with the plugins option." })
+  }
+}
+
 /** Stage the wrappers of `plugins` under `directory`, which must be private to the Invocation. */
-export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], directory: string): Promise<StagedClaudePlugins> {
+export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], directory: string, callerArgs: readonly string[] = [], environmentPluginDirs?: string): Promise<StagedClaudePlugins> {
+  validateClaudePluginArgs(callerArgs, environmentPluginDirs)
   const shim = join(directory, "vitehub-claude-plugin-shim.mjs")
   const configDir = join(directory, "config")
   const settings = join(directory, "settings.json")
@@ -75,8 +83,10 @@ async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Pro
   const directories = { root: plugin.root, data: await realpath(plugin.data) }
   const processes: ShimProcess[] = []
   const shimArgs = (mode: "hook" | "mcp", spec: ShimProcess) => [shim, mode, processesFile, String(processes.push(spec) - 1)]
-  const report = (code: string, message: string, path: Array<string | number>) => {
-    plugin.reports.push({ code, message, path })
+  const report = async (code: string, message: string, path: Array<string | number>) => {
+    const entry = { code, message, path }
+    plugin.reports.push(entry)
+    await plugin.publishReport?.(entry)
   }
 
   for (const skill of plugin.skills) {
@@ -91,7 +101,7 @@ async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Pro
   for (const [name, server] of Object.entries(plugin.mcp?.servers ?? {})) {
     const entry = await nativeMcpServer(server, directories, spec => ({ command: process.execPath, args: shimArgs("mcp", spec) }))
     if (entry) mcpServers.push([name, entry])
-    else report("mcp.server-invalid", `MCP server "${name}" has a command or cwd that resolves outside its base directory. Claude Code does not get it.`, ["mcpServers", name])
+    else await report("mcp.server-invalid", `MCP server "${name}" has a command or cwd that resolves outside its base directory. Claude Code does not get it.`, ["mcpServers", name])
   }
 
   const hooks: Array<[string, unknown]> = []
@@ -102,7 +112,7 @@ async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Pro
     for (const [index, handler] of handlers.entries()) {
       const command = await resolvePluginCommand(handler.command, plugin.root, realpath)
       if (!command) {
-        report("hooks.handler-invalid", `The command of handler ${index} of ${event} resolves outside the plugin root. Claude Code does not get it.`, ["hooks", event, index])
+        await report("hooks.handler-invalid", `The command of handler ${index} of ${event} resolves outside the plugin root. Claude Code does not get it.`, ["hooks", event, index])
         continue
       }
       const args = shimArgs("hook", { args: expandPluginArgs(handler.args, directories), command, cwd: plugin.root, data: directories.data, env: {}, event, root: plugin.root })

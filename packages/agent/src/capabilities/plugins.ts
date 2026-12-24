@@ -137,7 +137,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
       const native = nativePluginKeys(context.agentDriver)
-      const plugins = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
+      const plugins: LoadedPlugin[] = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
         if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
           throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
         }
@@ -181,7 +181,14 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         await refreshInspection()
       })
       if (hooks) setPluginHooks(context.context, hooks)
-      if (hooks || reports.length) {
+      const nativePlugins = plugins.filter(plugin => plugin.native)
+      for (const plugin of nativePlugins) {
+        plugin.publishReport = async (report) => {
+          published.push({ ...report, plugin: plugin.key })
+          await refreshInspection()
+        }
+      }
+      if (hooks || reports.length || nativePlugins.length) {
         context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: published } })
       }
       await refreshInspection()
