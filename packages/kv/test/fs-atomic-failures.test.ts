@@ -1,10 +1,9 @@
 import { promises } from "node:fs"
-import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import createFsLiteKVDriver from "../src/runtime/fs-lite.ts"
+import { openFsLiteDriver, tempDir } from "./fixtures/setup.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
@@ -18,16 +17,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 let base: string
 beforeEach(async () => {
-  base = await promises.mkdtemp(join(tmpdir(), "vitehub-kv-fs-atomic-"))
+  base = await tempDir("vitehub-kv-fs-atomic-")
 })
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
-  await promises.rm(base, { force: true, recursive: true })
 })
 
 it("does not publish a hashed claim when writing its key record fails", async () => {
-  const driver = await createFsLiteKVDriver({ driver: "fs-lite", base })
+  const driver = await openFsLiteDriver(base)
   const key = "x".repeat(512)
   const records = join(base, ".unstorage-tmp-vitehub-flat-v1", "keys")
   await promises.writeFile(records, "blocks key record writes")
@@ -39,7 +37,7 @@ it("does not publish a hashed claim when writing its key record fails", async ()
 })
 
 it.each(["getAndDeleteItem", "deleteIfEqualsItem"] as const)("%s rejects a failed unlink and keeps the expiry", async (operation) => {
-  const driver = await createFsLiteKVDriver({ driver: "fs-lite", base })
+  const driver = await openFsLiteDriver(base)
   await driver.setItem?.("ticket", "single-use", { ttl: 10 })
   const failure = Object.assign(new Error("Cannot delete value"), { code: "EACCES" })
   const unlink = promises.unlink
@@ -59,7 +57,7 @@ it.each(["getAndDeleteItem", "deleteIfEqualsItem"] as const)("%s rejects a faile
 })
 
 it.each([true, false])("increment leaves no partial counter after a failed write (live key: %s)", async (live) => {
-  const driver = await createFsLiteKVDriver({ driver: "fs-lite", base })
+  const driver = await openFsLiteDriver(base)
   if (live) await driver.setItem?.("counter", "9", { ttl: 10 })
   const failure = Object.assign(new Error("File too large"), { code: "EFBIG" })
   const writeFile = promises.writeFile

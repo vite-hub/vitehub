@@ -5,6 +5,7 @@ import { invariant } from "./invariant.ts"
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -37,6 +38,7 @@ const unkeyedFeatures = [
   "cms",
   "content",
   "device",
+  "flags",
   "forge",
   "forms",
   "gateways",
@@ -237,6 +239,15 @@ export default defineAgent({
     packages: ["@vite-hub/agent"],
     summary: "Agents in `server/agents/` with tools, Capabilities, channels, and invocations.",
     title: "Agent",
+  },
+  analytics: {
+    docs: "/docs/analytics",
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
+    packages: ["@vite-hub/analytics"],
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    title: "Analytics",
   },
   auth: {
     docs: "/docs/auth",
@@ -474,6 +485,33 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     hosts: everywhere("nitro", "Nitro"),
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
+  },
+  flags: {
+    definition: {
+      conflicts: () => sourceFiles("server/flags"),
+      dir: "server",
+      file: () => "server/flags.ts",
+      named: false,
+      template: () => `import { defineFlags } from "vite-hub/flags"
+
+export default defineFlags({
+  newEditor: {
+    description: "The new editor.",
+    default: false,
+    public: true,
+    userChoice: true,
+  },
+})
+`,
+    },
+    docs: "/docs/flags",
+    discovery: { entries: ["flags.ts", "flags.mts", "flags.js", "flags.mjs"] },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Flags tables, then change a flag with `vitehub flags set newEditor true`."],
+    packages: ["@vite-hub/flags"],
+    summary: "Feature flags in `server/flags.ts` with rules and user choices that change with no deploy.",
+    title: "Flags",
   },
   forge: {
     docs: "/docs/forge",

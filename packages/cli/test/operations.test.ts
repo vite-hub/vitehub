@@ -506,7 +506,7 @@ describe("generated operation commands", () => {
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true, projects: [{ ...app, url: "https://other.example.com" }] })
         expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/reports.list")
         expect(new Headers(init?.headers).has("authorization")).toBe(false)
-        return Response.json({ failure: { code: "CONSOLE_SIGNATURE_REQUIRED", why: "Sign the request.", status: 401 }, ok: false }, { status: 401 })
+        return operationRpcResponse(url, { failure: { code: "CONSOLE_SIGNATURE_REQUIRED", why: "Sign the request.", status: 401 }, ok: false })
       })
       const direct = await run(["reports", "list", "acme", "--url", "https://app.example.com"], { env, fetch: unknown })
       expect(direct.code).toBe(1)
@@ -687,7 +687,7 @@ describe("generated operation commands", () => {
 
     it("names the fix when the app refuses the signature", async () => {
       const { privateKey } = await createConsoleKeyPair()
-      const fetch = vi.fn(async () => Response.json({ failure: { code: "CONSOLE_KEY_UNKNOWN", fix: "Set the VITEHUB_CONSOLE_KEY_<NAME> line on the app.", why: "This app has no `VITEHUB_CONSOLE_KEY_CI`.", status: 401 }, ok: false }, { status: 401 }))
+      const fetch = vi.fn(async (url: string | URL | Request) => operationRpcResponse(url, { failure: { code: "CONSOLE_KEY_UNKNOWN", fix: "Set the VITEHUB_CONSOLE_KEY_<NAME> line on the app.", why: "This app has no `VITEHUB_CONSOLE_KEY_CI`.", status: 401 }, ok: false }))
       const result = await runTrigger({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: privateKey }, fetch)
       expect(result.code).toBe(1)
       expect(result.failure).toMatchObject({ code: "CONSOLE_KEY_UNKNOWN", fix: "Set the VITEHUB_CONSOLE_KEY_<NAME> line on the app.", why: "This app has no `VITEHUB_CONSOLE_KEY_CI`." })

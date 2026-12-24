@@ -480,7 +480,7 @@ function checkFailed(deployed: SetupDeployOutput, host: DeployHost, previous: Pr
 }
 
 export const deployCommand: ViteHubCliCommand = {
-  description: "Create the missing host resources, build the app for a linked host, check its env, and deploy it with your local login. --host picks the host. Pushes the checkout folders of vitehub.lock.",
+  description: "Deploy the app to a linked host with your local login. It first creates the missing host resources, builds the app, and checks its env. --host picks the host. Pushes the checkout folders of vitehub.lock.",
   name: "deploy",
   run: async (args, context) => {
     const json = args.includes("--json")

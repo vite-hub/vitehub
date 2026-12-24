@@ -63,6 +63,12 @@ export function formatInstallCommand(command: string, args: readonly string[]): 
   return [command, ...args].map(formatInstallArgument).join(" ")
 }
 
+/** The command that runs the app's own `vitehub` binary, such as `pnpm exec vitehub status`. A new user has no global `vitehub`. */
+export function vitehubCommand(packageManager: SetupPackageManager, args: string): string {
+  const runner = packageManager === "npm" ? "npx" : packageManager === "bun" ? "bunx" : `${packageManager} exec`
+  return `${runner} vitehub ${args}`
+}
+
 export function installCommand(packageManager: SetupPackageManager, prod: readonly string[], dev: readonly string[]): string | undefined {
   const commands = [
     ...(prod.length ? [formatInstallCommand(packageManager, installArgs(packageManager, prod, false))] : []),

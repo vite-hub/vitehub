@@ -2,7 +2,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { shellQuote } from "@vite-hub/internal/shell-quote"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export interface PullRequestCheckoutPlan {
   baseRef?: string
