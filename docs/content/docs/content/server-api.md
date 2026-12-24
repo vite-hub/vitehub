@@ -170,7 +170,7 @@ export default defineEventHandler(async (event) => {
 | `posts.restore(id, options?)` | Saves a document from `trash()` as the new draft, from its last draft revision, and drops its record. Throws `CONTENT_NOT_IN_TRASH` when the id is not listed, such as when it was saved again. |
 | `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
 | `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
-| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. In a tenant, each document of a collection with `tenants: 'override'` also has `origin` and `hidden`, and a base document has `base: { digest, changed }`. |
+| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. In a tenant, each document of a collection with `tenants: 'override'` also has `origin` and `hidden`, and a base document has `base: { digest, changed }`. `origin` and `base` describe the draft; pass `{ ref: 'published' }` for the published version. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
 | `posts.routable`, `posts.seo` | Whether documents have a [`url`](/docs/content/seo#document-urls), and the name of the `seo()` field, if any. |

@@ -213,7 +213,7 @@ const list = defineOperation({
     const options: ContentListOptions = { limit: input.limit ?? 50, ref: selectedRef }
     if (input.search !== undefined) options.search = input.search
     if (input.cursor !== undefined) options.cursor = input.cursor
-    const statuses = await statusesOf(collection)
+    const statuses = await statusesOf(collection, { ref: selectedRef })
     const byId = new Map(statuses.map(status => [status.id, status]))
     const readable = await access.readable(collection.name, byId.keys())
     if (!readable.size) return { collection: collection.name, items: [], ref: selectedRef, total: 0 }
@@ -341,7 +341,7 @@ const show = defineOperation({
     const { content, access, collection, id } = await openDocument(ctx, input, "show", "read-draft")
     const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
     const selectedRef = input.ref ?? "draft"
-    const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
+    const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id, { ref: selectedRef })])
     const status = state && await readableRename(state, canRead)
     if (!raw) {
       if (!input.create || selectedRef !== "draft") throw notFound(collection.name, id)
@@ -646,7 +646,7 @@ const publish = defineOperation({
         const locales = collection.kind === "documents" && !input.sourceOnly ? collection.locales ?? [undefined] : [undefined]
         const ids = input.ids === undefined ? undefined : await access.readable(collection.name, input.ids)
         const statuses = (await Promise.all(locales.map(async (locale) => {
-          if (!ids) return await statusesOf(collection, locale)
+          if (!ids) return await statusesOf(collection, locale === undefined ? {} : { locale })
           const entries = await Promise.all([...ids].map(id => collection.kind === "documents" && locale !== undefined ? collection.status(id, { locale }) : collection.status(id)))
           return entries.filter(entry => entry !== null)
         }))).flat()

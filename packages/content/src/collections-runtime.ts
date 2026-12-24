@@ -368,6 +368,8 @@ export type ContentRebaseResult<TData = Record<string, unknown>> = { document: C
 export interface ContentStatusOptions {
   /** The locale to compare in a collection with `locales`. Defaults to the source locale. */
   locale?: string
+  /** The version that `origin` and `base` describe. Defaults to the draft, or the published version of a document deleted on the draft. */
+  ref?: "draft" | "published"
 }
 
 /** The document that an app path shows. */
@@ -533,7 +535,7 @@ export interface ContentSingleton<TFields extends ContentFields = ContentFields>
   /** Drop the trash record of the document. Throws `CONTENT_NOT_IN_TRASH`. */
   purge(id?: string): Promise<void>
   /** Compare the document on `draft` and `published`. Null when it exists on neither. */
-  status(id?: string): Promise<ContentDocumentStatus | null>
+  status(id?: string, options?: Pick<ContentStatusOptions, "ref">): Promise<ContentDocumentStatus | null>
 }
 
 /** A collection or a singleton from `defineContent({ collections })`. Narrow it with `kind`. */
@@ -1965,8 +1967,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     function status(options?: ContentStatusOptions): Promise<ContentDocumentStatus[]>
     async function status(first?: string | ContentStatusOptions, second?: ContentStatusOptions): Promise<ContentDocumentStatus | ContentDocumentStatus[] | null> {
       const id = typeof first === "string" ? first : undefined
-      const statusOptions: unknown = id === undefined ? first : second
-      const locale = localeOf(statusOptions !== null && Object(statusOptions) === statusOptions ? Reflect.get(Object(statusOptions), "locale") : undefined)
+      const statusOptions: { locale?: unknown, ref?: unknown } = Object(id === undefined ? first : second)
+      const locale = localeOf(statusOptions.locale)
       if (id !== undefined) pathFor(id, locale)
       const [draft, published, scheduled, pending] = await Promise.all([
         refState("draft"),
@@ -2036,13 +2038,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (from !== undefined) status.renamedFrom = from
         const to = renamedTo.get(documentId)
         if (to !== undefined) status.renamedTo = to
-        const overlay = overridable ? draft.opened?.overlay : undefined
+        const overlay = overridable ? ((statusOptions.ref ?? (draftDigest === null && publishedDigest !== null ? "published" : "draft")) === "published" ? published : draft).opened?.overlay : undefined
         if (overlay) {
-          const overridden = overlay.own?.files.has(path) || published.opened?.overlay?.own?.files.has(path)
-          status.origin = !overlay.base.files.has(path) ? "own" : overridden ? "override" : "base"
+          status.origin = !overlay.base.files.has(path) ? "own" : overlay.own?.files.has(path) ? "override" : "base"
           status.hidden = hiddenEntries.has(documentId)
           const current = overlay.base.files.get(path)
-          const recorded = ownDraft?.metadata?.get(path)?.base
+          const recorded = (statusOptions.ref === "published" ? overlay.own : ownDraft)?.metadata?.get(path)?.base
           const digest = typeof recorded === "string" ? recorded : current
           if (current !== undefined && digest !== undefined) status.base = { digest, changed: digest !== current }
         }
@@ -2115,7 +2116,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           pathFor(documentId === undefined ? id : documentId)
           await purge(id)
         },
-        status: (documentId?: string) => status(documentId === undefined ? id : documentId),
+        status: (documentId?: string, statusOptions?: Pick<ContentStatusOptions, "ref">) => status(documentId === undefined ? id : documentId, statusOptions),
       }
       collection = singleton
     }

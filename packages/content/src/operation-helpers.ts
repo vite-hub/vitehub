@@ -6,7 +6,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
 
 import type { OperationActor, OperationRunContext } from "@vite-hub/internal/operations"
-import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
+import type { AnyContentCollection, ContentDocumentStatus, ContentStatusOptions, ContentWriteOptions } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
 import type { ContentDevSaveResult } from "./results.ts"
@@ -164,9 +164,9 @@ export function metadata(ctx: OperationRunContext): Record<string, unknown> {
   }
 }
 
-export async function statusesOf(collection: AnyContentCollection, locale?: string): Promise<ContentDocumentStatus[]> {
-  if (collection.kind === "documents") return await collection.status(locale === undefined ? {} : { locale })
-  const status = await collection.status()
+export async function statusesOf(collection: AnyContentCollection, options: ContentStatusOptions = {}): Promise<ContentDocumentStatus[]> {
+  if (collection.kind === "documents") return await collection.status(options)
+  const status = await collection.status(undefined, options)
   return status ? [status] : []
 }
 

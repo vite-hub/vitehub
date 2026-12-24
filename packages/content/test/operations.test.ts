@@ -264,6 +264,10 @@ it("reverts, rebases, and hides a base document for the tenant of the request", 
 
   await a.save("about", { data: { title: "About a, again", summary: "New summary" } })
   await base.save("about", { data: { title: "Base about, new", summary: "New summary" } })
+  expect(await run("list", { collection: "pages", ref: "published" })).toMatchObject({ ok: true, output: { items: [
+    { id: "about", origin: "base" },
+    { id: "contact", origin: "base" },
+  ] } })
   await content.base.publish()
   const clashing = (await base.get("about"))!.digest
   expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { base: clashing, collection: "pages", conflicts: [{ field: "title" }], id: "about" } })
@@ -272,7 +276,10 @@ it("reverts, rebases, and hides a base document for the tenant of the request", 
   expect(await run("save", { collection: "pages", id: "about", ifBaseDigest: clashing, text: kept!.text })).toMatchObject({ ok: true })
   expect((await a.status("about"))?.base).toEqual({ digest: clashing, changed: false })
 
+  await content.tenant("a").publish()
   expect(await run("revert", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { id: "about" } })
+  expect(await run("show", { collection: "pages", id: "about" })).toMatchObject({ ok: true, output: { status: { state: "changed", origin: "base" } } })
+  expect(await run("show", { collection: "pages", id: "about", ref: "published" })).toMatchObject({ ok: true, output: { status: { state: "changed", origin: "override" } } })
   expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")
   expect(await run("revert", { collection: "pages", id: "team" })).toMatchObject({ ok: false, failure: { code: "CONTENT_OVERRIDE_BASE_MISSING", status: 404 } })
 
