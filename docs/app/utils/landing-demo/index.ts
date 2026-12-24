@@ -33,6 +33,7 @@ import rateLimit from "./specs/rate-limit";
 import realtime from "./specs/realtime";
 import sandbox from "./specs/sandbox";
 import schedule from "./specs/schedule";
+import search from "./specs/search";
 import shell from "./specs/shell";
 import source from "./specs/source";
 import sync from "./specs/sync";
@@ -76,6 +77,7 @@ export const landingDemos = {
   realtime,
   sandbox,
   schedule,
+  search,
   shell,
   source,
   sync,

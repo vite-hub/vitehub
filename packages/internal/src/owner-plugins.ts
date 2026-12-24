@@ -47,6 +47,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubRealtime: { sources: ["@vite-hub/realtime/vite"], key: "realtime", form: "feature" },
   hubSandboxTask: { sources: ["@vite-hub/sandbox/task/vite"], key: "sandbox", nested: "tasks", form: "object" },
   hubSchedule: { sources: ["@vite-hub/schedule/vite"], key: "schedule", form: "feature" },
+  hubSearch: { sources: ["@vite-hub/search/vite"] },
   hubSource: { sources: ["@vite-hub/source/vite", "vite-hub/source/vite"] },
   hubSync: { sources: ["@vite-hub/sync/vite"] },
   hubWebhooks: { sources: ["@vite-hub/webhooks/vite"] },

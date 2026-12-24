@@ -34,6 +34,7 @@ export const viteHubServerImports = {
   realtime: { "vite-hub/realtime": ["defineRealtime", "useRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable"] },
   sandbox: { "vite-hub/sandbox/task": ["useSandboxTask"] },
   schedule: { "vite-hub/schedule": ["useSchedule"] },
+  search: { "vite-hub/search": ["useSearch"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },
   workflow: { "vite-hub/workflow": ["useWorkflow"] },

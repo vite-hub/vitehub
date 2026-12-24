@@ -99,6 +99,8 @@ export interface ViteHubConsoleOperationAction {
   when?: Readonly<Record<string, readonly string[]>>
   /** Ask this question before the call. `{path}` takes a value from the item. */
   confirm?: string
+  /** Pass each `next` as `cursor` until the operation returns no `next`, then reload the list. */
+  resume?: true
 }
 
 /** A chip above the list. Choosing it merges `input` into the operation input. The first chip is the default. */

@@ -59,6 +59,7 @@ export const optionalFeaturePackages = {
   "realtime": features.realtime.packages,
   "sandbox": features.sandbox.packages,
   "schedule": features.schedule.packages,
+  "search": features.search.packages,
   "shell": features.shell.packages,
   "sync": features.sync.packages,
   "ui": ["@vite-hub/ui"],
