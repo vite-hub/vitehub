@@ -81,7 +81,7 @@ async function summaryWithUsage(
   summary: AgentInvocationSummary,
 ): Promise<ConsoleInvocationSummary> {
   const observationNames = ["agent.invocation.finish"]
-  if (summary.origin === "otlp") observationNames.push("agent.model.call.finish", "agent.model.call.error")
+  if (summary.origin === "otlp") observationNames.push("agent.model.call.finish", "agent.model.call.error", "agent.usage.recorded")
   if (summary.status === "cancelled") observationNames.push("agent.invocation.cancelled")
   if (summary.status === "failed") observationNames.push("agent.invocation.error")
   const invocation = await invocations.get(summary.id, { observationNames })

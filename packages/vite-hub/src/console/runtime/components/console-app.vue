@@ -218,6 +218,7 @@ async function openSessionsFromUsage(): Promise<void> {
   sessionsOpen.value = true;
 }
 
+const sessionScope = ref(initialAgentParam || undefined);
 const list = useAgentInvocations({
   baseURL: props.apiBase,
   immediate: pageVisible.value && !isUsageRoute.value,
@@ -227,7 +228,7 @@ const list = useAgentInvocations({
   watch: false,
   query: computed(() => {
     const query: { agent?: string; capability?: string; limit: number; triggeredBy?: string } = { limit: 50 };
-    if (selectedAgentName.value) query.agent = selectedAgentName.value;
+    if (sessionScope.value) query.agent = sessionScope.value;
     if (selectedCapabilityId.value) query.capability = selectedCapabilityId.value;
     if (selectedTriggeredBy.value) query.triggeredBy = selectedTriggeredBy.value;
     return query;
@@ -238,7 +239,7 @@ const selectedSummary = computed(() =>
 );
 const deletedInvocations = createConsoleInvocationDeletion();
 const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
-const firstMatchingInvocation = computed(() => list.invocations.value.find(item => matchesOrigin(item.origin) && !deletedInvocations.has(item.id)));
+const firstMatchingInvocation = computed(() => list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id)));
 const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);
 const bootstrapNames = computed(() => {
   const first = firstMatchingInvocation.value;
@@ -589,10 +590,8 @@ function observedConfiguration(
 }
 
 function agentsLocation(invocation?: string) {
-  return {
-    name: resolveConsoleRouteName(route.name, "vitehub-console-agents"),
-    query: { ...keptSessionQuery({ closeDetails: !invocation }), invocation },
-  };
+  const name = resolveConsoleRouteName(route.name, "vitehub-console-agents");
+  return { name, query: { ...keptSessionQuery({ closeDetails: !invocation }), invocation } };
 }
 
 async function selectInvocation(
@@ -602,6 +601,7 @@ async function selectInvocation(
   if (!agentName && invocation.origin !== "otlp") return;
   sessionsOpen.value = false;
   if (!agentName) {
+    sessionScope.value = undefined;
     await router.push(agentsLocation(invocation.id));
     return;
   }
@@ -664,7 +664,9 @@ async function startNewChat(): Promise<void> {
 }
 
 async function selectAgent(name: string): Promise<void> {
-  if (name === selectedAgentName.value) return;
+  if (name === sessionScope.value && name === selectedAgentName.value) return;
+  sessionScope.value = name;
+  scheduleInvocationListRefresh();
   newChatAgentName.value = undefined;
   updateSelectedAgentName(name);
   selectedInvocationId.value = undefined;
@@ -903,11 +905,12 @@ watch(
       initialBootstrapPending.value = false;
     }
     if (unscopedInvocation.value) {
+      sessionScope.value = undefined;
       selectedAgentName.value = undefined;
       selectedInvocationId.value = unscopedInvocation.value;
       return;
     }
-    if (!requestedAgent && !agentName) {
+    if (!requestedInvocation && !sessionScope.value && !newChatAgentName.value) {
       if (!firstInvocation) return;
       if (!firstInvocation.agentName) {
         if (firstInvocation.origin === "otlp") await router.replace(agentsLocation(firstInvocation.id));
@@ -1222,9 +1225,8 @@ onBeforeUnmount(() => {
         </section>
         <h2 v-if="!connectionUnavailable || invocationItems.length" class="vitehub-console__section-label vitehub-console__sessions-label m-0 shrink-0">
           <span>Sessions</span>
-          <span v-if="selectedAgentName" class="vitehub-console__sessions-agent" :title="selectedAgentName">{{
-            selectedAgentName
-          }}</span>
+          <button v-if="sessionScope" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="sessionScope = undefined; scheduleInvocationListRefresh()">{{ sessionScope }} ×</button>
+          <span v-else class="vitehub-console__sessions-agent">All agents</span>
           <span v-if="activeFilterCount" class="vitehub-console__section-count">{{
             activeFilterCount === 1 ? "1 filter" : `${activeFilterCount} filters`
           }}</span>

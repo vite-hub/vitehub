@@ -302,6 +302,7 @@ const agentOptions = computed(() => [
     .map((value) => ({ label: value, value: `agent:${value}` })),
 ]);
 function runRoute(run: { id: string; agent: string }) {
+  if (!run.agent) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
   try {
     return { name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"), params: { agent: encodeAgentRouteParam(run.agent), invocation: run.id } };
   } catch { return undefined; }
@@ -670,8 +671,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                   <li v-for="(run, index) in summary.expensive" :key="run.id">
                     <span class="usage-ranked__rank">{{ index + 1 }}</span>
                     <span class="usage-ranked__name">
-                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent }}</RouterLink>
-                      <span v-else :title="run.id">{{ run.usage?.model || run.agent }}</span>
+                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent || run.id }}</RouterLink>
+                      <span v-else :title="run.id">{{ run.usage?.model || run.agent || run.id }}</span>
                       <small><time :datetime="run.at" :title="formatDateTime(run.at)">{{ formatTimestamp(run.at) }}</time> · {{ run.agent }}</small>
                     </span>
                     <span class="capitalize">{{ run.status }}</span>

@@ -67,3 +67,19 @@ it.each(["failed", "cancelled"] as const)("projects measured usage for a %s prov
   expect(result.invocations).toMatchObject([{ status, usage: { totalTokens: 12 } }])
   expect(result.invocations[0]).not.toHaveProperty("observations")
 })
+
+it("includes recorded prices in unnamed OTLP session summaries", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const timestamp = new Date().toISOString()
+  await store.create({
+    completedAt: timestamp, createdAt: timestamp, id: "imported", origin: "otlp",
+    observations: [
+      { attributes: { "usage.record": { usage: { totalTokens: 42 } } }, name: "agent.model.call.finish", sequence: 1, timestamp, type: "run" },
+      { attributes: { "usage.costUsd": "0.25" }, name: "agent.usage.recorded", sequence: 2, timestamp, type: "run" },
+    ],
+    status: "completed", traceId: "imported", updatedAt: timestamp,
+  })
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store }))
+  const result = await listConsoleInvocations({})
+  expect(result.invocations).toMatchObject([{ usage: { cost: { usd: "0.25" }, totalTokens: 42 } }])
+})
