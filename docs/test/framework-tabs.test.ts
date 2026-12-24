@@ -40,6 +40,7 @@ const singleFramework: Record<string, string> = {
   "frameworks/tanstack-start.md vite.config.ts": "The page is about vitehub() in a TanStack Start app.",
   "frameworks/solidstart.md vite.config.ts": "The page is about vitehub() in a SolidStart app.",
   "frameworks/react-router.md vite.config.ts": "The page is about vitehub() in a React Router app.",
+  "frameworks/analog.md vite.config.ts": "The page is about vitehub() in an Analog app.",
   "compare/nuxthub.md nuxt.config.ts": "The page migrates a NuxtHub app, which is a Nuxt app.",
   "codemods/nuxt-modules.md nuxt.config.ts": "The codemods migrate Nuxt modules, so they rewrite nuxt.config.ts only.",
   "codemods/index.md vite.config.ts": "The owner-plugins codemod rewrites the plugins array of vite.config.ts only.",
