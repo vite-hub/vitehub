@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { chatgptTransfers } from "./chatgpt-transfer.ts";
 
 import { getViteHubErrorShape, resolvePublicUrl } from "@vite-hub/runtime";
+import { isLoopbackHostname } from "@vite-hub/internal/loopback";
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret";
 
 import { isConnectionError, type ConnectionsCatalogCode } from "../errors.ts";
@@ -72,6 +73,7 @@ const errorStatuses: Partial<Record<ConnectionsCatalogCode, number>> = {
   CONNECTIONS_FORBIDDEN: 403,
   CONNECTIONS_NEEDS_RECONNECT: 409,
   CONNECTIONS_NOT_CONNECTED: 409,
+  CONNECTIONS_OIDC_EXCHANGE_FAILED: 502,
   CONNECTIONS_PROVIDER_FAILED: 502,
   CONNECTIONS_UNAVAILABLE: 502,
 };
@@ -297,7 +299,7 @@ const action: ConnectionsRoute = {
         const publicOrigin = resolvePublicUrl({ agentName: access.agentName, request });
         if (!publicOrigin) return json({ error: managementErrorBody("CONNECTIONS_ORIGIN_REJECTED", unknownHostMessage) }, 403);
         const url = new URL(publicOrigin);
-        const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+        const loopback = isLoopbackHostname(url.hostname);
         if (url.protocol !== "https:" && !loopback) {
           return json({ error: managementErrorBody("CONNECTIONS_FORBIDDEN", "Credential transfer requires HTTPS or a loopback host.") }, 403);
         }

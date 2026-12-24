@@ -313,7 +313,7 @@ defineChannelTrigger({
 })
 ```
 
-With the webhook queue, ViteHub stores the task key, the task Agent's name, and the accepted JSON input before `prepare`, then runs `prepare` and the task on every attempt. After a restart, it reads the task from the current Trigger definition without calling `invoke` again. So the input and `run` metadata must be JSON-serializable, a task Agent needs a stable `name`, and an attempt fails when its stored task is gone or now runs another Agent.
+With the webhook queue, ViteHub stores the task key, the task Agent's name, and the accepted JSON input before `prepare`, then runs `prepare` and the task on every attempt. After a restart, it reads the task from the current Trigger definition without calling `invoke` again. So the input and `run` metadata must be JSON-serializable, a task Agent needs a stable `name` or a discovered file name, and an attempt fails when its stored task is gone or now runs another Agent.
 
 A task's own `prepare` replaces the Trigger's, which runs only for results without a task. `prepare` returns new input, nothing to keep the input, or a handled `Response`. In the queue, `ignored()` and other 2xx or 4xx answers, including a `Response` from a task's `run`, settle the delivery without an Invocation. A 5xx answer retries it.
 

@@ -438,7 +438,7 @@ describe("vitehub deploy on Netlify", () => {
     const result = await deployOk([...noBuildYes, "--preview"], root, hosts.env)
 
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
-      ["deploy", "--no-build", "--dir", "dist", "--json", "--context", "deploy-preview", "--site-name", "my-app"],
+      ["deploy", "--no-build", "--dir", join(root, "dist"), "--functions", join(root, ".netlify/v1/functions"), "--json", "--context", "deploy-preview", "--site-name", "my-app"],
     ])
     expect(result.json).toMatchObject({ url: "https://deploy--my-app.netlify.app" })
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
@@ -449,7 +449,7 @@ describe("vitehub deploy on Netlify", () => {
     const result = await deployOk(noBuildYes, root, hosts.env)
 
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
-      ["deploy", "--no-build", "--dir", "dist", "--json", "--prod", "--site-name", "my-app"],
+      ["deploy", "--no-build", "--dir", join(root, "dist"), "--functions", join(root, ".netlify/v1/functions"), "--json", "--prod", "--site-name", "my-app"],
     ])
     expect(result.json).toEqual({ deploymentId: "deploy-1", env: noEnv, host: "netlify", schemaVersion: 1, url: "https://my-app.netlify.app" })
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
@@ -728,6 +728,19 @@ describe("vitehub deploy", () => {
     const result = await deploy(noBuildYes, mismatch, hosts.env)
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_MISMATCH")
+  })
+
+  it("explains how to upload a built AWS Lambda function", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "my-app" }),
+      "vite.config.ts": 'import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ host: "aws-lambda" })] }\n',
+    })
+    for (const flags of [[], ["--host", "aws-lambda"]]) {
+      const result = await deploy([...flags, "--no-build", "--yes"], root, {})
+      expect(result.exitCode).toBe(3)
+      expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+      expect(result.json.error?.fix).toContain("index.handler")
+    }
   })
 
   it("has no upload for a Node server", async () => {

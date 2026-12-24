@@ -20,9 +20,8 @@ A nightly repository reviewer: every night it clones each repository, runs its t
 ## Setup
 
 ```bash
-pnpm dlx giget@latest gh:vite-hub/vitehub/templates/nuxt/jobs jobs
+pnpm create vitehub@latest jobs --template jobs --yes
 cd jobs
-pnpm install
 pnpm exec nuxt prepare
 pnpm db:migrate
 pnpm dev

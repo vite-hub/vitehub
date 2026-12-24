@@ -11,10 +11,10 @@ import * as v from "valibot"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { askOnTerminal, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { readConsoleSigningKey, signConsoleRequest } from "@vite-hub/internal/console-signature"
+import { isLocalHostname, isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
-import { isLoopbackHost } from "./api-key.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { CONNECTIONS_ROUTE } from "./route.ts"
 
@@ -127,7 +127,7 @@ function managementUrl(base: URL, suffix = ""): URL {
 }
 
 function isLoopback(url: URL): boolean {
-  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  return isLoopbackHostname(url.hostname)
 }
 
 const instantSchema = v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))
@@ -140,7 +140,7 @@ const inspectionSchema = v.object({
   chatgpt: v.optional(v.object({ clientId: v.optional(v.string()), hostId: v.string(), plan: v.picklist(["enabled", "disabled"]) })),
   account: v.optional(v.looseObject({ email: v.optional(v.string()), handle: v.optional(v.string()), id: v.string() })),
   actions: v.array(v.looseObject({ highRisk: v.boolean(), id: v.string(), method: v.string(), write: v.boolean() })),
-  credential: v.picklist(["api-key", "app-password", "oauth2", "chatgpt"]),
+  credential: v.picklist(["api-key", "app-password", "federated", "oauth2", "chatgpt"]),
   keySource: v.optional(v.picklist(["fallback", "stored"])),
   keyError: v.optional(v.string()),
   name: v.string(),
@@ -226,6 +226,7 @@ function describeConnection(connection: ConnectionInspection): string {
     `${connection.name}  ${connection.provider}  ${connection.status}${connection.account?.email ? `  ${connection.account.email}` : ""}${connection.account?.handle ? `  @${connection.account.handle}  ${connection.account.id}` : ""}`,
   ]
   if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt?.toISOString() ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
+  if (connection.credential === "federated") lines.push(`  signed by the host: ${connection.account?.id}`)
   if (connection.keySource === "fallback") lines.push(connection.keyError ? `  key: provider fallback failed (${connection.keyError})` : "  key: provider fallback")
   if (connection.scopes.missing.length) lines.push(`  missing scopes: ${connection.scopes.missing.join(" ")}`)
   return lines.join("\n")
@@ -444,7 +445,7 @@ const commands: Record<string, { description: string, run: Command, usage: strin
     async run(parsed, context, options) {
       const name = requireName(parsed, "set-key")
       const base = appUrl(parsed)
-      if (base.protocol !== "https:" && !isLoopbackHost(base.hostname)) {
+      if (base.protocol !== "https:" && !isLocalHostname(base.hostname)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_CLI_TRANSPORT_INSECURE({ problem: `set-key sends the key only over HTTPS or to a loopback host. Refusing ${base.origin}.` })
       }
       const key = await readKey(options)

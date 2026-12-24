@@ -53,7 +53,7 @@ export default defineConfig({
 })
 ```
 
-`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
+`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, S3 on AWS, GCS, and Azure check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
 
 To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A Worker streams the bytes to R2. The Node dev runner buffers the upload in memory before writing it to the emulated binding. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
 
@@ -89,6 +89,8 @@ This maintenance removes staging files. Published objects and their metadata rem
 
 On Vercel, the `vercel` driver uses OIDC when the project has `BLOB_STORE_ID`, which Vercel adds when you connect a store. Off Vercel, it uses `BLOB_READ_WRITE_TOKEN`. Configured Vercel Blob tokens that match `BLOB_READ_WRITE_TOKEN` are masked at build time and read from that variable again at runtime. Configured tokens always take precedence over OIDC.
 `vitehub inspect resources` reports other configured tokens with source `config`, without printing a token value or an environment store id.
+
+Use [Supabase Storage](https://vitehub.dev/docs/guides/supabase) with `blob: { driver: "supabase", bucket: "uploads" }`. Set `SUPABASE_URL` and `SUPABASE_S3_REGION` at build time. Keep `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` on the server. An explicit Supabase store uses the selected bucket in development too.
 
 ## Remote stores in development
 
@@ -289,7 +291,7 @@ The `fs` driver, the `cloudflare` driver, the files-sdk drivers, and the `vercel
 
 ## S3-compatible storage
 
-Use `driver: "s3"` for production S3-compatible object storage. Use `driver: "minio"` for local or Docker Compose object storage, and use `driver: "cloudflare"` for Cloudflare R2.
+Use `driver: "s3"` for AWS S3 and for production S3-compatible object storage. Use `driver: "minio"` for local or Docker Compose object storage, and use `driver: "cloudflare"` for Cloudflare R2. See [Blob hosts](https://vitehub.dev/docs/blob/hosts#s3-compatible-object-storage) for AWS S3, custom S3-compatible endpoints, Cloudflare R2, and MinIO config comparisons.
 
 ```sh
 pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner

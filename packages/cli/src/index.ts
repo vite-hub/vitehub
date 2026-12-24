@@ -295,21 +295,37 @@ function helpNameWidth(names: readonly string[]): number {
 
 interface HelpEntry {
   description?: string
+  group?: "console"
   name: string
+}
+
+function firstSentence(description = ""): string {
+  return /^.*?\.(?=\s|$)/su.exec(description)?.[0] ?? description
 }
 
 function writeRootHelp(namespaces: readonly HelpEntry[], commands: readonly HelpEntry[], stdout: ViteHubCliContext["stdout"]): void {
   const width = helpNameWidth([...commands, ...namespaces].map(item => item.name))
+  const lines = (entries: readonly HelpEntry[]) => entries.map(entry => `  ${entry.name.padEnd(width)} ${firstSentence(entry.description)}`.trimEnd())
+  const project = commands.filter(command => command.group !== "console")
+  const account = commands.filter(command => command.group === "console")
   stdout.write([
     "Usage: vitehub <namespace> <feature> [args...]",
     "       vitehub <command> [args...]",
     "Put --team <id|slug> before the command to select a Console team.",
+    "Run `vitehub <command> --help` for the details of a command.",
     "",
-    ...(commands.length ? ["Project:", ...commands.map(command => `  ${command.name.padEnd(width)} ${command.description}`.trimEnd()), ""] : []),
+    ...(project.length ? ["Project:", ...lines(project), ""] : []),
     "Available namespaces:",
-    ...namespaces.map(namespace => `  ${namespace.name.padEnd(width)} ${namespace.description || ""}`.trimEnd()),
+    ...lines(namespaces),
     "",
+    ...(account.length ? ["Console account:", ...lines(account), ""] : []),
   ].join("\n"))
+}
+
+async function writeUnknown(kind: string, prefix: string, asked: string, names: Iterable<string>, stderr: ViteHubCliContext["stderr"]): Promise<boolean> {
+  const suggestion = (await import("@vite-hub/internal/strings")).closestName(asked, names)
+  stderr.write(`Unknown ViteHub CLI ${kind}: ${prefix}${asked}\n${suggestion ? `Did you mean \`${prefix}${suggestion}\`?\n` : ""}`)
+  return suggestion !== undefined
 }
 
 function writeNamespaceHelp(namespace: CachedHelpNamespace, stdout: ViteHubCliContext["stdout"]): void {
@@ -534,7 +550,11 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     const { isCliViteMissing } = await import("@vite-hub/internal/cli")
     const envHelp = args[0] === hostEnvFeatures.name && isHelpFlag(args[1])
     const helpWithoutVite = isCliViteMissing(error) && isDiscoveryHelp(args)
-    if (!helpWithoutVite && args.length && !isRootHelp(args) && !envHelp) throw error
+    if (!helpWithoutVite && args.length && !isRootHelp(args) && !envHelp) {
+      const suggestion = isCliViteMissing(error) ? (await import("@vite-hub/internal/strings")).closestName(args[0]!, builtinNames) : undefined
+      if (suggestion && suggestion !== args[0]) stderr.write(`Did you mean \`${suggestion}\`?\n`)
+      throw error
+    }
     stderr.write(helpWithoutVite
       ? `${HELP_WITHOUT_VITE}\n\n`
       : `${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(error)}\n${envHelp ? ENV_HELP_WITHOUT_CONFIG : ROOT_HELP_WITHOUT_CONFIG}\n\n`)
@@ -584,7 +604,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const cliOperations = operations.filter(operation => !runtimeNames.has(operationCliPath(operation).namespace))
   const operationCli = createOperationCli(cliOperations, context, await readPackageVersion())
   const listed = withOperationNamespaces(namespaces, cliOperations, () => operationCli.run(cliArgs))
-  if (complete) helpRecording?.write(listed, (await loadCommands()).map(({ description, name }) => ({ description, name })), inputs)
+  if (complete) helpRecording?.write(listed, (await loadCommands()).map(({ description, group, name }) => ({ description, ...(group ? { group } : {}), name })), inputs)
   if (!args.length || isRootHelp(args)) {
     writeRootHelp(listed, await loadCommands(), stdout)
     return 0
@@ -597,7 +617,10 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   if (namespace && args[1] && !isHelpFlag(args[1]) && !ownCommand && (!written || operationCli.matches(cliArgs))) return await operationCli.run(cliArgs)
   if (!namespace) {
     if (await writeRuntimeFeatureHelp()) return 0
-    stderr.write(`Unknown ViteHub CLI namespace: ${namespaceName}\n`)
+    if (await writeUnknown("command", "", namespaceName, [...listed, ...await loadCommands()].map(item => item.name), stderr)) {
+      stderr.write("Run `vitehub --help` to list every command.\n")
+      return 1
+    }
     if (namespaces.every(item => builtinNames.has(item.name) || item === hostEnvFeatures)) {
       stderr.write(`No ViteHub integration contributed the "${namespaceName}" commands. Run this from a configured project and enable the matching integration in vite.config.ts or nuxt.config.ts.\n`)
     }
@@ -625,7 +648,7 @@ async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, comma
 
   const feature = namespace.features.find(item => item.name === featureName)
   if (!feature) {
-    stderr.write(`Unknown ViteHub CLI feature: ${namespace.name} ${featureName}\n`)
+    await writeUnknown("feature", `${namespace.name} `, featureName, namespace.features.map(item => item.name), stderr)
     writeNamespaceHelp(namespace, stderr)
     return 1
   }

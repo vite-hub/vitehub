@@ -553,6 +553,15 @@ describe("local queue inspection", () => {
     }
   })
 
+  it("counts jobs in a queue named constructor", async () => {
+    install({ constructor: { run: async () => {} } })
+    const queue = namedQueueHandle("constructor")
+    await expect(queue.stats()).resolves.toEqual([undefined, { dead: 0, pending: 0, running: 0 }])
+    await queue.send({}, { delay: "1m" })
+    await expect(queue.stats()).resolves.toEqual([undefined, { dead: 0, pending: 1, running: 0 }])
+    await expect(listQueues()).resolves.toMatchObject({ queues: [{ name: "constructor", pending: 1 }] })
+  })
+
   it("lists the storage, its durability, and the job counts", async () => {
     install({ digest: { run: async () => {} }, welcome: { concurrency: 3, run: async () => {} } })
     await namedQueueHandle("welcome").send({}, { delay: "1m" })

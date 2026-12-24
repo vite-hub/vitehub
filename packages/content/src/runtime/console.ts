@@ -25,6 +25,7 @@ import type {
   ViteHubConsoleDocumentSearchResult,
   ViteHubConsoleDocumentSchedule,
   ViteHubConsoleDocumentScheduled,
+  ViteHubConsoleDocumentTrashEntry,
   ViteHubConsoleDocumentRecent,
   ViteHubConsoleDocumentScheduledChange,
   ViteHubConsoleDocumentPresence,
@@ -51,8 +52,9 @@ import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 import { mapContentReferrers } from "../reference.ts"
 import { revisionDocuments } from "../renames.ts"
+import { contentConsoleTenantActions } from "./console-tenants.ts"
 
-type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
+type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "tenant" | "tenants" | "trash" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
 
 const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report", "acquire", "takeover", "release"]
@@ -76,6 +78,8 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
     && value.supportsScheduling instanceof Function
     && value.schedule instanceof Function
     && value.schedules instanceof Function
+    && value.tenant instanceof Function
+    && value.trash instanceof Function
     && value.unschedule instanceof Function
 }
 
@@ -272,8 +276,10 @@ function sessionsUnavailable(error: unknown): string | undefined {
  * Create the Console document actions for the default export of `server/content.ts`. Every action checks
  * `content.can()` with the signed-in Console user before it calls the trusted runtime method.
  */
-export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = (module) => {
-  const content = contentRuntime(module.default)
+export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = module => contentConsoleTenantActions(contentRuntime(module.default), contentConsoleActions, translate)
+
+/** The Console document actions of one Content runtime, without the tenant picker of {@link createContentConsoleActions}. */
+export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDocumentActions {
   const collectionsRuntime = contentCollectionsRuntimeOf(content)
 
   function canReadDocument(context: ViteHubConsoleDocumentActionContext) {
@@ -310,6 +316,18 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     catch {
       return {}
     }
+  }
+
+  async function openDocument(input: unknown, context: ViteHubConsoleDocumentActionContext, action: CollectionAction, usage: string) {
+    if (!isRecord(input)) throw invalidInput(usage)
+    const collection = open(input.collection)
+    const id = text(input.id, "id")
+    await allow(context, collection, action, id)
+    return { input, collection, id }
+  }
+
+  async function writeContext(input: Record<string, unknown>, context: ViteHubConsoleDocumentActionContext, collection: AnyContentCollection, id: string) {
+    return { metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id) }
   }
 
   /** Every document status of a collection, or the one status of a singleton. */
@@ -363,6 +381,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) result.pendingRename = true
     if (status?.schedule) result.schedule = scheduleView(status.schedule)
     if (status?.conflict) result.conflict = { published: status.published }
+    if (status?.origin) result.origin = status.origin
+    if (status?.base?.changed) result.baseChanged = true
     const translations = (source ?? status)?.translations
     if (translations) result.translations = { ...translations }
     return result
@@ -525,6 +545,9 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
             if (status?.issues) summary.issues = status.issues
             if (status?.conflict) summary.conflict = { published: status.published }
             if (status?.translations) summary.translations = { ...status.translations }
+            if (status?.origin) summary.origin = status.origin
+            if (status?.hidden) summary.hidden = true
+            if (status?.base?.changed) summary.baseChanged = true
             return summary
           }),
           nextCursor: page.nextCursor,
@@ -557,10 +580,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     },
 
     async preview(input, context) {
-      if (!isRecord(input)) throw invalidInput("preview() requires { collection, id }.")
-      const collection = open(input.collection)
-      const id = text(input.id, "id")
-      await allow(context, collection, "read-draft", id)
+      const { collection, id } = await openDocument(input, context, "read-draft", "preview() requires { collection, id }.")
       if (!content.preview) throw failure(404, "CONTENT_PREVIEW_UNAVAILABLE", "This Content runtime has no draft preview.")
       const preview = content.preview
       return await attempt(async () => {
@@ -584,11 +604,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       })
     },
 
-    async raw(input, context) {
-      if (!isRecord(input)) throw invalidInput("raw() requires { collection, id }.")
-      const collection = open(input.collection)
-      const id = text(input.id, "id")
-      await allow(context, collection, "read-draft", id)
+    async raw(rawInput, context) {
+      const { input, collection, id } = await openDocument(rawInput, context, "read-draft", "raw() requires { collection, id }.")
       const revision = optionalText(input.revision, "revision")
       return await attempt(async () => {
         const file = await collection.raw(id, revision ? { revision, ...localeInput(input), canReadDocument: canReadDocument(context) } : { ref: "draft", ...localeInput(input) })
@@ -596,28 +613,23 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       })
     },
 
-    async save(input, context) {
-      if (!isRecord(input)) throw invalidInput("save() requires { collection, id, data, body, ifDigest }.")
-      const collection = open(input.collection)
-      const id = text(input.id, "id")
-      await allow(context, collection, "write", id)
-      if (String(input.body) !== input.body) throw invalidInput("body must be a Markdown string.")
+    async save(rawInput, context) {
+      const { input, collection, id } = await openDocument(rawInput, context, "write", "save() requires { collection, id, data, body, ifDigest }.")
+      const body = input.body
+      if (typeof body !== "string") throw invalidInput("body must be a Markdown string.")
       const data = fieldValues(input.data)
       const ifDigest = digest(input.ifDigest)
       const published = input.ifPublishedDigest === undefined ? {} : { ifPublishedDigest: digest(input.ifPublishedDigest, "ifPublishedDigest") }
       const locale = localeInput(input)
       const sourceDigest = optionalText(input.sourceDigest, "sourceDigest")
       const source = sourceDigest === undefined ? {} : { sourceDigest }
-      return await attempt(async () => await view(collection, await collection.save(id, { data, body: input.body }, { ifDigest, ...published, metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale, ...source }), locale.locale))
+      return await attempt(async () => await view(collection, await collection.save(id, { data, body }, { ifDigest, ...published, ...await writeContext(input, context, collection, id), ...locale, ...source }), locale.locale))
     },
 
-    async remove(input, context) {
-      if (!isRecord(input)) throw invalidInput("remove() requires { collection, id, ifDigest }.")
-      const collection = open(input.collection)
-      const id = text(input.id, "id")
-      await allow(context, collection, "write", id)
+    async remove(rawInput, context) {
+      const { input, collection, id } = await openDocument(rawInput, context, "write", "remove() requires { collection, id, ifDigest }.")
       const ifDigest = text(input.ifDigest, "ifDigest")
-      await attempt(async () => await collection.remove(id, { ifDigest, metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...localeInput(input) }))
+      await attempt(async () => await collection.remove(id, { ifDigest, ...await writeContext(input, context, collection, id), ...localeInput(input) }))
     },
 
     async rename(input, context) {
@@ -629,7 +641,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       await allow(context, collection, "write", to)
       if (collection.kind !== "documents") throw invalidInput("A singleton has one fixed id, so it has no rename.")
       const ifDigest = text(input.ifDigest, "ifDigest")
-      return await attempt(async () => await view(collection, await collection.rename(id, to, { ifDigest, metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id) })))
+      return await attempt(async () => await view(collection, await collection.rename(id, to, { ifDigest, ...await writeContext(input, context, collection, id) })))
     },
 
     async publish(input, context) {
@@ -698,11 +710,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       })
     },
 
-    async revisions(input, context) {
-      if (!isRecord(input)) throw invalidInput("revisions() requires { collection, id }.")
-      const collection = open(input.collection)
-      const id = text(input.id, "id")
-      await allow(context, collection, "read-draft", id)
+    async revisions(rawInput, context) {
+      const { input, collection, id } = await openDocument(rawInput, context, "read-draft", "revisions() requires { collection, id }.")
       const cursor = optionalText(input.cursor, "cursor")
       return await attempt(async () => {
         const locale = localeInput(input)
@@ -726,15 +735,34 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       })
     },
 
-    async restore(input, context) {
-      if (!isRecord(input)) throw invalidInput("restore() requires { collection, id, revision, ifDigest }.")
+    async restore(rawInput, context) {
+      const { input, collection, id } = await openDocument(rawInput, context, "write", "restore() requires { collection, id, ifDigest } and a revision.")
+      const revision = optionalText(input.revision, "revision")
+      const locale = localeInput(input)
+      if (revision === undefined) return await attempt(async () => await view(collection, await collection.restore(id, { ...await writeContext(input, context, collection, id), ...locale }), locale.locale))
+      const ifDigest = digest(input.ifDigest)
+      return await attempt(async () => await view(collection, await collection.restore(id, revision, { ifDigest, canReadDocument: canReadDocument(context), ...await writeContext(input, context, collection, id), ...locale }), locale.locale))
+    },
+
+    async trash(input, context) {
+      if (!isRecord(input)) throw invalidInput("trash() requires an object.")
+      const name = optionalText(input.collection, "collection")
+      const found = await attempt(async () => name === undefined ? await content.trash() : await open(name).trash())
+      const entries: ViteHubConsoleDocumentTrashEntry[] = []
+      for (const entry of found) {
+        if (!await content.can({ user: context.user, collection: entry.collection, action: "read-draft", id: entry.id })) continue
+        const author = revisionAuthor(entry.metadata)
+        entries.push({ collection: entry.collection, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }), removedAt: entry.removedAt, published: entry.published, ...(author === undefined ? {} : { author }) })
+      }
+      return { entries }
+    },
+
+    async purge(input, context) {
+      if (!isRecord(input)) throw invalidInput("purge() requires { collection, id }.")
       const collection = open(input.collection)
       const id = text(input.id, "id")
-      await allow(context, collection, "write", id)
-      const revision = text(input.revision, "revision")
-      const ifDigest = digest(input.ifDigest)
-      const locale = localeInput(input)
-      return await attempt(async () => await view(collection, await collection.restore(id, revision, { ifDigest, canReadDocument: canReadDocument(context), metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale }), locale.locale))
+      await allow(context, collection, "publish", id)
+      await attempt(async () => await collection.purge(id))
     },
 
     async session(input, context): Promise<ViteHubConsoleDocumentPresence> {
@@ -750,13 +778,14 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const sessionsUser = user ? { id: user.id, name: user.name, image: user.image ?? null } : { id: "anonymous", name: "Someone" }
       const presence = (result: Omit<ViteHubConsoleDocumentPresence, "user" | "lease">): ViteHubConsoleDocumentPresence =>
         ({ user, lease: collection.editing.lease, ...result })
+      const unavailable = (reason: string) => presence({ available: false, reason, editing: true, holder: null, sessions: [], now: new Date().toISOString() })
       const sessions = content.sessions
-      if (!sessions) return presence({ available: false, reason: "This Content runtime does not track sessions.", editing: true, holder: null, sessions: [], now: new Date().toISOString() })
+      if (!sessions) return unavailable("This Content runtime does not track sessions.")
       const { locale } = localeInput(input)
       const locales = collection.kind === "documents" ? collection.locales ?? [] : []
       if (locale !== undefined && !locales.includes(locale)) throw invalidInput(`locale must be one of ${JSON.stringify(locales)}.`)
       if (locale !== undefined && locale !== locales[0]) {
-        return presence({ available: false, reason: "Translations have no edit lease yet. Saves still refuse to overwrite a newer version.", editing: true, holder: null, sessions: [], now: new Date().toISOString() })
+        return unavailable("Translations have no edit lease yet. Saves still refuse to overwrite a newer version.")
       }
       try {
         if (action === "release") {
@@ -782,7 +811,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       }
       catch (error) {
         const reason = sessionsUnavailable(error)
-        if (reason) return presence({ available: false, reason, editing: true, holder: null, sessions: [], now: new Date().toISOString() })
+        if (reason) return unavailable(reason)
         translate(error)
       }
     },
