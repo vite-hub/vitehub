@@ -493,6 +493,26 @@ An item component follows one contract: compound parts, `data-slot` on the root,
 
 `node --test test/registry-install/install.mjs` (from the repository root) runs `build:registry` and serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui`, `@vite-hub/comments`, and their required workspace dependencies from tarballs packed from this checkout, builds each app, and renders every example in Chromium. Build UI and its workspace dependencies first with `corepack pnpm exec vp run --cache -t @vite-hub/ui#build`. The check fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
 
+### React and Svelte ports
+
+The registry has one more output for each port: `https://vitehub.dev/r/react/{name}.json` for `shadcn` and `https://vitehub.dev/r/svelte/{name}.json` for `shadcn-svelte`. `build:registry` writes the three outputs. Vue stays the source: the Vue item fixes the DOM, the `data-*` attributes, the CSS, and the props.
+
+A port of an item is the folder `registry/<item>/react/` or `registry/<item>/svelte/`. The builder adds the files at the root of `registry/<item>/` that are not `.vue` and import no Vue package, such as `types.ts` and the CSS, and it installs the port flat in `components/vitehub/<item>/`. So `../types.ts` in a port file becomes `./types.ts` in the app. An item is ported when it has that folder; no list names the ports. The example is `registry/example-<item>/<port>/<Name>Example.tsx` or `.svelte`, with the same name as the Vue example.
+
+```bash
+cd packages/ui/frameworks
+corepack pnpm install --frozen-lockfile
+corepack pnpm test button     # parity of one example, client and SSR
+corepack pnpm test            # every ported example and the self-test
+corepack pnpm run typecheck   # tsc for React, svelte-check for Svelte
+```
+
+The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
+
+`frameworks/` is outside the pnpm workspace and has its own lockfile. As a workspace member, its React and Svelte packages changed the peers that pnpm resolves for other packages. The checks read the ports from `frameworks/.generated/`, in the layout that the CLI writes, so they check the code that installs.
+
+`shadcn-svelte` has no registry namespaces. A Svelte item names its dependencies as relative URLs, and a project adds an item by its URL: `shadcn-svelte add https://vitehub.dev/r/svelte/button.json`. A React project adds `"@vitehub": "https://vitehub.dev/r/react/{name}.json"` to `registries` in `components.json`, then runs `shadcn add @vitehub/button`.
+
 ## Verify the setup
 
 Render a public component directly:
