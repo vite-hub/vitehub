@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
@@ -79,7 +80,7 @@ interface PaymentsDatabaseContext {
 /**
  * Payments in a ViteHub app: `server/payments.ts` that default-exports `definePayments()` gets the route
  * `POST <base>_vitehub/payments/webhook`, and its orders go to the `vitehub_payments` table of the default Database.
- * A development server also serves the local pay page.
+ * A development server also serves the local pay page. A CLI command writes its files below `.vitehub/cli`, so it never changes the files of a running dev server.
  */
 export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: PaymentsDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: PaymentsImports = { ...defaultImports, ...options.imports }
@@ -115,7 +116,7 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/payments")
+        const directory = resolve(viteHubGeneratedCodeRoot(projectRoot, viteHubGeneratedOwner(config)), "nitro/payments")
         const entry = findPaymentsEntry(projectRoot, serverDirs)
         if (!entry) {
           await rm(directory, { force: true, recursive: true })
@@ -123,11 +124,10 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
         }
         if (!options.database) throw paymentsErrors.PAYMENTS_DATABASE_OFF()
         const { mount } = viteHubPageToolsBase(config)
-        await mkdir(directory, { recursive: true })
         const handler = join(directory, "handler.mjs")
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(handler, renderPaymentsHandler(entry, { imports, route: `${mount}${paymentsRoute}`, local: env?.command === "serve" }))
-        await writeFile(plugin, 'import handler from "./handler.mjs"\nexport default app => handler.registerUserData(app)\n')
+        await writeFileIfChanged(handler, renderPaymentsHandler(entry, { imports, route: `${mount}${paymentsRoute}`, local: env?.command === "serve" }))
+        await writeFileIfChanged(plugin, 'import handler from "./handler.mjs"\nexport default app => handler.registerUserData(app)\n')
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler, lazy: false, route: `${mount}${paymentsRoute}/**` })
         addViteHubRouteBaseModule(kit, config)

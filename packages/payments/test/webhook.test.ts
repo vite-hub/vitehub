@@ -250,6 +250,15 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "refunded", paidAmount: 990, refundedAmount: 990, paidAt: 1_800_000_000_000, paymentIntent: `pi_${session}`, attempts: 0 })
   })
 
+  it("fulfils a taxed order when an early partial refund equals the pre-tax price", async () => {
+    const onPaid = vi.fn()
+    const { runtime, session } = await opened(onPaid)
+    await runtime.fetch(await signedRequest(refund(session, 1990, { refunded: false, amount: 2190 })))
+    await runtime.fetch(await signedRequest(completed(session, { amount_total: 2190 })))
+    expect(onPaid).toHaveBeenCalledTimes(1)
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", paidAmount: 2190, refundedAmount: 1990 })
+  })
+
   it("runs onPaid and keeps the refunded amount when a partial refund comes before the paid event", async () => {
     const onPaid = vi.fn()
     const { runtime, session } = await opened(onPaid)
