@@ -28,6 +28,8 @@ export default quiet([
     await page.waitForSelector(`${copy(document)}[data-copied]`)
     const text = await page.evaluate(written)
     if (text !== "new\nafter\nsame") throw new Error(`the clipboard got ${JSON.stringify(text)}`)
+    await page.waitForSelector(`${copy(document)}:not([data-copied])`)
+    await untilQuiet(page, 400)
   } },
   { name: "the image preview opens", run: async (page) => {
     await page.click(`${document} [data-markdown-image][data-slot="dialog-trigger"], ${document} button[data-markdown-image]`)
@@ -72,6 +74,8 @@ export default quiet([
     const inside = await styleWrites(still)
     const outside = await styleWrites(document)
     await page.emulateMedia({ reducedMotion: "reduce" })
+    for (const root of [document, still]) await page.waitForSelector(`${copy(root)}:not([data-copied])`)
+    await untilQuiet(page, 400)
     if (inside !== 0) throw new Error(`${inside} style writes inside data-motion none`)
     if (outside === 0) throw new Error("the check cannot tell motion on from motion off")
   } },
