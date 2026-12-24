@@ -41,13 +41,13 @@ import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isConte
 import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
-import type { ContentTenants } from "./tenants.ts"
-import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests } from "./tenant-request.ts"
-import type { ContentTenantsOptions } from "./tenant-request.ts"
+import type { ContentDocumentOperations, ContentTenants } from "./tenants.ts"
+import { contentBoundRuntime, contentRequestOperations, contentRequestRuntime, contentTenantErrorResponse, contentTenantRequests, contentTenantRoot, createContentTenantRequests, setContentTenantRequests } from "./tenant-request.ts"
+import type { ContentHost, contentRequestRuntimeKey, contentRootKeys, ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
 import type { ContentStoreOptions } from "./store-options.ts"
-import { createContentPreview, createRequestScope } from "./preview.ts"
+import { contentPreviewTenant, createContentPreview, createRequestScope } from "./preview.ts"
 import { contentRefTokenParameter } from "./preview-parameters.ts"
 import { parseContentPreviewPath, previewLink, previewLinkQuery, previewResponse, requestWithUrl, rewriteContentLinks } from "./ref-routes.ts"
 import type { ContentPreviewLink, ContentPreviewLinkAccess, ContentSourcePreview, ContentSourcePreviewRoutes } from "./ref-routes.ts"
@@ -128,7 +128,8 @@ export type { ContentSourcePull, ContentSourceRef, ContentSourceRefKind } from "
 export type { ContentSourceAccess, ContentSourceAllowReason, ContentSourceDenyReason } from "./source-access.ts"
 export type { ContentStoreOptions } from "./store-options.ts"
 export type { ContentTenants } from "./tenants.ts"
-export type { ContentTenantsOptions } from "./tenant-request.ts"
+export { contentRequestRuntime } from "./tenant-request.ts"
+export type { ContentHost, ContentTenantsOptions } from "./tenant-request.ts"
 export { contentSessionTimeouts } from "./defaults.ts"
 export type {
   ContentDocumentSessions,
@@ -168,6 +169,7 @@ export type {
   ContentHeadSite,
 } from "./head.ts"
 export { renderContentRobots, renderContentSitemap } from "./sitemap.ts"
+export { defineContentLlmsHandler, defineContentRobotsHandler, defineContentRssHandler, defineContentSitemapHandler } from "./seo-handlers.ts"
 export type { ContentMarkdownOptions, ContentRssOptions, ContentSitemapEntry, ContentSitemapOptions, DefineContentLlmsOptions, DefineContentSeoOptions } from "./sitemap.ts"
 export { renderContentRss } from "./rss.ts"
 export { defineContentMcpHandler } from "./mcp.ts"
@@ -377,9 +379,9 @@ export type DefineContentOptions<
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
   authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor" | "tenant">) => boolean | Promise<boolean>
   /**
-   * Separate content per tenant, in Workspace partitions of the Blob + Database store. `content.tenant(id)` opens one.
-   * With `resolve`, each request reads and edits the content of its tenant, and top-level document calls outside a
-   * request throw `CONTENT_TENANT_REQUIRED`.
+   * Separate content per tenant, in Workspace partitions of the Blob + Database store. `content.tenant(id)` opens one,
+   * and `content` itself has no reads. With `resolve`, the generated routes serve the tenant of each request, and
+   * `content.forRequest(request)` opens it.
    */
   tenants?: true | ContentTenantsOptions
   /**
@@ -411,11 +413,27 @@ export type DefineContentOptions<
   previews?: boolean | { source: string }
 }
 
-/** The document operations of the base content or of one tenant. `tenant` is the tenant id, or null for the base content. */
-export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections> = Pick<ContentDocumentsRuntime<TCollections>, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
+/** The members that `defineContent({ tenants })` keeps on `content`. Every other member reads one tenant. */
+export type ContentRootKey = typeof contentRootKeys[number]
+
+/**
+ * The content of one tenant, or the base content: what `content.tenant(id)`, `content.base`, and
+ * `content.forRequest(request)` return. It has the document operations and every read, such as `list()`, `get()`,
+ * `sitemap()`, and `history()`. `tenant` is the tenant id, or null for the base content.
+ */
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, Exclude<ContentRootKey, "tags">> & TMethods & { readonly tenant: string | null }
+
+/** `content` without `defineContent({ tenants })`: the Sources, the document operations, and every read. */
+export type ContentRequestRuntime<TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [], TCollections extends ContentCollections = ContentCollections> = ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections, Omit<ContentMethods<TPlugins>, "search">>
+
+/**
+ * `content` with `defineContent({ tenants })`. It has no reads: open the content of one tenant with `tenant(id)`,
+ * `base`, or `forRequest(request)`.
+ */
+export type ContentTenantRoot<TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [], TCollections extends ContentCollections = ContentCollections> = Pick<ContentRequestRuntime<TPlugins, TCollections>, ContentRootKey> & { readonly [contentRequestRuntimeKey]: ContentRequestRuntime<TPlugins, TCollections> }
 
 /** Document operations added by `collections`. */
-export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
+export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
   /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
   canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean>
   /**
@@ -488,10 +506,16 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   readonly sessions: ContentSessions<CollectionName<TCollections>>
   /** Evaluate `defineContent({ authorize })`. Returns false when there is no policy. */
   can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean>
-  /** The documents of one tenant, with its own files, history, schedules, and sessions. Throws `CONTENT_TENANT_ID_INVALID`. */
-  tenant(id: string): ContentTenantRuntime<TCollections>
-  /** The documents without a tenant. The document operations of `content` use it. */
-  readonly base: ContentTenantRuntime<TCollections>
+  /** The content of one tenant, with its own files, history, schedules, and sessions. Throws `CONTENT_TENANT_ID_INVALID`. */
+  tenant(id: string): ContentTenantRuntime<TCollections, TMethods>
+  /** The content without a tenant. */
+  readonly base: ContentTenantRuntime<TCollections, TMethods>
+  /**
+   * The content of the tenant that `defineContent({ tenants: { resolve } })` gives `request`, or `base` when it gives
+   * null. Inside a request that ViteHub serves, it is the tenant of that request. Without `resolve`, it throws
+   * `CONTENT_TENANT_REQUIRED`; without `tenants`, it is `base`.
+   */
+  forRequest(request: Request): Promise<ContentTenantRuntime<TCollections, TMethods>>
   /** The tenants that have content. */
   readonly tenants: ContentTenants
   /** Draft preview: a signed cookie that makes every Content read in its requests use the `draft` ref. */
@@ -600,11 +624,22 @@ export type ContentRuntime = Omit<ContentHub<ComarkContent[]>, "list" | "search"
   }
 }
 
-/** Define the Comark Content runtime served by ViteHub from `server/content.ts`. */
+/**
+ * Define the Comark Content runtime served by ViteHub from `server/content.ts`. With `tenants`, the result has no
+ * reads: `content.tenant(id)`, `content.base`, and `content.forRequest(request)` open the content of one tenant.
+ */
 export function defineContent<
   const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
   const TCollections extends ContentCollections = {},
->(options: DefineContentOptions<TPlugins, TCollections> = {}): ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections> {
+>(options: DefineContentOptions<TPlugins, TCollections> & { tenants: true | ContentTenantsOptions }): ContentTenantRoot<TPlugins, TCollections>
+export function defineContent<
+  const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
+  const TCollections extends ContentCollections = {},
+>(options?: DefineContentOptions<TPlugins, TCollections>): ContentRequestRuntime<TPlugins, TCollections>
+export function defineContent<
+  const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
+  const TCollections extends ContentCollections = {},
+>(options: DefineContentOptions<TPlugins, TCollections> = {}): ContentRequestRuntime<TPlugins, TCollections> | ContentTenantRoot<TPlugins, TCollections> {
   if (options.source && options.sources) throw contentErrorDiagnostics.CONTENT_SOURCE_CONFLICT()
   if (Reflect.has(options, "extends")) throw contentExtendsRemovedError()
   if (options.store !== undefined && options.workspace !== undefined) {
@@ -689,7 +724,7 @@ export function defineContent<
   const check: ContentCheckOptions = { ...checkOptions, ...(checkOptions.site ?? seo?.site ? { site: checkOptions.site ?? seo?.site } : {}) }
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
   const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
-  const tenantRequests = createContentTenantRequests(tenants)
+  const tenantRequests = createContentTenantRequests(tenants, tenants !== undefined || collectionEntries.length > 0)
   const heads = createContentSourceHeads(sourceOptions, {
     tenant: tenantRequests.require,
     privateBranches: defaultStore?.privateBranches ?? [],
@@ -738,6 +773,8 @@ export function defineContent<
     else if (heads.github(name)) snapshotTargets.push({ name, instance, keys: async () => [], commit: () => heads.snapshot(name) })
     return instance
   })
+  /** Whether the request previews the content of `tenant`. A read that binds another tenant gets published content. */
+  const previewing = (tenant: string | null) => contentPreviewTenant(preview) === tenant
   const preview = createContentPreview({
     tenant: tenantRequests.require,
     enabled: collectionEntries.length > 0,
@@ -768,7 +805,7 @@ export function defineContent<
       }
     },
   }
-  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() && !tenantRequests.current() ? "draft" : "published", previewFrame: () => tenantRequests.current() ? undefined : preview.frame() })
+  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => previewing(null) && preview.active() ? "draft" : "published", previewFrame: () => previewing(null) ? preview.frame() : undefined })
   function openCollection(name: string, historySource: ContentHistorySource, tenant: string | null = null) {
     const definition = collectionsOptions.collections[name]!
     const format = definition.format === "json" ? json() : definition.format === "yaml" ? yaml() : undefined
@@ -785,7 +822,7 @@ export function defineContent<
   const instances = hub.instances
   const readScope = createContentReadScope(hub.names, hub.basePath)
   const baseScope = { documents: documentsRuntime, hubs: () => baseHubs }
-  /** The documents runtime and hubs of the current request's tenant. With `tenants.resolve`, a call outside a request throws `CONTENT_TENANT_REQUIRED`. */
+  /** The documents runtime and hubs of the tenant in scope: the bound tenant of a read, or the tenant of the request. With `tenants.resolve`, a call outside both throws `CONTENT_TENANT_REQUIRED`. */
   const scoped = (): { documents: ContentCollectionsRuntime | undefined, hubs(): CollectionHubs } => {
     const tenant = tenantRequests.require()
     return tenant === null ? baseScope : tenantRuntimes.tenant(tenant)
@@ -811,7 +848,7 @@ export function defineContent<
     return async (...args) => {
       await heads.sync(select(...args))
       const current = hubs()
-      const draft = documentsRuntime !== undefined && preview.active()
+      const draft = documentsRuntime !== undefined && preview.active() && previewing(tenantRequests.require())
       await current.sync(draft ? "draft" : "published")
       const base = draft ? current.draft() : current.hub
       const active = refScope.getStore()
@@ -951,7 +988,7 @@ export function defineContent<
   heads.onMove(warmDates)
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
-  const base = {
+  const base: ContentDocumentOperations = {
     ...contentDocumentOperations(requireDocuments, null, policy, authorizeDraftRender),
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async (ref: ContentRef) => documentsRuntime ? await documentsRuntime.head(ref) : null,
@@ -959,16 +996,19 @@ export function defineContent<
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => tenantRequests.current() === tenant ? preview.frame() : undefined })
+    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => previewing(tenant) && preview.active() ? "draft" : "published", previewFrame: () => previewing(tenant) ? preview.frame() : undefined })
     let tenantHubs: CollectionHubs | undefined
+    const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
+    let bound: object | undefined
     return {
       documents: runtime,
-      api: contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender),
+      api,
+      bound: () => bound ??= contentBoundRuntime(tenantRequests, ambient, api),
       hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed),
       close: async () => await tenantHubs?.dispose(),
     }
-  }, tenantRequests, async opened => await opened.close())
-  // SAFETY: collection(), base.collection() and tenant(id).collection() return the runtime built from TCollections[TName], whose fields type its documents.
+  }, async opened => await opened.close())
+  // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
     seo,
@@ -1048,8 +1088,6 @@ export function defineContent<
       })
     },
     ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
-    base,
-    tenant: (id: string) => tenantRuntimes.tenant(id).api,
     tenants: tenantRuntimes.tenants,
     tags: contentTags,
   } as unknown as ContentDocumentsRuntime<TCollections>
@@ -1082,7 +1120,7 @@ export function defineContent<
     page: async (path) => {
       if (!sourceNames.length) return null
       const target = pagePath(path)
-      const found = (await runtime.list(sourceNames)).find(file => pagePath(file.path) === target)
+      const found = (await ambient.list(sourceNames)).find(file => pagePath(file.path) === target)
       if (!found) return null
       const { source, key } = found.meta
       return { source, key: key.startsWith(`${source}/`) ? key.slice(source.length + 1) : key }
@@ -1222,7 +1260,7 @@ export function defineContent<
       return previewResponse(response, current, access.reason, request.url, gated)
     },
   }
-  const runtime: ContentRuntime & ContentDocumentsRuntime<TCollections> = {
+  const ambient: ContentRuntime & ContentDocumentsRuntime<TCollections> = {
     ...hub,
     ...documentsApi,
     get instances() { return previewHub().instances },
@@ -1315,11 +1353,11 @@ export function defineContent<
       },
     },
   }
-  if (hub.media) Object.defineProperty(runtime, "media", { enumerable: true, get: () => previewHub().media })
-  setContentSnapshotTargets(runtime, snapshotTargets)
+  if (hub.media) Object.defineProperty(ambient, "media", { enumerable: true, get: () => previewHub().media })
+  setContentSnapshotTargets(ambient, snapshotTargets)
   for (const instance of instances) {
     for (const [key, value] of Object.entries(instance)) {
-      if (!Object.hasOwn(runtime, key)) Object.defineProperty(runtime, key, {
+      if (!Object.hasOwn(ambient, key)) Object.defineProperty(ambient, key, {
         enumerable: true,
         get: () => {
           const view = refScope.getStore()?.view
@@ -1328,10 +1366,21 @@ export function defineContent<
       })
     }
   }
-  if (documentsRuntime) registerContentCollectionsRuntime(runtime, documentsRuntime)
-  registerContentPageCatalog(runtime, async site => (await markdownPages(site)).map(page => contentPageSummary(page, site)))
-  // SAFETY: The instances install the declared plugin methods and the hub composes built-in methods.
-  return runtime as ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections>
+  if (documentsRuntime) registerContentCollectionsRuntime(ambient, documentsRuntime)
+  registerContentPageCatalog(ambient, async site => (await markdownPages(site)).map(page => contentPageSummary(page, site)))
+  setContentTenantRequests(ambient, tenantRequests)
+  const boundBase = contentBoundRuntime(tenantRequests, ambient, base)
+  const tenant = (id: string) => tenantRuntimes.tenant(id).bound()
+  Object.assign(ambient, {
+    base: boundBase,
+    tenant,
+    forRequest: async (request: Request) => {
+      const id = await tenantRequests.forRequest(request)
+      return id === null ? boundBase : tenant(id)
+    },
+  })
+  // SAFETY: The instances install the declared plugin methods, the hub composes built-in methods, and with `tenants` the root has the members of ContentRootKey.
+  return (tenants === undefined ? ambient : contentTenantRoot(ambient)) as ContentRequestRuntime<TPlugins, TCollections> | ContentTenantRoot<TPlugins, TCollections>
 }
 
 function pagePath(path: string): string {
@@ -1346,9 +1395,10 @@ function pagePath(path: string): string {
  * preview cookie, which reads the `draft` ref, get `Cache-Control: private, no-store`.
  */
 export function defineContentHandler(
-  content: Pick<ComarkContent, "handler"> & ContentReadAccess & { preview?: ContentPreview, tenants?: Pick<ContentTenants, "run"> },
+  host: ContentHost<Pick<ComarkContent, "handler"> & ContentReadAccess & { preview?: ContentPreview }>,
   options: ContentHandlerOptions = {},
 ): ContentHandler {
+  const content = contentRequestRuntime(host)
   return {
     async fetch(request) {
       if (content.route === false) return new Response("Not Found", { status: 404 })
@@ -1358,112 +1408,14 @@ export function defineContentHandler(
         const dispatch = () => content.handler(request)
         return contentReadResponse(content, await (content.preview ? content.preview.run(request, dispatch) : dispatch()))
       }
-      if (!content.tenants) return await serve()
       try {
-        return await content.tenants.run(request, serve)
+        return await contentTenantRequests(content).run(request, serve)
       }
       catch (error) {
         const response = contentTenantErrorResponse(error)
         if (response) return response
         throw error
       }
-    },
-  }
-}
-
-type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess
-
-function deferredWork(request: Request): { options: { waitUntil?: (promise: Promise<unknown>) => void }, cacheControl(): string } {
-  const waitUntil = getStandardContext(request).waitUntil
-  let deferred = false
-  return {
-    options: waitUntil
-      ? {
-          waitUntil: (promise) => {
-            deferred = true
-            waitUntil(promise)
-          },
-        }
-      : {},
-    cacheControl: () => deferred ? "no-store" : "public, max-age=0, must-revalidate",
-  }
-}
-
-/**
- * Serve `/sitemap.xml` from `content.sitemap()`. URLs use `defineContent({ seo: { site } })`, or the request origin.
- * It asks `authorize` for `read` as `defineContentHandler()` does. ViteHub generates this route when
- * `defineContent({ seo: { sitemap: true } })`; mount it yourself in another server.
- */
-export function defineContentSitemapHandler(content: SeoRuntime, options: ContentHandlerOptions = {}): ContentHandler {
-  return {
-    async fetch(request) {
-      if (content.seo?.sitemap !== true) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const site = content.seo.site ?? new URL(request.url).origin
-      const later = deferredWork(request)
-      const xml = renderContentSitemap(await content.sitemap({ site, ...later.options }))
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": later.cacheControl() } }))
-    },
-  }
-}
-
-/**
- * Serve `/rss.xml` from `content.rss()`. Links use `defineContent({ seo: { site } })`, or the request origin. ViteHub
- * generates this route when `defineContent({ seo: { rss: true } })`. It asks `authorize` for `read` as
- * `defineContentHandler()` does.
- */
-export function defineContentRssHandler(content: SeoRuntime, options: ContentHandlerOptions = {}): ContentHandler {
-  return {
-    async fetch(request) {
-      const rss = content.seo?.rss
-      if (rss === undefined || rss === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const later = deferredWork(request)
-      const xml = await content.rss({ site: content.seo?.site ?? new URL(request.url).origin, ...later.options })
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": later.cacheControl() } }))
-    },
-  }
-}
-
-/**
- * Serve `/robots.txt` from `content.robots()`. It names `/sitemap.xml` when the sitemap is on. ViteHub generates this
- * route when `defineContent({ seo: { robots: true } })`.
- */
-export function defineContentRobotsHandler(content: SeoRuntime): ContentHandler {
-  return {
-    async fetch(request) {
-      const robots = content.seo?.robots
-      if (robots === undefined || robots === false) return new Response("Not Found", { status: 404 })
-      return new Response(content.robots({ site: content.seo?.site ?? new URL(request.url).origin }), {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      })
-    },
-  }
-}
-
-/**
- * Serve `/llms.txt`, `/llms-full.txt`, `/<locale>/llms-full.txt`, and `/sitemap.md` from `content.llms()`. The last
- * path segment of the request picks the file, and the segment before `llms-full.txt` its locale. It asks `authorize`
- * for `read` as `defineContentHandler()` does, and adds `seo.llms.headers`. ViteHub generates the routes when
- * `defineContent({ seo: { llms: true } })`.
- */
-export function defineContentLlmsHandler(content: SeoRuntime, options: ContentHandlerOptions = {}): ContentHandler {
-  return {
-    async fetch(request) {
-      const llms = content.seo?.llms
-      const url = new URL(request.url)
-      const file = (["llms.txt", "llms-full.txt", "sitemap.md"] as const).find(name => url.pathname.endsWith(`/${name}`))
-      if (llms === undefined || llms === false || !file) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const segments = url.pathname.split("/").filter(Boolean)
-      const locale = file === "llms-full.txt" && segments.length > 1 ? segments.at(-2) : undefined
-      const text = await content.llms({ site: content.seo?.site ?? url.origin, file, ...locale === undefined ? {} : { locale } })
-      const headers = new Headers({ "content-type": file === "sitemap.md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" })
-      for (const [name, value] of Object.entries(typeof llms === "object" ? llms.headers ?? {} : {})) headers.set(name, value)
-      return contentReadResponse(content, new Response(request.method === "HEAD" ? null : text, { headers }))
     },
   }
 }

@@ -1,11 +1,12 @@
 import { memory } from "comark-content"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
 import { contentPreviewFrameParameter, defineContent, defineContentHandler, defineContentLlmsHandler, defineContentPreviewPlugin, defineContentSitemapHandler } from "../src/index.ts"
 import { contentRefGrant, signContentRefToken } from "../src/preview.ts"
 import { defineContentTenantsPlugin } from "../src/tenant-plugin.ts"
+import { contentTenantRequests } from "../src/tenant-request.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 import type { ContentAuthorize } from "../src/index.ts"
@@ -43,9 +44,13 @@ async function setup(options: SetupOptions = {}) {
   return content
 }
 
+function served<TResult>(content: object, request: Request, callback: () => TResult | Promise<TResult>): Promise<TResult> {
+  return contentTenantRequests(content).run(request, callback)
+}
+
 async function previewCookie(content: Awaited<ReturnType<typeof setup>>, tenant: string | null): Promise<string> {
   const request = at(tenant, "/_vitehub")
-  const { setCookie } = await content.tenants.run(request, () => content.preview.enable(request))
+  const { setCookie } = await served(content, request, () => content.preview.enable(request))
   return setCookie.split(";", 1)[0]!
 }
 
@@ -59,7 +64,7 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await title("b")).toBe("In b")
     expect(await title(null)).toBe("Base")
 
-    const own = { fetch: (request: Request) => content.tenants.run(request, async () => (await content.collection("posts").get("hello"))?.data.title) }
+    const own = { fetch: async (request: Request) => (await (await content.forRequest(request)).collection("posts").get("hello"))?.data.title }
     expect(await own.fetch(at("a"))).toBe("In a")
     expect(await own.fetch(at("b"))).toBe("In b")
     expect(await own.fetch(at(null))).toBe("Base")
@@ -82,30 +87,52 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await title("a", await previewCookie(content, null))).toMatchObject({ data: { title: "In a" } })
   })
 
+  it("previews only the tenant of the preview cookie, in every read that binds a tenant", async () => {
+    const content = await setup()
+    for (const runtime of [content.tenant("a"), content.tenant("b"), content.base]) await runtime.collection("posts").save("hello", { data: { title: "Secret draft" } })
+    const read = async (runtime: typeof content.base) => [
+      (await runtime.collection("posts").get("hello"))?.data.title,
+      (await runtime.collection("posts").list()).items.map(item => item.data.title).join(),
+      (await runtime.get((await runtime.list("posts"))[0]!.path))?.data.title,
+      (await runtime.list("posts")).map(file => file.data.title).join(),
+    ]
+    const nitroApp = { fetch: async (request: Request) => Response.json({ a: await read(content.tenant("a")), b: await read(content.tenant("b")), base: await read(content.base), request: await read(await content.forRequest(request)) }) }
+    defineContentPreviewPlugin(content)(nitroApp)
+    defineContentTenantsPlugin(async () => content)(nitroApp)
+    const page = async (tenant: string | null) => await (await nitroApp.fetch(at(tenant, "/blog/hello", await previewCookie(content, tenant)))).json()
+    const all = (title: string) => [title, title, title, title]
+
+    expect(await page("a")).toEqual({ a: all("Secret draft"), b: all("In b"), base: all("Base"), request: all("Secret draft") })
+    expect(await page(null)).toEqual({ a: all("In a"), b: all("In b"), base: all("Secret draft"), request: all("Secret draft") })
+  })
+
   it("shows a preview frame only in the tenant that signed it, not in another tenant or the base that the page also reads", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", Buffer.alloc(32, 7).toString("base64"))
     const content = await setup()
     for (const runtime of [content.tenant("a"), content.tenant("b"), content.base]) await runtime.collection("posts").save("hello", { data: { title: "Secret draft" } })
-    const read = async (runtime: Pick<typeof content.base, "collection">) => [
+    const read = async (runtime: typeof content.base) => [
       (await runtime.collection("posts").get("hello"))?.data.title,
       (await runtime.collection("posts").list()).items.map(item => item.data.title).join(),
+      (await runtime.get((await runtime.list("posts"))[0]!.path))?.data.title,
+      (await runtime.list("posts")).map(file => file.data.title).join(),
+      (await runtime.sitemap()).length,
     ]
     const nitroApp = { fetch: async (_request: Request) => Response.json({ a: await read(content.tenant("a")), b: await read(content.tenant("b")), base: await read(content.base) }) }
     defineContentPreviewPlugin(content)(nitroApp)
     const frame = async (tenant: string | null) => {
       const url = `/blog/hello?${contentPreviewFrameParameter}`
-      const { token } = await content.tenants.run(at(tenant, url), () => content.preview.sign({ collection: "posts", id: "hello" }))
+      const { token } = await served(content, at(tenant, url), () => content.preview.sign({ collection: "posts", id: "hello" }))
       const request = new Request(at(tenant, url), {
         method: "POST",
         headers: { ...(tenant === null ? {} : { "x-site": tenant }), "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
         body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token, document: { collection: "posts", id: "hello", data: { title: "On screen" } } }) }),
       })
-      return await (await content.tenants.run(request, () => nitroApp.fetch(request))).json()
+      return await (await served(content, request, () => nitroApp.fetch(request))).json()
     }
-    const all = (title: string) => [title, title]
+    const all = (title: string, published = title) => [title, title, published, published, 1]
 
-    expect(await frame("a")).toEqual({ a: all("On screen"), b: all("In b"), base: all("Base") })
-    expect(await frame(null)).toEqual({ a: all("In a"), b: all("In b"), base: all("On screen") })
+    expect(await frame("a")).toEqual({ a: all("On screen", "In a"), b: all("In b"), base: all("Base") })
+    expect(await frame(null)).toEqual({ a: all("In a"), b: all("In b"), base: all("On screen", "Base") })
   })
 
   it("ignores a preview or link cookie of another tenant on a github() ref, but refuses a link of another tenant in the URL", async () => {
@@ -121,15 +148,47 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     await expect(contentRefGrant(request(`?vitehub-content-token=${other}`, `vitehub-content-token=${own}`), "docs", "main", "b")).rejects.toMatchObject({ code: "CONTENT_TENANT_MISMATCH" })
   })
 
-  it("fails top-level document calls outside a request with CONTENT_TENANT_REQUIRED, never falling back to the base", async () => {
+  it("has no reads on content: each read names its tenant, in a request and outside one", async () => {
     const content = await setup()
-    expect(() => content.collection("posts")).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
-    await expect((async () => await content.publish())()).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
-    await expect((async () => await content.can({ action: "read" }))()).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
-    await expect((async () => await content.get("posts/hello"))()).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
+    expect(Object.keys(content).sort()).toEqual(["base", "dispose", "forRequest", "hasPolicy", "live", "preview", "robots", "route", "seo", "sources", "tags", "tenant", "tenants"])
+    expect(Object.keys(content.tenants)).toEqual(["list", "remove"])
+    for (const member of ["collection", "publish", "can", "get", "list", "sitemap", "history", "check", "getSource", "handler"]) {
+      expect(member in content).toBe(false)
+      expect(() => Reflect.get(content, member)()).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED", fix: expect.stringMatching(/content\.forRequest\(request\).*content\.tenant\(id\).*content\.base/) }))
+    }
+    expect(Reflect.get(content, "then")).toBeUndefined()
+    // @ts-expect-error with tenants, content has no reads
+    void content.list
+    // @ts-expect-error with tenants, content has no document operations
+    void content.collection
+    // @ts-expect-error the request scope is internal
+    void content.tenants.run
+    expectTypeOf(content.base.list).toBeFunction()
+    expectTypeOf(content.tenant("a").sitemap).toBeFunction()
+    expectTypeOf(content.forRequest).returns.resolves.toEqualTypeOf<typeof content.base>()
+    const plain = () => defineContent({ access: "public", sources: {} })
+    expectTypeOf<ReturnType<typeof plain>["list"]>().toBeFunction()
+    expectTypeOf<ReturnType<typeof plain>["collection"]>().toBeFunction()
 
     expect((await content.base.collection("posts").get("hello"))?.data.title).toBe("Base")
     expect((await content.tenant("a").collection("posts").get("hello"))?.data.title).toBe("In a")
+    expect((await content.tenant("a").list("posts")).map(file => file.data.title)).toEqual(["In a"])
+    expect((await content.forRequest(at("b"))).tenant).toBe("b")
+    expect(await content.forRequest(at(null))).toBe(content.base)
+    expect(await content.forRequest(at("a"))).toBe(content.tenant("a"))
+  })
+
+  it("resolves the tenant once for each request, and keeps the tenant of the request that ViteHub serves", async () => {
+    const resolve = vi.fn(({ request }: { request: Request }) => site(request))
+    const workspace = await historyWorkspace(cleanup)
+    const content = defineContent({ workspace, tenants: { resolve }, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const request = at("a")
+    await content.forRequest(request)
+    await content.forRequest(request)
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(await served(content, request, async () => (await content.forRequest(at("b"))).tenant)).toBe("a")
+    expect(resolve).toHaveBeenCalledTimes(1)
   })
 
   it("answers a request whose resolve returns an invalid tenant id with CONTENT_TENANT_ID_INVALID", async () => {
@@ -137,7 +196,7 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const response = await defineContentHandler(content).fetch(at("Not a tenant"))
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ code: "CONTENT_TENANT_ID_INVALID" })
-    await expect(content.tenants.run(at("Not a tenant"), () => "ran")).rejects.toMatchObject({ code: "CONTENT_TENANT_ID_INVALID" })
+    await expect(content.forRequest(at("Not a tenant"))).rejects.toMatchObject({ code: "CONTENT_TENANT_ID_INVALID" })
   })
 
   it("asks authorize and authorizeDraftRender with the tenant of the request", async () => {
@@ -147,16 +206,35 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
 
     expect((await defineContentHandler(content).fetch(at("b"))).status).toBe(200)
     expect(authorize).toHaveBeenLastCalledWith({ user: null, action: "read", tenant: "b" })
-    expect(await content.tenants.run(at("a"), () => content.canRenderDraft({ user: null }))).toBe(true)
+    expect(await (await content.forRequest(at("a"))).canRenderDraft({ user: null })).toBe(true)
     expect(authorizeDraftRender).toHaveBeenLastCalledWith({ user: null, tenant: "a" })
   })
 
-  it("keeps top-level calls on the base content when tenants has no resolve", async () => {
+  it("reads each tenant with tenants: true, and has no tenant for a request", async () => {
     const workspace = await historyWorkspace(cleanup)
     const content = defineContent({ workspace, tenants: true, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
     cleanup.push(() => content.dispose())
+    await content.base.collection("posts").save("hello", { data: { title: "Base" } })
+    await content.base.publish()
+    await content.tenant("a").collection("posts").save("hello", { data: { title: "In a" } })
+    await content.tenant("a").publish()
+
+    expect("collection" in content).toBe(false)
+    await expect(content.forRequest(at("a"))).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
+    expect((await content.tenant("a").list("posts")).map(file => file.data.title)).toEqual(["In a"])
+    expect((await content.base.list("posts")).map(file => file.data.title)).toEqual(["Base"])
+    expect(await (await defineContentHandler(content).fetch(at("a"))).json()).toMatchObject({ data: { title: "Base" } })
+  })
+
+  it("keeps every read on content without tenants, and gives a request the base content", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    cleanup.push(() => content.dispose())
     await content.collection("posts").save("hello", { data: { title: "Base" } })
-    expect(await content.tenants.run(at("a"), async () => (await content.collection("posts").get("hello", { ref: "draft" }))?.data.title)).toBe("Base")
+    await content.publish()
+    expect((await content.list("posts")).map(file => file.data.title)).toEqual(["Base"])
+    expect(await content.forRequest(at("a"))).toBe(content.base)
+    expect((await content.base.list("posts")).map(file => file.data.title)).toEqual(["Base"])
   })
 
   it("refuses a share link of one tenant on another tenant or on the base content", async () => {
@@ -171,7 +249,7 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
 
   it("runs every request of the app in its tenant and answers an invalid tenant id with 400", async () => {
     const content = await setup()
-    const nitroApp = { fetch: async (_request: Request) => Response.json((await content.collection("posts").get("hello"))?.data.title) }
+    const nitroApp = { fetch: async (_request: Request) => Response.json((await (await content.forRequest(new Request("https://other.test/"))).collection("posts").get("hello"))?.data.title) }
     defineContentTenantsPlugin(async () => content)(nitroApp)
     expect(await (await nitroApp.fetch(at("a"))).json()).toBe("In a")
     expect(await (await nitroApp.fetch(at(null))).json()).toBe("Base")
@@ -185,38 +263,36 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     await content.tenant("a").collection("posts").save("only-a", { data: { title: "Only in a" } })
     await content.tenant("a").collection("posts").save("hello", { data: { title: "In a again" } })
     await content.tenant("a").publish()
-    const inA = <T>(callback: () => T) => content.tenants.run(at("a"), callback)
-    const inBase = <T>(callback: () => T) => content.tenants.run(at(null), callback)
+    const a = content.tenant("a")
 
-    expect(await inA(async () => await (await defineContentSitemapHandler(content).fetch(at("a", "/sitemap.xml"))).text())).toContain("/blog/only-a")
-    expect(await inA(async () => await (await defineContentLlmsHandler(content).fetch(at("a", "/llms.txt"))).text())).toContain("Only in a")
-    expect(await inA(() => content.rss())).toContain("Only in a")
-    expect((await inA(() => content.pages())).map(page => page.title)).toContain("Only in a")
-    expect((await inA(() => content.page("/blog/only-a")))?.content).toContain("Only in a")
-    expect(await inA(() => content.markdown("/blog/hello.md"))).toContain("In a again")
-    expect(await inA(() => content.hasMarkdown("/blog/only-a.md"))).toBe(true)
-    expect(await inBase(() => content.hasMarkdown("/blog/only-a.md"))).toBe(false)
-    expect((await inA(() => content.history("/blog/hello")))?.entries).toHaveLength(2)
-    expect((await inBase(() => content.history("/blog/hello")))?.entries).toHaveLength(1)
-    expect((await inA(() => content.check())).collections).toMatchObject([{ collection: "posts", documents: 2 }])
+    const fetched = async (handler: { fetch(request: Request): Response | Promise<Response> }, request: Request) => await (await served(content, request, () => handler.fetch(request))).text()
+    expect(await fetched(defineContentSitemapHandler(content), at("a", "/sitemap.xml"))).toContain("/blog/only-a")
+    expect(await fetched(defineContentLlmsHandler(content), at("a", "/llms.txt"))).toContain("Only in a")
+    expect(await fetched(defineContentSitemapHandler(content), at(null, "/sitemap.xml"))).not.toContain("/blog/only-a")
+    expect((await a.sitemap()).map(entry => entry.loc)).toContain("https://site.test/blog/only-a")
+    expect(await a.rss()).toContain("Only in a")
+    expect(await a.llms()).toContain("Only in a")
+    expect((await a.pages()).map(page => page.title)).toContain("Only in a")
+    expect((await a.page("/blog/only-a"))?.content).toContain("Only in a")
+    expect(await a.markdown("/blog/hello.md")).toContain("In a again")
+    expect(await a.hasMarkdown("/blog/only-a.md")).toBe(true)
+    expect(await content.base.hasMarkdown("/blog/only-a.md")).toBe(false)
+    expect((await a.history("/blog/hello"))?.entries).toHaveLength(2)
+    expect((await content.base.history("/blog/hello"))?.entries).toHaveLength(1)
+    expect((await a.check()).collections).toMatchObject([{ collection: "posts", documents: 2 }])
+    expect((await a.navigation(["posts"])).length).toBeGreaterThan(0)
 
-    expect(await inA(async () => {
-      await content.list("posts")
-      return await content.cache.keys("posts")
-    })).not.toEqual([])
-    expect(await inBase(() => content.cache.keys("posts"))).toEqual([])
-    expect(await inA(() => content.getSource("posts"))).not.toBe(await inBase(() => content.getSource("posts")))
-
-    for (const call of [() => content.sitemap(), () => content.rss(), () => content.llms(), () => content.pages(), () => content.page("/blog/hello"), () => content.markdown("/blog/hello.md"), () => content.hasMarkdown("/blog/hello.md"), () => content.history("/blog/hello"), () => content.check(), () => content.cache.keys()]) {
-      await expect((async () => await call())()).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
-    }
-    expect(() => content.getSource("posts")).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
+    await a.list("posts")
+    expect(await a.cache.keys("posts")).not.toEqual([])
+    expect(await content.base.cache.keys("posts")).toEqual([])
+    expect(a.getSource("posts")).not.toBe(content.base.getSource("posts"))
+    expect(a.instances.find(instance => instance.name === "posts")).not.toBe(content.base.instances.find(instance => instance.name === "posts"))
   })
 
   it("keeps the cache of each tenant apart on one shared driver, and the keys of the base content as they were", async () => {
     const driver = memory()
     const content = await setup({ cache: { driver } })
-    const titles = (tenant: string | null) => content.tenants.run(at(tenant), async () => (await content.list("posts")).map(file => file.data.title))
+    const titles = async (tenant: string | null) => (await (tenant === null ? content.base : content.tenant(tenant)).list("posts")).map(file => file.data.title)
 
     expect(await titles("a")).toEqual(["In a"])
     expect(await titles("b")).toEqual(["In b"])
@@ -230,19 +306,19 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const event = at("a", "/_vitehub")
     await expect(content.preview.enable(event)).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
     await expect(content.preview.sign({ collection: "posts", id: "hello" })).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
-    expect((await content.tenants.run(event, () => content.preview.sign({ collection: "posts", id: "hello" }))).token).toMatch(/^f1\./)
+    expect((await served(content, event, () => content.preview.sign({ collection: "posts", id: "hello" }))).token).toMatch(/^f1\./)
   })
 
   it("disposes the hubs of a tenant that leaves the runtime map, and of every open tenant on dispose", async () => {
     const content = await setup()
-    const collectionOf = (tenant: string) => content.tenants.run(at(tenant), () => content.instances.find(instance => instance.name === "posts")!)
-    const first = await collectionOf("t0")
+    const collectionOf = (tenant: string) => content.tenant(tenant).instances.find(instance => instance.name === "posts")!
+    const first = collectionOf("t0")
     const held = content.tenant("t0")
-    for (let index = 1; index <= 64; index++) await collectionOf(`t${index}`)
+    for (let index = 1; index <= 64; index++) collectionOf(`t${index}`)
 
     expect(first.status).toBe("disposed")
     expect(await held.collection("posts").get("hello")).toBeNull()
-    const open = await collectionOf("t64")
+    const open = collectionOf("t64")
     expect(open.status).not.toBe("disposed")
     await content.dispose()
     expect(open.status).toBe("disposed")

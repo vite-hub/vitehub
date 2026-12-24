@@ -7,6 +7,8 @@ import { contentInputErrorCodes } from "./input-errors.ts"
 
 import type { OperationActor, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
+import { contentRequestRuntime } from "./tenant-request.ts"
+
 import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
@@ -74,7 +76,8 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
   if (!load) {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app has no server/content.ts, so there is no Content to work on."), 409, "Create server/content.ts with `export default defineContent({ ... })`.")
   }
-  const content = (await load()).default
+  const exported = (await load()).default
+  const content = isObject(exported) ? contentRequestRuntime(exported) : exported
   if (!isRuntime(content)) {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "server/content.ts does not default-export a defineContent() runtime."), 409, "Write `export default defineContent({ ... })`.")
   }

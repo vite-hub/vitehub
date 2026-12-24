@@ -4,13 +4,16 @@
  * Keep the Request alive until close. Node can stop forwarding aborts when it collects the Request.
  */
 import { contentReadDenied } from "./read-gate.ts"
+import { contentRequestRuntime } from "./tenant-request.ts"
 
 import type { ContentDocumentsRuntime, ContentHandler, ContentHandlerOptions, ContentReadAccess } from "./index.ts"
+import type { ContentHost } from "./tenant-request.ts"
 
 type ChangeSource = Pick<ContentDocumentsRuntime, "collections" | "onChange" | "preview"> & ContentReadAccess
 
 /** Serve refresh notices to EventSource clients. Reconnect once a minute to check access and catch missed changes. */
-export function defineContentChangesHandler(content: ChangeSource, options: ContentHandlerOptions = {}): ContentHandler {
+export function defineContentChangesHandler(host: ContentHost<ChangeSource>, options: ContentHandlerOptions = {}): ContentHandler {
+  const content = contentRequestRuntime(host)
   return {
     async fetch(request) {
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } })

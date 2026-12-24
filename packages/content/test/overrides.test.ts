@@ -199,7 +199,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
 
     const { digest } = await pages.revert("about")
     expect(await pages.status("about")).toMatchObject({ state: "changed", draft: digest, published: digest })
-    vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: { ...tenant, sitemap: content.sitemap } }))
+    vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: tenant }))
     cleanup.push(() => { vi.unstubAllGlobals() })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     const preview = () => registry.call("content.publish", { dryRun: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })

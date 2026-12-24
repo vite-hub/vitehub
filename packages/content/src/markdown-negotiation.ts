@@ -2,6 +2,8 @@ import { prefersType } from "whoasks/preference"
 
 import { contentReadDenied, contentReadGated } from "./read-gate.ts"
 
+import { contentRequestRuntime } from "./tenant-request.ts"
+import type { ContentHost } from "./tenant-request.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 import type { DefineContentSeoOptions } from "./sitemap.ts"
 
@@ -213,10 +215,10 @@ function etagMatches(header: string | null, etag: string): boolean {
  * runtime, or a function that loads it: the middleware loads Content for Markdown requests and to check whether
  * downstream responses have copies. ViteHub generates it when `defineContent({ seo: { markdown: true } })`.
  */
-export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (() => ContentMarkdownRuntime | Promise<ContentMarkdownRuntime>), options: ContentMarkdownHandlerOptions = {}): ContentMiddleware {
+export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdownRuntime> | (() => ContentHost<ContentMarkdownRuntime> | Promise<ContentHost<ContentMarkdownRuntime>>), options: ContentMarkdownHandlerOptions = {}): ContentMiddleware {
   const render = options.render
   return async (event, next) => {
-    if (typeof content !== "function" && !content.seo?.markdown) return
+    if (typeof content !== "function" && !contentRequestRuntime(content).seo?.markdown) return
     const request = event.req
     if (request.method !== "GET" && request.method !== "HEAD") return
     const token = renderToken ??= crypto.randomUUID()
@@ -227,7 +229,7 @@ export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (
     const page = !copy
     const twin = markdownCopyUrl(url.pathname)
     let loaded: ContentMarkdownRuntime | undefined
-    const load = async () => loaded ??= typeof content === "function" ? await content() : content
+    const load = async () => loaded ??= contentRequestRuntime(typeof content === "function" ? await content() : content)
     const userAgent = request.headers.get("user-agent")?.toLowerCase()
     const accepted = page && acceptsMarkdown(request.headers.get("accept"))
     const byAgent = page && !accepted && !!userAgent && markdownUserAgents((await load()).seo).some(name => userAgent.includes(name.toLowerCase()))

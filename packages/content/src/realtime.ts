@@ -20,9 +20,10 @@ import type {
 } from "@vite-hub/realtime"
 import type { AnyContentCollection } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
+import { contentTenantRequests } from "./tenant-request.ts"
+
 import type { ContentCanContext, ContentUser } from "./index.ts"
 import type { ContentSessions } from "./sessions.ts"
-import type { ContentTenants } from "./tenants.ts"
 
 export { contentLive, contentLiveRoom, contentLiveSession, installContentLive } from "./live.ts"
 export type { ContentLiveInstall } from "./live.ts"
@@ -143,7 +144,6 @@ export interface ContentLiveDocuments {
 export interface ContentLiveRuntime {
   readonly base: ContentLiveDocuments
   tenant(id: string): ContentLiveDocuments
-  readonly tenants: Pick<ContentTenants, "run" | "current">
   readonly live: "auto" | false
 }
 
@@ -195,7 +195,8 @@ export function contentRealtime(
 } {
   let sharedEditor: Promise<RealtimeEditor> | undefined
   const adapters = new WeakMap<AnyContentCollection, RealtimeDocumentAdapter>()
-  const requestTenant = async (request: Request) => await content.tenants.run(request, () => content.tenants.current() ?? null)
+  const requests = contentTenantRequests(content)
+  const requestTenant = async (request: Request) => await requests.run(request, () => requests.current() ?? null)
   const documentsOf = (tenant: string | null) => tenant === null ? content.base : content.tenant(tenant)
   function target(documentId: string) {
     const { tenant, room } = contentRoomTenant(documentId)

@@ -547,8 +547,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant, link, or live room of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
     },
     CONTENT_TENANT_REQUIRED: {
-      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
-      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+      fix: "Name the tenant of the call: `(await content.forRequest(request)).list()` in a request, or `content.tenant(id).list()` and `content.base.list()` anywhere, such as in a Schedule, a Queue job, or a cached function. `forRequest()` needs `defineContent({ tenants: { resolve } })`.",
+      why: ({ member }: { member?: string }) => member === undefined
+        ? "[vitehub] A Content read ran without a tenant. With defineContent({ tenants }), each read names its tenant, and Content never falls back to the base content."
+        : `[vitehub] content.${member}() does not exist with defineContent({ tenants }): each read names its tenant, and Content never falls back to the base content.`,
     },
     CONTENT_TRASH_UNSUPPORTED: {
       fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",

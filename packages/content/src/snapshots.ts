@@ -1,6 +1,7 @@
 import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
+import { contentRequestRuntime } from "./tenant-request.ts"
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 
 import type { StoredCommit } from "./commit-cache.ts"
@@ -256,7 +257,7 @@ export interface BuiltContentSnapshot {
 export async function buildContentSnapshots(runtime: object): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> }> {
   const snapshots: Record<string, BuiltContentSnapshot> = {}
   const skipped: Record<string, string> = {}
-  for (const { name, instance, keys: sourceKeys, commit } of targets.get(runtime) ?? []) {
+  for (const { name, instance, keys: sourceKeys, commit } of targets.get(contentRequestRuntime(runtime)) ?? []) {
     if (commit) {
       try {
         const built = await commit()

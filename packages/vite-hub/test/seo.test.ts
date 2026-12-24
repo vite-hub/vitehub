@@ -106,6 +106,18 @@ describe("/sitemap.xml", () => {
     ])
   })
 
+
+  it("reads the request runtime of a Content with tenants", async () => {
+    const route = defineSitemapRoute({
+      site: "https://shop.example.com",
+      base: "/",
+      pages: [],
+      exclude: [],
+      content: async () => ({ [Symbol.for("vitehub.content.request-runtime")]: content({ sitemap: async () => [{ loc: "https://shop.example.com/tenant-page" }] }) }),
+    })
+    expect(locs(await sitemapOf(route))).toEqual(["https://shop.example.com/tenant-page"])
+  })
+
   it("normalizes equivalent origins and encoded base paths without touching sibling URLs", async () => {
     const route = defineSitemapRoute({
       site: "https://shop.example.com",
