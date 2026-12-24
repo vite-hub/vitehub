@@ -17,7 +17,6 @@ import {
   compileDocumentsPath,
   contentInvalid,
   contentInvalidDocuments,
-  fieldsJsonSchema,
   localeGlobs,
   normalizeFrontmatter,
   orderFrontmatter,
@@ -29,6 +28,7 @@ import {
 import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { fieldsJsonSchema } from "./fields-schema.ts"
 import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
 import { createCollectionHistory, publishedHistory } from "./collection-history.ts"
