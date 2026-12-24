@@ -130,7 +130,7 @@ export function unwrapTarFiles(files: readonly TarFile[]): TarFile[] {
   const regular = entries.filter(entry => !entry.directory)
   const [first] = regular[0]?.path.split("/") ?? []
   if (!first || !isSafeRelativePath(first) || !regular.every(entry => entry.path.startsWith(`${first}/`))) return entries
-  return entries.map(entry => entry.path.startsWith(`${first}/`) ? { ...entry, path: entry.path.slice(first.length + 1) } : entry)
+  return entries.map(entry => entry.path.startsWith(`${first}/`) ? { ...entry, path: entry.path.slice(first.length + 1).replace(/^(?:\.\/)+/, "") } : entry)
 }
 
 /** The entries as a `.tar.gz`, with web APIs only. The gzip encoder can vary across runtimes. */

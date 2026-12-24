@@ -244,6 +244,8 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0604: withFix("Pass context.set() a non-empty string ID."),
     AGENT_R0605: withFix("Pass context.set() an ID that starts with a letter and has only letters, numbers, hyphens, underscores, dots, or colons, such as \"customer\"."),
     AGENT_R0606: withFix("Pass { overwrite: true } to context.set() to replace the value, or use a different ID."),
+    AGENT_R0607: withFix("Point the client at the Agent Invocation Stream route of an app with the same vite-hub version."),
+    AGENT_R0608: withFix("Raise the stream timeout, such as vitehub agent dev --timeout 180000, or check why the Agent sent no events during that time."),
     AGENT_R0618: withFix("Pass list() a limit that is a positive integer, such as 50. The maximum is 100."),
     AGENT_R0619: withFix("Pass list() search as a string, or remove it."),
     AGENT_R0620: withFix("Pass list() a search string of 256 characters or fewer."),

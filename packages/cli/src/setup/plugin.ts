@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve, sep } from "node:path"
 import { parseArgs, types } from "node:util"
 
 import { resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
-import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
+import { optionalSkillFieldProblem, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
@@ -61,11 +61,12 @@ function skillProblem(folder: string, markdown: string): string | undefined {
   catch {
     return "The frontmatter is not YAML."
   }
-  const { description, name } = isPlainRecord(fields) ? fields : {}
+  const record: Record<string, unknown> = isPlainRecord(fields) ? fields : {}
+  const { description, name } = record
   if (typeof name !== "string" || name.length > 64 || !skillNamePattern.test(name)) return "The frontmatter needs a `name` of lowercase letters, digits, and single hyphens, at most 64 characters."
   if (name !== folder) return `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.`
   if (typeof description !== "string" || !description.trim() || description.length > 1024) return "The frontmatter needs a `description` of 1 to 1024 characters."
-  return undefined
+  return optionalSkillFieldProblem(record)
 }
 
 /**
@@ -252,14 +253,14 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
 }
 
 /**
- * Validate a package and write it to `directory` when it is valid, with mode 755 for the files of `./` commands.
+ * Validate a package and write it to `directory` when it is valid, with mode 755 for executable files and `./` commands.
  * `directory` must be missing or empty. Returns the validation; nothing is written when it is not valid.
  *
  * ```ts
  * await emitPlugin(pluginFiles(plugin, { origin: "https://app.example.com" }), "dist/plugin")
  * ```
  */
-export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = []): Promise<PluginValidation> {
+export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = [], modes?: ReadonlyMap<string, number>): Promise<PluginValidation> {
   const entries = new Map<string, Uint8Array>(pluginFileMap(files))
   const validation = validatePluginPackage(entries, extra)
   if (!validation.valid) return validation
@@ -271,7 +272,7 @@ export async function emitPlugin(files: PluginPackageFiles, directory: string, e
   const executables = new Set(validation.executables)
   for (const [path, bytes] of entries) {
     await mkdir(dirname(join(directory, path)), { recursive: true })
-    await writeFile(join(directory, path), bytes, { flag: "wx", mode: executables.has(path) ? 0o755 : 0o644 })
+    await writeFile(join(directory, path), bytes, { flag: "wx", mode: executables.has(path) || ((modes?.get(path) ?? 0) & 0o111) !== 0 ? 0o755 : 0o644 })
   }
   return validation
 }
@@ -293,7 +294,7 @@ const usage = "vitehub plugin emit --from <url> --out <dir> [--json]\n       vit
  * package. Both exit with 1 when the package is not valid.
  */
 export const pluginCommand: ViteHubCliCommand = {
-  description: "Write the Agent Plugins package that a ViteHub app serves with `servePlugin()` to a directory, or check a package directory, `.tar.gz`, or URL against Agent Plugins 1.0.0 and 1.1.0. Exits with 1 when the package is not valid. Does not load the project config.",
+  description: "Emit or validate an Agent Plugins package. `emit` writes the package served by `servePlugin()` to a directory. `validate` checks a directory, `.tar.gz`, or URL against Agent Plugins 1.0.0 and 1.1.0. Exits with 1 when the package is not valid. Does not load the project config.",
   name: "plugin",
   run: async (args, context) => {
     const json = args.includes("--json")
@@ -314,7 +315,7 @@ export const pluginCommand: ViteHubCliCommand = {
       if (misuse) throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] \`vitehub plugin ${action}\` got other arguments than it takes. Usage: ${usage}` })
       const source = await readPluginPackage(action === "emit" ? values.from! : rest[0]!, context)
       const out = values.out === undefined ? undefined : resolve(context.cwd, values.out)
-      const validation = out ? await emitPlugin(source.files, out, source.reports) : validatePluginPackage(source.files, source.reports, source.modes)
+      const validation = out ? await emitPlugin(source.files, out, source.reports, source.modes) : validatePluginPackage(source.files, source.reports, source.modes)
       if (json) writeSetupJson(context, { ...validation, ...(out && validation.valid ? { out } : {}) })
       else writeValidation(validation, context, out ? `Wrote ${out}.\n` : "The package is valid.\n")
       return validation.valid ? setupExitCodes.done : setupExitCodes.error

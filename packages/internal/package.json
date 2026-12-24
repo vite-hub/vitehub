@@ -553,6 +553,11 @@
       "import": "./dist/build/scan-module.js",
       "default": "./dist/build/scan-module.js"
     },
+    "./build/suffix-definitions": {
+      "types": "./dist/build/suffix-definitions.d.ts",
+      "import": "./dist/build/suffix-definitions.js",
+      "default": "./dist/build/suffix-definitions.js"
+    },
     "./build/provider-output-sources": {
       "types": "./dist/build/provider-output-sources.d.ts",
       "import": "./dist/build/provider-output-sources.js",

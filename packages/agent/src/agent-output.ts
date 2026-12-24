@@ -605,6 +605,16 @@ async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>)
   return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
 }
 
+export function workspaceFallbackFinishEvent(event: unknown, synthesisUsage: unknown, answered = true) {
+  const finish = isRuntimeRecord(event) ? event : {}
+  const usage = synthesisUsage && sumCallUsage([finish.totalUsage ?? finish.usage, synthesisUsage])
+  return {
+    ...finish,
+    ...(answered ? { finishReason: "stop", type: "finish" } : {}),
+    ...(usage ? { usage, totalUsage: usage } : {}),
+  }
+}
+
 export function sumCallUsage(usages: unknown[]) {
   if (usages.length < 2) return usages[0]
   const add = (left: unknown, right: unknown): unknown => {
@@ -793,6 +803,7 @@ export function toAgentStreamEvent(
     return { ...optionalAgentActivity(value.activity ?? toolDefaults?.get(name)?.activity), id, input: value.input ?? value.args, ...optionalMessageId(messageId), name, ...toolTitle(value, toolDefaults?.get(name), id, toolTitles), type: "tool-call" }
   }
   if (type === "tool-result" || type === "tool-output-available") {
+    if (value.preliminary === true) return undefined
     const id = String(value.toolCallId ?? value.id)
     const name = String(value.toolName ?? value.name ?? toolNames?.get(id) ?? "tool")
     const result = { ...optionalAgentActivity(value.activity ?? toolDefaults?.get(name)?.activity), ...optionalDurationMs(readNumber(value, "durationMs", "duration")), error: typeof value.error === "string" ? value.error : undefined, id, ...optionalMessageId(messageId), name, output: value.output ?? value.result, ...toolTitle(value, toolDefaults?.get(name), id, toolTitles, true), type: "tool-result" } as const

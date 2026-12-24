@@ -16,7 +16,7 @@ import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
-import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage } from "./agent-output.ts"
+import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage, workspaceFallbackFinishEvent } from "./agent-output.ts"
 import { emulatedGateway, isModelEmulationRequested, languageModelRoute, resolveModelEmulation } from "./internal/agent-emulation.ts"
 import { emulatedModelOverride, materializeAgentModel } from "./internal/agent-model.ts"
 import { chatgptLanguageModel } from "./internal/chatgpt-model.ts"
@@ -25,7 +25,8 @@ import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } fro
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, submittedPrompt, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginReminderMessages, preparePluginCalls, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { preparedPluginTools } from "./internal/plugin-prepared-tools.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
 import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -485,7 +486,7 @@ async function getCallInput(context: AgentAdapterRunContext, attachments?: AiSdk
   if (context.messages.length) {
     return {
       ...base,
-      messages: toAiSdkModelMessages(await resolveModelAttachments(context.messages, attachments, channelCurrentMessageId(context))),
+      messages: pluginReminderMessages(context.messages, toAiSdkModelMessages(await resolveModelAttachments(context.messages, attachments, channelCurrentMessageId(context)))),
     }
   }
   if (context.prompt) {
@@ -635,7 +636,7 @@ function pushDefinedOutput(outputs: unknown[], output: unknown): void {
 
 function collectToolResultOutputs(value: unknown): unknown[] {
   const record = recordFrom(value)
-  if (!record) return []
+  if (!record || record.preliminary === true) return []
   const type = typeof record.type === "string" ? record.type : undefined
   const outputs: unknown[] = []
 
@@ -651,7 +652,7 @@ function collectToolResultOutputs(value: unknown): unknown[] {
     if (!Array.isArray(items)) continue
     for (const item of items) {
       const itemRecord = recordFrom(item)
-      if (!itemRecord) continue
+      if (!itemRecord || itemRecord.preliminary === true) continue
       if (key === "toolResults" || key === "tool_outputs" || key === "toolOutputs") {
         pushDefinedOutput(outputs, itemRecord.output ?? itemRecord.result ?? itemRecord.error ?? itemRecord.errorText)
         continue
@@ -675,12 +676,6 @@ function streamEventType(event: unknown): string | undefined {
   return typeof event === "object" && event !== null && typeof (event as { type?: unknown }).type === "string"
     ? (event as { type: string }).type
     : undefined
-}
-
-function workspaceFallbackFinishEvent(finishEvent: unknown): unknown {
-  return typeof finishEvent === "object" && finishEvent !== null
-    ? { ...finishEvent, finishReason: "stop", type: "finish" }
-    : { finishReason: "stop", type: "finish" }
 }
 
 function finishEventReason(event: unknown): string | undefined {
@@ -708,11 +703,12 @@ function hasPendingToolApproval(value: unknown): boolean {
   })
 }
 
-function cloneStreamTextResult<T extends object>(result: T, streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown> }): T {
-  return cloneWithPropertyDescriptors(result, Object.fromEntries(Object.entries(streams).map(([key, stream]) => [
-    key,
-    teeingAsyncIterableStreamDescriptor(stream),
-  ])))
+function cloneStreamTextResult<T extends object>(result: T, state: { usage?: unknown }, streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown> }): T {
+  const usage = (key: string) => ({ configurable: true, enumerable: true, get: () => state.usage ?? Reflect.get(result, key) })
+  return cloneWithPropertyDescriptors(result, {
+    ...Object.fromEntries(Object.entries(streams).map(([key, stream]) => [key, teeingAsyncIterableStreamDescriptor(stream)])),
+    usage: usage("usage"), totalUsage: usage("totalUsage"),
+  })
 }
 
 function withWorkspaceFallbackFullStream(
@@ -720,6 +716,7 @@ function withWorkspaceFallbackFullStream(
   model: ToolLoopAgentSettings["model"],
   context: AgentAdapterRunContext,
   maxToolResults: number,
+  state: { usage?: unknown },
   capturedEvidence?: () => string[],
   fallbackPrompt?: () => string,
 ): AsyncIterable<unknown> {
@@ -765,13 +762,17 @@ function withWorkspaceFallbackFullStream(
       return
     }
 
-    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, undefined, fallbackPrompt)
+    const capture = createUsageCapture(context.executionBudget)
+    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, capture, fallbackPrompt)
+    const usage = await capture.usage ?? await synthesized?.result.totalUsage
+    const finish = workspaceFallbackFinishEvent(finishEvent, usage, Boolean(synthesized))
+    if (usage) state.usage = Promise.resolve(finish.usage)
     if (synthesized) {
       yield* workspaceFallbackTextEvents(synthesized.text)
-      yield workspaceFallbackFinishEvent(finishEvent)
+      yield finish
       return
     }
-    if (finishEvent) yield finishEvent
+    if (finishEvent) yield usage ? finish : finishEvent
   })()
 }
 
@@ -784,24 +785,25 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
   fallbackPrompt?: () => string,
 ): T | AsyncIterable<unknown> {
   if (!fallback.enabled) return result
+  const state: { usage?: unknown } = {}
   const stream = result.stream
   const fullStream = result.fullStream
   if (stream || fullStream) {
     const wrappedStream = stream
-      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
       : undefined
     const wrappedFullStream = fullStream
       ? fullStream === stream && wrappedStream
         ? wrappedStream
-        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
       : undefined
-    return cloneStreamTextResult(result as object, {
+    return cloneStreamTextResult(result, state, {
       ...(wrappedStream ? { stream: wrappedStream } : {}),
       ...(wrappedFullStream ? { fullStream: wrappedFullStream } : {}),
-    }) as T
+    })
   }
   if (isAsyncIterable(result)) {
-    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
+    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, state, capturedEvidence, fallbackPrompt)
   }
   return result
 }
@@ -826,8 +828,9 @@ async function composeInstructions(
   instructions: string,
   context: AgentAdapterMetadataContext,
   workspace?: Record<string, unknown>,
+  literal?: string,
 ) {
-  return await composeInstructionDocument(instructions, { context: context.context.toJSON(), workspace })
+  return await composeInstructionDocument(instructions, { literal, context: context.context.toJSON(), workspace })
 }
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
@@ -1281,7 +1284,6 @@ function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginH
   if (!invocationId && !hooks) return {}
   let plugins: PluginHookTurn | undefined
   const steering = openModelSteering(invocationId, {
-    acceptedSteering: texts => plugins?.acceptedSteering(texts),
     review: hooks && (text => plugins!.review(text)),
   })
   plugins = hooks && openPluginHookTurn(hooks, {
@@ -1394,12 +1396,13 @@ async function stepLogDefinition(model: unknown, tools: Record<string, unknown>)
 }
 
 async function createAgent(
-  callInput: Awaited<ReturnType<typeof getCallInput>>,
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
   { plugins, steering }: ReturnType<typeof openAgentSteering> = {},
   stepLog?: AgentStepLog,
+  initialMessages?: ModelMessage[],
+  materialize = false,
 ) {
   const aiSdk = await loadAiSdk()
   const { ToolLoopAgent, isStepCount, jsonSchema } = aiSdk
@@ -1435,12 +1438,13 @@ async function createAgent(
   const instructions = await composeInstructions(
     joinInstructions(
       await resolveInstructions(options, metadataContext),
-      context.instructions,
+      context.instructionParts?.template ?? context.instructions,
       resolveMessageChannelInstructions(context.context, context),
       agentOutputInstructions(context.output),
     ),
     metadataContext,
     context.workspaceInstructionBindings,
+    context.instructionParts?.literal,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
   const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
@@ -1642,25 +1646,36 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
-  await plugins?.submit(submittedPrompt(callInput))
+  const setup = materialize && context.workspace && "materialize_sources" in toolSet
+    ? () => reportWorkspaceMaterialization(toolSet, context.toolStepReporter)
+    : undefined
+  const prepared = plugins && steering && preparePluginCalls(plugins, commonSettings.prepareCall, toolSet, replacements =>
+    preparedPluginTools(replacements, plugins, context.input.abortSignal, fallbackCapture?.collect), context.context, steering.prepareStep(undefined), { initialMessages, setup, pendingContext: plugins.pendingContext })
+  if (!prepared) await setup?.()
 
   return {
     agent: new ToolLoopAgent({
       ...commonSettings,
+      // SAFETY: The wrapper preserves all SDK settings and the tool signatures returned by prepareCall.
+      ...(prepared ? { prepareCall: prepared.preparePluginCall as never } : {}),
       instructions,
+      // SAFETY: Step logging wraps the resolved model with the SDK’s own language model middleware.
       model: agentModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
-      ...(steering ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
+      ...(steering && !plugins ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
       // SAFETY: Repair selection above normalizes every supported repair callback to the AI SDK contract.
       repairToolCall: repairToolCall as never,
+      // SAFETY: The merged SDK settings supply a stop condition or fall back to the SDK step counter.
       stopWhen: ((settings as Record<string, unknown>).stopWhen ?? isStepCount(stepLimit ?? 20)) as never,
+      // SAFETY: Tool preparation converts schemas for the SDK and the budget and replay wrappers preserve each signature.
       ...(Object.keys(toolSet).length ? { tools: toolSet as never } : {}),
     }),
-    model: instrumentedModel,
-    repairOutput,
+    // SAFETY: The resolved driver model and its middleware wrappers implement the AI SDK model contract.
+    model: instrumentedModel as ToolLoopAgentSettings["model"],
+    repairOutput, reviewedInput: prepared?.reviewedInput,
     auxiliaryCalls, trackCall,
-    tools: Object.keys(toolSet).length ? toolSet : undefined,
+    completeStep: prepared?.completeStep,
   }
 }
 
@@ -1678,14 +1693,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, auxiliaryCalls, trackCall, tools } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages, true).catch((error: unknown) => {
         steering?.close()
         throw error
       })
-      if (context.workspace && tools && "materialize_sources" in tools) {
-        // SAFETY: The reporter reads only materialize_sources and checks its execute method before calling it.
-        await reportWorkspaceMaterialization(tools as AgentToolSet, context.toolStepReporter)
-      }
       const usageCapture = createUsageCapture(context.executionBudget)
       const repairUsageCaptures: Array<ReturnType<typeof createUsageCapture>> = []
       const fallbackUsageCapture = createUsageCapture(context.executionBudget)
@@ -1703,7 +1714,8 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const generationCallbacks = (capture: ReturnType<typeof createUsageCapture>) => ({
         onEnd: capture.onEnd,
         onLanguageModelCallEnd: capture.onLanguageModelCallEnd,
-        async onStepEnd(event: unknown) {
+        async onStepEnd(event: { response?: { messages?: ModelMessage[] } }) {
+          completeStep?.(event.response?.messages)
           approvalPending ||= hasPendingToolApproval(event)
           await capture.onStepEnd(event)
           fallbackCapture?.collect(event)
@@ -1767,7 +1779,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
         originalGenerated = generated
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, async (input) => {
+        if (turn.plugins && reviewedInput) generated = await continueAfterStop(turn.plugins, originalCallInput, reviewedInput, generated, async (input) => {
           fallbackCapture?.startContinuation()
           const capture = createUsageCapture(context.executionBudget)
           const call = trackCall(capture)
@@ -1780,7 +1792,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
           : undefined
         if (synthesized) return await validatedSynthesizedOutput(synthesized)
         const repairedOutput = failure && repairOutput
@@ -1794,9 +1806,9 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
         const synthesized = generated !== originalGenerated && fallbackCapture
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-          : await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-            ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          : await synthesizeWorkspaceFallback(model, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+            ?? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
@@ -1860,11 +1872,12 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages).catch((error: unknown) => {
         steering?.close()
         throw error
       })
-      const captureStep = async (event: unknown) => {
+      const captureStep = async (event: { response?: { messages?: ModelMessage[] } }) => {
+        completeStep?.(event.response?.messages)
         await usageCapture.onStepEnd(event)
         fallbackCapture?.collect(event)
       }
@@ -1879,7 +1892,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }) as StreamTextResult<ToolSet, never, never>
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
-      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
+      return withWorkspaceFallbackStreamResult(result, model, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
     },
   })
 }

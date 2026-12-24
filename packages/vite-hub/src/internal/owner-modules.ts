@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
 import { featureDiscovery } from "@vite-hub/internal/features"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
