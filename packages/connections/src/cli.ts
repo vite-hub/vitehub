@@ -11,10 +11,10 @@ import * as v from "valibot"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { askOnTerminal, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { readConsoleSigningKey, signConsoleRequest } from "@vite-hub/internal/console-signature"
+import { isLocalHostname, isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
-import { isLoopbackHost } from "./api-key.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { CONNECTIONS_ROUTE } from "./route.ts"
 
@@ -127,7 +127,7 @@ function managementUrl(base: URL, suffix = ""): URL {
 }
 
 function isLoopback(url: URL): boolean {
-  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  return isLoopbackHostname(url.hostname)
 }
 
 const instantSchema = v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))
@@ -445,7 +445,7 @@ const commands: Record<string, { description: string, run: Command, usage: strin
     async run(parsed, context, options) {
       const name = requireName(parsed, "set-key")
       const base = appUrl(parsed)
-      if (base.protocol !== "https:" && !isLoopbackHost(base.hostname)) {
+      if (base.protocol !== "https:" && !isLocalHostname(base.hostname)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_CLI_TRANSPORT_INSECURE({ problem: `set-key sends the key only over HTTPS or to a loopback host. Refusing ${base.origin}.` })
       }
       const key = await readKey(options)

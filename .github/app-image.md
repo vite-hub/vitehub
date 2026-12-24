@@ -6,7 +6,7 @@
 
 The caller selects the triggers, permissions and image settings.
 
-- **Triggers.** `push` to `main`, `pull_request` with the paths that change the image, and `workflow_call` so the release workflow can run it on a tag.
+- **Triggers.** `schedule` or `push` to `main`, `pull_request` with the paths that change the image, and `workflow_call` so the release workflow can run it on a tag.
 - **`concurrency`.** Use a fixed group name. The release workflow and the caller share `github.workflow` on release runs.
 - **Permissions.** The calling job grants `contents: read` and `packages: write`. GitHub can only narrow what a called workflow gets.
 - **The ref.** In ViteHub, call `./.github/workflows/app-image.yml` so the caller and the workflow run at the same commit.
@@ -41,11 +41,11 @@ Every build passes the build argument `VITEHUB_BUILD_COMMIT=<sha>`. A Dockerfile
 
 ## What publishes
 
-Only a `push` or a `workflow_dispatch` logs in and publishes, including a release workflow's run on its tag. A pull request builds and smoke-tests both platforms with no registry login and no token use beyond checkout.
+Only a `push`, a `schedule` or a `workflow_dispatch` logs in and publishes, including a release workflow's run on its tag. A pull request builds and smoke-tests both platforms with no registry login and no token use beyond checkout.
 
 | Tag             | When                                                          |
 | --------------- | ------------------------------------------------------------- |
-| `main`          | every push to the default branch                              |
+| `main`          | every publish from the default branch                         |
 | `sha-<7 chars>` | every publish                                                 |
 | `X.Y.Z`, `X.Y`  | a `vX.Y.Z` tag                                                |
 | `latest`        | a `vX.Y.Z` tag without a `-`, so never a prerelease or `main` |
