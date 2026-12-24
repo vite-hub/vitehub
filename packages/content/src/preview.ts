@@ -420,13 +420,14 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
   type Grant = ReturnType<typeof previewGrant.issue>
   /**
    * A cookie grant reads every draft. A frame grant reads the draft of its one document. A published request has no
-   * grant, and a cookie in a nested run cannot give it one.
+   * grant, and a cookie in a nested run cannot give it one. `tenant` is the tenant that the grant was issued for: only
+   * the reads of that tenant are previewed, whatever tenant a read binds.
    */
-  type State = { grant: Grant, frame?: ContentPreviewFrame } | { published: true }
+  type State = { grant: Grant, tenant: string | null, frame?: ContentPreviewFrame } | { published: true }
   const scope = createScope<State>(options.enabled)
   const resolved = new WeakMap<object, Promise<Grant | undefined>>()
 
-  function current(): { grant: Grant, frame?: ContentPreviewFrame } | undefined {
+  function current(): { grant: Grant, tenant: string | null, frame?: ContentPreviewFrame } | undefined {
     const state = scope.getStore()
     return state && "grant" in state && previewGrant.check(state.grant) !== undefined ? state : undefined
   }
@@ -525,7 +526,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
           resolved.set(event, pending)
         }
         const grant = await pending
-        if (grant) state = { grant }
+        if (grant) state = { grant, tenant: tenantOf() }
       }
       if (!state) return await callback()
       markPrivate(event)
@@ -548,12 +549,13 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       requireEnabled("render")
       const grant = previewGrant.issue(Number.POSITIVE_INFINITY)
       try {
-        return privateResponse(await scope.run({ grant }, callback))
+        return privateResponse(await scope.run({ grant, tenant: tenantOf() }, callback))
       }
       finally {
         previewGrant.consume(grant)
       }
     },
+    tenant: () => current()?.tenant,
     published() {
       const state = scope.getStore()
       return state !== undefined && "published" in state
@@ -562,15 +564,15 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       if (!options.enabled) return
       const verified = await frameForToken(form.token)
       if (!verified) return
-      const { grant, collection, id } = verified
-      sameTenant(verified.tenant, tenantOf())
+      const { grant, collection, id, tenant } = verified
+      sameTenant(tenant, tenantOf())
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
       const tag = form.document ? undefined : await tagFor(collection, id)
       if (!form.document && ifNoneMatch !== null) {
         return { result: new Response(null, { status: tag && matchesTag(ifNoneMatch, tag) ? 304 : 204 }), ...(tag ? { tag } : {}) }
       }
       const frame: ContentPreviewFrame = form.document ? { collection, id, document: form.document } : { collection, id }
-      return { result: await scope.run({ grant, frame }, callback), ...(tag ? { tag } : {}) }
+      return { result: await scope.run({ grant, tenant, frame }, callback), ...(tag ? { tag } : {}) }
     },
   })
   return preview
@@ -584,6 +586,7 @@ interface ContentPreviewFrameForm {
 interface ContentPreviewFrames {
   tagFor(collection: string, id: string): Promise<string | undefined>
   render(ref: RenderRef, callback: () => unknown): Promise<unknown>
+  tenant(): string | null | undefined
   published(): boolean
   run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch: string | null): Promise<{ result: Awaited<TResult> | Response, tag?: string } | undefined>
 }
@@ -617,6 +620,11 @@ export async function dispatchContentRender<T>(request: Request, ref: RenderRef,
   finally {
     renderRequests.delete(request)
   }
+}
+
+/** The tenant whose content the current request previews: null for the base content, undefined without a preview. */
+export function contentPreviewTenant(preview: ContentPreview): string | null | undefined {
+  return frames.get(preview)?.tenant()
 }
 
 export async function contentPreviewDraftTag(preview: ContentPreview, collection: string, id: string): Promise<string | undefined> {

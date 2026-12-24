@@ -17,7 +17,7 @@ const { fake } = useGitHubSourceTest({ prefix: "vitehub-content-check-" })
 const description = "A description that is long enough for the search rules of the check, at seventy characters or more."
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\ndescription: ${description} ${title}\n---\n${body}`
 
-function server(options: Parameters<typeof defineContent>[0] = {}, schema?: ContentSourceOptions["schema"]) {
+function server(options: Omit<NonNullable<Parameters<typeof defineContent>[0]>, "tenants"> = {}, schema?: ContentSourceOptions["schema"]) {
   return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id", ...(schema ? { schema } : {}) }) }, ...options })
 }
 
