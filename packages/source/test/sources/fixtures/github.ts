@@ -27,22 +27,22 @@ export interface StubGitHubSourceOptions {
   treeTruncated?: boolean
 }
 
-export function createTarGz(files: Record<string, string | Uint8Array>, prefix = "archive-main/") {
+export function createTarGz(files: Record<string, string | Uint8Array>, prefix = "archive-main/", executable: string[] = []) {
   const blocks: Buffer[] = []
   for (const [path, value] of Object.entries(files)) {
     const content = Buffer.from(value)
     const archivePath = `${prefix}${path}`
     const headerPath = needsPaxPath(archivePath) ? writePaxPath(blocks, archivePath) : archivePath
-    writeTarEntry(blocks, headerPath, "0", content)
+    writeTarEntry(blocks, headerPath, "0", content, executable.includes(path))
   }
   blocks.push(Buffer.alloc(1024))
   return gzipSync(Buffer.concat(blocks))
 }
 
-function writeTarEntry(blocks: Buffer[], path: string, type: string, content: Buffer) {
+function writeTarEntry(blocks: Buffer[], path: string, type: string, content: Buffer, executable = false) {
   const header = Buffer.alloc(512)
   header.write(path, 0, 100)
-  header.write("0000644\0", 100, 8)
+  header.write(executable ? "0000755\0" : "0000644\0", 100, 8)
   header.write("0000000\0", 108, 8)
   header.write("0000000\0", 116, 8)
   header.write(`${content.length.toString(8).padStart(11, "0")}\0`, 124, 12)

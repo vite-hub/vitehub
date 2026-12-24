@@ -1,7 +1,7 @@
 import { timeZoneOffsetMinutes } from "../runtime/due.ts"
 import { isDayRestricted, isMonthRestricted, isWeekdayRestricted, range } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
-import { commandOutput, escapeXml, generatedHeader, pathsFor } from "./host.ts"
+import { commandOutput, escapeXml, generatedHeader, pathsFor, removeFiles } from "./host.ts"
 import { machineFieldsOrError } from "./time-zone.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -264,10 +264,7 @@ export function createLaunchdDriver(host: OsHost, scope: OsScheduleScope): OsDri
       const [bootoutError, wasLoaded] = await bootout(name, job)
       if (bootoutError) return [bootoutError, undefined]
       const logFile = plist === undefined ? undefined : parseLaunchdPlist(plist).logFile
-      const removed: string[] = []
-      for (const path of [file, ...(logFile ? [logFile] : [])]) {
-        if (await host.fs.rm(path)) removed.push(path)
-      }
+      const removed = await removeFiles(host, [file, logFile])
       await host.fs.rmdirIfEmpty(defaultLogDir(name, scope, host.homedir))
       return [undefined, { name, platform: "darwin", scope, removed, existed: wasLoaded || plist !== undefined }]
     },
