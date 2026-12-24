@@ -160,7 +160,7 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
     for (const entry of latest) {
       const current = stored.get(entry.id)
       if (!current || sameText(current.fields, entry)) continue
-      writes.push(...statements.replace(current.row, entry))
+      writes.push(...statements.replace(current, entry))
       cursor.updated++
     }
   }
@@ -173,21 +173,24 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
 /**
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
  * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
- * text only if no `put()` changed the entry since it read the index, so a write during the rebuild keeps its newer text.
+ * text only if no `put()` and no other rebuild changed the entry since it read the index, so a write during the rebuild
+ * keeps its newer text.
  *
- * One call reads at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
- * Worker invocation. While work remains, the result has `next`: call `rebuildSearch(name, next)` until it has none.
+ * One call writes at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
+ * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it replaces a text. While
+ * work remains, the result has `next`: call `rebuildSearch(name, next)` until it has none. Another index refuses `next`.
  */
 export async function rebuildSearch(name: string, cursor?: SearchRebuildCursor): Promise<Result<SearchRebuildResult>> {
   const search = installed()
   const definition = search.indexes.get(name)
   if (!definition) return [searchErrors.SEARCH_INDEX_UNKNOWN({ index: name }), undefined]
+  if (cursor && cursor.index !== name) return [searchErrors.SEARCH_CURSOR_INVALID({ index: name, cursor: cursor.index }), undefined]
   return await withDatabase(async () => {
     const db = search.useDatabase()
     const statements = searchStatements(db)
     const next: SearchRebuildCursor = cursor
       ? { ...cursor }
-      : { upTo: await statements.lastRow(), mark: await statements.nextMark(name), added: 0, updated: 0, removed: 0, rows: 0 }
+      : { index: name, upTo: await statements.lastRow(), mark: await statements.nextMark(name), added: 0, updated: 0, removed: 0, rows: 0 }
     for (let step = 0; step < stepsPerCall; step++) {
       if (next.removedTo === undefined) {
         const entries = await readPage(name, definition, next.after)

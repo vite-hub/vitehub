@@ -110,7 +110,7 @@ export const consoleFeatureOperations = {
     operations: { schedule: ["attempts", "cancel", "list", "run", "runs", "start"] },
   },
   searchOperations: {
-    fix: `Add a Search Definition in \`server/search/\`, such as \`server/search/posts.ts\`, and set \`database\` ${inViteHub}.`,
+    fix: `Add a search index in \`server/search/\`, and set \`database\` ${inViteHub}.`,
     operations: { "search-index": ["list", "rebuild", "test"] },
   },
   servedSkillsOperations: {

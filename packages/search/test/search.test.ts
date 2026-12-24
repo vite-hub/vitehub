@@ -345,6 +345,49 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 0, removed: 0, rows: 3 }])
   })
 
+  it("refuses the cursor of another index, and keeps the entries of the index", async () => {
+    await harness.batch(useSearch("notes").put({ id: "1", title: "Block memo" }))
+    const cursor = { index: "drops", upTo: 1_000_000, mark: 1, removedTo: 0, added: 0, updated: 0, removed: 0, rows: 0 }
+    const [error] = await rebuildSearch("notes", cursor)
+    expect(searchErrors.SEARCH_CURSOR_INVALID.is(error)).toBe(true)
+    expect((await testSearch("notes", "memo"))[1]?.map(row => row.id)).toEqual(["1"])
+    const rebuild = searchOperations.find(operation => operation.name === "search-index.rebuild")!
+    expect(await rebuild.input["~standard"].validate({ index: "notes", cursor })).toMatchObject({ value: { index: "notes", cursor } })
+    source = Array.from({ length: 6 }, (_, position) => ({ id: `row-${position}`, title: "Row", text: null }))
+    pageCap = 1
+    expect((await rebuildSearch("drops"))[1]?.next?.index).toBe("drops")
+  })
+
+  it("keeps the text of a later rebuild when an earlier rebuild that runs at the same time writes after it", async () => {
+    source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Second title" } : row)
+    let calls = 0
+    onPage = async () => {
+      if (++calls !== 2) return
+      source = source.map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
+      expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 1, removed: 0, rows: 3 }])
+    }
+    expect((await rebuildSearch("drops"))[0]).toBeUndefined()
+    expect((await testSearch("drops", "third"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await testSearch("drops", "second"))[1]).toEqual([])
+    expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(3)
+  })
+
+  it.skipIf(name === "D1")("writes put() and remove() in a transaction, and changes nothing when it rolls back", async () => {
+    const db = harness.db as { transaction: (run: (tx: object) => Promise<void>) => Promise<void> }
+    const run = async (statements: readonly unknown[]) => {
+      for (const statement of statements) await statement
+    }
+    await db.transaction(async tx => await run([...useSearch("drops").put({ id: "7", title: "Committed row", text: null }, { transaction: tx }), ...useSearch("drops").remove("3", { transaction: tx })]))
+    expect((await testSearch("drops", "committed"))[1]?.map(row => row.id)).toEqual(["7"])
+    expect((await testSearch("drops", "cafe"))[1]).toEqual([])
+    await expect(db.transaction(async (tx) => {
+      await run([...useSearch("drops").put({ id: "8", title: "Rolled back", text: null }, { transaction: tx }), ...useSearch("drops").remove("7", { transaction: tx })])
+      throw new Error("roll back")
+    })).rejects.toThrow("roll back")
+    expect((await testSearch("drops", "rolled"))[1]).toEqual([])
+    expect((await testSearch("drops", "committed"))[1]?.map(row => row.id)).toEqual(["7"])
+  })
+
   it("finds the words of each script by the word, its start, its case, and its NFD form, and keeps other words apart", async () => {
     const words = ["йод", "Ёлка", "мой", "ガイド", "ブログ", "हिन्दी", "ελληνικά", "λόγος", "العَرَبِيَّة", "tiếng Việt", "Łódź", "한국어", "ไทยที่", "İstanbul"]
     await harness.batch(words.flatMap((word, position) => {
