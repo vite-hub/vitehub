@@ -33,11 +33,12 @@ export interface ScannedModule {
   readonly errors: readonly { message: string }[]
 }
 
-let viteParser: typeof ParseSync | undefined
+let vite: typeof import("vite") | undefined
 
 const parseSync: typeof ParseSync = (...args) => {
-  viteParser ??= createRequire(import.meta.url)("vite").parseSync as typeof ParseSync
-  return viteParser(...args)
+  const loaded: typeof import("vite") = vite ?? createRequire(import.meta.url)("vite")
+  vite = loaded
+  return loaded.parseSync(...args)
 }
 
 /** The value of an expression that the scanner cannot read without running the module. */
