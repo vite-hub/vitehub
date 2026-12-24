@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { commentsSchema } from "../src/database.ts"
 import { defineComments, defineCommentSubject } from "../src/index.ts"
@@ -105,15 +105,13 @@ describe("concurrent Comments mutations", () => {
       before = (await comments.get(thread.id))[1]?.updatedAt
     })
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000)
-    try {
-      const [error, edited] = await comments.edit(reply!.id, { body: "After" })
-      expect(error?.code).toBe("COMMENTS_NOT_FOUND")
-      expect(edited).toBeUndefined()
-      const [, after] = await comments.get(thread.id)
-      expect(after?.updatedAt).toBe(before)
-      expect(after?.messages.map(message => message.body)).toEqual(["Root"])
-    }
-    finally { clock.mockRestore() }
+    onTestFinished(() => clock.mockRestore())
+    const [error, edited] = await comments.edit(reply!.id, { body: "After" })
+    expect(error?.code).toBe("COMMENTS_NOT_FOUND")
+    expect(edited).toBeUndefined()
+    const [, after] = await comments.get(thread.id)
+    expect(after?.updatedAt).toBe(before)
+    expect(after?.messages.map(message => message.body)).toEqual(["Root"])
   })
 
   it.each([false, true])("counts all threads deleted from a scope when creation races, with foreign keys %s", async (foreignKeys) => {

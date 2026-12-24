@@ -1,6 +1,6 @@
 import { Window } from "happy-dom"
 import { marked } from "marked"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { hasViteHubPageToolsHint } from "@vite-hub/internal/runtime/page-tools"
 import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
@@ -163,6 +163,17 @@ async function forgeComments(github: ReturnType<typeof fakeGitHub>, forge: Parti
   return await createComments({ forge: { provider: "github", fetch: github.fetch, ...forge } })
 }
 
+async function twoIsolates() {
+  const github = fakeGitHub()
+  const database = await createDatabase()
+  const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
+  const first = defineComments(options)
+  const second = defineComments(options)
+  installComments(first, { database })
+  installComments(second, { database })
+  return { database, github, options, first, second }
+}
+
 describe("forge sync", () => {
   beforeEach(() => {
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "app-token")
@@ -213,17 +224,13 @@ describe("forge sync", () => {
     const github = fakeGitHub()
     const comments = await forgeComments(github, { token: () => { throw Object.assign(new Error("Vault has no token for ada@acme.dev"), { code: "VAULT_MISSING" }) } })
 
-    try {
-      await comments.create({ page: "/forecast", anchor, context: context(), body: "Cut off.", author: ada })
-      await comments.flush()
+    onTestFinished(() => setEvlogBridge(undefined))
+    await comments.create({ page: "/forecast", anchor, context: context(), body: "Cut off.", author: ada })
+    await comments.flush()
 
-      expect(events).toEqual([{ action: "comments", message: "Comments could not get the forge token of an author", comments: { hook: "forgeSync", step: "author-token", code: "VAULT_MISSING" } }])
-      expect(JSON.stringify(events)).not.toMatch(/ada|Vault|Cut off/)
-      expect(warn).not.toHaveBeenCalled()
-    }
-    finally {
-      setEvlogBridge(undefined)
-    }
+    expect(events).toEqual([{ action: "comments", message: "Comments could not get the forge token of an author", comments: { hook: "forgeSync", step: "author-token", code: "VAULT_MISSING" } }])
+    expect(JSON.stringify(events)).not.toMatch(/ada|Vault|Cut off/)
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("posts as a person who signed in with GitHub, with the token of their last request", async () => {
@@ -339,13 +346,7 @@ describe("forge sync", () => {
   })
 
   it.each(["resolve", "reopen"] as const)("keeps the latest status when an older %s finishes last in another isolate", async (action) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Visibility.", author: ada })
     await first.flush()
     if (action === "reopen") {
@@ -514,13 +515,7 @@ describe("forge sync", () => {
     { kind: "summary", remove: true },
     { kind: "comment", remove: true },
   ] as const)("reconciles an expired $kind create (delete: $remove)", async ({ kind, remove }) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { database, github, first, second } = await twoIsolates()
     const held = github.holdNextCreate(kind, false)
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Late create.", author: ada })
     await held.started
@@ -550,13 +545,7 @@ describe("forge sync", () => {
     { kind: "summary", remove: true },
     { kind: "comment", remove: true },
   ] as const)("retries failed cleanup of an expired $kind create (delete: $remove)", async ({ kind, remove }) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { database, github, options, first, second } = await twoIsolates()
     const held = github.holdNextCreate(kind, false)
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Late create.", author: ada })
     await held.started
@@ -584,13 +573,7 @@ describe("forge sync", () => {
   })
 
   it.each(["summary", "comment"] as const)("keeps the latest edit when an older %s PATCH finishes last in another isolate", async (kind) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Initial.", author: ada })
     await first.flush()
     const held = github.holdNextUpdate(kind)
@@ -634,13 +617,7 @@ describe("forge sync", () => {
   })
 
   it("waits for another isolate's initial summary before posting its thread", async () => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const held = github.holdNextCreate("summary", false)
     await first.create({ page: "/forecast", anchor, context: context(), body: "First.", author: ada })
     await held.started

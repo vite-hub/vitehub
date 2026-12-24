@@ -1,15 +1,14 @@
 <script setup lang="ts">
+import { AgentInvocationList } from "./invocation/agent-invocation-list";
 import {
-  AgentInvocation,
-  AgentInvocationList,
   agentInvocationContext,
   agentInvocationExternalUrl,
   agentInvocationProject,
   agentInvocationTitle,
-} from "./invocation";
+} from "./invocation/invocation-display";
 import { Button } from "@ui-sdk/vue/button";
 import { useAgentInvocation, useAgentInvocations } from "vite-hub/agent/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   resolveConsoleAgentInvocation,
@@ -35,6 +34,7 @@ import {
   resolveConsoleRouteName,
   resolveUsageSessionsAgent,
 } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { isConsoleSignInRequired, isRetryableConsoleRequestError, requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery, writeConsoleQuery } from "../client/route-query";
 import { useConsoleConnectionUnavailable } from "./console-connection";
@@ -44,16 +44,14 @@ import ConsoleState from "./console-state.vue";
 import ConsoleInvocationComposer from "./console-invocation-composer.vue";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSessionLoading from "./console-session-loading.vue";
+import { inspectorView, sessionView } from "./invocation/session-views";
 import ConsoleSessionNavbar from "./console-session-navbar.vue";
 import { createConsoleInvocationDeletion } from "../client/invocation-deletion";
 import ConsoleSessionCancel from "./console-session-cancel.vue";
 import ConsoleSessionActions from "./console-session-actions.vue";
 import type { ConsoleSessionRerun } from "./console-session-actions.vue";
-import ConsoleSessionInspector from "./console-session-inspector.vue";
-import ConsoleAgentSession from "./console-agent-session.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSearch from "./console-search.vue";
-import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
@@ -67,6 +65,17 @@ import "./invocation/invocation.css";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
+
+const AgentInvocation = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./invocation/agent-invocation").then(module => module.AgentInvocation),
+});
+const ConsoleAgentSession = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./console-agent-session.vue"),
+});
+const ConsoleSessionInspector = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-session-inspector.vue") });
+const ConsoleUsage = defineAsyncComponent(() => import("./console-usage.vue"));
 
 const route = useRoute();
 const router = useRouter();
@@ -313,6 +322,9 @@ function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title"
   const query = sessionSearch.value.trim().toLowerCase();
   return !query || `${item.title ?? ""} ${item.id}`.toLowerCase().includes(query);
 }
+const needsFirstAgent = computed(() =>
+  !agentsLoading.value && !agentsError.value && !sessionAgentNames.value.length && !invocationItems.value.length,
+);
 const hasMultipleAgents = computed(() => agentNames.value.length > 1);
 const selectedAgentInvocation = computed(() =>
   resolveConsoleAgentInvocation(selectedAgentName.value, agentInvocationOptions.value),
@@ -1296,7 +1308,7 @@ onBeforeUnmount(() => {
               title="No matching sessions"
               :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]"
              /><ConsoleState
-              v-else
+              v-else-if="!needsFirstAgent"
               section="agents"
               icon="i-lucide-message-square-more"
               title="No sessions yet"
@@ -1418,6 +1430,14 @@ onBeforeUnmount(() => {
               :error="sessionsPanelError"
               :title="sessionsSignInError ? 'Sign in to see Agent sessions' : 'Could not load Agents or sessions'"
               :retry="refresh"
+            />
+            <ConsoleState
+              v-else-if="!selectedInvocationId && needsFirstAgent"
+              icon="i-vitehub-agent"
+              title="Add your first Agent"
+              description="Create `server/agents/greeting.ts` to try a local Agent without a model key."
+              :prompt="consoleEmptyPrompt('agents')"
+              :docs="consoleEmptyDocs('agents')"
             />
             <div v-else-if="!selectedInvocationId" class="min-h-0 flex-1" />
             <ConsoleState

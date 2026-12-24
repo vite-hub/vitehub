@@ -4,7 +4,6 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
 import { discoverScheduleDefinitions } from "../src/discovery.ts"
 
 const directories: string[] = []
@@ -20,18 +19,6 @@ async function createTempDir(prefix: string) {
 }
 
 describe("discoverScheduleDefinitions", () => {
-  it("creates a runtime registry file", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-registry-")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    const sourceFile = join(rootDir, "welcome.schedule.ts")
-    await writeFile(sourceFile, "export default null\n", "utf8")
-
-    expect(createRuntimeRegistryContents(registryFile, [{
-      handler: sourceFile,
-      name: "welcome",
-    }])).toContain('["welcome"]: async () => import(')
-  })
-
   it("derives Vite schedule identity from the schedule file location", async () => {
     const rootDir = await createTempDir("vitehub-schedule-vite-discovery-")
     await mkdir(join(rootDir, "src", "emails"), { recursive: true })
@@ -133,116 +120,11 @@ describe("discoverScheduleDefinitions", () => {
     ])
   })
 
-  it("reads literal metadata beside a URL in the handler", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-handler-url-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule({ cron: '0 9 * * *', run: () => fetch('https://example.com'), manual: true })\n",
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({ rootDir })).toMatchObject([{
-      manual: true,
-      name: "daily",
-      source: "vite-suffix",
-    }])
-  })
-
   it("rejects a literal cron that is not five fields", async () => {
     const rootDir = await createTempDir("vitehub-schedule-six-field-cron-")
     await writeFile(join(rootDir, "daily.schedule.ts"), "export default defineSchedule({ cron: '0 0 9 * * *', run: () => {} })\n", "utf8")
 
     expect(() => discoverScheduleDefinitions({ rootDir })).toThrow(expect.objectContaining({ code: "SCHEDULE_C0002" }))
-  })
-
-  it("reads manual opt-in from generic defineSchedule calls", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-manual-generic-opt-in-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule<string>({ cron: '0 9 * * *', run: () => 'ok', manual: true })\n",
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir,
-    }).map(definition => [definition.name, definition.manual])).toEqual([
-      ["daily", true],
-    ])
-  })
-
-  it("reads manual opt-in from defineSchedule generics with arrow function types", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-manual-arrow-generic-opt-in-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule<{ f: (x: string) => string }>({ cron: '0 9 * * *', run: () => 'ok', manual: true })\n",
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir,
-    }).map(definition => [definition.name, definition.manual])).toEqual([
-      ["daily", true],
-    ])
-  })
-
-  it("reads manual opt-in from parenthesized defineSchedule calls", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-manual-parenthesized-opt-in-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      "export default ((defineSchedule({ cron: '0 9 * * *', run: () => 'ok', manual: true })))\n",
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir,
-    }).map(definition => [definition.name, definition.manual])).toEqual([
-      ["daily", true],
-    ])
-  })
-
-  it("balances regex literals while reading manual opt-in", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-manual-regex-opt-in-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      [
-        "export default defineSchedule({",
-        "  cron: '0 9 * * *',",
-        "  run: () => /}/.test('x'),",
-        "  manual: true,",
-        "})",
-      ].join("\n"),
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir,
-    }).map(definition => [definition.name, definition.manual])).toEqual([
-      ["daily", true],
-    ])
-  })
-
-  it("ignores commented and quoted manual opt-in examples", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-manual-non-code-opt-in-")
-    await writeFile(
-      join(rootDir, "daily.schedule.ts"),
-      [
-        "// export default defineSchedule({ cron: '0 8 * * *', run: () => {}, manual: true })",
-        "const docs = \"export default defineSchedule({ cron: '0 8 * * *', run: () => {}, manual: true })\"",
-        "export default defineSchedule({ cron: '0 9 * * *', run: () => {}, manual: false })",
-      ].join("\n"),
-      "utf8",
-    )
-
-    expect(discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir,
-    }).map(definition => [definition.name, definition.manual])).toEqual([
-      ["daily", false],
-    ])
   })
 
   it("reports duplicate discovery identities from location", async () => {

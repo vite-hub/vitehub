@@ -11,7 +11,7 @@ import { useConsoleApp } from "../client/app-identity";
 import { browserConsoleChunkHost, createConsoleChunkRecovery, isConsoleChunkError } from "../client/chunk-recovery";
 import { canManageConsoleProjects, consoleProjectDisplayName, openConsoleProject, rememberConsoleProjectName, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
-import { closeConsoleSidebarDrawer, consoleSidebarDrawer } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleSidebarDrawer, openConsoleSearch } from "../client/sidebar";
 import { useStoredData } from "@vite-hub/device/vue";
 import { consoleAppCheckKey } from "../client/stored";
 import ConsoleAccountHome from "./console-account-home.vue";
@@ -25,7 +25,6 @@ import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
@@ -189,7 +188,7 @@ async function retry(): Promise<void> {
 <template>
   <ConsoleDashboardGroup class="vitehub-console vitehub-account-shell" unit="rem" storage-key="vitehub-console-account">
     <a href="#vitehub-account-main" class="vitehub-console__skip-link">Skip to content</a>
-    <ConsoleSidebar :home-href="pagePath('home')" home-label="ViteHub, all apps" :search="false" @home="follow($event, () => showConsoleAccountPage('home'))">
+    <ConsoleSidebar :home-href="pagePath('home')" home-label="ViteHub, all apps" :search="page === 'mcp-client'" @search="openConsoleSearch" @home="follow($event, () => showConsoleAccountPage('home'))">
       <template #app>
         <ConsoleProjectSwitcher :app="page === 'app' && projects.current.value ? app : undefined" />
       </template>
@@ -233,7 +232,7 @@ async function retry(): Promise<void> {
 
       <ConsoleSidebarItem
         label="MCP client"
-        icon="ismcpok:logo"
+        icon="i-vitehub-mcp"
         :href="pagePath('mcp-client')"
         :current="page === 'mcp-client'"
         @pointerenter="intent('mcp-client')"
@@ -258,9 +257,6 @@ async function retry(): Promise<void> {
     <ConsoleDashboardPanel id="console-account-page" body-class="flex flex-col flex-1 overflow-y-auto min-h-0 gap-0 sm:gap-0 p-0 sm:p-0">
       <template #header>
         <ConsoleDashboardNavbar title-tag="div">
-          <template #leading>
-            <ConsoleSidebarTrigger />
-          </template>
           <template #title>
             <span class="flex min-w-0 items-center gap-2 text-sm">
               <template v-if="page === 'app' && projects.current.value">

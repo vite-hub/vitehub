@@ -1,6 +1,6 @@
 import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { H3 } from "h3"
-import { createRenderer, nextTick, ssrContextKey } from "vue"
+import { nextTick } from "vue"
 import * as v from "valibot"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineOperation } from "@vite-hub/internal/operations"
@@ -18,6 +18,7 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { installLogSource } from "../src/logs/host.ts"
 import { createLogBuffer } from "../src/logs/memory.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
+import { mountHeadless } from "./support/console-harness.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
@@ -297,54 +298,41 @@ describe("Incremental log cursor and Console polling", () => {
     }))
 
     const { default: Logs } = await import("../src/console/runtime/components/console-logs.vue")
-    const renderer = createRenderer({
-      createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-      insert() {}, nextSibling: () => null, parentNode: () => null,
-      patchProp() {}, remove() {}, setElementText() {}, setText() {},
-    })
-    const app = renderer.createApp({ ...Logs, render: () => null }, { logsBase: "/_vitehub/api/logs", sectionsBase: "/_vitehub/api/sections" })
-    app.provide(ssrContextKey, {})
-    try {
-      const instance = app.mount({})
-      const state = (instance.$ as unknown as { setupState: { entries: LogEntry[], following: boolean, load: (older: boolean) => Promise<void> } }).setupState
-      await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e2", "e1"]))
+    const { state } = mountHeadless<{ entries: LogEntry[], following: boolean, load: (older: boolean) => Promise<void> }>(Logs, { logsBase: "/_vitehub/api/logs", sectionsBase: "/_vitehub/api/sections" })
+    await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e2", "e1"]))
 
-      state.following = true
-      await nextTick()
+    state.following = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await vi.waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests.at(-1)?.input).toEqual(legacy ? { limit: 200 } : { after: "e2", limit: 200 })
+    expect(requests.at(-1)?.status).toBe(legacy ? 304 : 200)
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    await vi.waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests.at(-1)).toMatchObject({ status: 304, wireBytes: 0 })
+
+    const countBeforeHide = requests.length
+    hidden = true
+    for (const listener of visibilityListeners) listener()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(requests.length).toBe(countBeforeHide)
+
+    buffer.append(logEntry("e3"))
+    hidden = false
+    for (const listener of visibilityListeners) listener()
+    await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e3", "e2", "e1"]))
+
+    if (!legacy) {
+      for (let index = 1; index <= 201; index++) buffer.append(logEntry(`burst-${index}`))
       await vi.advanceTimersByTimeAsync(2_000)
-      await vi.waitFor(() => expect(requests).toHaveLength(2))
-      expect(requests.at(-1)?.input).toEqual(legacy ? { limit: 200 } : { after: "e2", limit: 200 })
-      expect(requests.at(-1)?.status).toBe(legacy ? 304 : 200)
-
-      await vi.advanceTimersByTimeAsync(2_000)
-      await vi.waitFor(() => expect(requests).toHaveLength(3))
-      expect(requests.at(-1)).toMatchObject({ status: 304, wireBytes: 0 })
-
-      const countBeforeHide = requests.length
-      hidden = true
-      for (const listener of visibilityListeners) listener()
-      await vi.advanceTimersByTimeAsync(20_000)
-      expect(requests.length).toBe(countBeforeHide)
-
-      buffer.append(logEntry("e3"))
-      hidden = false
-      for (const listener of visibilityListeners) listener()
-      await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e3", "e2", "e1"]))
-
-      if (!legacy) {
-        for (let index = 1; index <= 201; index++) buffer.append(logEntry(`burst-${index}`))
-        await vi.advanceTimersByTimeAsync(2_000)
-        await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(
-          Array.from({ length: 200 }, (_, index) => `burst-${201 - index}`),
-        ))
-        expect(requests.slice(-2).map(request => request.input)).toEqual([{ after: "e3", limit: 200 }, { limit: 200 }])
-        state.following = false
-        await state.load(true)
-        expect(state.entries.slice(200).map(entry => entry.id)).toEqual(["burst-1", "e3", "e2", "e1"])
-      }
-    }
-    finally {
-      app.unmount()
+      await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(
+        Array.from({ length: 200 }, (_, index) => `burst-${201 - index}`),
+      ))
+      expect(requests.slice(-2).map(request => request.input)).toEqual([{ after: "e3", limit: 200 }, { limit: 200 }])
+      state.following = false
+      await state.load(true)
+      expect(state.entries.slice(200).map(entry => entry.id)).toEqual(["burst-1", "e3", "e2", "e1"])
     }
   })
 

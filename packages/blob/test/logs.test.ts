@@ -1,13 +1,12 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
+import type { createDriver } from "../src/drivers/fs.ts"
 import { sidecarFolder } from "./fs-sidecars.ts"
-import { createBlobStorage } from "../src/storage.ts"
+import { fsStorage } from "./support/storage.ts"
 
 import type { BlobStorage } from "../src/types.ts"
 
@@ -41,16 +40,13 @@ describe("Blob failures in logs", () => {
   const options = { cacheControl: "public, max-age=300", transform: { key: "public-v1", run } }
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-logs-"))
-    driver = createDriver({ driver: "fs", base: directory })
-    storage = createBlobStorage(driver, "photos")
+    ;({ base: directory, driver, storage } = await fsStorage("vitehub-blob-logs-", {}, "photos"))
     await storage.put(pathname, "photo", { contentType: "text/plain" })
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     setEvlogBridge(undefined)
     vi.restoreAllMocks()
-    await rm(directory, { recursive: true, force: true })
   })
 
   it("puts a transform cache read failure on the request's wide event, without the pathname", async () => {

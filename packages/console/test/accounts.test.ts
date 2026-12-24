@@ -1,14 +1,10 @@
-import { resolve } from "node:path"
-
-import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
 import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount, sessionTeam } from "../src/accounts.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
+import { consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
 function context(users: Record<string, { id: string, email: string }>) {
   const updateUser = vi.fn(async (id: string, data: { email: string }) => { users[id] = { ...users[id]!, ...data } })
@@ -86,14 +82,15 @@ describe("bindGitHubInvitations", () => {
 })
 
 describe("readConsoleAccount", () => {
-  const secret = "s".repeat(64)
-
   async function consoleDatabase() {
-    const client = createClient({ url: ":memory:" })
-    const db = drizzle({ client, logger: { logQuery(_query, params) {
-      if (params.length > 100) throw new Error("The query exceeds D1's 100-parameter limit.")
-    } } })
-    await migrate(db, { migrationsFolder: resolve(import.meta.dirname, "../server/databases/default/migrations") })
+    const { client, db } = await openConsoleDatabase({
+      foreignKeys: false,
+      logger: {
+        logQuery(_query, params) {
+          if (params.length > 100) throw new Error("The query exceeds D1's 100-parameter limit.")
+        },
+      },
+    })
     await client.executeMultiple(`
       INSERT INTO user (id, name, email) VALUES ('u1', 'Ada', 'ada@example.com'), ('u2', 'Bob', 'u2@passkey.invalid');
       INSERT INTO organization (id, name, slug, created_at) VALUES ('t1', 'Personal', 'personal-u1', 1), ('t2', 'Shop', 'shop', 2);
@@ -112,7 +109,7 @@ describe("readConsoleAccount", () => {
     expect(account.teams.map(team => team.id)).toEqual(["t1", "t2"])
     expect((await readConsoleAccount(db, user, "t1")).hiddenPersonalTeamId).toBeUndefined()
 
-    await createConsoleProjectStore(db, secret, "t1").registerSite({ createdBy: user.id, url: "https://docs.example.com" })
+    await createConsoleProjectStore(db, consoleTestSecret, "t1").registerSite({ createdBy: user.id, url: "https://docs.example.com" })
     expect(await sessionTeam(user.id, db)).toBe("t1")
     expect((await readConsoleAccount(db, user, "t2")).hiddenPersonalTeamId).toBeUndefined()
   })
@@ -152,8 +149,8 @@ describe("readConsoleAccount", () => {
 
   it("answers the teams, the roles in the session's team, and its projects", async () => {
     const db = await consoleDatabase()
-    const shop = await createConsoleProjectStore(db, secret, "t2").create({ createdBy: "u1", url: "https://shop.example.com" })
-    await createConsoleProjectStore(db, secret, "t1").create({ createdBy: "u1", url: "https://docs.example.com" })
+    const shop = await createConsoleProjectStore(db, consoleTestSecret, "t2").create({ createdBy: "u1", url: "https://shop.example.com" })
+    await createConsoleProjectStore(db, consoleTestSecret, "t1").create({ createdBy: "u1", url: "https://docs.example.com" })
     await expect(readConsoleAccount(db, { id: "u1", name: "Ada", email: "ada@example.com" }, "t2")).resolves.toEqual({
       user: { id: "u1", name: "Ada", email: "ada@example.com", image: null },
       hasEmail: true,
@@ -166,7 +163,7 @@ describe("readConsoleAccount", () => {
 
   it("shows no projects of a team that the person is not a member of, and no email for a passkey account", async () => {
     const db = await consoleDatabase()
-    await createConsoleProjectStore(db, secret, "t1").create({ createdBy: "u1", url: "https://docs.example.com" })
+    await createConsoleProjectStore(db, consoleTestSecret, "t1").create({ createdBy: "u1", url: "https://docs.example.com" })
     await expect(readConsoleAccount(db, { id: "u2", name: "Bob", email: "u2@passkey.invalid" }, "t1")).resolves.toEqual({
       user: { id: "u2", name: "Bob", email: "u2@passkey.invalid", image: null },
       hasEmail: false,
@@ -179,7 +176,7 @@ describe("readConsoleAccount", () => {
 
   it("answers the section list of a member in each project that has one, and none for an admin", async () => {
     const db = await consoleDatabase()
-    const store = createConsoleProjectStore(db, secret, "t2")
+    const store = createConsoleProjectStore(db, consoleTestSecret, "t2")
     const shop = await store.create({ createdBy: "u1", url: "https://shop.example.com" })
     const docs = await store.create({ createdBy: "u1", url: "https://docs.example.com" })
     const sections = JSON.stringify({ [shop!.id]: ["kv", "logs:read"] })

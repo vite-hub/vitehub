@@ -11,6 +11,7 @@ export const viteHubServerImports = serverImportTable satisfies Record<string, {
 
 interface ServerImportEntries {
   "vite-hub/agent": typeof import("./agent.ts")
+  "vite-hub/analytics": typeof import("./analytics.ts")
   "vite-hub/auth/server": typeof import("./auth/server.ts")
   "vite-hub/blob": typeof import("./blob.ts")
   "vite-hub/browser": typeof import("./browser.ts")
@@ -22,6 +23,7 @@ interface ServerImportEntries {
   "vite-hub/database": typeof import("./database.ts")
   "vite-hub/email": typeof import("./email.ts")
   "vite-hub/env": typeof import("./env.ts")
+  "vite-hub/flags": typeof import("./flags.ts")
   "vite-hub/i18n/server": typeof import("./i18n/server.ts")
   "vite-hub/kv": typeof import("./kv.ts")
   "vite-hub/queue": typeof import("./queue.ts")

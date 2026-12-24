@@ -1,15 +1,14 @@
 import { readFile } from "node:fs/promises"
 
 import * as encoding from "lib0/encoding"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 
+import { stubBrowser } from "./support/browser.ts"
 import { FakeSocket } from "./client-socket.ts"
 import type * as RealtimeClient from "../src/client.ts"
 import manifest from "../package.json" with { type: "json" }
-
-afterEach(() => vi.unstubAllGlobals())
 
 async function importAlone(path: string): Promise<typeof RealtimeClient> {
   const code = await readFile(new URL(`../${path}`, import.meta.url), "utf8")
@@ -26,30 +25,27 @@ describe("prebuilt browser client", () => {
   it("joins a room on another origin and sees the people in it", async () => {
     const { connectRealtimeRoom } = await importAlone(manifest.exports["./client/browser.js"].default)
     FakeSocket.sockets = []
-    vi.stubGlobal("window", { location: { protocol: "https:", host: "site.example" } })
-    vi.stubGlobal("WebSocket", FakeSocket)
+    stubBrowser({ protocol: "https:", host: "site.example" }, FakeSocket)
 
     const room = connectRealtimeRoom("presence", "boards/42", { origin: "https://app.example", params: { ticket: "t" }, identity: { id: "ana", name: "Ana" } })
     const other = new awarenessProtocol.Awareness(new Y.Doc())
-    try {
-      const socket = FakeSocket.sockets[0]!
-      expect(socket.url).toBe(`wss://app.example/_vitehub/realtime/presence/boards/42?ticket=t&clientId=${room.clientId}`)
-      socket.open()
-      expect(room.status()).toBe("connected")
-
-      other.setLocalState({ user: { id: "ben", name: "Ben", color: "#2563EB" }, cursor: { x: 1, y: 2 } })
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, 1)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(other, [other.clientID]))
-      socket.receive(encoding.toUint8Array(encoder))
-
-      expect(room.people().map(person => person.id).sort()).toEqual(["ana", "ben"])
-      expect(room.states().get(other.clientID)).toMatchObject({ cursor: { x: 1, y: 2 } })
-    }
-    finally {
+    onTestFinished(() => {
       room.destroy()
       other.doc.destroy()
-    }
+    })
+    const socket = FakeSocket.sockets[0]!
+    expect(socket.url).toBe(`wss://app.example/_vitehub/realtime/presence/boards/42?ticket=t&clientId=${room.clientId}`)
+    socket.open()
+    expect(room.status()).toBe("connected")
+
+    other.setLocalState({ user: { id: "ben", name: "Ben", color: "#2563EB" }, cursor: { x: 1, y: 2 } })
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(other, [other.clientID]))
+    socket.receive(encoding.toUint8Array(encoder))
+
+    expect(room.people().map(person => person.id).sort()).toEqual(["ana", "ben"])
+    expect(room.states().get(other.clientID)).toMatchObject({ cursor: { x: 1, y: 2 } })
   })
 
   it("strips server diagnostics and dead lib0 modules from the browser bundle", async () => {

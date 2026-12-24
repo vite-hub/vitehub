@@ -1,12 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
-import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createGitHubHost } from "../src/github/host.ts"
 import { assertGitHubDependenciesCurrent, installGitHubPullRequestWorkspace } from "../src/github/install.ts"
+import { expectDiagnosticFixes } from "./support/diagnostics.ts"
+import { tempDir, writeFiles } from "./support/git.ts"
 
 const codes = [
   "PRESETS_CHECKOUT_CLEANUP_FAILED",
@@ -61,26 +61,18 @@ const codes = [
   "PRESETS_YARN_PATCH_SELECTOR_INVALID",
 ] as const
 
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
 async function checkout(manifest: Record<string, unknown>) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-error-fixes-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-error-fixes-")
   await mkdir(join(root, ".git"))
-  await writeFile(join(root, "package.json"), JSON.stringify(manifest))
-  await writeFile(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  await writeFiles(root, {
+    "package.json": JSON.stringify(manifest),
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+  })
   return root
 }
 
 it("gives each GitHub install and host code a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
-  }
+  expectDiagnosticFixes(codes)
 })
 
 it("reports a host without GitHub credentials with a code and a fix", async () => {

@@ -49,22 +49,6 @@ When the package of the feature is not installed, the build fails with [`VITE_HU
 
 ## The integration finds the file
 
-The package integration scans the project during development and build. It prepares the routes, imports, bindings, or metadata that the package needs.
+The package integration scans the project during development and build and prepares the routes, imports, bindings, or metadata that the package needs. The Definition stays in application code; generated files show what the integration prepared, and application code does not import them unless the package documents that import.
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: {
-    run: () => 'ok',
-  },
-})
-```
-
-The Definition stays in application code. Generated files show what the integration prepared, but application code doesn't import them unless the package documents that import.
-
-## Check the discovered result
-
-If a Definition is missing or has the wrong name, check its location, the package integration, and the generated metadata.
-
-Read [Agent Definitions](/docs/agents/agent-definitions) for Agent-specific files and [Vite Integrations and Provider Output](/docs/development/integrations-and-output) for the build side.
+If a Definition is missing or has the wrong name, check its location, the package integration, and the generated metadata. Read [Agent Definitions](/docs/agents/agent-definitions) for Agent-specific files and [Vite Integrations and Provider Output](/docs/development/integrations-and-output) for the build side.

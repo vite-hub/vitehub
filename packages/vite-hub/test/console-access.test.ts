@@ -5,7 +5,7 @@ import { basename, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineConsoleAuthorize } from "../src/console/auth.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
@@ -55,6 +55,24 @@ async function rejection(result: unknown): Promise<{ code: string, docs: string,
   return { code: field("code"), docs: field("docs"), fix: field("fix"), message: field("message"), status: result.status }
 }
 
+async function tempRoot(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  return root
+}
+
+async function applyConsoleConfig(options: Parameters<typeof consoleVitePlugin>[0], config: object, command: "build" | "serve"): Promise<unknown> {
+  const hook = consoleVitePlugin(options).config
+  if (!hook) throw new TypeError("Expected a Console config hook.")
+  return await Reflect.apply("handler" in hook ? hook.handler : hook, {}, [config, { command, mode: command === "build" ? "production" : "development" }])
+}
+
+async function signedAccess() {
+  const access = await signedConsoleAccess()
+  onTestFinished(() => access.restore())
+  return access
+}
+
 afterEach(() => {
   installConsoleDevelopment("/test/app", false)
   vi.unstubAllGlobals()
@@ -101,14 +119,9 @@ describe("Console access policies", () => {
     expect(resolveConsoleOptions(true)).toEqual({})
     expect(resolveConsoleOptions({ auth: false })).toEqual({ auth: false })
     expect(resolveConsoleOptions(false)).toBeUndefined()
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-options-"))
-    try {
-      expect(resolveConsoleAccessBuild({}, { root })).toEqual({ mode: "token" })
-      expect(resolveConsoleAccessBuild({ auth: false }, { root })).toEqual({ mode: "open" })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempRoot("vitehub-console-options-")
+    expect(resolveConsoleAccessBuild({}, { root })).toEqual({ mode: "token" })
+    expect(resolveConsoleAccessBuild({ auth: false }, { root })).toEqual({ mode: "open" })
   })
 
   it("refuses an unknown console.auth value", () => {
@@ -129,28 +142,15 @@ describe("Console access policies", () => {
   })
 
   it.each([false, true])("builds console.url into the app, with the Nitro config context %s", async (nitroContext) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-url-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ console: { auth: false, url: "https://console.example.com" }, sections: [] })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: { nitro?: { replace?: Record<string, string> }, root: string, [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean } = { root, ...(nitroContext ? { [VITEHUB_NITRO_CONFIG_CONTEXT]: true } : {}) }
-      const result: unknown = await Reflect.apply(configHandler, {}, [config, { command: "serve", mode: "development" }])
-      const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify("/"), __VITEHUB_CONSOLE_URL__: JSON.stringify("https://console.example.com") }
-      expect(result).toEqual({ define })
-      expect(config.nitro?.replace).toEqual(nitroContext ? define : undefined)
+    const root = await tempRoot("vitehub-console-url-")
+    await writeFile(join(root, "package.json"), "{}\n")
+    const config: { nitro?: { replace?: Record<string, string> }, root: string, [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean } = { root, ...(nitroContext ? { [VITEHUB_NITRO_CONFIG_CONTEXT]: true } : {}) }
+    const result = await applyConsoleConfig({ console: { auth: false, url: "https://console.example.com" }, sections: [] }, config, "serve")
+    const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify("/"), __VITEHUB_CONSOLE_URL__: JSON.stringify("https://console.example.com") }
+    expect(result).toEqual({ define })
+    expect(config.nitro?.replace).toEqual(nitroContext ? define : undefined)
 
-      const hosted = consoleVitePlugin({ console: { auth: false }, sections: [] })
-      const hostedHook = hosted.config
-      if (!hostedHook) throw new TypeError("Expected a console config hook.")
-      const hostedHandler = "handler" in hostedHook ? hostedHook.handler : hostedHook
-      await expect(Reflect.apply(hostedHandler, {}, [{ root }, { command: "serve", mode: "development" }])).resolves.toEqual({ define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/") } })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await expect(applyConsoleConfig({ console: { auth: false }, sections: [] }, { root }, "serve")).resolves.toEqual({ define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/") } })
   })
 
   it("hides the sections that console.sections turns off, and accepts only false", () => {
@@ -253,19 +253,14 @@ describe("Console access policies", () => {
   })
 
   it("takes only signed calls in token mode", async () => {
-    const signer = await signedConsoleAccess()
-    try {
-      const unsigned = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" })))
-      expect(unsigned.handler).not.toHaveBeenCalled()
-      await expect(rejection(unsigned.result)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
-      const bearer = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", headers: { authorization: "Bearer token", cookie: "session=1" }, method: "POST" })))
-      await expect(rejection(bearer.result)).resolves.toMatchObject({ status: 401 })
-      const signed = await run({ mode: "token" }, requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { id: "ada" })))
-      expect(signed.result).toMatchObject({ mode: "token", sections: "all", user: { id: "ada" }, via: "console" })
-    }
-    finally {
-      signer.restore()
-    }
+    const signer = await signedAccess()
+    const unsigned = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" })))
+    expect(unsigned.handler).not.toHaveBeenCalled()
+    await expect(rejection(unsigned.result)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
+    const bearer = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", headers: { authorization: "Bearer token", cookie: "session=1" }, method: "POST" })))
+    await expect(rejection(bearer.result)).resolves.toMatchObject({ status: 401 })
+    const signed = await run({ mode: "token" }, requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { id: "ada" })))
+    expect(signed.result).toMatchObject({ mode: "token", sections: "all", user: { id: "ada" }, via: "console" })
   })
 
   it("identifies local editors only when every required section allows writes", async () => {
@@ -279,13 +274,8 @@ describe("Console access policies", () => {
     installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["comments", "content:read"] }) })
     expect(await editor()).toBeNull()
     installConsoleAccess({ mode: "token" })
-    const signer = await signedConsoleAccess()
-    try {
-      expect(await editor()).toBeNull()
-    }
-    finally {
-      signer.restore()
-    }
+    await signedAccess()
+    expect(await editor()).toBeNull()
   })
 
   it("answers this machine without a signature on a development server with console: true and no key", async () => {
@@ -416,19 +406,10 @@ describe("read-only section access", () => {
 
 describe("generated Console access", () => {
   async function generatedPlugin(options: Parameters<typeof consoleVitePlugin>[0], command: "build" | "serve", config: { base?: string, nitro?: { handlers: Array<{ handler: string, middleware?: boolean, route: string }> } } = {}): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-access-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ sections: ["agents"], ...options })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a Console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      await Reflect.apply(configHandler, {}, [Object.assign(config, { root }), { command, mode: command === "build" ? "production" : "development" }])
-      return await readFile(join(root, `.vitehub/nitro/console/app${command === "serve" ? "-dev" : ""}.mjs`), "utf8")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempRoot("vitehub-console-access-")
+    await writeFile(join(root, "package.json"), "{}\n")
+    await applyConsoleConfig({ sections: ["agents"], ...options }, Object.assign(config, { root }), command)
+    return await readFile(join(root, `.vitehub/nitro/console/app${command === "serve" ? "-dev" : ""}.mjs`), "utf8")
   }
 
   it("installs the local policy for the development shorthand", async () => {
@@ -490,26 +471,18 @@ describe("generated Console access", () => {
     [undefined, false, "entry-hosted-comments.js"],
     [false, false, "entry.js"],
   ] as const)("reads Site access from the Comments pill: comments %o, server/comments.ts %s", async (comments, commentsFile, file) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-site-access-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      if (commentsFile) {
-        await mkdir(join(root, "server"))
-        await writeFile(join(root, "server/comments.ts"), "export default {}\n")
-      }
-      const config: { nitro: { handlers: Array<{ handler: string, route: string }> }, root: string } = { nitro: { handlers: [] }, root }
-      const plugin = consoleVitePlugin({ comments, console: {}, sections: ["agents"] })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a Console config hook.")
-      await Reflect.apply("handler" in configHook ? configHook.handler : configHook, {}, [config, { command: "build", mode: "production" }])
+    const root = await tempRoot("vitehub-console-site-access-")
+    await writeFile(join(root, "package.json"), "{}\n")
+    if (commentsFile) {
+      await mkdir(join(root, "server"))
+      await writeFile(join(root, "server/comments.ts"), "export default {}\n")
+    }
+    const config: { nitro: { handlers: Array<{ handler: string, route: string }> }, root: string } = { nitro: { handlers: [] }, root }
+    await applyConsoleConfig({ comments, console: {}, sections: ["agents"] }, config, "build")
 
-      expect(new Set(config.nitro.handlers.map(handler => basename(handler.handler)))).toEqual(new Set([file]))
-      const sections = /installConsoleSections\([^,]+, (\[[^\]]*\])\)/.exec(await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8"))?.[1]
-      expect(JSON.parse(sections ?? "[]").includes("site")).toBe(file === "entry-site-access.js")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(new Set(config.nitro.handlers.map(handler => basename(handler.handler)))).toEqual(new Set([file]))
+    const sections = /installConsoleSections\([^,]+, (\[[^\]]*\])\)/.exec(await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8"))?.[1]
+    expect(JSON.parse(sections ?? "[]").includes("site")).toBe(file === "entry-site-access.js")
   })
 
   it("imports console.authorize for open access", async () => {
@@ -540,75 +513,60 @@ describe("Realtime rooms from Console access", () => {
   })
 
   it("names the person that the Console signed and gates rooms by section access", async () => {
-    const signer = await signedConsoleAccess()
-    try {
-      installConsoleAccess({ mode: "token", authorize: ({ user }) => (user ? { sections: ["content"] } : { sections: ["kv"] }) })
-      const signedEvent = async (user?: { id: string, name: string, email: string }) => requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), user))
-      const content = consoleRealtimeAccess("content")
-      const ana = await signedEvent({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })
-      await expect(content.identify({ event: ana })).resolves.toEqual({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })
-      await expect(content.authorize({ event: ana, mode: "read" })).resolves.toBe(true)
-      await expect(content.user({ event: ana })).resolves.toMatchObject({ id: "ana" })
-      const cli = await signedEvent()
-      await expect(content.identify({ event: cli })).resolves.toBeNull()
-      await expect(content.authorize({ event: cli, mode: "read" })).resolves.toBe(false)
-      await expect(content.user({ event: cli })).resolves.toBeNull()
-    }
-    finally {
-      signer.restore()
-    }
+    const signer = await signedAccess()
+    installConsoleAccess({ mode: "token", authorize: ({ user }) => (user ? { sections: ["content"] } : { sections: ["kv"] }) })
+    const signedEvent = async (user?: { id: string, name: string, email: string }) => requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), user))
+    const content = consoleRealtimeAccess("content")
+    const ana = await signedEvent({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })
+    await expect(content.identify({ event: ana })).resolves.toEqual({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })
+    await expect(content.authorize({ event: ana, mode: "read" })).resolves.toBe(true)
+    await expect(content.user({ event: ana })).resolves.toMatchObject({ id: "ana" })
+    const cli = await signedEvent()
+    await expect(content.identify({ event: cli })).resolves.toBeNull()
+    await expect(content.authorize({ event: cli, mode: "read" })).resolves.toBe(false)
+    await expect(content.user({ event: cli })).resolves.toBeNull()
   })
 
   it("binds signed sockets to the app, document, person, and section limits", async () => {
-    const signer = await signedConsoleAccess()
-    try {
-      const room = "https://app.example.com/base/_vitehub/realtime/content/blog/post?clientId=1"
-      const member = { via: "console", team: { id: "team" }, user: { id: "ada" } } as const
-      async function connect(caller: ConsoleCaller, url = room) {
-        const signed = await signConsoleRequest({ body: "", caller, key: signer.key, method: "GET", url: room })
-        return requestEvent(new Request(url, { headers: { ...signed, upgrade: "websocket" } }))
-      }
-      const content = consoleRealtimeAccess("content")
-      const editor = await connect({ ...member, sections: ["content:edit"] })
-      await expect(content.identify({ event: editor })).resolves.toEqual({ id: "ada" })
-      await expect(content.authorize({ event: editor, mode: "write" })).resolves.toBe(true)
-      const reader = await connect({ ...member, sections: ["content:read"] })
-      await expect(content.authorize({ event: reader, mode: "read" })).resolves.toBe(true)
-      await expect(content.authorize({ event: reader, mode: "write" })).resolves.toBe(false)
-      const readOnly = await connect({ ...member, readOnly: true })
-      await expect(content.authorize({ event: readOnly, mode: "read" })).resolves.toBe(true)
-      await expect(content.authorize({ event: readOnly, mode: "write" })).resolves.toBe(false)
-      await expect(consoleRealtimeAccess("comments").identify({ event: editor })).resolves.toBeNull()
-      await expect(content.identify({ event: await connect(member, room.replace("post", "page")) })).resolves.toBeNull()
-      await expect(content.identify({ event: await connect(member, room.replace("app.", "other.")) })).resolves.toBeNull()
-      for (const caller of [{ via: "cli" }, { ...member, surface: "mcp" }, { ...member, sections: ["kv"] }] satisfies ConsoleCaller[]) {
-        await expect(content.identify({ event: await connect(caller) })).resolves.toBeNull()
-      }
-      installConsoleAccess({ mode: "token", authorize: () => false })
-      await expect(content.identify({ event: await connect(member) })).resolves.toBeNull()
+    const signer = await signedAccess()
+    const room = "https://app.example.com/base/_vitehub/realtime/content/blog/post?clientId=1"
+    const member = { via: "console", team: { id: "team" }, user: { id: "ada" } } as const
+    async function connect(caller: ConsoleCaller, url = room) {
+      const signed = await signConsoleRequest({ body: "", caller, key: signer.key, method: "GET", url: room })
+      return requestEvent(new Request(url, { headers: { ...signed, upgrade: "websocket" } }))
     }
-    finally {
-      signer.restore()
+    const content = consoleRealtimeAccess("content")
+    const editor = await connect({ ...member, sections: ["content:edit"] })
+    await expect(content.identify({ event: editor })).resolves.toEqual({ id: "ada" })
+    await expect(content.authorize({ event: editor, mode: "write" })).resolves.toBe(true)
+    const reader = await connect({ ...member, sections: ["content:read"] })
+    await expect(content.authorize({ event: reader, mode: "read" })).resolves.toBe(true)
+    await expect(content.authorize({ event: reader, mode: "write" })).resolves.toBe(false)
+    const readOnly = await connect({ ...member, readOnly: true })
+    await expect(content.authorize({ event: readOnly, mode: "read" })).resolves.toBe(true)
+    await expect(content.authorize({ event: readOnly, mode: "write" })).resolves.toBe(false)
+    await expect(consoleRealtimeAccess("comments").identify({ event: editor })).resolves.toBeNull()
+    await expect(content.identify({ event: await connect(member, room.replace("post", "page")) })).resolves.toBeNull()
+    await expect(content.identify({ event: await connect(member, room.replace("app.", "other.")) })).resolves.toBeNull()
+    for (const caller of [{ via: "cli" }, { ...member, surface: "mcp" }, { ...member, sections: ["kv"] }] satisfies ConsoleCaller[]) {
+      await expect(content.identify({ event: await connect(caller) })).resolves.toBeNull()
     }
+    installConsoleAccess({ mode: "token", authorize: () => false })
+    await expect(content.identify({ event: await connect(member) })).resolves.toBeNull()
   })
 
   it("checks a signed binary save before Realtime reads the same state", async () => {
-    const signer = await signedConsoleAccess()
-    try {
-      const url = "https://app.example.com/_vitehub/realtime/content/posts/hello?document=save"
-      const body = Uint8Array.of(0, 0xFE, 1)
-      const caller = { via: "console", user: { id: "ada" }, team: { id: "team" } } as const
-      const headers = await signConsoleRequest({ body, caller, key: signer.key, method: "POST", url })
-      const content = consoleRealtimeAccess("content")
-      const request = new Request(url, { method: "POST", headers, body })
-      await expect(content.authorize({ event: requestEvent(request), mode: "write" })).resolves.toBe(true)
-      expect(new Uint8Array(await request.arrayBuffer())).toEqual(body)
-      const changed = new Request(url, { method: "POST", headers, body: "edited" })
-      await expect(content.authorize({ event: requestEvent(changed), mode: "write" })).resolves.toBe(false)
-    }
-    finally {
-      signer.restore()
-    }
+    const signer = await signedAccess()
+    const url = "https://app.example.com/_vitehub/realtime/content/posts/hello?document=save"
+    const body = Uint8Array.of(0, 0xFE, 1)
+    const caller = { via: "console", user: { id: "ada" }, team: { id: "team" } } as const
+    const headers = await signConsoleRequest({ body, caller, key: signer.key, method: "POST", url })
+    const content = consoleRealtimeAccess("content")
+    const request = new Request(url, { method: "POST", headers, body })
+    await expect(content.authorize({ event: requestEvent(request), mode: "write" })).resolves.toBe(true)
+    expect(new Uint8Array(await request.arrayBuffer())).toEqual(body)
+    const changed = new Request(url, { method: "POST", headers, body: "edited" })
+    await expect(content.authorize({ event: requestEvent(changed), mode: "write" })).resolves.toBe(false)
   })
 
   it("makes each connection of an open Console a guest", async () => {
@@ -619,13 +577,8 @@ describe("Realtime rooms from Console access", () => {
   })
 
   it("denies a request that the access policy rejects", async () => {
-    const signer = await signedConsoleAccess()
-    try {
-      await expect(consoleRealtimeAccess("content").identify({ event: event() })).resolves.toBeNull()
-      await expect(consoleRealtimeAccess("content").identify({ event: "not an event" })).resolves.toBeNull()
-    }
-    finally {
-      signer.restore()
-    }
+    await signedAccess()
+    await expect(consoleRealtimeAccess("content").identify({ event: event() })).resolves.toBeNull()
+    await expect(consoleRealtimeAccess("content").identify({ event: "not an event" })).resolves.toBeNull()
   })
 })

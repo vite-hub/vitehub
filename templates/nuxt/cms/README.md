@@ -1,26 +1,26 @@
-# Field Notes
+# Northping
 
-Start a Nuxt publication with an editor on the same development server.
+Start a Nuxt website with an editor on the same development server.
 
 ```sh
 pnpm dev
 ```
 
-Open the URL printed by Nuxt. Follow **Open Console** or visit `/admin`. Open **Posts**, edit **The crossing**, compare **Draft** with **Published**, then publish. Reload the public article at `/posts/crossing`. A draft stays private until you publish.
+Open the URL printed by Nuxt. Follow **Open Console** or visit `/admin`. Open **Pages**, edit **Plans and pricing**, compare **Draft** with **Published**, then publish. Reload the public page at `/pricing`. A draft stays private until you publish.
 
 Keep the unsigned dev server on your machine. Set a [Console signing key](https://vitehub.dev/docs/console/signed-requests) before sharing it through a proxy or tunnel.
 
 ## Make it yours
 
-- Change the title and description in **Settings**. Edit the home page there too. Published pages appear in the navigation.
-- Select an **Image** in a post and add **Alt** text. The uploaded image replaces the static **Cover** when you publish. Use a JPEG, PNG, WebP or AVIF file of up to 8 MiB. Signed previews include the saved draft image. The public cover route serves only published posts. The rest of the Blob store stays private.
-- Set search and social metadata in the SEO fields. ViteHub generates `/sitemap.xml`, `/robots.txt` and `/rss.xml`.
+- Change the title and description in **Settings**. Edit **Home** in Console too. Published pages appear in the navigation.
+- Select an **Image** in a page and add **Alt** text. The uploaded image replaces the static **Cover** when you publish. Use a JPEG, PNG, WebP or AVIF file of up to 8 MiB. Signed previews include the saved draft image. The public cover route serves only published pages. The rest of the Blob store stays private.
+- Set search and social metadata in the SEO fields. ViteHub generates `/sitemap.xml` and `/robots.txt`.
 - Edit the collections in `server/content.ts`. The first run uses `server/seed.json`. To start empty, remove the `seed` option and import before starting the server. After that, edit or delete the examples in Console and publish. Restarting keeps your changes.
-- Use `pnpm vitehub content list posts` to inspect drafts, or add `--ref published` for the public list.
+- Use `pnpm vitehub content list pages` to inspect drafts, or add `--ref published` for the public list.
 
 ## Read from Vite
 
-The optional `reader` folder is a separate Vite client. It reads `/api/content/list` and links to the posts. Run it in another terminal while the CMS is running.
+The optional `reader` folder is a separate Vite client. It reads `/api/content/list` and links to the pages. Run it in another terminal while the CMS is running.
 
 ```sh
 cd reader
@@ -49,16 +49,16 @@ Each deployment uses its own storage. Deploying the code alone starts the exampl
 
 ## Draft a headline from a comment
 
-On the unsigned local dev server, open `/posts/crossing` and click **Enable comments**. Press **C**, click the headline and send `Title: Against the tide`. The Headline Agent replies in the thread. Click **Review in Console** to compare the draft with the published post. Only **Publish** changes the public page.
+On the unsigned local dev server, open `/pricing` and click **Enable comments**. Press **C**, click the headline and send `Title: Pricing for small teams`. The Headline Agent replies in the thread. Click **Review in Console** to compare the draft with the published page. Only **Publish** changes the public page.
 
-The Agent in `server/comments.ts` responds only to a local editor's `Title:` comment on a post headline. Other comments stay in the thread. In production, comments require a signed Console user and the Agent does not run.
+The Agent in `server/comments.ts` responds only to a local editor's `Title:` comment on a page headline. Other comments stay in the thread. In production, comments require a signed Console user and the Agent does not run.
 
 You can also draft the title from another terminal in the project.
 
 ```sh
-pnpm vitehub editor draft crossing "Against the tide"
+pnpm vitehub editor draft pricing "Pricing for small teams"
 ```
 
-Open the post in Console, compare the draft with the published page, then decide whether to publish. The local Agent uses a deterministic driver, so it needs no model key. It reads the post through `content_get_document` and passes its digest to `content_save_draft`. If another editor saved a change in between, the Agent cannot overwrite it.
+Open the page in Console, compare the draft with the published page, then decide whether to publish. The local Agent uses a deterministic driver, so it needs no model key. It reads the page through `content_get_document` and passes its digest to `content_save_draft`. If another editor saved a change in between, the Agent cannot overwrite it.
 
-The CLI operation in `server/operations/editor/draft.ts` runs only on the unsigned local development server. It supplies the post ID to the Agent in `server/lib/headline.ts`. Both the Content policy and the Agent capability deny publishing. The example registers no public Agent route.
+The CLI operation in `server/operations/editor/draft.ts` runs only on the unsigned local development server. It supplies the page ID to the Agent in `server/lib/headline.ts`. Both the Content policy and the Agent capability deny publishing. The example registers no public Agent route.

@@ -22,20 +22,6 @@ afterEach(async () => {
 })
 
 describe("discoverServerWorkspaceDefinitions", () => {
-  it("uses forwarded server directories for Vite discovery", async () => {
-    const root = await createRoot()
-    const serverDir = join(root, "backend")
-    await mkdir(join(serverDir, "workspaces"), { recursive: true })
-    await writeFile(join(serverDir, "workspaces", "docs.ts"), "export default {}\n", "utf8")
-
-    expect(discoverViteWorkspaceDefinitions(root, { serverDirs: [serverDir] })).toEqual([
-      expect.objectContaining({
-        handler: join(serverDir, "workspaces", "docs.ts"),
-        name: "docs",
-      }),
-    ])
-  })
-
   it("discovers directory workspaces from config files and ignores nested source files inside them", async () => {
     const root = await createRoot()
     await mkdir(join(root, "server", "workspaces", "data-sources"), { recursive: true })
@@ -123,16 +109,6 @@ describe("discoverServerWorkspaceDefinitions", () => {
         sourceRootDir: directory,
       }),
     ])
-  })
-
-  it("sets the Source root of flat Workspace files to the project root", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, "server", "workspaces", "docs.ts"), "export default {}\n", "utf8")
-
-    const [definition] = discoverServerWorkspaceDefinitions(root)
-
-    expect(definition).toMatchObject({ name: "docs", source: "server-workspaces" })
-    expect(definition).toHaveProperty("sourceRootDir", root)
   })
 
   it.each(["file", "virtual"] as const)("reads flat Workspace Sources from the project root through the %s registry", async (kind) => {

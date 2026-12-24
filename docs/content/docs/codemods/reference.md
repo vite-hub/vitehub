@@ -9,8 +9,7 @@ icon: i-lucide-book-open
 ## Command
 
 ```bash [Terminal]
-npx @vite-hub/codemods [dir] [--dry-run] [--nuxt-nightly]
-npx @vite-hub/codemods <codemod> [dir] [--dry-run] [--nuxt-nightly]
+npx @vite-hub/codemods [<codemod>] [dir] [--dry-run] [--nuxt-nightly]
 ```
 
 The package installs the binary `vitehub-codemods`. It requires Node.js 22.12 or newer. When the shell runs a Node.js version before 24.15, the report adds a note, because `vite-hub` requires Node.js 24.15 or newer.
@@ -44,10 +43,7 @@ The command never changes the Nuxt version without `--nuxt-nightly`.
 
 If a codemod would edit a symbolic link or a file inside a linked directory, it stops without its edits. This applies with or without a codemod name, and also with `--dry-run`. Replace the link with a local file or directory before you retry.
 
-Without a codemod name, the command copies the app into a scratch directory named `.vitehub-migrate-<random>` inside the app, so packages and the lockfile resolve as they do from the app. It does not copy `.git`, `.nuxt`, `.output`, `.data`, `.vercel`, `.netlify`, `.wrangler`, or `node_modules`. The codemods run one after another on the copy. Then the command writes the combined edits to the app, unless `--dry-run` is set.
-
-- A codemod that cannot migrate changes nothing, and the report says why. The others still run.
-- Existing `.vitehub-migrate` directories stay.
+Without a codemod name, the command copies the app into a scratch directory named `.vitehub-migrate-<random>` inside the app, so packages and the lockfile resolve as they do from the app. It does not copy `.git`, `.nuxt`, `.output`, `.data`, `.vercel`, `.netlify`, `.wrangler`, or `node_modules`. Existing `.vitehub-migrate` directories stay. The codemods run one after another on the copy (a failing codemod changes nothing while the others run), then the command writes the combined edits to the app unless `--dry-run` is set.
 
 ## Node API
 

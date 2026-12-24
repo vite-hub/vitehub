@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { usePrimitiveRailExpansion, usePrimitiveRailLayout } from "@vite-hub/ui/primitive-rail";
-import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, consoleSidebarPeek, setConsoleSidebarBeside, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
+import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleKbd from "./console-kbd.vue";
 
 withDefaults(defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{ home: [event: MouseEvent], search: [] }>();
 
 const ready = ref(false);
 
+const root = useTemplateRef<HTMLElement>("root");
 const surface = useTemplateRef<HTMLElement>("surface");
 
 const layout = usePrimitiveRailLayout();
@@ -28,16 +30,31 @@ watch(peek.expanded, (expanded) => { consoleSidebarPeek.value = expanded; }, { i
 
 useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar" });
 
+const modal = computed(() => consoleSidebarDrawer.value && consoleSidebarOpen.value);
+
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !consoleSidebarDrawer.value || !consoleSidebarOpen.value) return;
-  closeConsoleSidebarDrawer();
-  document.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
+  if (event.key === "Escape" && modal.value) closeConsoleSidebarDrawer();
 }
 
-watch(consoleSidebarOpen, (open) => {
-  if (!open || !consoleSidebarDrawer.value) return;
-  void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());
-});
+let covered: Element[] = [];
+
+function uncover(): void {
+  for (const element of covered) element.removeAttribute("inert");
+  covered = [];
+}
+
+watch(modal, (open) => {
+  uncover();
+  if (open) {
+    const outside = document.querySelectorAll(".vitehub-console__skip-link");
+    covered = [...root.value?.parentElement?.children ?? [], ...outside].filter(element => element !== root.value && !element.hasAttribute("inert"));
+    for (const element of covered) element.setAttribute("inert", "");
+    void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());
+    return;
+  }
+  const active = document.activeElement;
+  if (active === document.body || surface.value?.contains(active)) surface.value?.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
+}, { flush: "post" });
 
 onMounted(() => {
   requestAnimationFrame(() => { ready.value = true; });
@@ -45,6 +62,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKeydown);
+  uncover();
   consoleSidebarPeek.value = false;
   setConsoleSidebarBeside(false);
 });
@@ -52,6 +70,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="root"
     class="vitehub-sidebar"
     data-motion-panel
     :data-open="consoleSidebarOpen ? '' : undefined"
@@ -60,7 +79,7 @@ onBeforeUnmount(() => {
     :data-ready="ready ? '' : undefined"
   >
     <!-- A drawer covers the page. A click outside it closes it. -->
-    <div v-if="consoleSidebarDrawer && consoleSidebarOpen" class="vitehub-sidebar__scrim" aria-hidden="true" @click="closeConsoleSidebarDrawer" />
+    <div v-if="modal" class="vitehub-sidebar__scrim" aria-hidden="true" @click="closeConsoleSidebarDrawer" />
     <nav
       ref="surface"
       class="vitehub-sidebar__surface"
@@ -78,6 +97,7 @@ onBeforeUnmount(() => {
             </span>
           </template>
         </ConsoleSidebarItem>
+        <ConsoleSidebarTrigger />
       </div>
 
       <ConsoleSidebarItem v-if="search" class="vitehub-sidebar__search" label="Search" icon="i-lucide-search" :shortcut="['meta', 'k']" @click="emit('search')">
@@ -154,7 +174,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* The brand row is as tall as the page header, so its bottom line continues the header line. */
 .vitehub-sidebar__top {
   align-items: center;
   border-bottom: 1px solid var(--border);
@@ -163,6 +182,12 @@ onBeforeUnmount(() => {
   height: var(--ui-header-height);
   margin: 0 -0.5rem 0.375rem;
   padding: 0 0.5rem;
+}
+
+.vitehub-sidebar:not([data-expanded]) .vitehub-sidebar__top {
+  flex-direction: column;
+  height: auto;
+  padding-block: 0.25rem;
 }
 
 .vitehub-sidebar__item {
@@ -184,9 +209,11 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
-.vitehub-sidebar__item:hover {
-  background: var(--muted);
-  color: var(--ui-text);
+@media (hover: hover) and (pointer: fine) {
+  .vitehub-sidebar__item:hover {
+    background: var(--muted);
+    color: var(--ui-text);
+  }
 }
 
 .vitehub-sidebar__item[aria-current="page"] {
@@ -228,6 +255,8 @@ onBeforeUnmount(() => {
 
 .vitehub-sidebar__brand {
   color: var(--foreground);
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .vitehub-sidebar__brand:hover {
@@ -295,6 +324,22 @@ onBeforeUnmount(() => {
   scrollbar-width: none;
 }
 
+@media (height < 28rem) {
+  .vitehub-sidebar__surface {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .vitehub-sidebar[data-open] .vitehub-sidebar__scroll {
+    min-height: 4.5rem;
+  }
+
+  .vitehub-sidebar:not([data-open]) .vitehub-sidebar__scroll {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+}
+
 .vitehub-sidebar__group {
   display: flex;
   flex-direction: column;
@@ -335,8 +380,17 @@ onBeforeUnmount(() => {
   opacity: 1;
 }
 
-.vitehub-sidebar__quiet {
-  color: var(--ui-text-dimmed);
+.vitehub-sidebar__item[data-icon-only] {
+  aspect-ratio: 1;
+  justify-content: center;
+  padding: 0;
+  width: auto;
+}
+
+.vitehub-sidebar__add {
+  background: var(--ui-bg-accented);
+  border-radius: 50%;
+  color: var(--foreground);
 }
 
 /* Touch screens get 44px rows, so taps land. */
@@ -347,7 +401,7 @@ onBeforeUnmount(() => {
     position: relative;
   }
 
-  .vitehub-sidebar__item::after {
+  .vitehub-sidebar__item:not([data-icon-only])::after {
     content: "";
     inset-block: 0;
     inset-inline: -0.28125rem;

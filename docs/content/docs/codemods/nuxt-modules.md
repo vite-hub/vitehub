@@ -6,17 +6,7 @@ navigation.order: 4
 icon: i-lucide-package
 ---
 
-These codemods move a Nuxt app from a community module to the ViteHub feature that does the same work, through `vite-hub/nuxt`. `npx @vite-hub/codemods` detects the modules that the app uses. To run one codemod, pass its name:
-
-```bash [Terminal]
-npx @vite-hub/codemods nuxt-safe-runtime-config [dir] [--dry-run] [--nuxt-nightly]
-```
-
-These codemods add `vite-hub/nuxt`, which needs Nitro 3: Nuxt 4.7 with the `nitro` package, or Nuxt 5. On Nuxt 4.7, the codemod adds `nitro` to `package.json`, or replaces a `nitro` range that Nuxt 4.7 cannot build with. When `package.json` allows a Nuxt version before 4.7, the command stops, writes nothing, and exits with `1`. Upgrade with `pnpm add nuxt@^4.7.0 nitro`, or add `--nuxt-nightly` to set `"nuxt": "npm:nuxt-nightly@5x"` in `package.json` and migrate in the same run:
-
-```bash [Terminal]
-npx @vite-hub/codemods nuxt-safe-runtime-config --nuxt-nightly
-```
+These codemods move a Nuxt app from a community module to the ViteHub feature that does the same work, through `vite-hub/nuxt`. Run `npx @vite-hub/codemods` to detect modules automatically, or pass a codemod name and flags (`--dry-run`, `--nuxt-nightly`); see [How a migration runs](/docs/codemods/reference#how-a-migration-runs) for Nuxt 4.7 and Nitro 3 version checks.
 
 Each codemod also adds `vite-hub` and the packages of each ViteHub feature that it turns on to `package.json`, such as `@vite-hub/email` for `resend`, and `@vite-hub/schedule` and `@vite-hub/kv` for `nuxt-cron` on Node. Without them, the build stops with `VITE_HUB_R0136`. Run the install command that the report lists.
 
@@ -219,13 +209,7 @@ If any Source or schema cannot be translated safely, the codemod leaves the orig
 
 ## nuxt-server-imports
 
-On Nuxt 5, the `vite-hub/nuxt` module auto-imports its server helpers only when the app turns on Nuxt's server auto-imports. `nuxt-server-imports` adds an explicit import to each server file that uses a ViteHub helper without one:
-
-```bash [Terminal]
-npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
-```
-
-The diff below starts with an explicit H3 import from `nitro/h3`. The codemod does not change your existing H3 imports or install Nitro. To use the import shown here, follow the [Nuxt setup](/docs/getting-started/installation) for your version.
+On Nuxt 5, the `vite-hub/nuxt` module auto-imports its server helpers only when the app turns on Nuxt's server auto-imports. `nuxt-server-imports` adds an explicit import to each server file that uses a ViteHub helper without one. The diff below starts with an explicit H3 import from `nitro/h3`; the codemod does not change existing H3 imports or install Nitro (follow [Nuxt setup](/docs/getting-started/installation) for your version).
 
 ```diff [server/api/welcome.post.ts]
  import { createError, defineEventHandler, readBody } from 'nitro/h3'
@@ -257,10 +241,6 @@ The full `npx @vite-hub/codemods` migration runs it last, so it imports the name
 ## vite-hub-server
 
 `vite-hub/server` exports Nitro 3's H3 API, so an app does not need a separate `h3` dependency. The codemod moves static imports and re-exports from `nitro/h3` to `vite-hub/server`. It also moves bare `h3` imports and re-exports when the app declares an H3 2-only dependency range. Otherwise, it lists the affected files for manual migration: check their APIs against Nitro 3's H3 before switching. The codemod preserves specifiers and quotes, and it does not change dynamic `import()` calls:
-
-```bash [Terminal]
-npx @vite-hub/codemods vite-hub-server [dir] [--dry-run]
-```
 
 ```diff [server/api/health.get.ts]
 -import { defineEventHandler } from "nitro/h3"

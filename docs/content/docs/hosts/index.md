@@ -28,7 +28,7 @@ ViteHub reads `nitro.config.ts` from the Vite root. It uses Nitro's development 
 
 If you set `host` and a variable from step 3 names a different host, the production build fails with [`VITE_HUB_HOST_PROVIDER_CONFLICT`](/docs/development/diagnostics/vite_hub_host_provider_conflict), and dev prints a warning once. Remove `host`, or set `VITEHUB_HOST` to build for another host on purpose.
 
-ViteHub does not detect Cloudflare Pages because the `cloudflare` host builds a Worker. To set host-specific options, call `detectHost()` from `vite-hub`:
+ViteHub does not detect Cloudflare Pages because the `cloudflare` host builds a Worker. Call `detectHost()` from `vite-hub` to set host-specific options; it returns `undefined` when no variable names a host so you can fall back to `"node"`:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -58,16 +58,15 @@ export default defineConfig({
 :::
 ::
 
-`detectHost()` returns `undefined` when no variable names a host, so your config can fall back to `"node"`.
-
 | Host | Guide | Production output | Default providers | Rejected when enabled with `true` |
 | --- | --- | --- | --- | --- |
 | `node` | [Node and self-hosted](/docs/hosts/node-self-hosted) | `.output/server/index.mjs` | Blob `fs`, KV `database` with Postgres or `fs-lite`, Queue `postgres` with Postgres or `local`, Rate Limit `kv` with shared KV or `memory`, Schedule `process` | Sandbox |
 | `cloudflare` | [Cloudflare](/docs/hosts/cloudflare) | `.output/server/wrangler.json` | Blob R2, KV Workers KV, Queue, Rate Limit, and Sandbox on Cloudflare | None |
 | `vercel` | [Vercel](/docs/hosts/vercel) | `.vercel/output/**` | Blob Vercel Blob, KV Upstash Redis, Realtime on Redis or Postgres, Vercel Queues, Rate Limit `kv` on Upstash Redis, Vercel Sandbox | None |
-| `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs | Agent, Queue, Rate Limit, Realtime, Sandbox |
+| `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs, Queue Async Workloads | Agent, Rate Limit, Realtime, Sandbox |
 | `deno` | [Deno](/docs/hosts/deno) | `.output/main.ts` with static Schedules, otherwise `.output/server/index.mjs` | KV Deno KV, Schedule `Deno.cron` | Blob, Queue, Rate Limit, Realtime, Sandbox |
 
+- ViteHub supports `node`, `cloudflare`, and `vercel` for production. `netlify` and `deno` are experimental: CI tests little on them, so check the [test status](/docs/hosts/support-matrix#test-status) and try your app there first.
 - A rejected feature fails the build instead of falling back to another provider.
 - On `node`, `schedule: true` runs Schedules in the server process. Set
   `schedule: { providerOutput: false }` to wake them yourself.
@@ -96,17 +95,6 @@ export async function saveSettings(settings: Record<string, unknown>) {
 
 ## Inspect the output
 
-Development checks discovery and local generation. A production build writes the output for the host. List the generated host files with the CLI:
+Development checks discovery and local generation; a production build writes host output. Run `pnpm build` and `pnpm vitehub inspect output` to list generated files, as shown in [CLI inspect](/docs/cli/inspect#inspect-definitions-and-provider-output).
 
-```bash [Terminal]
-pnpm build
-pnpm vitehub inspect output
-```
-
-## Next steps
-
-- Read [Production deployment](/docs/hosts/production) before you serve traffic.
-- Use [Provider output](/docs/reference/provider-output) for generated host artifacts.
-- Use [File conventions](/docs/reference/file-conventions) for discovery paths.
-- Use [Local development](/docs/development) for local checks.
-- See [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) for one Nuxt app that runs on Cloudflare Workers, Vercel, and Docker.
+Read [Production deployment](/docs/hosts/production), [Provider output](/docs/reference/provider-output), [File conventions](/docs/reference/file-conventions), and [Local development](/docs/development), or see [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) for one Nuxt app running on Cloudflare Workers, Vercel, and Docker.

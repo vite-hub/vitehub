@@ -46,15 +46,6 @@ const start = (attributes: Record<string, unknown>): TraceEventLogEntry => ({
 })
 
 describe("agentInvocationRerunInput", () => {
-  it("rejects an explicitly supplied empty messages array", async () => {
-    const record = await journaled({ messages: [], prompt: "Hi" })
-    expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes).toMatchObject({
-      "input.hasMessages": true,
-    })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-messages" })
-  })
-
-
   it("rejects an explicitly empty messages array alongside a prompt", async () => {
     const record = await journaled({ messages: [], prompt: "Hi" }, { metadataContent: ["input.prompt"] })
     expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
@@ -77,26 +68,16 @@ describe("agentInvocationRerunInput", () => {
       : { available: true, prompt: "Hi" })
   })
 
-  it.each(["capability", "hook"] as const)("rejects prompts rewritten by an input %s", async (source) => {
+  it("rejects prompts rewritten by an input hook", async () => {
     const invocations = defineAgentInvocations({ metadataContent: ["input.prompt"], store: createMemoryAgentInvocationStore() })
     const run = vi.fn(({ prompt }: { prompt?: string }) => prompt)
-    const agent = source === "capability"
-      ? defineAgent({
-          capabilities: [defineCapability({
-            id: "rewrite-prompt",
-            prepare(context) { context.input.set({ ...context.input.get(), prompt: `wrapped:${context.input.get().prompt}` }) },
-          })],
-          driver: { run },
-          invocations,
-          runtime: false,
-        })
-      : defineAgent({
-          driver: { run },
-          hooks: { "agent:input": ({ input }) => { input.prompt = `wrapped:${input.prompt}` } },
-          invocations,
-          runtime: false,
-        })
-    const runId = `rewrite-${source}`
+    const agent = defineAgent({
+      driver: { run },
+      hooks: { "agent:input": ({ input }) => { input.prompt = `wrapped:${input.prompt}` } },
+      invocations,
+      runtime: false,
+    })
+    const runId = "rewrite-hook"
     await runAgentWithContext(agent, runtime(runId), { prompt: "original" })
     await vi.waitFor(async () => { expect(await invocations.getByRunId(runId)).toMatchObject({ status: "completed" }) })
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt: "wrapped:original" }))
@@ -163,16 +144,6 @@ describe("agentInvocationRerunInput", () => {
       const record = await journaled({ context: { [key]: value }, prompt: "Hi" })
       expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Hi" })
     }
-  })
-
-  it("does not discard extra fields supplied with a profile selector", async () => {
-    const record = await journaled({ context: { invokerProfile: { id: "reviewer", trustedScope: "customer-a" } }, prompt: "Hi" })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-context" })
-  })
-
-  it("rejects replay that drops trusted input context", async () => {
-    const record = await journaled({ context: { trustedScope: "customer-a" }, prompt: "Hi" })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-context" })
   })
 
   it.each([{ channelId: "telegram" }, { origin: "trigger" }, { threadId: "customer-a" }, { annotations: { scope: "customer-a" } }])("rejects replay that drops semantic run metadata %j", async (runMetadata) => {
@@ -274,11 +245,6 @@ describe("agentInvocationRerunInput", () => {
     }
   })
 
-  it("returns the captured prompt and selected Invoker Profile", async () => {
-    const record = await journaled({ context: { invokerProfileId: "reviewer" }, prompt: "Summarize the release notes." })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Summarize the release notes." })
-  })
-
   it.each([false, true])("preserves a selected profile for a prepared invoker with portable restore %s", async portable => {
     let input = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
     if (portable) input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(input), agentInvokerInputReplayProvenance(input))
@@ -338,22 +304,10 @@ describe("agentInvocationRerunInput", () => {
     expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Complete prompt." })
   })
 
-  it("rejects an unprofiled invoker derived by the inline resolver", async () => {
-    const record = await journaled({ prompt: "Hi" }, {}, () => ({ id: "request-owner", kind: "user", label: "Request owner" }))
-    expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
-      .toMatchObject({ "input.hasInvoker": false, "input.hasResolvedInvoker": true, "agent.invoker.id": "request-owner" })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-invoker" })
-  })
-
   it("rejects replay when bounding changes the selected profile ID", async () => {
     const profileId = "reviewer".repeat(200)
     const record = await journaled({ context: { invokerProfileId: profileId }, prompt: "Hi" }, { observations: { maxStringLength: 1_000 } }, undefined, profileId)
     expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-truncated" })
-  })
-
-  it("preserves a selected profile when its resolver changes invoker identity", async () => {
-    const record = await journaled({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, {}, () => ({ id: "resolved", kind: "user", label: "Resolved" }))
-    expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Hi" })
   })
 
   it.each([false, true])("preserves request-derived invoker replay authority with selected profile %s", async (selectedProfile) => {

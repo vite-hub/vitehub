@@ -61,16 +61,9 @@ When the last retry fails, the run fails. Its `error` has the `message` and `nam
 
 ## Set a timeout
 
-`timeout` is the time limit of one attempt. When it passes, `signal` aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`. Then the step retries as its `retries` say. Pass `signal` to `fetch()` and to other calls that accept it, so the work stops with the attempt.
+`timeout` is the time limit of one attempt. The callback receives `{ attempt, signal }`: `attempt` starts at `1` and increments on each retry, and `signal` is an `AbortSignal` that aborts when `timeout` passes. When it passes, the attempt fails with `WORKFLOW_STEP_TIMEOUT` and retries as `retries` say. Pass `signal` to `fetch()` and to other calls that accept it, so the work stops with the attempt.
 
 Without `timeout`, the host limit applies. Cloudflare stops an attempt after 10 minutes by default.
-
-## Use `attempt` and `signal`
-
-The callback gets one object:
-
-- `attempt` is `1` on the first run of the step, `2` on the first retry, and so on.
-- `signal` is an `AbortSignal`. It aborts when the `timeout` of the step passes.
 
 ## Results are JSON
 
@@ -114,19 +107,12 @@ The host runs `run` again on each replay, and saved steps return their results. 
 7. A callback can read values of `run`, such as `invoice` above, only when they are JSON.
 8. Put each side effect and each value that changes, such as `Date.now()`, `Math.random()`, or a database read, in a step.
 
-```ts fragment
-// Wrong: Date.now() runs again on each replay and gives a new value
-const startedAt = Date.now()
-await step.do('log', async () => console.log(startedAt))
-```
-
-Move the value into a step:
-
 ```ts [server/workflows/good.ts]
 import { defineWorkflow } from 'vite-hub/workflow'
 
 export default defineWorkflow({
   async run(event, step) {
+    // Wrap Date.now() in step.do() so replays keep the first timestamp
     const startedAt = await step.do('read clock', () => Date.now())
     await step.do('log', async () => console.log(startedAt))
   },

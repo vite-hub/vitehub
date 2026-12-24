@@ -34,7 +34,7 @@ it("lets the Database grid root scroll so its sticky header stays in view", () =
   expect(path!.slice(0, -1).filter(node => /\boverflow-(?:auto|scroll|[xy]-auto|[xy]-scroll)\b/.test(staticClass(node))).map(node => node.tag)).toEqual([])
 
   const grid = parse(gridSource).descriptor.template?.ast?.children ?? []
-  const head = pathTo(grid, "thead")!
+  const head = pathTo(grid, "thead")!.filter(node => node.tag !== "ConsoleMenu")
   expect(staticClass(head[0]!)).toMatch(/\bflex-1\b/)
   expect(staticClass(head[0]!)).toMatch(/\boverflow-auto\b/)
   expect(head.slice(1, -1).filter(node => /\boverflow-/.test(staticClass(node))).map(node => node.tag)).toEqual([])

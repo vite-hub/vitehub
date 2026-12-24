@@ -5,6 +5,7 @@ import type {
   ContentRef,
 } from "./collections-types.ts"
 import type { ContentFieldIssue, ContentFormat, DocumentComponent } from "./documents.ts"
+import type { ContentMergeConflict } from "./merge.ts"
 import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
@@ -81,6 +82,10 @@ export interface ContentDevListItem {
   /** How many field issues the draft has. Absent when it validates. */
   issues?: number
   url?: string | null
+  /** Inside a tenant, in a collection with `tenants: "override"`: `base`, `override`, or `own`, as in `content.status`. */
+  origin?: "base" | "override" | "own"
+  /** The base document changed since the tenant's override started. `content.rebase` takes the change. */
+  baseChanged?: true
 }
 
 export interface ContentDevListResult {
@@ -124,7 +129,15 @@ export interface ContentDevSaveResult {
 export interface ContentDevRemoveResult {
   collection: string
   id: string
+  /** Inside a tenant, for a base document: the tenant hides it, and `content.revert` shows it again. */
+  hidden?: true
 }
+
+/**
+ * What `content.rebase` did: the merged document it saved to the draft, or the clashes it left, with nothing saved.
+ * `base` is the digest of the base document that clashes: `content.save` takes it as `ifBaseDigest` to settle them.
+ */
+export type ContentDevRebaseResult = ContentDevSaveResult | { collection: string, id: string, base: string, conflicts: ContentMergeConflict[] }
 
 /** The document at its new `id` on the draft, and the old id it moved `from`. */
 export interface ContentDevRenameResult {
@@ -194,6 +207,8 @@ export interface ContentDevPublishResult {
   pullRequest?: { number: number, url: string }
   /** With `pullRequest` and `previews: true`: the signed `/pr/<number>/<path>` link of each document with a `url`. */
   previews?: Array<{ collection: string, id: string, locale?: string, url: string, expiresAt: string }>
+  /** With `defineContent({ invalidate })`: the cache tags the publish dropped, and the ones it could not. */
+  cache?: { dropped: string[], failed: string[], warning?: { code: "CONTENT_INVALIDATE_FAILED", message: string } }
 }
 
 /** `content.share`: the app link `<app URL>/_vitehub/site?kind=preview&…` of one document, which opens its draft for a person who may read it. */

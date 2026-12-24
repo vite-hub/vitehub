@@ -52,46 +52,11 @@ Each thread is about a subject: `{ kind, id }`. `kind` picks the numbering scope
 | `page` | An app path such as `/pricing` | `site` |
 | `content` | `<collection>/<id>` | `site` |
 
-Numbers are unique in a scope, so `?comment=3` names one thread of the site. Add your own kinds:
-
-```ts [server/comments.ts]
-import { defineCommentSubject, defineComments } from 'vite-hub/comments'
-
-export default defineComments({
-  authorize: ({ user }) => Boolean(user),
-  subjects: [
-    // Every version of a doc shares one number sequence.
-    defineCommentSubject({ kind: 'doc', scope: id => `doc:${id.split('@')[0]}` }),
-  ],
-})
-```
+Numbers are unique in a scope, so `?comment=3` names one thread of the site. Define custom kinds with `defineCommentSubject()` as in [Comments in your own UI](/docs/comments/configure#comments-in-your-own-ui).
 
 ## Mentions
 
-A message mentions people by id, and its text names each one with `@name`. The server checks that:
-
-- The id belongs to a real person.
-- The text contains `@` and that person's name.
-- `canMention` allows them. By default, it allows people who may read the thread.
-
-People come from:
-
-- `people`, when set.
-- [Auth](/docs/auth) Better Auth users. `users()` searches their name and returns only `id`, `name`, and `image`.
-- Otherwise, known comment authors who have a thread you may read.
-
-`users({ query, threadId?, subject? })` leaves out people that `canMention` refuses for that thread or subject. See [Mention people](/docs/comments/configure#mention-people).
-
-```ts [server/comments.ts] fragment
-export default defineComments({
-  authorize: ({ user }) => Boolean(user),
-  onMention: async ({ users, message, link }) => {
-    await notify(users, link, message.body)
-  },
-})
-```
-
-`onMention` runs once per saved message, through `waitUntil` where the host has it. A failure is logged and never fails the comment. It gets the people the message mentions for the first time, and `link`, the app path that opens the thread. `comments.reply` also replies to a resolved thread, which stays resolved. The comment UI keeps a reply box there.
+Mention checks, people sources, and `onMention` work the same as on pages: see [Mention people](/docs/comments/configure#mention-people) and [Notify mentioned people](/docs/comments/configure#notify-mentioned-people). `users({ query, threadId?, subject? })` leaves out people that `canMention` refuses for that thread or subject. `comments.reply` also replies to a resolved thread, which stays resolved, and the comment UI keeps a reply box there.
 
 ## Overlay
 
@@ -99,28 +64,6 @@ The overlay is the `comments` page tool from [Turn comment mode on and off](/doc
 
 ## Database
 
-With `server/comments.ts` and no `database` option, `vitehub()` turns the Database on, and Comments use the default Database. Without a Database Definition, that is the implicit `default` Database, as for the Content default store. `database: false` fails the build with `COMMENTS_B0001`. To pick another Database:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { comments: { database: 'main' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ comments: { database: 'main' } })],
-})
-```
-:::
-::
+With `server/comments.ts` and no `database` option, `vitehub()` turns the Database on, and Comments use the default Database. Without a Database Definition, that is the implicit `default` Database, as for the Content default store. `database: false` fails the build with `COMMENTS_B0001`. To pick another Database, set `comments: { database: '<name>' }` in your ViteHub config (see [Turn Comments on in a ViteHub app](/docs/comments/configure#turn-comments-on-in-a-vitehub-app)).
 
 For Postgres, set `comments: { dialect: 'postgresql' }`. To wire the tables yourself, add `commentsSchema` from `vite-hub/comments/database` (SQLite, libSQL, D1) or `commentsPostgresSchema` from `vite-hub/comments/database/postgres` to your Database Definition.

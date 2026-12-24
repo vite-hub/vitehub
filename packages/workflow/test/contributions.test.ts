@@ -1,12 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { collectViteHubDefinitionInspectors, collectViteHubResourceSummaries } from "@vite-hub/internal/inspect"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { resolveConfig } from "vite"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { collectWorkflowContributions } from "../src/contributions.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
@@ -15,15 +16,8 @@ import { hubWorkflow } from "../src/vite.ts"
 
 import type { Plugin } from "vite"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function createProject() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-contributions-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-workflow-contributions-", tmpdir())
   const app = join(root, "app")
   const packageDir = join(root, "fixture-package")
   await mkdir(join(app, "server", "workflows"), { recursive: true })

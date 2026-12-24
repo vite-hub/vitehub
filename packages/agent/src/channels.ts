@@ -1,4 +1,5 @@
 import "./channel-extensions.ts"
+export { untrackedChannelWebhook } from "./internal/channel-delivery.ts"
 export { messageChannelReplyBody, messageChannelDeliveredReplyBody } from "./internal/message-channel-delivery-body.ts"
 export { matchesGitHubPullRequestFilter } from './internal/github-pull-request-filter.ts'
 export { channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
@@ -23,7 +24,7 @@ import { runChannelHandler, withChatChannelHandlers } from "./internal/chat-chan
 import { withAgentChannelHistoryDefinition } from "./internal/channel-history.ts"
 import { defineMessageChannelInstructions } from "./internal/channels.ts"
 import type { AgentChannelChatRouteBody } from "./server.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import type { ChannelAdapter, ChannelDefinition, ChannelEvent, ChannelHandler, WebhookChannelAdapter } from "@vite-hub/channels"
 import { ignored } from "@vite-hub/channels"
 import { getChatChannelDefaults } from "@vite-hub/channels/server/internal"

@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { mount } from "@vue/test-utils";
 import { type DefineComponent, defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import type { UIMessage } from "ai";
@@ -8,14 +7,15 @@ import { Bubble, BubbleContent } from "../src/components/bubble.ts";
 import { ChatMessage } from "../src/components/chat-message.ts";
 import ChatExample from "../registry/example-chat/ChatExample.vue";
 import ConditionalChatSlots from "./fixtures/ConditionalChatSlots.vue";
+import { mountTest, selectInputFiles } from "./support/dom.ts";
+import { IconStub } from "./support/stubs.ts";
 
-const IconStub = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
 const global = { stubs: { ViteHubIcon: IconStub } };
 const user: UIMessage = { id: "u", parts: [{ text: "Hi", type: "text" }], role: "user" };
 const assistant: UIMessage = { id: "a", parts: [{ text: "Hello", type: "text" }], role: "assistant" };
 
 it.each([false, true])("updates conditional chat slots in place, initially visible: %s", async (show) => {
-  const wrapper = mount(ConditionalChatSlots as DefineComponent<{ show: boolean }>, { props: { show } });
+  const wrapper = mountTest(ConditionalChatSlots as DefineComponent<{ show: boolean }>, { props: { show } });
   const viewport = wrapper.get("#chat [data-slot=message-scroller-viewport]").element;
   const names = ["actions", "composer", "scroll", "default", "text", "session-composer"];
   const visible = () => names.filter((name) => wrapper.find(`[data-test=${name}]`).exists());
@@ -24,21 +24,17 @@ it.each([false, true])("updates conditional chat slots in place, initially visib
   await wrapper.setProps({ show: !show });
   expect(visible()).toEqual(show ? [] : names);
   expect(wrapper.get("#chat [data-slot=message-scroller-viewport]").element).toBe(viewport);
-  wrapper.unmount();
 });
 
 it("sends attachment-only messages and clears the example composer", async () => {
-  const wrapper = mount(ChatExample);
-  const input = wrapper.get('input[type="file"]');
-  Object.defineProperty(input.element, "files", { value: [new File(["build log"], "build.log", { type: "text/plain" })] });
-  await input.trigger("change");
+  const wrapper = mountTest(ChatExample);
+  selectInputFiles(wrapper.get<HTMLInputElement>('input[type="file"]').element, [new File(["build log"], "build.log", { type: "text/plain" })]);
   const composer = wrapper.get("[data-slot=chat-composer]");
   await vi.waitFor(() => expect(composer.text()).toContain("build.log"));
 
   await composer.get("form").trigger("submit");
   expect(wrapper.get("[data-slot=chat-message]#user-3").text()).toContain("build.log");
   expect(composer.text()).not.toContain("build.log");
-  wrapper.unmount();
 });
 
 describe("ChatMessage", () => {
@@ -53,7 +49,7 @@ describe("ChatMessage", () => {
         { filename: "unsafe.png", mediaType, type: "file", url: "javascript:alert(1)" },
       ],
     };
-    const wrapper = mount(ChatMessage, {
+    const wrapper = mountTest(ChatMessage, {
       global: { stubs: { ViteHubModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }) } },
       props: { message },
     });
@@ -64,8 +60,8 @@ describe("ChatMessage", () => {
   });
 
   it("puts the user at the end in a bubble and the assistant at the start without one", () => {
-    const userMessage = mount(ChatMessage, { global, props: { message: user } });
-    const assistantMessage = mount(ChatMessage, { global, props: { message: assistant } });
+    const userMessage = mountTest(ChatMessage, { global, props: { message: user } });
+    const assistantMessage = mountTest(ChatMessage, { global, props: { message: assistant } });
 
     expect(userMessage.get("[data-slot=chat-message]").attributes()).toMatchObject({
       "aria-label": "User message",
@@ -83,7 +79,7 @@ describe("ChatMessage", () => {
   });
 
   it("leaves the tone of a custom user bubble to the slot", () => {
-    const wrapper = mount(ChatMessage, {
+    const wrapper = mountTest(ChatMessage, {
       props: { message: user },
       slots: { default: () => h(Bubble, { tone: "info", variant: "soft" }, () => h(BubbleContent, () => "Custom")) },
     });
@@ -93,7 +89,7 @@ describe("ChatMessage", () => {
   });
 
   it("replaces the body with the default slot and places the header, avatar, and actions", () => {
-    const wrapper = mount(ChatMessage, {
+    const wrapper = mountTest(ChatMessage, {
       global,
       props: { message: assistant },
       slots: {
@@ -112,7 +108,7 @@ describe("ChatMessage", () => {
   });
 
   it("lets attributes override the accessible name and add classes", () => {
-    const wrapper = mount(ChatMessage, { attrs: { "aria-label": "Your question", class: "mt-4" }, global, props: { message: user } });
+    const wrapper = mountTest(ChatMessage, { attrs: { "aria-label": "Your question", class: "mt-4" }, global, props: { message: user } });
     expect(wrapper.get("[data-slot=chat-message]").attributes()).toMatchObject({ "aria-label": "Your question", class: "mt-4" });
   });
 
@@ -128,7 +124,7 @@ describe("ChatMessage", () => {
       ],
       role: "assistant",
     };
-    const wrapper = mount(ChatMessage, { global, props: { message } });
+    const wrapper = mountTest(ChatMessage, { global, props: { message } });
 
     const traces = wrapper.findAll(".cht-trace");
     expect(traces).toHaveLength(1);
@@ -148,10 +144,9 @@ describe("ChatMessage", () => {
       parts: [{ input: cyclic, state: "input-available", toolCallId: "t1", type: "tool-loop" }],
       role: "assistant",
     } as UIMessage;
-    const wrapper = mount(ChatMessage, { attachTo: document.body, global, props: { message } });
+    const wrapper = mountTest(ChatMessage, { attachTo: document.body, global, props: { message } });
 
     expect(wrapper.get(".cht-step").attributes("data-status")).toBe("running");
     expect(wrapper.get(".cht-value pre").text()).toBe('{\n  "self": "[Circular]"\n}');
-    wrapper.unmount();
   });
 });

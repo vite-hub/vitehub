@@ -1,33 +1,18 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 import { resolveSandbox } from "../src/internal/resolve.ts"
-import { type SandboxRuntime } from "../src/index.ts"
+import { probeRuntime } from "./support/sandbox.ts"
 
 async function resolveFile(contents: unknown) {
   let bytes: Uint8Array | undefined
-  const runtime: SandboxRuntime = {
+  const base = probeRuntime({ name: "test" })
+  const runtime = probeRuntime({
     name: "test",
-    open: async () => { throw new Error("not used") },
-    prepare: async input => {
+    async prepare(input) {
       bytes = await input.plan.files["payload.bin"]!.resolve()
-      return {
-        cache: { state: "disposable" },
-        environment: { env: {} },
-        executionAuthority: {
-          credentials: "none",
-          environment: "none",
-          filesystem: { access: "none", scope: "none" },
-          isolation: "none",
-          network: "none",
-          processes: "none",
-        },
-        identity: "test",
-        requirements: [],
-        runtime: "test",
-        workspace: { state: "disposable" },
-      }
+      return await base.prepare(input)
     },
-  }
+  })
   await resolveSandbox({ home: { files: { "payload.bin": { contents: contents as Uint8Array } } }, runtime }, {})
   return bytes
 }

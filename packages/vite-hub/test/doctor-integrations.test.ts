@@ -17,11 +17,9 @@ import {
 import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
 
 import vitehubDoctorExtension from "../src/doctor.ts"
-import { codes, doctorTestTimeout, lines } from "./doctor-helpers.ts"
+import { codes, doctorTestTimeout, lines, packageManifest, reportRule, viteManifest as manifest } from "./support/doctor-fixtures.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
-
-const manifest = (dependencies: Record<string, string>) => JSON.stringify({ type: "module", dependencies: { vite: "^8.0.0", ...dependencies } })
 
 describe("vitehub/realtime-carets", () => {
   it("reports CollaborationCaret next to Realtime", async () => {
@@ -197,23 +195,19 @@ describe("vitehub/no-owner-plugins", () => {
   const app = manifest({ "vite-hub": "*", "@vite-hub/kv": "*", "@vite-hub/queue": "*" })
 
   it("reports owner plugins in a vite-hub app and names the vitehub() key", async () => {
-    const result = await runRuleFixture({
-      rule: noOwnerPlugins,
-      framework: "vite",
-      files: {
-        "package.json": app,
-        "vite.config.ts": lines(
-          "import { hubKV } from \"@vite-hub/kv/vite\"",
-          "import { hubQueue as queue } from \"@vite-hub/queue/vite\"",
-          "import { hubEnv } from \"vite-hub/env/vite\"",
-          "import { hubContent } from \"@vite-hub/content/vite\"",
-          "import { vitehub } from \"vite-hub\"",
-          "export default { plugins: [vitehub(), hubKV({ driver: \"redis\" }), queue(), hubEnv({}), hubContent()] }",
-        ),
-      },
+    const diagnostics = await reportRule(noOwnerPlugins, {
+      "package.json": app,
+      "vite.config.ts": lines(
+        "import { hubKV } from \"@vite-hub/kv/vite\"",
+        "import { hubQueue as queue } from \"@vite-hub/queue/vite\"",
+        "import { hubEnv } from \"vite-hub/env/vite\"",
+        "import { hubContent } from \"@vite-hub/content/vite\"",
+        "import { vitehub } from \"vite-hub\"",
+        "export default { plugins: [vitehub(), hubKV({ driver: \"redis\" }), queue(), hubEnv({}), hubContent()] }",
+      ),
     })
-    expect(result.diagnostics.map(diagnostic => diagnostic.code)).toEqual(Array(4).fill("VHUB0040"))
-    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    expect(diagnostics.map(diagnostic => diagnostic.code)).toEqual(Array(4).fill("VHUB0040"))
+    const fixes = diagnostics.map(diagnostic => diagnostic.fix ?? "")
     expect(fixes[0]).toContain("`vitehub({ kv: ... })`")
     expect(fixes[0]).toContain("set `kv: true`")
     expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
@@ -232,40 +226,32 @@ describe("vitehub/no-owner-plugins", () => {
   })
 
   it("names the key of vitehub.config.ts when the file already sets it", async () => {
-    const result = await runRuleFixture({
-      rule: noOwnerPlugins,
-      framework: "vite",
-      files: {
-        "package.json": app,
-        "vitehub.config.ts": "export default { kv: true }\n",
-        "vite.config.ts": lines(
-          "import { hubKV } from \"@vite-hub/kv/vite\"",
-          "import { hubQueue } from \"@vite-hub/queue/vite\"",
-          "export default { plugins: [hubKV(), hubQueue()] }",
-        ),
-      },
+    const diagnostics = await reportRule(noOwnerPlugins, {
+      "package.json": app,
+      "vitehub.config.ts": "export default { kv: true }\n",
+      "vite.config.ts": lines(
+        "import { hubKV } from \"@vite-hub/kv/vite\"",
+        "import { hubQueue } from \"@vite-hub/queue/vite\"",
+        "export default { plugins: [hubKV(), hubQueue()] }",
+      ),
     })
-    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    const fixes = diagnostics.map(diagnostic => diagnostic.fix ?? "")
     expect(fixes[0]).toContain("`kv` of `vitehub.config.ts`")
     expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
   })
 
   it("points owner-plugin options to the framework when it overrides the standalone file", async () => {
-    const result = await runRuleFixture({
-      rule: noOwnerPlugins,
-      framework: "vite",
-      files: {
-        "package.json": app,
-        "app/vitehub.config.ts": "export default { kv: true }",
-        "vite.config.ts": lines(
-          'import { vitehub } from "vite-hub"',
-          'import { hubKV } from "@vite-hub/kv/vite"',
-          'export default { root: "app", plugins: [vitehub({ kv: false }), hubKV()] }',
-        ),
-      },
+    const diagnostics = await reportRule(noOwnerPlugins, {
+      "package.json": app,
+      "app/vitehub.config.ts": "export default { kv: true }",
+      "vite.config.ts": lines(
+        'import { vitehub } from "vite-hub"',
+        'import { hubKV } from "@vite-hub/kv/vite"',
+        'export default { root: "app", plugins: [vitehub({ kv: false }), hubKV()] }',
+      ),
     })
-    expect(result.diagnostics[0]?.suggestion).toContain("`vitehub({ kv: ... })`")
-    expect(result.diagnostics[0]?.suggestion).not.toContain("vitehub.config.ts")
+    expect(diagnostics[0]?.fix).toContain("`vitehub({ kv: ... })`")
+    expect(diagnostics[0]?.fix).not.toContain("vitehub.config.ts")
   })
 
   it("accepts libraries without vite-hub, other files, and other hub names", async () => {
@@ -415,7 +401,7 @@ describe("vitehub/valid-vitehub-options", () => {
 describe("vitehub/no-nuxthub-leftovers", () => {
   it("reports the NuxtHub module, hub key, and imports", async () => {
     expect(await codes(noNuxtHubLeftovers, {
-      "package.json": JSON.stringify({ type: "module", dependencies: { "nuxt": "^4.0.0", "vue": "^3.5.0", "vite-hub": "*" } }),
+      "package.json": packageManifest({ dependencies: { "nuxt": "^4.0.0", "vue": "^3.5.0", "vite-hub": "*" } }),
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"@nuxthub/core\", \"vite-hub/nuxt\"], hub: { kv: true } })\n",
       "server/api/a.ts": "import { kv } from \"hub:kv\"\nimport { db } from \"@nuxthub/db\"\nexport { kv, db }\n",
     }, "nuxt")).toEqual(["VHUB0032", "VHUB0032", "VHUB0032", "VHUB0032"])
@@ -423,7 +409,7 @@ describe("vitehub/no-nuxthub-leftovers", () => {
 
   it("reports schema imports and NuxtHub helper calls", async () => {
     expect(await codes(noNuxtHubLeftovers, {
-      "package.json": JSON.stringify({ type: "module", dependencies: { "vite-hub": "*" } }),
+      "package.json": packageManifest({ dependencies: { "vite-hub": "*" } }),
       "shared/types/db.ts": "import type { chats } from \"hub:db:schema\"\nexport type Chat = typeof chats.$inferSelect\n",
       "server/routes/assets/[...pathname].get.ts": "export default defineEventHandler(event => hubBlob().serve(event, \"a\"))\n",
       "server/api/pages.ts": "export default defineEventHandler(() => hubKV().keys())\n",
@@ -432,7 +418,7 @@ describe("vitehub/no-nuxthub-leftovers", () => {
 
   it("accepts local helpers named like NuxtHub ones, the ViteHub plugins, and blob.delete()", async () => {
     expect(await codes(noNuxtHubLeftovers, {
-      "package.json": JSON.stringify({ type: "module", dependencies: { "vite-hub": "*" } }),
+      "package.json": packageManifest({ dependencies: { "vite-hub": "*" } }),
       "server/utils/storage.ts": "function hubKV() { return {} }\nexport const store = hubKV()\n",
       "vite.config.ts": "import { hubDatabase } from \"@vite-hub/database/vite\"\nimport { hubKV } from \"@vite-hub/kv/vite\"\nexport default { plugins: [hubDatabase(), hubKV()] }\n",
       "server/api/images/[pathname].delete.ts": "import { blob } from \"vite-hub/blob\"\nexport default defineEventHandler(() => blob.delete(\"a.png\"))\n",

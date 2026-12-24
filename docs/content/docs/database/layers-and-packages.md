@@ -156,13 +156,7 @@ The CLI, registry, provision, and inspect include it. Migrations go to `server/d
 
 ### Contribution errors
 
-| Code | Cause |
-| --- | --- |
-| `DATABASE_DUPLICATE_TABLE` | A `name`, table key, or SQL name is already used. |
-| `DATABASE_INVALID_CONTRIBUTION_TARGET` | The target is missing, ambiguous, or has another dialect. |
-| `DATABASE_INVALID_CONTRIBUTION` | Invalid shape or export, or missing module. |
-| `DATABASE_DUPLICATE_DEFINITION` | Two Definitions share one name. |
-| `DATABASE_SCHEMA_LOAD_FAILED` | The module cannot load. Generate fails, and dev and builds warn. |
+See [Build errors](/docs/database/limits-and-errors#build-errors) for `DATABASE_DUPLICATE_TABLE`, `DATABASE_INVALID_CONTRIBUTION_TARGET`, `DATABASE_INVALID_CONTRIBUTION`, `DATABASE_DUPLICATE_DEFINITION`, and `DATABASE_SCHEMA_LOAD_FAILED`.
 
 Build tools can call `collectDatabaseContributions()` and `resolveDatabaseContributionTargets()` from `@vite-hub/database/vite`.
 

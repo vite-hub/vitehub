@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { hostedConsoleUrl } from "../src/index.ts"
 import { configuredConsoleOrigin, consoleEmbedMessage, hostedConsoleEditorUrl, isConsoleEditorEmbedPath, normalizeConsolePath, normalizeConsoleProjectUrl, readConsoleEmbedMessage } from "../src/internal/console.ts"
+import { stubEnv, stubGlobal } from "./support/lifecycle.ts"
 
 describe("hosted Console links", () => {
   it("builds an /open URL with the project and the Console path", () => {
@@ -30,39 +31,24 @@ describe("hosted Console links", () => {
   })
 
   it("uses the Console origin that vitehub({ console: { url } }) builds in", () => {
-    vi.stubGlobal("__VITEHUB_CONSOLE_URL__", "https://console.example.com")
-    try {
-      expect(configuredConsoleOrigin()).toBe("https://console.example.com")
-      expect(new URL(hostedConsoleUrl("https://app.example.com", "/kv")).origin).toBe("https://console.example.com")
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    stubGlobal("__VITEHUB_CONSOLE_URL__", "https://console.example.com")
+    expect(configuredConsoleOrigin()).toBe("https://console.example.com")
+    expect(new URL(hostedConsoleUrl("https://app.example.com", "/kv")).origin).toBe("https://console.example.com")
+    vi.unstubAllGlobals()
     expect(configuredConsoleOrigin()).toBe("https://console.vitehub.dev")
   })
 
   it("reads VITEHUB_CONSOLE_URL on the server when the build sets no console.url", () => {
-    vi.stubEnv("VITEHUB_CONSOLE_URL", "https://console.example.com/")
-    try {
-      expect(configuredConsoleOrigin()).toBe("https://console.example.com")
-      expect(new URL(hostedConsoleUrl("https://app.example.com", "/kv")).origin).toBe("https://console.example.com")
-      vi.stubGlobal("__VITEHUB_CONSOLE_URL__", "https://console.build.example.com")
-      expect(configuredConsoleOrigin()).toBe("https://console.build.example.com")
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    stubEnv("VITEHUB_CONSOLE_URL", "https://console.example.com/")
+    expect(configuredConsoleOrigin()).toBe("https://console.example.com")
+    expect(new URL(hostedConsoleUrl("https://app.example.com", "/kv")).origin).toBe("https://console.example.com")
+    stubGlobal("__VITEHUB_CONSOLE_URL__", "https://console.build.example.com")
+    expect(configuredConsoleOrigin()).toBe("https://console.build.example.com")
   })
 
   it.each(["", "http://console.example.com", "https://console.example.com/console", "https://user@console.example.com", "console.example.com"])("refuses VITEHUB_CONSOLE_URL=%j", (value) => {
-    vi.stubEnv("VITEHUB_CONSOLE_URL", value)
-    try {
-      expect(() => configuredConsoleOrigin()).toThrow(expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    stubEnv("VITEHUB_CONSOLE_URL", value)
+    expect(() => configuredConsoleOrigin()).toThrow(expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))
   })
 
   it("keeps the query and the fragment of the Console path", () => {

@@ -1,20 +1,14 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
-import { defineComponent, h, ref } from "vue";
-import { describe, expect, it, vi } from "vitest";
-import { ChoicesInput, ChoicesInputStatus, type ChoicesInputSource, type ChoicesInputState } from "../src/headless/choices-input.ts";
+import { defineComponent, h } from "vue";
+import { describe, expect, it } from "vitest";
+import { ChoicesInput, ChoicesInputStatus, type ChoicesInputState } from "../src/headless/choices-input.ts";
+import { mountTest } from "./support/dom.ts";
+import { createChoicesSource } from "./support/stubs.ts";
 
 function status(state: ChoicesInputState) {
-  const choices = {
-    abort: vi.fn(),
-    clear: vi.fn(),
-    error: ref<Error>(),
-    status: ref<ChoicesInputState>(state),
-    submit: vi.fn(async () => {}),
-    text: ref(""),
-  } satisfies ChoicesInputSource;
-  const wrapper = mount(defineComponent({ setup: () => () => h(ChoicesInput, { choices }, () => h(ChoicesInputStatus)) }));
+  const choices = createChoicesSource(state);
+  const wrapper = mountTest(defineComponent({ setup: () => () => h(ChoicesInput, { choices }, () => h(ChoicesInputStatus)) }));
   return wrapper.get('[data-slot="choices-input-status"]').element;
 }
 

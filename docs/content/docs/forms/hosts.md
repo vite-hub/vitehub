@@ -23,9 +23,3 @@ Forms composes your app's host-backed primitives rather than introducing its own
 
 - Behind a reverse proxy, configure trusted proxy headers so per-address rate limiting and same-origin `Origin` checks read the real client address and public HTTPS origin.
 - If another site submits to your form via HTML `<form>`, list its exact origin in `defineForm({ origins })` or requests return `403`.
-
-## Related pages
-
-- [Configure a form](/docs/forms/configure)
-- [Protect a form](/docs/forms/protect)
-- [Forms limits and errors](/docs/forms/limits-and-errors)

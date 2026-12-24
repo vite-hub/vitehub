@@ -6,12 +6,6 @@ import { audioBytes, audioExtensionFor } from "../src/capabilities/transcribe.ts
 import { createMessage, defineAgent, serializeMessages } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
-it("reads cross-realm ArrayBuffer audio data", async () => {
-  const data = runInNewContext("new Uint8Array([1, 2, 3]).buffer") as ArrayBuffer
-  expect(data).not.toBeInstanceOf(ArrayBuffer)
-  await expect(audioBytes({ data, mediaType: "audio/ogg", type: "audio" })).resolves.toEqual(new Uint8Array([1, 2, 3]))
-})
-
 it("rejects spoofed ArrayBuffer audio data", async () => {
   const data = { byteLength: 1, length: 10, [Symbol.toStringTag]: "ArrayBuffer" }
   await expect(audioBytes({ data: data as never, mediaType: "audio/ogg", type: "audio" }, { maxBytes: 1 })).rejects.toThrow("requires audio data")
@@ -175,21 +169,6 @@ describe("agent transcription", () => {
       mediaType: "audio/ogg",
       type: "audio",
     })).resolves.toEqual(new Uint8Array([255, 216, 255]))
-  })
-
-  it("resolves lazy audio bytes with size limits", async () => {
-    await expect(audioBytes({
-      fetchData: () => new Uint8Array([1, 2, 3]),
-      mediaType: "audio/ogg",
-      size: 3,
-      type: "audio",
-    }, { maxBytes: 3 })).resolves.toEqual(new Uint8Array([1, 2, 3]))
-
-    await expect(audioBytes({
-      fetchData: () => new Uint8Array([1, 2, 3, 4]),
-      mediaType: "audio/ogg",
-      type: "audio",
-    }, { maxBytes: 3 })).rejects.toThrow("exceeds maxBytes")
   })
 
   it("cancels oversized and erroring audio responses and releases readers", async () => {

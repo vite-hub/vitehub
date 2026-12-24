@@ -27,14 +27,7 @@ const realtime = useRealtimeTiptap("docs", "guides/welcome.md");
 const editor = useEditor({ extensions: realtime.extensions.value });
 ```
 
-With TipTap's own Collaboration, add `CollaborationCaret` with the person's `name` and a `#RRGGBB` `color`.
-
-## Features
-
-- The line and label take the person's color from the extension's inline style.
-- The label sits above the line and never wraps.
-- Selections use `ProseMirror-yjs-selection`, which the extension tints in the person's color.
-- Use the same colors in an [Avatar Stack](/docs/ui/avatar-stack) with `variant="outline"` so faces match carets.
+With TipTap's own Collaboration, add `CollaborationCaret` with the person's `name` and a `#RRGGBB` `color`. The label sits above the line and never wraps. Use the same colors in an [Avatar Stack](/docs/ui/avatar-stack) with `variant="outline"` so faces match carets.
 
 ## Accessibility
 
@@ -56,6 +49,4 @@ A remote selection. The extension sets its tinted background.
 
 ## Related
 
-- [Avatar Stack](/docs/ui/avatar-stack) shows the same people.
-- [Realtime](/docs/realtime/server-api#carets) explains the `carets` option, which changes the markup.
-- [Collaborative Editor](/docs/ui/blocks/collaborative-editor) combines all collaboration parts with Realtime.
+See [Avatar Stack](/docs/ui/avatar-stack), [Realtime carets](/docs/realtime/server-api#carets), and [Collaborative Editor](/docs/ui/blocks/collaborative-editor).

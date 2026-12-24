@@ -84,6 +84,80 @@ export default defineContent({
 - [Access](/docs/content/configure#access) lists every field that `authorize` gets, and shows how to give Agents less access than their user.
 - [Give editors only the Content section](/docs/content/console#give-editors-only-the-content-section) keeps editors out of other Console sections.
 
+## Tenants
+
+Set `tenants` to keep separate content for each customer of one app. Each tenant has its own files, history, schedules, and editor sessions in the same Blob store and Database. `content.tenant(id)` opens one tenant:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: true,
+  collections: { posts },
+})
+```
+
+```ts [server/api/sites/[site]/posts.get.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import content from '../../../content'
+
+export default defineEventHandler(event =>
+  content.tenant(getRouterParam(event, 'site')!).collection('posts').list(),
+)
+```
+
+- **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
+- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base, except in collections with `tenants: 'override'`. Reading a tenant that has no saves adds no rows.
+- **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
+- **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+
+`authorize` and `authorizeDraftRender` get the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+
+### The tenant of a request
+
+Set `tenants.resolve` to serve each site from its own tenant. It maps a request to a tenant id, or to `null` for the base content. Content reads no host, header, or path itself:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: {
+    resolve: ({ request }) => new URL(request.url).hostname.split('.')[0] ?? null,
+  },
+  collections: { posts },
+})
+```
+
+ViteHub runs every request of the app in the tenant that `resolve` returns, once per request. Inside a request, `content.collection()`, `content.get()`, `/api/content/**`, preview, and the other top-level calls use that tenant. Write `tenants` inline in `defineContent()`, so ViteHub sees it when it builds the app.
+
+- **Outside a request, top-level calls throw.** A Schedule, a Queue job, or a script has no tenant, so `content.collection()` throws `CONTENT_TENANT_REQUIRED` instead of reading the base. Use `content.tenant(id)` or `content.base` there, or wrap the call in `content.tenants.run(request, callback)`.
+- **Previews stay on their tenant.** A preview frame or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant. A preview cookie of another tenant counts as no cookie, so the request reads published content.
+- **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
+- **Live rooms stay in their tenant.** Editors of one tenant co-edit a document in one room. The server picks the room from the request's tenant, so the same document of another tenant is a separate room, and a room of another tenant gets 403 with `CONTENT_TENANT_MISMATCH`.
+
+### Base documents in every tenant
+
+Set `tenants: 'override'` on a collection to give every tenant the published documents of the base content. A tenant reads each base document until it saves its own at the same path:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: { resolve: ({ request }) => request.headers.get('x-site') },
+  collections: {
+    pages: documents({ path: 'pages/*.md', fields: { title: z.string() }, tenants: 'override' }),
+  },
+})
+```
+
+- **Reads merge.** Inside a tenant, `list()`, `get()`, `resolve()`, search, and `/api/content/**` return the base document unless the tenant has one at the same path. A document only the tenant has is its own.
+- **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`, and a publish keeps it.
+- **`remove()` hides.** Removing a base document in a tenant hides it for that tenant only, as an empty file with the metadata `hidden`. It does not go to the trash. If the base deletes the document, the hide waits: it applies again when the base brings the document back. Removing an override drops it and hides the base document too. Calling `rebase()` on a hidden document throws `CONTENT_OVERRIDE_HIDDEN`. Revert it first.
+- **`revert()` shows the base again.** `revert(id)` drops the tenant's override or hide from its draft and returns the base document.
+- **`rebase()` takes base changes.** The override keeps winning when the base changes. `rebase(id)` merges the base changes since the override started into it: fields one by one, a Markdown body word by word. When both sides changed the same field or words, it returns `{ conflicts, base }`, such as `[{ field: 'title' }]` or `[{ body: true }]`, and saves nothing. Otherwise it saves the merge to the draft and returns `{ document }`.
+- **`ifBaseDigest` settles a conflict.** Save the text you decided on with `save(id, input, { ifBaseDigest: base })`. The override then counts as up to date with that base version, so the next `rebase()` does not report the same conflict. If the base changed again, the save throws `WORKSPACE_CONFLICT`.
+- **Each one is a draft commit.** A hide, an override, a revert, and a rebase publish and roll back like any other edit. `publish()` names each change as readers see it: a published hide is a `delete`, and a published revert is an `update`, or an `add` after a hide.
+- **Checks and heads see base documents.** Inside a tenant, `head()` names the tenant's merged revision, and `list({ revision })` and `check()` read it, base documents included. It changes when the tenant or the base publishes.
+- **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`, and `hidden`. A base document also has `base: { digest, changed }`: the base digest that the override or hide started from, and whether the base changed since. A published hide has `state: 'published'` with `draft` and `published` both `null`.
+- **A base publish reaches every tenant.** Tenants read the new base documents on their next read. Content does not loop over tenants.
+- **Seed files follow the repository.** A changed seed file of the collection reaches the base, and so every tenant that does not override it, on the next deploy. A seed file deleted from the repository leaves the base on the next deploy. An editor's change or deletion of the base file stays.
+- **Operations, the CLI, MCP, and the Console act on the request's tenant.** `content.revert` and `content.rebase` run `revert()` and `rebase()`, and `content.rebase` returns the clashes as `conflicts` with the `base` digest, which `content.save` takes as `ifBaseDigest`. `content.status`, `content.list`, and the Console show `origin`, `hidden`, and whether the base changed. `content.remove` on a base document returns `hidden: true`. See [the CLI](/docs/content/cli#base-documents-in-a-tenant).
+- **`tenants` is required.** `tenants: 'override'` without `tenants` in `defineContent()` throws `CONTENT_OVERRIDES_TENANTS_REQUIRED`.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.
@@ -162,6 +236,23 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 - **One pull request per document.** You cannot publish a document that an open publish pull request already covers. `publish()` throws `CONTENT_R0017` with the link. Merge or close it first. For publishes from several instances at once, read [Pull request reservations](/docs/cms/limits-and-errors#pull-request-reservations).
 - **A refused pull request leaves nothing behind.** If GitHub refuses to open it, Content deletes the publish branch and throws GitHub's reason.
 - **Publish branches.** Content never deletes a branch after it opens the pull request. Turn on "Automatically delete head branches" in the repository settings, or delete them yourself. `status()` finds pending documents from the `vitehub/publish/` branches and their open pull requests, not from commit messages, so a pull request with a rewritten commit still shows.
+
+## Drop cached pages on publish
+
+Pass `invalidate` to `defineContent()`, so a publish drops the cached functions and handlers that show the published documents. Use `invalidateTag` from `vite-hub/cache`.
+
+```ts [server/content.ts] fragment
+import { invalidateTag } from "vite-hub/cache"
+
+export default defineContent({
+  collections: { posts },
+  invalidate: invalidateTag,
+})
+```
+
+After a publish commit, Content calls `invalidate` with the collection tag and one tag per published document, 100 tags at a time. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If a call throws, Content tries that batch once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags of the batches that are still cached. The Console document action does not show `result.cache`, so a failure there only reaches the log. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
+
+With [pull request mode](#pull-request-mode), nothing is published until the merge. The tags drop when an instance that has already read the collection through `content.get()`, `content.list()`, `content.query()` or the content routes sees the new `branch` head: the collection tag and the tag of each document the merge changed. This also covers other server instances and a push to the branch outside `publish()`. It needs such a read: a site that only serves cached pages drops nothing until one happens, and a new instance has nothing to compare with. If the call fails there, Content logs `CONTENT_INVALIDATE_FAILED` and does not retry. A collection with no changed document drops nothing.
 
 ## Take over the Database
 

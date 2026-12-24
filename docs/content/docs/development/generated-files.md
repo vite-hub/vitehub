@@ -56,25 +56,16 @@ Nuxt puts the `.vitehub/agent/**` files in its build directory instead, under `<
 
 ## Inspect generation
 
-After a production build, the CLI lists the host output: which files the
-packages and host write, and if each exists. It hides secrets.
+After a production build, run `pnpm vitehub inspect output` to list generated
+host files without printing secrets; see
+[Inspect Definitions and Provider Output](/docs/cli/inspect#inspect-definitions-and-provider-output).
 
-```bash [Terminal]
-pnpm build
-pnpm vitehub inspect output
-```
-
-List the files in `.vitehub` after Vite starts or builds. The set depends on
-your features and host.
+List the generated files after Vite or Nuxt starts or builds. The set depends
+on your features and host:
 
 ```bash [Terminal]
 find .vitehub -maxdepth 4 -type f | sort
-```
-
-For Nuxt, list its own directory:
-
-```bash [Terminal]
-find .nuxt/vitehub -maxdepth 4 -type f | sort
+find .nuxt/vitehub -maxdepth 4 -type f | sort # Nuxt
 ```
 
 Check Rate Limit guarantees before you deploy. The manifest uses `schemaVersion: 2` and has sorted `rateLimits` entries with `name`, `provider`, and `capabilities`. It is for agents and tools, not an application import.
@@ -83,13 +74,7 @@ Check Rate Limit guarantees before you deploy. The manifest uses `schemaVersion:
 cat .vitehub/rate-limit/manifest.json
 ```
 
-Read env values through the stable import paths, not the files behind them.
-
-```ts [server/config.ts]
-import { useServerEnv } from 'vite-hub/env'
-
-const env = useServerEnv()
-```
+Read env values through the stable import paths in [Env server API](/docs/env/server-api), not the files behind them.
 
 ## Include generated types
 
@@ -123,11 +108,7 @@ Nitro auto-imports belong to server code.
 ## Regenerate after edits
 
 Packages refresh generated files at dev start, on hot updates, or in build
-hooks. If a file does not match your Definitions, restart the dev server.
-
-```bash [Terminal]
-pnpm dev
-```
+hooks. If a file does not match your Definitions, restart the dev server with `pnpm dev`.
 
 ## Troubleshooting
 
@@ -139,9 +120,4 @@ pnpm dev
 | A provider build fails on a file in `.vitehub/<package>-generations/`, and the file is gone | ViteHub removes the sources of a failed build. | Run the build again with `VITEHUB_KEEP_FAILED_BUILD=1`. The build log names the folder that it keeps. Remove it when you are done. |
 | Provision ids are missing | Provision State was never written, or env vars override it. | Run `vitehub provision run --dry-run`, then apply with credentials if needed. |
 
-## Next steps
-
-- [Import paths](/docs/reference/import-paths): public imports.
-- [Provider output](/docs/reference/provider-output): host files.
-- [Runtime and host support](/docs/hosts/support-matrix): tested hosts.
-- [File conventions](/docs/reference/file-conventions): discovery rules.
+See [Import paths](/docs/reference/import-paths) for public imports, [Provider output](/docs/reference/provider-output) for host files, and [Runtime and host support](/docs/hosts/support-matrix) for tested hosts.

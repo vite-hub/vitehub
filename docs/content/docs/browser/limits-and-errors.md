@@ -43,21 +43,7 @@ What the driver can check is different. `capabilities.publicNetwork` tells you: 
 
 `network: 'public'` requires `connections`. It is the same as `{ access: 'public', enforce: 'connections' }`. On a driver without `connections`, such as Cloudflare Browser Run or a remote CDP browser that is not a ViteHub Browser sidecar, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` and does not open a page. A build for Cloudflare, Vercel, Deno, or Netlify fails with `BROWSER_NETWORK_ENFORCE_UNAVAILABLE`, because their driver checks request URLs at most.
 
-To accept checks of request URLs only, write it in the Definition:
-
-```ts [server/browsers/scan.ts]
-import { defineBrowser } from 'vite-hub/browser'
-
-export default defineBrowser({
-  network: { access: 'public', enforce: 'requests' },
-  run: async (input: { url: string }, { browser }) => {
-    const [error, session] = await browser.open()
-    if (error) throw error
-    await session.page.goto(input.url)
-    return { url: await session.page.url() }
-  },
-})
-```
+To accept checks of request URLs only, set `network: { access: 'public', enforce: 'requests' }` in `defineBrowser()` instead of `network: 'public'`.
 
 Do this only when the browser has no route to your private network, as on Cloudflare Browser Run or a browser service outside your network. `enforce: 'requests'` still uses `connections` on a driver that has it. The managed session reports the check it uses in `inspect().networkEnforcement`.
 

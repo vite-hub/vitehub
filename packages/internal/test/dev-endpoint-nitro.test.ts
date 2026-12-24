@@ -1,10 +1,12 @@
 import { EventEmitter } from "node:events"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Readable, Writable } from "node:stream"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it, vi } from "vitest"
+
+import { streamedResponse } from "./support/http.ts"
+import { tempProject } from "./support/temp.ts"
 
 import {
   assertViteHubDevRequestGrant,
@@ -198,13 +200,7 @@ describe("Nitro dev forwarding", () => {
   })
 
   it("forwards streamed bytes without buffering the response", async () => {
-    const response = new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("first"))
-        controller.enqueue(new TextEncoder().encode("second"))
-        controller.close()
-      },
-    }))
+    const response = streamedResponse(["first", "second"])
     const buffered = vi.spyOn(response, "arrayBuffer").mockRejectedValue(new Error("must stream"))
     const { server, middlewares } = fakeServer({ nitro: { dispatchFetch: async () => response } })
     registerViteHubNitroDevEndpoint(server, { ...guard, route, runtimeRoute, streamResponse: true })
@@ -214,13 +210,7 @@ describe("Nitro dev forwarding", () => {
   })
 
   it("buffers all response chunks until the runtime body finishes", async () => {
-    const response = new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("first"))
-        controller.enqueue(new TextEncoder().encode("second"))
-        controller.close()
-      },
-    }), { status: 201, headers: { "content-type": "text/plain" } })
+    const response = streamedResponse(["first", "second"], { status: 201, headers: { "content-type": "text/plain" } })
     const { server, middlewares } = fakeServer({ nitro: { dispatchFetch: async () => response } })
     registerViteHubNitroDevEndpoint(server, { ...guard, route, runtimeRoute })
     const result = await call(middlewares[0]!, { body: "{}", headers: json, method: "POST" })
@@ -431,27 +421,23 @@ describe("Nitro dev handler", () => {
   })
 
   it("renders a Fetchable route that passes the Request to the owner export", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-nitro-dev-route-"))
-    try {
-      await writeFile(join(directory, "owner.mjs"), "export const handleTestDevRequest = (...args) => args\n", "utf8")
-      await writeFile(join(directory, "registry.mjs"), "export default \"registry\"\n", "utf8")
-      const load = async (name: string, source: ViteHubNitroDevHandlerSource) => {
-        const file = join(directory, `${name}.mjs`)
-        await writeFile(file, renderViteHubNitroDevHandler(source), "utf8")
-        return (await import(pathToFileURL(file).href)).default as { fetch: (request: Request) => unknown[] }
-      }
-      const request = new Request(`http://localhost${runtimeRoute}`)
-      const plain = (await load("plain", { export: "handleTestDevRequest", module: "./owner.mjs" })).fetch(request)
-      expect(plain).toHaveLength(1)
-      expect(plain[0]).toBe(request)
-      const [received, context, argument] = (await load("context", { arguments: ['runtime-"key'], context: { serverId: "a" }, contextModules: { registry: "./registry.mjs" }, export: "handleTestDevRequest", module: "./owner.mjs" })).fetch(request)
-      expect(received).toBe(request)
-      expect(context).toEqual({ registry: "registry", serverId: "a" })
-      expect(argument).toBe('runtime-"key')
+    const directory = await tempProject("vitehub-nitro-dev-route-", {
+      "owner.mjs": "export const handleTestDevRequest = (...args) => args\n",
+      "registry.mjs": "export default \"registry\"\n",
+    })
+    const load = async (name: string, source: ViteHubNitroDevHandlerSource) => {
+      const file = join(directory, `${name}.mjs`)
+      await writeFile(file, renderViteHubNitroDevHandler(source), "utf8")
+      return (await import(pathToFileURL(file).href)).default as { fetch: (request: Request) => unknown[] }
     }
-    finally {
-      await rm(directory, { force: true, recursive: true })
-    }
+    const request = new Request(`http://localhost${runtimeRoute}`)
+    const plain = (await load("plain", { export: "handleTestDevRequest", module: "./owner.mjs" })).fetch(request)
+    expect(plain).toHaveLength(1)
+    expect(plain[0]).toBe(request)
+    const [received, context, argument] = (await load("context", { arguments: ['runtime-"key'], context: { serverId: "a" }, contextModules: { registry: "./registry.mjs" }, export: "handleTestDevRequest", module: "./owner.mjs" })).fetch(request)
+    expect(received).toBe(request)
+    expect(context).toEqual({ registry: "registry", serverId: "a" })
+    expect(argument).toBe('runtime-"key')
     expect(() => renderViteHubNitroDevHandler({ export: "default; evil()", module: "x" })).toThrow(expect.objectContaining({ code: "INTERNAL_INVARIANT_FAILED" }))
   })
 })

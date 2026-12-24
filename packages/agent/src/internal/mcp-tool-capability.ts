@@ -36,6 +36,7 @@ export interface McpToolServerConnection {
 }
 
 export interface ResolvedMcpToolServer {
+  cancelDiscovery?: () => void
   connection: McpClient | McpClientConfig
   connectionBinding?: McpToolServerConnection
   integrity?: McpToolFingerprints
@@ -404,6 +405,25 @@ export async function resolveMcpToolServer(
   throw agentDiagnostics.AGENT_R0562({ message: invalidServerMessage })
 }
 
+async function discoverWithDeadline<T>(signal: AbortSignal | undefined, cancel: () => void, discover: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const timeout = AbortSignal.timeout(30_000)
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+  let abort!: () => void
+  const stopped = new Promise<never>((_, reject) => { abort = () => reject(deadline.reason) })
+  deadline.addEventListener("abort", abort, { once: true })
+  try {
+    deadline.throwIfAborted()
+    return await Promise.race([discover(deadline), stopped])
+  }
+  catch (error) {
+    cancel()
+    throw error
+  }
+  finally {
+    deadline.removeEventListener("abort", abort)
+  }
+}
+
 export function defineMcpToolCapability<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
@@ -418,7 +438,7 @@ export function defineMcpToolCapability<
     async resolve(context) {
       const configured = typeof options.servers === "function" ? options.servers(context) : options.servers
       const tools: AgentToolSet = {}
-      const clients: McpClient[] = []
+      const clients: Array<McpClient | undefined> = []
       const leftOut: McpLeftOutServer[] = []
       const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connectionName: string | undefined) => {
         const server = mcpLeftOutServer(configured[index]!.name, phase, kind, error, connectionName !== undefined)
@@ -454,33 +474,42 @@ export function defineMcpToolCapability<
       }
       await publishInspection()
       if (hardFailure) throw hardFailure.reason
-      const needsMcpRuntime = definitions.some(result => result.status === "fulfilled"
-        && result.value
-        && !isMcpClient(result.value.connection)
-        && isMcpClientConfig(result.value.connection))
-      const mcpRuntime = needsMcpRuntime ? await import("@ai-sdk/mcp") : undefined
       const results = await Promise.allSettled(configured.map(async (server, index) => {
         const definition = definitions[index]
         if (definition?.status !== "fulfilled") return
         const serverDefinition = definition.value
         if (serverDefinition === false || serverDefinition === null || serverDefinition === undefined) return
-        const { client, metadata, owned } = await resolveMcpToolServer(
-          serverDefinition,
-          options.invalidServerMessage,
-          mcpRuntime ? config => mcpRuntime.createMCPClient(config) : undefined,
-        )
-        if (owned) clients[index] = client
-        const readSkills = serverDefinition.skills === false || !context.workspace
-          ? undefined
-          : readMcpSkills(client, context.abortSignal).catch((error: unknown) => ({ error }))
-        const [discoveredTools, skills] = await Promise.all([client.tools(), readSkills])
-        const serverTools = allowedMcpTools(discoveredTools, serverDefinition.tools)
-        if (serverDefinition.integrity) {
-          await assertMcpToolIntegrity(server.name, serverTools, serverDefinition.integrity, options.integrityLabel)
+        const discover = async (deadline?: AbortSignal) => {
+          const { client, metadata, owned } = await resolveMcpToolServer(
+            serverDefinition,
+            options.invalidServerMessage,
+            async config => await (await import("@ai-sdk/mcp")).createMCPClient(config),
+          )
+          if (deadline?.aborted) {
+            if (owned) await client.close()
+            deadline.throwIfAborted()
+          }
+          if (owned) clients[index] = client
+          const readSkills = serverDefinition.skills === false || !context.workspace
+            ? undefined
+            : readMcpSkills(client, context.abortSignal).catch((error: unknown) => ({ error }))
+          const [discoveredTools, skills] = await Promise.all([client.tools(), readSkills])
+          const serverTools = allowedMcpTools(discoveredTools, serverDefinition.tools)
+          if (serverDefinition.integrity) {
+            await assertMcpToolIntegrity(server.name, serverTools, serverDefinition.integrity, options.integrityLabel)
+          }
+          servers[index]!.connection = safeAgentTelemetryMetadata(metadata) ?? {}
+          servers[index]!.skills = mcpSkillsInspectionValue(skills ?? (serverDefinition.skills === false ? "off" : "no-workspace"))
+          return { binding: serverDefinition.connectionBinding, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
         }
-        servers[index]!.connection = safeAgentTelemetryMetadata(metadata) ?? {}
-        servers[index]!.skills = mcpSkillsInspectionValue(skills ?? (serverDefinition.skills === false ? "off" : "no-workspace"))
-        return { binding: serverDefinition.connectionBinding, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
+        const cancel = serverDefinition.cancelDiscovery
+        if (!cancel) return await discover()
+        return await discoverWithDeadline(context.abortSignal, () => {
+          cancel()
+          const client = clients[index]
+          clients[index] = undefined
+          if (client) void Promise.resolve().then(() => client.close()).catch(() => undefined)
+        }, discover)
       }))
       for (const [index, result] of results.entries()) {
         if (result.status === "rejected") {
@@ -554,7 +583,10 @@ export function defineMcpToolCapability<
           const definition = tool as AgentToolDefinition & { metadata?: Record<string, unknown> }
           const name = options.toolName(server.name, toolName)
           if (tools[name]) {
-            throw agentDiagnostics.AGENT_R0563({ message: `[vitehub] Duplicate MCP tool name "${name}" after normalization.` })
+            const error = agentDiagnostics.AGENT_R0563({ message: `[vitehub] Duplicate MCP tool name "${name}" after normalization.` })
+            if (!options.onServerFailure) throw error
+            options.onServerFailure(context, server.name, error)
+            continue
           }
           const override = serverOverrides && Object.hasOwn(serverOverrides, toolName)
             ? serverOverrides[toolName]

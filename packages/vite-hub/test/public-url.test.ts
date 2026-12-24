@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mergeConfig, type Plugin } from "vite"
 import { describe, expect, it } from "vitest"
 import { vitehub, type ViteHubOptions } from "../src/index.ts"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], consoleOptions?: ViteHubOptions["console"]): Plugin {
   const plugin = vitehub({ console: consoleOptions, host: "node", publicUrl })
@@ -32,30 +32,25 @@ describe("vitehub({ publicUrl })", () => {
   })
 
   it("defines one origin, or one origin per discovered Agent, for builds only", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-public-url-"))
-    try {
-      for (const name of ["bot", "bot-dev"]) {
-        await mkdir(join(root, "server/agents", name), { recursive: true })
-        await writeFile(join(root, "server/agents", name, "agent.ts"), "export default {}\n")
-      }
-      expect(define(publicUrlPlugin("https://agents.example.com/"), root, "build")).toEqual({
-        __VITEHUB_PUBLIC_URL__: JSON.stringify({ url: "https://agents.example.com" }),
-      })
-      const byAgent = publicUrlPlugin(agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com")
-      expect(define(byAgent, root, "build")).toEqual({
-        __VITEHUB_PUBLIC_URL__: JSON.stringify({ agents: { bot: "https://agent.example.com", "bot-dev": "https://agent-dev.example.com" } }),
-      })
-      expect(define(byAgent, root, "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
-      expect(() => define(publicUrlPlugin("https://agents.example.com/app"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
-      expect(() => define(publicUrlPlugin("https://agents.example.com/?"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
-      expect(() => define(publicUrlPlugin(""), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
-      expect(() => define(publicUrlPlugin("https://user:secret@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
-      expect(() => define(publicUrlPlugin("https://@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
-      expect(() => define(publicUrlPlugin("https://:@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    const root = await tempDir("vitehub-public-url-")
+    for (const name of ["bot", "bot-dev"]) {
+      await mkdir(join(root, "server/agents", name), { recursive: true })
+      await writeFile(join(root, "server/agents", name, "agent.ts"), "export default {}\n")
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(define(publicUrlPlugin("https://agents.example.com/"), root, "build")).toEqual({
+      __VITEHUB_PUBLIC_URL__: JSON.stringify({ url: "https://agents.example.com" }),
+    })
+    const byAgent = publicUrlPlugin(agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com")
+    expect(define(byAgent, root, "build")).toEqual({
+      __VITEHUB_PUBLIC_URL__: JSON.stringify({ agents: { bot: "https://agent.example.com", "bot-dev": "https://agent-dev.example.com" } }),
+    })
+    expect(define(byAgent, root, "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
+    expect(() => define(publicUrlPlugin("https://agents.example.com/app"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    expect(() => define(publicUrlPlugin("https://agents.example.com/?"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    expect(() => define(publicUrlPlugin(""), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    expect(() => define(publicUrlPlugin("https://user:secret@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    expect(() => define(publicUrlPlugin("https://@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+    expect(() => define(publicUrlPlugin("https://:@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
   })
 
   it("gives the CLI one public origin as the default --url of deployed-app commands", async () => {

@@ -808,13 +808,16 @@ describe("@vite-hub/source GitHub source", () => {
       }
       if (isArchiveRequest(requestUrl)) {
         expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
+        return new Response(createTarGz({ "metadata.xml": "<metadata />\n", "bin/server": "#!/bin/sh\n" }, "archive-main/", ["bin/server"]))
       }
       throw new Error(`Unexpected GitHub request: ${requestUrl}`)
     })
 
-    registerSources({ github: github({ auth: () => "token", repo: "acme/app" }) })
-
+    const source = github({ auth: () => "token", repo: "acme/app" })
+    registerSources({ github: source })
+    const items = await source.getItems?.({ rootDir: process.cwd() })
+    expect(items?.find(item => item.key === "bin/server")?.metadata?.gitMode).toBe("100755")
+    expect(items?.find(item => item.key === "metadata.xml")?.metadata?.gitMode).toBeUndefined()
     await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
   })
 

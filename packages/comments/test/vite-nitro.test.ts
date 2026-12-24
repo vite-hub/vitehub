@@ -1,12 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { nitro } from "nitro/vite"
 import { createNitro } from "nitro/builder"
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { comments } from "../src/vite.ts"
 
 import type { Nitro, NitroConfig } from "nitro/types"
@@ -21,41 +22,36 @@ describe("Comments storage in Nitro's Vite configuration lifecycle", () => {
     { command: "build", preset: "cloudflare_module", development: false, node: false },
     { command: "serve", preset: "node-server", isPreview: true, development: false, node: true },
   ] as const)("generates the standalone plugin through Nitro config alone ($command, $preset, preview: $isPreview)", async ({ command, preset, development, node, ...environment }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-comments-host-nitro-"))
+    const root = await tempRoot("vitehub-comments-host-nitro-", tmpdir())
     let instance: Nitro | undefined
-    try {
-      await writeFile(join(root, "package.json"), "{}")
-      const existingSetup = vi.fn()
-      const config: UserConfig & { nitro: NitroConfig } = {
-        root,
-        base: "/portal/",
-        nitro: { baseURL: "/portal/", preset, compatibilityDate: "2026-10-27", modules: [{ setup: existingSetup }] },
-      }
-      const plugin = comments({ database: "d1:COMMENTS" })[0] as Plugin
-      const hook = plugin.config as { handler: (config: UserConfig, env: ConfigEnv) => Promise<void> }
-      await hook.handler(config, { command, mode: development ? "development" : "production", ...environment })
-      expect(config.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"))
-      instance = await createNitro({ ...config.nitro, rootDir: root, dev: development })
-      const file = join(root, ".vitehub/nitro/comments/plugin.mjs")
-      expect(instance.options.plugins).toContain(file)
-      const source = await readFile(file, "utf8")
-      expect(source).toContain(`development: ${development}`)
-      expect(source).toContain('overlay: "/_vitehub/comments/assets/overlay.js?v=4", base: "/portal"')
-      expect(instance.options.handlers).toContainEqual({ route: "/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } })
-      expect(source).toContain("session: undefined, githubLogin,")
-      expect(source).toContain(`from "@vite-hub/comments/runtime/connect${node ? "/node" : ""}"`)
-      expect(source).toContain(development && node
-        ? `connectDatabase(${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)}`
-        : 'connectDatabase("d1:COMMENTS"')
-      if (!development || !node) {
-        expect(instance.options.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "COMMENTS", database_name: "comments" }])
-      }
-      expect(existingSetup).toHaveBeenCalledOnce()
+    onTestFinished(() => instance?.close())
+    await writeFile(join(root, "package.json"), "{}")
+    const existingSetup = vi.fn()
+    const config: UserConfig & { nitro: NitroConfig } = {
+      root,
+      base: "/portal/",
+      nitro: { baseURL: "/portal/", preset, compatibilityDate: "2026-10-27", modules: [{ setup: existingSetup }] },
     }
-    finally {
-      await instance?.close()
-      await rm(root, { force: true, recursive: true })
+    const plugin = comments({ database: "d1:COMMENTS" })[0] as Plugin
+    const hook = plugin.config as { handler: (config: UserConfig, env: ConfigEnv) => Promise<void> }
+    await hook.handler(config, { command, mode: development ? "development" : "production", ...environment })
+    expect(config.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"))
+    instance = await createNitro({ ...config.nitro, rootDir: root, dev: development })
+    const file = join(root, ".vitehub/nitro/comments/plugin.mjs")
+    expect(instance.options.plugins).toContain(file)
+    const source = await readFile(file, "utf8")
+    expect(source).toContain(`development: ${development}`)
+    expect(source).toContain('overlay: "/_vitehub/comments/assets/overlay.js?v=4", base: "/portal"')
+    expect(instance.options.handlers).toContainEqual({ route: "/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } })
+    expect(source).toContain("session: undefined, githubLogin,")
+    expect(source).toContain(`from "@vite-hub/comments/runtime/connect${node ? "/node" : ""}"`)
+    expect(source).toContain(development && node
+      ? `connectDatabase(${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)}`
+      : 'connectDatabase("d1:COMMENTS"')
+    if (!development || !node) {
+      expect(instance.options.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "COMMENTS", database_name: "comments" }])
     }
+    expect(existingSetup).toHaveBeenCalledOnce()
   })
 
   it.each<{ name: string, pluginConfig: NitroConfig, viteNitro?: NitroConfig, envRunner?: string, moduleRunner?: "miniflare" | "node-worker", workerd: boolean }>([
@@ -67,52 +63,47 @@ describe("Comments storage in Nitro's Vite configuration lifecycle", () => {
     { name: "a preceding plugin module selecting Node", pluginConfig: { preset: "cloudflare_module" }, moduleRunner: "node-worker", workerd: false },
   ])("uses the effective runner with $name", async ({ pluginConfig, viteNitro, envRunner, moduleRunner, workerd }) => {
     vi.stubEnv("NITRO_DEV_RUNNER", envRunner)
-    const root = await mkdtemp(join(tmpdir(), "vitehub-comments-nitro-"))
+    const root = await tempRoot("vitehub-comments-nitro-", tmpdir())
     const configured = new Error("Nitro configuration inspected")
     let instance: Nitro | undefined
-    try {
-      await writeFile(join(root, "package.json"), "{}")
-      await expect(resolveConfig({
-        configFile: false,
-        logLevel: "silent",
-        root,
-        nitro: viteNitro,
-        plugins: [moduleRunner && {
-          name: "configure-nitro-runner",
-          nitro: {
-            async setup(nitro) {
-              await expect(readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-              nitro.options.devServer.runner = moduleRunner
-            },
+    onTestFinished(() => instance?.close())
+    await writeFile(join(root, "package.json"), "{}")
+    await expect(resolveConfig({
+      configFile: false,
+      logLevel: "silent",
+      root,
+      nitro: viteNitro,
+      plugins: [moduleRunner && {
+        name: "configure-nitro-runner",
+        nitro: {
+          async setup(nitro) {
+            await expect(readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+            nitro.options.devServer.runner = moduleRunner
           },
-        }, comments(), nitro({
-          ...pluginConfig,
-          hooks: {
-            "build:before": (nitro) => {
-              instance = nitro
-              throw configured
-            },
+        },
+      }, comments(), nitro({
+        ...pluginConfig,
+        hooks: {
+          "build:before": (nitro) => {
+            instance = nitro
+            throw configured
           },
-        })],
-      }, "serve")).rejects.toBe(configured)
-      expect(instance).toBeDefined()
-      expect((instance!.options.devServer.runner || process.env.NITRO_DEV_RUNNER || "node-worker") === "miniflare").toBe(workerd)
-      const plugin = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
-      expect(plugin).toContain("development: true")
-      if (workerd) {
-        expect(plugin).toContain('import { connectDatabase } from "@vite-hub/comments/runtime/connect"\n')
-        expect(plugin).toContain('connectDatabase("d1:COMMENTS"')
-        expect(instance!.options.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "COMMENTS", database_name: "comments" }])
-      }
-      else {
-        expect(plugin).toContain('import { connectDatabase } from "@vite-hub/comments/runtime/connect/node"\n')
-        expect(plugin).toContain(`connectDatabase(${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)}`)
-        expect(instance!.options.cloudflare?.wrangler?.d1_databases).toBeUndefined()
-      }
+        },
+      })],
+    }, "serve")).rejects.toBe(configured)
+    expect(instance).toBeDefined()
+    expect((instance!.options.devServer.runner || process.env.NITRO_DEV_RUNNER || "node-worker") === "miniflare").toBe(workerd)
+    const plugin = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    expect(plugin).toContain("development: true")
+    if (workerd) {
+      expect(plugin).toContain('import { connectDatabase } from "@vite-hub/comments/runtime/connect"\n')
+      expect(plugin).toContain('connectDatabase("d1:COMMENTS"')
+      expect(instance!.options.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "COMMENTS", database_name: "comments" }])
     }
-    finally {
-      await instance?.close()
-      await rm(root, { force: true, recursive: true })
+    else {
+      expect(plugin).toContain('import { connectDatabase } from "@vite-hub/comments/runtime/connect/node"\n')
+      expect(plugin).toContain(`connectDatabase(${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)}`)
+      expect(instance!.options.cloudflare?.wrangler?.d1_databases).toBeUndefined()
     }
   })
 })

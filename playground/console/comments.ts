@@ -122,7 +122,7 @@ export function callCommentsFixture(operation: string, input: Record<string, unk
     case "comments.reply": {
       const body = String(input.body ?? "").trim()
       if (!body) return fail(400, "COMMENTS_R0005", "A comment needs text.")
-      return save({ ...thread, messages: [...thread.messages, message(thread.id, ++counter + thread.messages.length, maxi, body, now, mentionsOf(input))], updatedAt: now })
+      return save({ ...thread, messages: [...thread.messages, message(thread.id, 100 + ++counter, maxi, body, now, mentionsOf(input))], updatedAt: now })
     }
     case "comments.edit":
       return save({ ...thread, messages: thread.messages.map(entry => entry.id === input.messageId ? { ...entry, body: String(input.body ?? ""), editedAt: now, mentions: mentionsOf(input) } : entry), updatedAt: now })

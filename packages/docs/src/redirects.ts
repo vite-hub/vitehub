@@ -29,8 +29,14 @@ export function docsRedirects(routeRules: Record<string, DocsRouteRule | undefin
   })
 }
 
-function docsPaths(manifest: DocsManifest): Set<string> {
-  return new Set(docsManifestPages(manifest).flatMap(page => [page.path, docsRawPath(page.path)]))
+function docsPaths(manifest: DocsManifest): Map<string, string> {
+  const paths = new Map<string, string>()
+  for (const page of docsManifestPages(manifest)) {
+    for (const path of [page.path, docsRawPath(page.path)]) {
+      if (!paths.has(path)) paths.set(path, page.file)
+    }
+  }
+  return paths
 }
 
 /** A route of Nitro's routing table, `nitro.routing.routes.routes`. Nitro leaves out middleware and the handlers of other environments. */
@@ -65,8 +71,8 @@ export function docsRedirectProblems(manifest: DocsManifest, redirects: readonly
     const { from, to } = redirect
     const source = routeRulePath(from)
     const trailingSlashRedirect = isTrailingSlashRedirect(redirect)
-    const page = trailingSlashRedirect ? undefined : docsManifestPages(manifest).find(candidate => candidate.path === source || docsRawPath(candidate.path) === source)
-    if (page) problems.push(`The redirect from ${from} hides the page ${page.file}. Remove the route rule, or move the page.`)
+    const file = trailingSlashRedirect ? undefined : pages.get(source)
+    if (file !== undefined) problems.push(`The redirect from ${from} hides the page ${file}. Remove the route rule, or move the page.`)
     const seen = new Set(trailingSlashRedirect ? [] : [source])
     let end = to
     let path = localTargetPath(end)

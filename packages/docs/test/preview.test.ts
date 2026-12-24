@@ -1,16 +1,14 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
 import { H3 } from "h3"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
 import { createDocsManifest } from "../src/manifest.ts"
 import * as navigation from "../src/navigation.ts"
+import { compileRuntimeSfc, evalCjs } from "./support/vue-vm.ts"
 
 import type { DocsContentDocument, DocsContentRuntime } from "../src/draft.ts"
 import type { DocsPageResponse } from "../src/page.ts"
@@ -53,10 +51,11 @@ function text(response: DocsPageResponse): string {
   return JSON.stringify(response.document.nodes)
 }
 
-const componentSource = readFileSync(resolve(import.meta.dirname, "../runtime/app/components/DocsPage.vue"), "utf8")
-const componentScript = transpileModule(compileScript(parse(componentSource).descriptor, { id: "docs-page" }).content.replaceAll("import.meta.client", "true"), {
-  compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext },
-}).outputText
+const componentScript = compileRuntimeSfc("components/DocsPage.vue", {
+  id: "docs-page",
+  inlineTemplate: false,
+  transform: script => script.replaceAll("import.meta.client", "true"),
+})
 
 async function navigate(path: string, layout = "docs", isHydrating = false, ownsApp = true) {
   const manifest = await createDocsManifest({ dir: fixtures, base: "/docs" })
@@ -69,17 +68,13 @@ async function navigate(path: string, layout = "docs", isHydrating = false, owns
   const useDocsSeo = vi.fn()
   const setPageLayout = vi.fn((layout: string) => { route.meta.layout = layout })
   const ready: Array<() => void> = []
-  const exports: { default?: vue.Component } = {}
-  runInNewContext(componentScript, {
-    exports,
-    require: (id: string) => {
-      if (id === "vue") return vue
-      if (id === "#docs/components") return { pageBlocks: [] }
-      if (id === "#docs/navigation") return navigation
-      if (id === "#docs/shell") return { ownsApp, articleLayout: ownsApp ? "default" : "docs-article" }
-      if (id === "#docs/workspaces") return { default: {} }
-      throw new Error(`Unexpected component import: ${id}`)
-    },
+  const loaded = evalCjs<{ default: vue.Component }>(componentScript, {
+    vue,
+    "#docs/components": { pageBlocks: [] },
+    "#docs/navigation": navigation,
+    "#docs/shell": { ownsApp, articleLayout: ownsApp ? "default" : "docs-article" },
+    "#docs/workspaces": { default: {} },
+  }, {
     useRoute: () => route,
     useDocsManifest: () => manifest,
     useDocsConfig: () => ({ site: { url: "https://docs.example.com" }, appBase: "/portal/" }),
@@ -91,8 +86,8 @@ async function navigate(path: string, layout = "docs", isHydrating = false, owns
     useHead: vi.fn(),
     useDocsSeo,
     setPageLayout,
-  })
-  const component = { ...exports.default, render: () => null }
+  }).default
+  const component = { ...loaded, render: () => null }
   return { route, useFetch, useDocsSeo, setPageLayout, ready, render: () => renderToString(vue.createSSRApp(component)) }
 }
 

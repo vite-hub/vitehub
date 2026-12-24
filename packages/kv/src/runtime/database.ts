@@ -235,13 +235,18 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     }
   }
 
-  function prefixFilter(prefix: string | undefined): [string, KVSqlParam[]] {
+  async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
     if (!prefix) return ["", []]
+    if (prefix.endsWith(":") && (await ready()).dialect === "sqlite") {
+      const exclusiveEnd = prefix.slice(0, -1) + ";"
+      if (after?.startsWith(prefix)) return [` and "key" < ?`, [exclusiveEnd]]
+      return [` and "key" >= ? and "key" < ?`, [prefix, exclusiveEnd]]
+    }
     return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
   }
 
   async function keys(prefix: string | undefined): Promise<string[]> {
-    const [filter, params] = prefixFilter(prefix)
+    const [filter, params] = await prefixFilter(prefix)
     const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}."key"`, [namespace, ...params], ["key"])
     return rows.map(row => String(row.key))
   }
@@ -298,12 +303,12 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     getKeys: base => keys(base),
     async clear(base) {
-      const [filter, params] = prefixFilter(base)
+      const [filter, params] = await prefixFilter(base)
       await query(`delete from ${table} where namespace = ?${filter}`, [namespace, ...params])
     },
     async listKeys({ cursor, limit, prefix }: KVPageOptions): Promise<KVDriverPage> {
       const after = decodeCursor(cursor)
-      const [filter, params] = prefixFilter(prefix)
+      const [filter, params] = await prefixFilter(prefix, after)
       const rows = await queryText(
         `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by ${table}."key" limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],

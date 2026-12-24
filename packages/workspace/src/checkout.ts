@@ -49,7 +49,7 @@ type Bytes = Uint8Array
 
 const ignored = new Set([".git", ".vitehub", "node_modules", ".ds_store"])
 /** Line patterns shared by working-tree scans and Git index searches. */
-export const conflictMarkerPatterns = ["^<{7}( |\r?$)", "^>{7}( |\r?$)"]
+export const conflictMarkerPatterns = ["^(\uFEFF)?<{7}( |\r?$)", "^(\uFEFF)?>{7}( |\r?$)"]
 const conflictMarkers = conflictMarkerPatterns.map(pattern => new RegExp(pattern, "m"))
 
 const temporarySuffix = ".vitehub-tmp"
@@ -117,7 +117,7 @@ function decode(file: Pick<WorkspaceHistoryContent, "content" | "encoding">): By
 
 function text(bytes: Bytes): string | undefined {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
   }
   catch {
     return undefined
@@ -200,12 +200,15 @@ export function mergeText(base: string, local: string, remote: string, labels: {
   let conflicts = 0
   const conflict = (localLines: string[], remoteLines: string[]) => {
     conflicts++
-    const close = (part: string[]) => part.length && !part.at(-1)!.endsWith("\n") ? [...part.slice(0, -1), `${part.at(-1)!}\n`] : part
-    out.push(`<<<<<<< ${labels.local}\n`, ...close(localLines), "=======\n", ...close(remoteLines), `>>>>>>> ${labels.remote}\n`)
+    const close = (part: string[]) => {
+      const text = part.join("")
+      return text && !text.endsWith("\n") ? `${text}\n` : text
+    }
+    out.push(`<<<<<<< ${labels.local}\n`, close(localLines), "=======\n", close(remoteLines), `>>>>>>> ${labels.remote}\n`)
   }
   const chunk = (baseLines: string[], localLines: string[], remoteLines: string[]) => {
-    if (same(localLines, baseLines)) out.push(...remoteLines)
-    else if (same(remoteLines, baseLines) || same(localLines, remoteLines)) out.push(...localLines)
+    if (same(localLines, baseLines)) out.push(remoteLines.join(""))
+    else if (same(remoteLines, baseLines) || same(localLines, remoteLines)) out.push(localLines.join(""))
     else if (baseLines.length === localLines.length && baseLines.length === remoteLines.length) {
       let localRun: string[] = []
       let remoteRun: string[] = []
