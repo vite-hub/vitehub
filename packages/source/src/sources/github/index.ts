@@ -144,7 +144,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         const key = keyForRepoPath(entry.path)
         if (!key || !shouldInclude(key)) return undefined
         return {
-          content: entry.content,
+          ...entry,
           key,
           path: key,
           ref,
@@ -181,13 +181,13 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         async (resolvedRef: string | undefined, token: string | undefined) => await loadFiles(token, resolvedRef),
         {
           ...providerCache,
-          getKey: (resolvedRef, token) => cacheKey("archive", token, "", resolvedRef),
+          getKey: (resolvedRef, token) => cacheKey("archive-v2", token, "", resolvedRef),
           name: "github-source-archive",
         },
       )
     : (resolvedRef: string | undefined, token: string | undefined) => dedupeProviderPromise(
         loadedFiles,
-        cacheKey("archive", token, "", resolvedRef),
+        cacheKey("archive-v2", token, "", resolvedRef),
         () => loadFiles(token, resolvedRef),
       )
 
@@ -391,6 +391,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         path: file.path,
         content: fetchContent(file.key, file),
         metadata: {
+          ...(file.executable ? { gitMode: "100755" } : {}),
           ref: file.ref,
           sha: file.sha,
         },
@@ -413,6 +414,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
         path: file.path,
         content: fetchContent(key, file),
         metadata: {
+          ...(file.executable ? { gitMode: "100755" } : {}),
           ref: file.ref,
           sha: file.sha,
         },
