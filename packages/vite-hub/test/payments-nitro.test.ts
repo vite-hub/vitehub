@@ -90,6 +90,7 @@ it("takes a payment on the local driver, applies signed Stripe events once, and 
     server: { middlewareMode: true, hmr: false, watch: null, ws: false },
   })
   const sessions: Record<string, string> = {}
+  const urls: Record<string, string> = {}
   try {
     const environment = findViteHubNitroDevEnvironment(dev)
     if (!environment) throw new Error("Expected a Nitro dev environment.")
@@ -101,14 +102,15 @@ it("takes a payment on the local driver, applies signed Stripe events once, and 
       const response = await fetchDev("/buy", { body: JSON.stringify({ order: id }), headers: { "content-type": "application/json" }, method: "POST" })
       expect(response.status, await response.clone().text()).toBe(200)
       const checkout = await response.json() as { session: string, url: string }
-      expect(checkout.url).toBe(`/_vitehub/payments/local/${checkout.session}`)
+      expect(checkout.url.startsWith(`/_vitehub/payments/local/${checkout.session}?`)).toBe(true)
       sessions[id] = checkout.session
+      urls[id] = checkout.url
     }
 
-    const page = await fetchDev(`/_vitehub/payments/local/${sessions.book}`)
+    const page = await fetchDev(urls.book)
     expect(page.status).toBe(200)
     expect(await page.text()).toContain("Printed book")
-    const pay = await fetchDev(`/_vitehub/payments/local/${sessions.book}`, { body: new URLSearchParams({ action: "pay" }), method: "POST" })
+    const pay = await fetchDev(urls.book, { body: new URLSearchParams({ action: "pay" }), method: "POST" })
     expect(pay.status).toBe(303)
     expect(pay.headers.get("location")).toBe(`http://shop.test/thanks?session=${sessions.book}`)
     expect(await order("book")).toMatchObject({ status: "fulfilled", paidAmount: 1990 })
