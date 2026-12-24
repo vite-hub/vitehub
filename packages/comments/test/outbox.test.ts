@@ -840,9 +840,12 @@ describe("the comments outbox", () => {
     const { browser, client, store } = setup()
     browser.online = false
     await client.create({ subject, anchor, body: "Only in memory" })
-    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(1))
+    await client.create({ subject, anchor, body: "Second draft" })
+    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(2))
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false)
     await client.outbox.clear()
+    expect(client.outbox.entries).toEqual([])
+    expect(client.threads).toEqual([])
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
   })
 
