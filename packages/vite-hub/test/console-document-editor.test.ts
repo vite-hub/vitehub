@@ -4,6 +4,7 @@ import { defineComponent, h, ref } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
+import { consoleExportItem } from "../src/console/runtime/client/download"
 import { readConsoleLocalDraft, writeConsoleLocalDraft } from "../src/console/runtime/client/preview"
 import { setConsoleProject } from "../src/console/runtime/client/project"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
@@ -177,6 +178,26 @@ describe("Document SEO", () => {
     await flushPromises()
     expect(preview.props()).toMatchObject({ title: "Search title", path: "https://example.com/post", host: "site.test", image: "https://site.test/og.png" })
     expect(panel.props()).toMatchObject({ fallbacks: { title: "Site version" } })
+    const root = document.createElement("main")
+    root.className = "vitehub-console"
+    root.innerHTML = wrapper.html()
+    document.body.append(root)
+    const save = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:console")
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    try {
+      expect(root.innerHTML).toContain("Search title")
+      await consoleExportItem.onSelect()
+      const file = save.mock.calls[0]?.[0]
+      if (!(file instanceof Blob)) throw new Error("Missing HTML download")
+      const html = await file.text()
+      expect(html).toContain('data-slot="workbench"')
+      expect(html).not.toContain("Search title")
+      expect(html).not.toContain("https://example.com/post")
+    } finally {
+      click.mockRestore()
+      save.mockRestore()
+      root.remove()
+    }
     panel.vm.$emit("update:modelValue", undefined)
     await flushPromises()
     expect(preview.props("title")).toBe("Site version")

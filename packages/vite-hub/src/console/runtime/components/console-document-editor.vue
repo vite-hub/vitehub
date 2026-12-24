@@ -2219,6 +2219,7 @@ const menuItems = computed(() => [[
 
             <ConsoleSchemaForm
               v-if="mode === 'rich' && hasBody && primaryMetaFields.length"
+              data-export-omit
               v-model="draft.data"
               :schema="collection.schema"
               :only="primaryMetaFields"
@@ -2307,6 +2308,7 @@ const menuItems = computed(() => [[
 
             <ConsoleSchemaForm
               v-if="hasBody && secondaryMetaFields.length"
+              data-export-omit
               v-model="draft.data"
               class="mt-1"
               :schema="collection.schema"
@@ -2326,11 +2328,12 @@ const menuItems = computed(() => [[
                 <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
                 <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
                   <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
-                  <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+                  <ConsoleSeoPanel v-bind="seoPanel" data-export-omit embedded @update:model-value="updateSeo" />
                 </section>
               </template>
               <ConsoleSchemaForm
                 v-if="!hasBody"
+                data-export-omit
                 v-show="showBody"
                 v-model="draft.data"
                 :schema="collection.schema"
@@ -2461,7 +2464,7 @@ const menuItems = computed(() => [[
     </template>
 
     <template #surface-social>
-      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" social />
+      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" data-export-omit social />
     </template>
 
     <template #surface-outline>

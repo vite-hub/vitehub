@@ -18,6 +18,7 @@
     "../ui/src/standalone/virtual.d.ts",
     "test/console-comment-thread-dismissal.test.ts",
     "test/console-export-html.test.ts",
+    "test/console-document-editor.test.ts",
     "test/console-page-tool.test.ts",
     "test/content-page-tool.test.ts",
     "test/page-content-tool.test.ts",
