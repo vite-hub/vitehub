@@ -30,7 +30,52 @@ Payments takes one-time payments. For subscriptions, use the `stripe()` plugin o
 - If both read the same secret, one endpoint answers 400 to every event, because the signature does not match.
 - Each one ignores the events of the other. Payments ignores sessions that it did not create, and the plugin ignores sessions that are not subscriptions.
 
-Declare the variables in [Env](/docs/auth/configure#runtime-options), such as `stripe.secretKey` from `STRIPE_SECRET_KEY` and `stripe.authWebhookSecret` from `STRIPE_AUTH_WEBHOOK_SECRET`. Then read them in the Auth callback:
+Declare the variables in [Env](/docs/env):
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    env: {
+      server: {
+        stripe: {
+          authWebhookSecret: env({ secret: true, source: env.source('STRIPE_AUTH_WEBHOOK_SECRET') }),
+          secretKey: env({ secret: true, source: env.source('STRIPE_SECRET_KEY') }),
+        },
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [vitehub({
+    env: {
+      server: {
+        stripe: {
+          authWebhookSecret: env({ secret: true, source: env.source('STRIPE_AUTH_WEBHOOK_SECRET') }),
+          secretKey: env({ secret: true, source: env.source('STRIPE_SECRET_KEY') }),
+        },
+      },
+    },
+  })],
+})
+```
+:::
+::
+
+Then read them in the Auth callback:
 
 ```ts [server/auth.ts]
 import { stripe } from '@better-auth/stripe'
