@@ -139,16 +139,39 @@ export function writeContributedMigrations(migrationsDir: string, pending: reado
 
 const extensionStatement = /^CREATE\s+EXTENSION\b/i
 const postgresName = String.raw`(?:"(?:[^"]|"")+"|[\w$]+)`
-const schemaStatement = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:${postgresName}|(?:${postgresName}\s+)?AUTHORIZATION\s+${postgresName})\s*;?$`, "i")
+const schemaStatement = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(${postgresName})(?:\s+AUTHORIZATION\s+${postgresName})?|AUTHORIZATION\s+(${postgresName}))\s*;?$`, "i")
+const extensionToken = new RegExp(String.raw`${postgresName}|'(?:[^']|'')*'`, "g")
 
-/**
- * True for a Postgres file that only creates extensions, and schemas to hold them. Generated tables can use the types
- * of an extension, and an extension never uses a table, so such a file goes before the generated migrations.
- */
-export function createsOnlyExtensions(migration: ContributedMigration, dialect: DatabaseDialect): boolean {
-  if (dialect !== "postgresql") return false
-  const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
-  return statements.some(statement => extensionStatement.test(statement)) && statements.every(statement => extensionStatement.test(statement) || schemaStatement.test(statement))
+function schemaName(name: string) {
+  return name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name.toLowerCase()
+}
+
+/** Include earlier schema files only when an extension names their schema. Keep the original file order. */
+export function extensionMigrations(pending: readonly ContributedMigration[], dialect: DatabaseDialect): ContributedMigration[] {
+  if (dialect !== "postgresql") return []
+  const required = new Set<string>()
+  return pending.toReversed().filter((migration) => {
+    const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
+    const schemas: string[] = []
+    const extensions: string[] = []
+    for (const statement of statements) {
+      if (extensionStatement.test(statement)) {
+        extensions.push(statement)
+        continue
+      }
+      const match = schemaStatement.exec(statement)
+      if (!match) return false
+      schemas.push(schemaName(match[1] ?? match[2]!))
+    }
+    if (!extensions.length && !schemas.some(name => required.has(name))) return false
+    for (const extension of extensions) {
+      const tokens = extension.match(extensionToken) ?? []
+      const index = tokens.findIndex(token => token.toUpperCase() === "SCHEMA")
+      if (index >= 0 && tokens[index + 1]) required.add(schemaName(tokens[index + 1]!))
+    }
+    for (const name of schemas) required.delete(name)
+    return true
+  }).reverse()
 }
 
 /** Describes a contributed migration file for messages, such as `0001_feedback.sql from "feedback" (plugin "x")`. */

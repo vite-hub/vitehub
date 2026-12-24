@@ -235,11 +235,12 @@ describe("DB CLI contributor", () => {
     expect((await generate()).exitCode).toBe(0)
     expect(await folderNames()).toEqual(first)
 
-    await writeFile(join(rootDir, "schema.ts"), schema(["tags: customType({ dataType: () => 'hstore' })()"]).join("\n"))
-    await writeFile(join(source, "0005_hstore.sql"), "CREATE EXTENSION hstore;")
-    await writeFile(join(source, "0006_mixed.sql"), "CREATE EXTENSION pg_trgm; CREATE INDEX users_trgm ON users USING gin ((email::text) gin_trgm_ops);")
+    await writeFile(join(rootDir, "schema.ts"), schema(["tags: customType({ dataType: () => 'addons.hstore' })()"]).join("\n"))
+    await writeFile(join(source, "0005_addons.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0006_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    await writeFile(join(source, "0007_mixed.sql"), "CREATE EXTENSION pg_trgm; CREATE INDEX users_trgm ON users USING gin ((email::text) gin_trgm_ops);")
     expect((await generate()).exitCode).toBe(0)
-    expect(await folderNames()).toEqual([...first, "rag_0005_hstore", "schema", "rag_0006_mixed"])
+    expect(await folderNames()).toEqual([...first, "rag_0005_addons", "rag_0006_hstore", "schema", "rag_0007_mixed"])
 
     const client = new PGlite({ extensions: { citext, hstore, pg_trgm } })
     onTestFinished(() => client.close())
