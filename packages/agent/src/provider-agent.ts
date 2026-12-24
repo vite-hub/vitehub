@@ -14,7 +14,7 @@ import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./in
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { installCodexPlugins } from "./internal/codex-plugins.ts"
 import { getLoadedPlugins } from "./internal/plugin-loader.ts"
-import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId, submittedPrompt } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
@@ -2624,7 +2624,10 @@ async function* runProvider<
       )
       return activeTurn
     }
-    const promptContext = await plugins?.submit(prompt) ?? []
+    const promptContext = await plugins?.submit(submittedPrompt({
+      prompt: context.prompt,
+      messages: context.messages.length ? context.messages : undefined,
+    })) ?? []
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -2778,6 +2781,7 @@ async function* runProvider<
         usageAccumulator = newAccumulator(nextBaseline)
         turnUsage = undefined
         state.completed = false
+        await events.return?.()
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
         acceptingSteering = true

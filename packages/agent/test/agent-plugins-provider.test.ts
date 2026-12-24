@@ -17,6 +17,7 @@ vi.mock("ai-harnesses", () => ({
       const close = async () => {}
       options.onConnect({ close })
       const mcp = await options.mcp?.()
+      const stream = new ReadableStream()
       return {
         attachmentsDirectory: options.cwd,
         capabilities: { steer: false },
@@ -28,8 +29,14 @@ vi.mock("ai-harnesses", () => ({
           const events = await (harness.turns.shift() ?? (async () => [{ id: "answer", phase: "final", text: "Done.", type: "text" }]))(mcp)
           return {
             events: (async function* () {
-              yield* events
-              yield { outcome: "completed", type: "terminal", usage: harness.usage.shift() } as HarnessEvent
+              const reader = stream.getReader()
+              try {
+                yield* events
+                yield { outcome: "completed", type: "terminal", usage: harness.usage.shift() } as HarnessEvent
+              }
+              finally {
+                reader.releaseLock()
+              }
             })(),
             id: `turn-${harness.prompts.length}`,
             interrupt: async () => {},
@@ -107,6 +114,20 @@ it("runs SessionStart and UserPromptSubmit before Codex gets the prompt and send
   const [submitted] = await plugin.inputs("UserPromptSubmit")
   expect(submitted).toEqual({ cwd: expect.stringMatching(/^\//), hook_event_name: "UserPromptSubmit", prompt: "Plan my trip.", session_id: expect.any(String) })
   expect((await plugin.inputs("SessionStart"))[0]).toMatchObject({ cwd: submitted!.cwd, session_id: submitted!.session_id })
+})
+
+it("reviews only the submitted user text while replaying history to Codex", async () => {
+  plugin = await hookedPlugin({ UserPromptSubmit: "" })
+  const [error] = await runAgent(providerAgent(plugin.root).agent, {
+    messages: [
+      { id: "m1", parts: [{ text: "Hello.", type: "text" }], role: "user" },
+      { id: "m2", parts: [{ text: "Earlier answer.", type: "text" }], role: "assistant" },
+      { id: "m3", parts: [{ text: "Next question.", type: "text" }], role: "user" },
+    ],
+  })
+  expect(error).toBeUndefined()
+  expect(harness.prompts[0]).toContain("Earlier answer.")
+  expect(await plugin.inputs("UserPromptSubmit")).toMatchObject([{ prompt: "Next question." }])
 })
 
 it("does not send a prompt cancelled during UserPromptSubmit", async () => {
