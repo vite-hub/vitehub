@@ -7,16 +7,15 @@ export function reconcileOtlpMetadata(
   otlpHarness: OtlpHarness,
   fallbackName?: string,
 ) {
-  const current = updated.annotations?.["otlp.harness"]
-  const priority = ["otlp", "pi", "ai-sdk", "claude-code"]
-  if (priority.indexOf(otlpHarness) > priority.indexOf(String(current))) {
-    updated.annotations = { ...updated.annotations, "otlp.harness": otlpHarness }
-  }
   if (!updated.agentName && fallbackName) updated.agentName = fallbackName.slice(0, 512)
   const rootName = incoming.attributes?.["gen_ai.agent.name"]
   if (incoming.name === "agent.invocation.start" && typeof rootName === "string" && rootName) {
     updated.agentName = rootName.slice(0, 512)
   }
+  const evidence = [updated.annotations?.["otlp.harness"], otlpHarness]
+  const harness = evidence.includes("claude-code") ? "claude-code"
+    : evidence.includes("ai-sdk") ? "ai-sdk" : updated.agentName === "pi" ? "pi" : "otlp"
+  updated.annotations = { ...updated.annotations, "otlp.harness": harness }
   if (incoming.name === "agent.invocation.error") {
     updated.status = "failed"
     updated.failedAt = incoming.timestamp

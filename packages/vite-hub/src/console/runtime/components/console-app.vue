@@ -59,7 +59,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
-import { sessionFilterGroups as buildSessionFilterGroups } from "./console-session-filters";
+import { sessionFilterGroups as buildSessionFilterGroups, sessionAgentScope } from "./console-session-filters";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
@@ -121,7 +121,7 @@ function currentSessionQuery() {
     q: sessionSearch.value,
     tab: inspectorTab.value,
     triggeredBy: selectedTriggeredBy.value,
-  }, route.query);
+  }, { ...route.query, scope: sessionScope.value ? undefined : "all" });
 }
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
@@ -130,7 +130,7 @@ function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
     q: sessionSearch.value,
     triggeredBy: selectedTriggeredBy.value,
     ...(options.closeDetails ? {} : { details: detailsView.value, tab: inspectorTab.value }),
-  }, {});
+  }, sessionScope.value ? {} : { scope: "all" });
 }
 const filterOpen = ref(false);
 const capabilityIds = ref<string[]>([]);
@@ -218,7 +218,8 @@ async function openSessionsFromUsage(): Promise<void> {
   sessionsOpen.value = true;
 }
 
-const sessionScope = ref(initialAgentParam || undefined);
+const sessionScope = computed(() => sessionAgentScope(decodeAgentRouteParam(route.params.agent), route.query.scope));
+watch(sessionScope, scheduleInvocationListRefresh);
 const list = useAgentInvocations({
   baseURL: props.apiBase,
   immediate: pageVisible.value && !isUsageRoute.value,
@@ -357,9 +358,8 @@ const searchActions = computed<ConsoleCommand[]>(() =>
     : [],
 );
 const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)) + Number(Boolean(selectedOrigin.value)));
-const hasIngestedInvocations = computed(() => list.invocations.value.some((invocation) => invocation.origin === "otlp"));
 const sessionFilterGroups = computed(() =>
-  buildSessionFilterGroups(capabilityIds.value, triggeredByValues.value, Boolean(selectedOrigin.value) || hasIngestedInvocations.value),
+  buildSessionFilterGroups(capabilityIds.value, triggeredByValues.value),
 );
 const selectedFilterValues = computed(() => ({
   capability: selectedCapabilityId.value,
@@ -496,7 +496,7 @@ async function loadCapabilityIds(): Promise<void> {
   try {
     const value = record(
       await requestConsole(props.capabilitiesBase, {
-        query: selectedAgentName.value ? { agent: selectedAgentName.value } : undefined,
+        query: sessionScope.value ? { agent: sessionScope.value } : undefined,
         signal: controller.signal,
       }),
     );
@@ -601,7 +601,6 @@ async function selectInvocation(
   if (!agentName && invocation.origin !== "otlp") return;
   sessionsOpen.value = false;
   if (!agentName) {
-    sessionScope.value = undefined;
     await router.push(agentsLocation(invocation.id));
     return;
   }
@@ -665,8 +664,6 @@ async function startNewChat(): Promise<void> {
 
 async function selectAgent(name: string): Promise<void> {
   if (name === sessionScope.value && name === selectedAgentName.value) return;
-  sessionScope.value = name;
-  scheduleInvocationListRefresh();
   newChatAgentName.value = undefined;
   updateSelectedAgentName(name);
   selectedInvocationId.value = undefined;
@@ -905,7 +902,6 @@ watch(
       initialBootstrapPending.value = false;
     }
     if (unscopedInvocation.value) {
-      sessionScope.value = undefined;
       selectedAgentName.value = undefined;
       selectedInvocationId.value = unscopedInvocation.value;
       return;
@@ -1042,7 +1038,7 @@ watch(
 );
 
 watch(
-  selectedAgentName,
+  sessionScope,
   () => {
     if (filterOpen.value || selectedCapabilityId.value || selectedTriggeredBy.value) void loadCapabilityIds();
   },
@@ -1225,7 +1221,7 @@ onBeforeUnmount(() => {
         </section>
         <h2 v-if="!connectionUnavailable || invocationItems.length" class="vitehub-console__section-label vitehub-console__sessions-label m-0 shrink-0">
           <span>Sessions</span>
-          <button v-if="sessionScope" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="sessionScope = undefined; scheduleInvocationListRefresh()">{{ sessionScope }} ×</button>
+          <button v-if="sessionScope" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="router.push({ query: { ...route.query, scope: 'all' } })">{{ sessionScope }} ×</button>
           <span v-else class="vitehub-console__sessions-agent">All agents</span>
           <span v-if="activeFilterCount" class="vitehub-console__section-count">{{
             activeFilterCount === 1 ? "1 filter" : `${activeFilterCount} filters`

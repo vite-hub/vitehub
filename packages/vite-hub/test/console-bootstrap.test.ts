@@ -1,3 +1,5 @@
+import { createMemoryHistory, createRouter } from "vue-router";
+import { sessionAgentScope, sessionFilterGroups } from "../src/console/runtime/components/console-session-filters.ts";
 import { readFileSync } from "node:fs";
 
 import { useAgentInvocations } from "../../agent/src/invocations-vue";
@@ -208,4 +210,25 @@ it.each([false, true])("clears a deleted route before list changes when refresh 
   } finally {
     stop();
   }
+});
+
+it("restores session scope on back and forward navigation", async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/agents/:agent", component: {} }] });
+  const scope = () => {
+    const { params, query } = router.currentRoute.value;
+    return sessionAgentScope(String(params.agent), query.scope);
+  };
+  const travel = (delta: number) => new Promise<void>((resolve) => {
+    const remove = router.afterEach(() => { remove(); resolve(); });
+    router.go(delta);
+  });
+  await router.push("/agents/a");
+  await router.push("/agents/b");
+  await travel(-1);
+  expect(scope()).toBe("a");
+  await travel(1);
+  expect(scope()).toBe("b");
+  await router.push("/agents/b?scope=all");
+  expect(scope()).toBeUndefined();
+  expect(sessionFilterGroups([], []).map(group => group.id)).toEqual(["origin"]);
 });

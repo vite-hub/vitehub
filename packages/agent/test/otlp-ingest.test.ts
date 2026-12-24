@@ -118,6 +118,14 @@ describe("ingestOtlpTraces", () => {
     expect(row.usage?.calls?.some(call => call.model === "small")).toBe(true)
   })
 
+  it.each([true, false])("uses the root name for the pi fallback when root arrives first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "invoke_agent writer", spanId: "00000000000000b1", attributes: { "gen_ai.operation.name": "invoke_agent" } })], { "service.name": "writer" })
+    const child = payload([span({ name: "chat", spanId: "00000000000000b2", attributes: { "gen_ai.operation.name": "chat" } })], { "service.name": "pi" })
+    for (const batch of rootFirst ? [root, child] : [child, root]) await ingestOtlpTraces(store, batch)
+    expect(await readRun(store, `otlp_${traceId}`)).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "otlp" } })
+  })
+
   it("fills an unnamed root from a later model export", async () => {
     const store = createMemoryAgentInvocationStore()
     await ingestOtlpTraces(store, payload([span({ name: "ai.generateText", spanId: "00000000000000b1" })], {}))
