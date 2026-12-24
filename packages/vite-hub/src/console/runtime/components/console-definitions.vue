@@ -19,6 +19,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleRateLimit from "./console-rate-limit.vue";
+import ConsoleRateLimitRefusals from "./console-rate-limit-refusals.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSetupHint from "./console-setup-hint.vue";
@@ -545,6 +546,7 @@ onBeforeUnmount(() => request?.abort());
             </div>
           </header>
           <ConsolePropertyList v-if="selectedDefinition.fields.length" title="Configuration" :items="selectedDefinition.fields" />
+          <ConsoleRateLimitRefusals v-if="rateLimitBase && registeredOperations.includes('analytics.query')" :name="selectedDefinition.name" />
           <ConsoleRateLimit v-if="rateLimitBase" :base="rateLimitBase" :name="selectedDefinition.name" :read-only="sectionReadOnly" />
           <ConsoleWorkflowActions v-if="workflowBase && selectedDefinition" :base="workflowBase" :operations="registeredOperations" :workflow="selectedDefinition.name" />
           <p class="flex gap-2 text-xs leading-relaxed text-pretty text-muted">
