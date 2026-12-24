@@ -137,3 +137,12 @@ it("uses the corrected lookup when the continuation fills the fallback limit", a
   expect(fallback).toContain("London")
   expect(fallback).not.toContain("Paris")
 })
+
+it("retains completed tool calls and results when Stop continues the turn", async () => {
+  plugin = await hookedPlugin({ Stop: 'if (!input.continuation_active) print({ decision: "continue", reason: "Verify the answer." })' })
+  const { agent, lookup } = hookedAgent(plugin.root)
+  const [error] = await runAgent(agent, { prompt: "Weather in Paris?" })
+  expect(error).toBeUndefined()
+  expect((await ai.calls()).map(call => call.matched?.id)).toEqual(["call", "answer", "answer"])
+  expect(lookup).toHaveBeenCalledTimes(1)
+})
