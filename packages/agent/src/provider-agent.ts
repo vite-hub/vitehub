@@ -41,7 +41,7 @@ import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError, getViteHubErrorShape, normalizeExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
-import { driverHarness } from "./internal/driver-harness.ts"
+import { driverCommand, driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
@@ -3302,8 +3302,8 @@ async function startProviderDriver<
   if (nativePlugins) {
     if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
     const loaded = new Map(getLoadedPlugins(context.context).map(plugin => [plugin.key, plugin]))
-    await waitForProviderOperation(installCodexPlugins({
-      codex: providerCommand,
+    await installCodexPlugins({
+      codex: driverCommand({ binaryPath: providerExecutable, commandPath: options.providerSettings?.commandPath }) ?? providerCommand,
       cwd: state.providerCwd,
       env: state.providerRuntimeEnvironment,
       home: isolatedCodexHome,
@@ -3314,7 +3314,7 @@ async function startProviderDriver<
         if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_NOT_LOADED({ plugin: key })
         return plugin
       }),
-    }), effectiveSignal)
+    })
   }
   if (options.provider === "claude-code"
     && materializeInstructions

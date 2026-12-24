@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { codexHookShim, codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
+import { driverCommand } from "../src/internal/driver-harness.ts"
 import { loadPlugin, setLoadedPlugins } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 
@@ -79,6 +80,20 @@ else if (args.includes("app-server")) {
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"))
 
 describe("codexDriver({ plugins })", () => {
+  it("uses the session command fallback when no packaged executable exists", () => {
+    expect(driverCommand({ binaryPath: undefined, commandPath: "/custom/codex" })).toBe("/custom/codex")
+    expect(driverCommand({ binaryPath: "/installed/codex", commandPath: "/custom/codex" })).toBe("/installed/codex")
+  })
+
+  posix("does not stage plugins after cancellation", async () => {
+    const home = await mkdtemp(join(scratch, "cancel-"))
+    const stage = join(home, "stage")
+    const plugins = [await load("demo", await pluginRoot("demo"))]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage, signal: AbortSignal.abort() }))
+      .rejects.toMatchObject({ name: "AbortError" })
+    expect(existsSync(stage)).toBe(false)
+  })
+
   posix("installs only the named plugin in the private Codex Home and trusts its hooks", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const binaryPath = await fakeCodex(directory)

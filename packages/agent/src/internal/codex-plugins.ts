@@ -111,7 +111,7 @@ export function codexNativeHooks(hooks: NonNullable<LoadedPlugin["hooks"]>, node
   return { hooks: native }
 }
 
-async function stagePlugin(plugin: LoadedPlugin, target: string): Promise<void> {
+async function stagePlugin(plugin: LoadedPlugin, target: string, signal: AbortSignal): Promise<void> {
   const { description, name, version } = plugin.manifest
   await mkdir(join(target, ".codex-plugin"), { recursive: true })
   await writeFile(join(target, ".codex-plugin", "plugin.json"), JSON.stringify({ name, version: version ?? "0.0.0", ...(description ? { description } : {}) }))
@@ -122,6 +122,7 @@ async function stagePlugin(plugin: LoadedPlugin, target: string): Promise<void> 
     recursive: true,
     dereference: true,
     async filter(source) {
+      signal.throwIfAborted()
       const resolved = await realpath(source).catch(() => undefined)
       return resolved !== undefined && (resolved === root || isPathInside(root, resolved))
     },
@@ -188,8 +189,13 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
     if (names.has(name)) throw fail(plugin.key, `More than one selection uses the Codex plugin name "${name}". Select each name once.`)
     names.add(name)
   }
+  signal.throwIfAborted()
   await mkdir(join(stage, ".agents", "plugins"), { recursive: true })
-  await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(stage, "plugins", plugin.manifest.name))))
+  for (const plugin of plugins) {
+    signal.throwIfAborted()
+    await stagePlugin(plugin, join(stage, "plugins", plugin.manifest.name), signal)
+  }
+  signal.throwIfAborted()
   await writeFile(join(stage, ".agents", "plugins", "marketplace.json"), JSON.stringify({
     name: codexPluginMarketplace,
     plugins: plugins.map(({ manifest: { name } }) => ({ name, source: { source: "local", path: `./plugins/${name}` }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" } })),
