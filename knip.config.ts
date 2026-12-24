@@ -121,7 +121,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
@@ -154,6 +154,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  "onmax-lock": { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
@@ -164,6 +165,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",
@@ -227,6 +229,7 @@ const config: KnipConfiguration = {
         "scripts/bench/primitives/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/formal/*.mjs",
+        "test/formal/*.tla.ts",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
@@ -241,6 +244,7 @@ const config: KnipConfiguration = {
         "@vercel/blob",
         "@vite-hub/source",
         "sharp",
+        "tla",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
     },

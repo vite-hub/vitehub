@@ -44,6 +44,7 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.d.ts",
+    "../ui/src/katex.d.ts",
     "../ui/src/standalone/virtual.d.ts",
     "../ui/src/vue-shim.d.ts",
     "src/overlay/css.d.ts",

@@ -58,3 +58,13 @@ describe("Workflow development discovery", () => {
     expect(() => discoverWorkflowDefinitions({ rootDir: root })).toThrow('Duplicate agent workflow name "shared"')
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .workflow.ts to its framework", async () => {
+    const root = await createRoot()
+    await writeSource(join(root, "app/routes/runs.workflow.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await writeSource(join(root, "src/welcome.workflow.ts"))
+
+    expect(discoverWorkflowDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["welcome"])
+  })
+})
