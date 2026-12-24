@@ -1,7 +1,8 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../calendar.css";
-  import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { Calendar as CalendarPart, CalendarDay, CalendarGrid, CalendarHeading, CalendarNext, CalendarPrevious, CalendarWeekday, CalendarWeekdays, CalendarWeeks } from "@ui-sdk/svelte/calendar";
   import type { HTMLAttributes } from "svelte/elements";
   import type { SvelteProps } from "../../core/svelte/props.ts";

@@ -1983,3 +1983,15 @@ export function withResponseCleanup(
   })
   return wrapped
 }
+
+export function composeInvocationInstructions(workspace: string | undefined, channel: string | undefined, additions: readonly string[]): {
+  instructions?: string
+  instructionParts?: { template: string, literal: string }
+} {
+  const template = [workspace, channel].filter(value => value !== undefined).join("\n\n")
+  const literal = additions.join("\n\n")
+  return {
+    instructions: [template, literal].filter(Boolean).join("\n\n") || undefined,
+    instructionParts: literal ? { template, literal } : undefined,
+  }
+}

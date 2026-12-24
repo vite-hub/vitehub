@@ -150,7 +150,7 @@ async function readGitArchiveFiles<TKey extends string>(
         throw invariantError("github() reads the GitHub archive when git archive has a Git LFS pointer")
       }
       return {
-        content: entry.content,
+        ...entry,
         key,
         path: key,
         ref: input.ref,
