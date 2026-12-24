@@ -21,7 +21,7 @@ catalog:
   unlogo: 0.1.1
   vite-doctor: 0.3.3
   whoasks: 0.1.1
-  wrangler: 4.173.1
+  wrangler: 4.175.0
 
 # Rolldown's WASI binding is the one WebContainers run. A test in `vite-hub` builds with it.
 supportedArchitectures:
