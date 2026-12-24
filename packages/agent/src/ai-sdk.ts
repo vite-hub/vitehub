@@ -536,18 +536,6 @@ function getPromptText(context: AgentAdapterRunContext) {
   return latestUserMessage ? getMessageText(latestUserMessage) : ""
 }
 
-async function synthesizeWorkspaceFallback(
-  model: ToolLoopAgentSettings["model"],
-  context: AgentAdapterRunContext,
-  result: { steps?: Array<{ content?: Array<{ type: string, output?: unknown }> }> },
-  maxToolResults: number,
-  usageCapture?: ReturnType<typeof createUsageCapture>,
-  fallbackPrompt?: () => string,
-) {
-  const evidence = collectToolResults(result, maxToolResults)
-  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture, fallbackPrompt)
-}
-
 async function synthesizeWorkspaceFallbackFromEvidence(
   model: ToolLoopAgentSettings["model"],
   context: AgentAdapterRunContext,
@@ -1693,7 +1681,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages, true).catch((error: unknown) => {
+      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, "messages" in callInput ? callInput.messages : undefined, true).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1805,10 +1793,8 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        const synthesized = generated !== originalGenerated && fallbackCapture
-          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-          : await synthesizeWorkspaceFallback(model, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-            ?? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+        const evidence = generated === originalGenerated ? collectToolResults(generated, fallback.maxToolResults) : []
+        const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence.length ? evidence : fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
@@ -1816,7 +1802,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           await validateAgentOutput(context.output, generated)
         }
         catch (error) {
-          // SAFETY: repairOutput returns the validated result of repairAgent.generate without changing its AI SDK result shape.
           generated = await repairOutput({
             error: error instanceof Error ? error : agentDiagnostics.AGENT_R0013({ message: String(error) }),
             evidence: fallbackCapture?.evidence(),
@@ -1824,6 +1809,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
         }
       }
+      if (fallbackUsageCapture.captured) trackCall(fallbackUsageCapture)
       const auxiliaryUsageCaptures = [...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures]
       const usageRecord = auxiliaryUsageCaptures.some(capture => capture.captured)
         ? await combinedUsageRecord([
@@ -1872,7 +1858,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages).catch((error: unknown) => {
+      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, "messages" in callInput ? callInput.messages : undefined).catch((error: unknown) => {
         steering?.close()
         throw error
       })

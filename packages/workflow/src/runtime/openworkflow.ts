@@ -1,3 +1,4 @@
+import { detectHost } from "@vite-hub/runtime"
 import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { isSupabaseTransactionPooler, supabaseSessionUrl } from "@vite-hub/internal/supabase"
@@ -150,6 +151,9 @@ function getOpenWorkflowConfig(config: ResolvedWorkflowOptions): OpenWorkflowSto
     throw workflowErrorDiagnostics.WORKFLOW_R0029({ message: "`workflow.postgres.url` must resolve to a non-empty Postgres URL. Check its runtime environment declaration." })
   }
   const storage = resolveOpenWorkflowStorage({ postgresUrl: explicitPostgresUrl, sqlitePath: explicitSqlitePath }, readEnv)
+  if (storage.backend === "sqlite" && (storage.source !== "default" || !databaseUrlResolver) && detectHost() === "aws-lambda") {
+    throw workflowErrorDiagnostics.WORKFLOW_LAMBDA_REQUIRES_POSTGRES()
+  }
   if (storage.backend === "sqlite" && storage.source !== "default") {
     return {
       backend: "sqlite",

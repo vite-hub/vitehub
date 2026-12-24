@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
@@ -56,10 +57,6 @@ function remoteRef(ref: string): string {
 
 function branchName(ref: string): string {
   return ref.replace(/^refs\/heads\//, "")
-}
-
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
 }
 
 /** Read the GitHub pull request checkout that the github() Channel requested for this invocation. */

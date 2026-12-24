@@ -38,7 +38,7 @@ export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ expected, serverDir }: { expected: string, serverDir: string }) => `[vitehub] The "deno" host starts the server from ${expected}, and the Nitro \`output.serverDir\` of this build is ${serverDir}.`,
       fix: "Remove the `output.serverDir` option from the Nitro config, so that Nitro writes the server to the `server` folder of its output folder.",
     },
-    INTERNAL_R0001: { ...dynamicError, fix: "Set `host` in `vitehub()`, or in the `vitehub` options of `nuxt.config.ts`, to `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. Or remove `host` so that ViteHub finds the host from the environment." },
+    INTERNAL_R0001: { ...dynamicError, fix: "Set `host` in `vitehub()`, or in the `vitehub` options of `nuxt.config.ts`, to `aws-lambda`, `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. Or remove `host` so that ViteHub finds the host from the environment." },
     INTERNAL_R0002: { ...dynamicError, fix: ({ fix }: { message?: unknown, fix?: string }) => fix ?? "Build for a host that provides this capability, or set the option named in the message to `false`." },
     INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT: {
       why: ({ first, name, second }: { first: string, name: string, second: string }) => `[vitehub] One server function needs ${name} from two installations: ${first} and ${second}.`,

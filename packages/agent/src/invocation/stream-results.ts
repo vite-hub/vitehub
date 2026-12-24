@@ -241,7 +241,7 @@ export function nonBlockingPendingAsyncIterableSource(stream: AsyncIterable<unkn
   }
 }
 
-export function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined): unknown {
+export function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined, replaceUsage = false): unknown {
   if (!usageRecord || result instanceof Response) return result
   if (!result || typeof result !== "object") return resultWithUsageRecord(result, usageRecord)
   const prototype = Object.getPrototypeOf(result)
@@ -249,7 +249,7 @@ export function resultWithResolvedUsageRecord(result: unknown, usageRecord: Agen
     if (Object.isExtensible(result)) {
       try {
         Object.defineProperties(result, {
-          ...(usageRecord.usage && !("usage" in result)
+          ...(usageRecord.usage && (replaceUsage || !("usage" in result))
             ? {
                 usage: {
                   configurable: true,
@@ -280,7 +280,7 @@ export function resultWithResolvedUsageRecord(result: unknown, usageRecord: Agen
     }
   }
   return cloneWithPropertyDescriptors(result, {
-    ...(usageRecord.usage && !("usage" in result)
+    ...(usageRecord.usage && (replaceUsage || !("usage" in result))
       ? {
           usage: {
             configurable: true,
@@ -535,5 +535,5 @@ export async function includeReminderUsage(previous: AgentUsageRecord | undefine
   const runs: AgentUsageRecord[] = [previous ?? {}, latest ?? {}]
   const combined = combineCallRecords(runs, completeUsageTotals(runs))
   if (combined) combined.calls = runs.flatMap(record => record.calls?.length ? record.calls : [record])
-  return resultWithResolvedUsageRecord(current, combined)
+  return resultWithResolvedUsageRecord(current, combined, true)
 }
