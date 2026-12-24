@@ -203,6 +203,8 @@ export interface FlagSummary {
   public: boolean
   userChoice: boolean
   rule: unknown
+  /** The Database stores a rule for the flag. The Console shows "Clear rule" only on these rows. */
+  hasRule: boolean
   updatedAt: number | null
   stale: boolean
 }
@@ -230,11 +232,12 @@ export async function listFlags(): Promise<Result<FlagSummary[]>> {
       public: flag.public === true,
       userChoice: flag.userChoice === true,
       rule: stored.get(name)?.rule ?? null,
+      hasRule: stored.has(name),
       updatedAt: stored.get(name)?.updatedAt ?? null,
       stale: false,
     }))
     for (const row of stored.values()) {
-      if (!knownFlag(installed, row.name)) rows.push({ name: row.name, description: null, values: [], default: null, public: false, userChoice: false, rule: row.rule, updatedAt: row.updatedAt, stale: true })
+      if (!knownFlag(installed, row.name)) rows.push({ name: row.name, description: null, values: [], default: null, public: false, userChoice: false, rule: row.rule, hasRule: true, updatedAt: row.updatedAt, stale: true })
     }
     return rows
   })

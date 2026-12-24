@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts"
 
+import { flagsConsoleSection } from "../src/console.ts"
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
 import { percentBucket } from "../src/evaluate.ts"
 import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
@@ -188,6 +189,9 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     const [, rows] = await listFlags()
     expect(rows?.find(row => row.name === "oldBanner")?.stale).toBe(true)
     expect(rows?.find(row => row.name === "newEditor")?.stale).toBe(false)
+    const clear = flagsConsoleSection.view.actions?.find(action => action.operation === "flags.clear")
+    const cleared = rows?.filter(row => Object.entries(clear?.when ?? {}).every(([path, values]) => values.includes(String(Reflect.get(row, path)))))
+    expect(cleared?.map(row => row.name)).toEqual(["oldBanner"])
     await store.deleteUser("ada")
     expect((await useFlags({ user: ada })).newEditor).toBe(false)
   })
