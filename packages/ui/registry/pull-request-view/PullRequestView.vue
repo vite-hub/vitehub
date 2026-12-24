@@ -5,12 +5,14 @@ import { ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleDot, C
 import { computed, ref, useId } from "vue";
 import { Avatar } from "../avatar/index.ts";
 import { initials } from "../avatar-stack/initials.ts";
-import { Badge, type BadgeTone } from "../badge/index.ts";
+import { Badge } from "../badge/index.ts";
 import { Button } from "../button/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
 import { Textarea } from "../textarea/index.ts";
-import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewMergeState, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewReviewState, PullRequestViewSlots, PullRequestViewState } from "./types.ts";
+import { checkState, checksSummary as summarizeChecks, mergeLabel, pullNumber, pullRepo, pullState, reviewLabel as reviewText } from "./core.ts";
+import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewSlots } from "./types.ts";
+import type { PullRequestViewStateKey } from "./core.ts";
 
 defineOptions({ name: "PullRequestView" });
 
@@ -30,32 +32,18 @@ const props = withDefaults(defineProps<PullRequestViewProps>(), {
 const emit = defineEmits<PullRequestViewEmits>();
 defineSlots<PullRequestViewSlots>();
 
-const states: Record<"draft" | Exclude<PullRequestViewState, "unknown">, { label: string; tone: BadgeTone; icon: typeof GitPullRequest }> = {
-  draft: { label: "Draft", tone: "neutral", icon: GitPullRequestDraft },
-  open: { label: "Open", tone: "success", icon: GitPullRequest },
-  merged: { label: "Merged", tone: "info", icon: GitMerge },
-  closed: { label: "Closed", tone: "error", icon: GitPullRequestClosed },
+const stateIcons: Record<PullRequestViewStateKey, typeof GitPullRequest> = {
+  draft: GitPullRequestDraft,
+  open: GitPullRequest,
+  merged: GitMerge,
+  closed: GitPullRequestClosed,
 };
-const checkStates: Record<PullRequestViewCheckState, { label: string; icon: typeof CircleCheck }> = {
-  success: { label: "Passed", icon: CircleCheck },
-  failure: { label: "Failed", icon: CircleX },
-  pending: { label: "Running", icon: CircleDot },
-  neutral: { label: "Skipped", icon: CircleMinus },
-  unknown: { label: "Unknown", icon: CircleDashed },
-};
-const reviewStates: Record<PullRequestViewReviewState, string> = {
-  approved: "Approved",
-  changes_requested: "Changes requested",
-  commented: "Commented",
-  pending: "Waiting",
-  dismissed: "Dismissed",
-  unknown: "",
-};
-const mergeStates: Record<PullRequestViewMergeState, string> = {
-  clean: "Ready to merge",
-  conflicts: "Has conflicts",
-  blocked: "Merging is blocked",
-  behind: "Behind the base branch",
+const checkIcons: Record<PullRequestViewCheckState, typeof CircleCheck> = {
+  success: CircleCheck,
+  failure: CircleX,
+  pending: CircleDot,
+  neutral: CircleMinus,
+  unknown: CircleDashed,
 };
 
 const titleId = useId();
@@ -78,30 +66,15 @@ function send(event: PullRequestViewReviewEvent) {
   if (props.summary === undefined) localSummary.value = "";
 }
 
-const state = computed(() => {
-  if (!props.pull || props.pull.state === "unknown") return undefined;
-  return states[props.pull.isDraft && props.pull.state === "open" ? "draft" : props.pull.state];
-});
-const repo = computed(() => props.pull?.ref.repo && `${props.pull.ref.repo.owner}/${props.pull.ref.repo.name}`);
-const number = computed(() => props.pull && (props.pull.ref.displayNumber ?? props.pull.ref.number));
+const state = computed(() => pullState(props.pull));
+const repo = computed(() => props.pull && pullRepo(props.pull));
+const number = computed(() => props.pull && pullNumber(props.pull));
 const files = computed(() => props.pull?.stats?.changedFileCount);
+const merge = computed(() => props.mergeState && mergeLabel(props.mergeState));
 
-const count = (total: number) => `${total} ${total === 1 ? "check" : "checks"}`;
 const checksSummary = computed(() => {
-  const list = props.checks ?? [];
-  const failed = list.filter(check => check.state === "failure").length;
-  const fromList = list.length
-    ? { state: failed ? "failure" as const : list.some(check => check.state === "pending") ? "pending" as const : "success" as const, total: list.length, failed }
-    : undefined;
-  const summary = props.pull?.checks ?? fromList;
-  if (!summary) return undefined;
-  const label = {
-    failure: summary.failed && summary.total ? `${summary.failed} of ${count(summary.total)} failed` : "Checks failed",
-    pending: "Checks are running",
-    success: summary.total ? `${count(summary.total)} passed` : "Checks passed",
-    unknown: "Checks have no state yet",
-  }[summary.state];
-  return { ...summary, label, icon: checkStates[summary.state].icon };
+  const summary = summarizeChecks(props.pull, props.checks);
+  return summary && { ...summary, icon: checkIcons[summary.state] };
 });
 
 const checksOpen = ref(false);
@@ -159,15 +132,15 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
             >#{{ number }}<ExternalLink aria-hidden="true" /></a>
             <span v-else data-slot="pull-request-view-number">#{{ number }}</span>
             <span v-if="state" data-slot="pull-request-view-state">
-              <Badge size="sm" :tone="state.tone"><template #icon><component :is="state.icon" aria-hidden="true" /></template>{{ state.label }}</Badge>
+              <Badge size="sm" :tone="state.tone"><template #icon><component :is="stateIcons[state.key]" aria-hidden="true" /></template>{{ state.label }}</Badge>
             </span>
           </div>
           <h2 :id="titleId" data-slot="pull-request-view-title">{{ pull.title }}</h2>
-          <p v-if="pull.author" data-slot="pull-request-view-author">
+          <div v-if="pull.author" data-slot="pull-request-view-author">
             <Avatar size="xs" :src="pull.author.avatarUrl" :fallback="initials(pull.author.name ?? pull.author.login)" aria-hidden="true" />
             <span data-slot="pull-request-view-author-name">{{ pull.author.name ?? pull.author.login }}</span>
             <span v-if="pull.updatedAt" data-slot="pull-request-view-updated">updated <RelativeTime :at="pull.updatedAt" /></span>
-          </p>
+          </div>
           <div v-if="pull.branches || files !== undefined" data-slot="pull-request-view-refs">
             <span v-if="pull.branches" data-slot="pull-request-view-branches" role="group" :aria-label="`${pull.branches.head.ref} into ${pull.branches.base.ref}`">
               <span data-slot="pull-request-view-branch">{{ pull.branches.base.ref }}</span>
@@ -210,10 +183,10 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
           <div v-if="checks?.length" :id="checksId" data-slot="pull-request-view-checks-list" :hidden="!checksOpen">
             <ul v-if="checksOpen">
               <li v-for="(check, index) in shownChecks" :key="`${index}:${check.name}`" data-slot="pull-request-view-check">
-                <component :is="checkStates[check.state].icon" data-slot="pull-request-view-check-icon" :data-check="check.state" aria-hidden="true" />
+                <component :is="checkIcons[checkState(check.state).key]" data-slot="pull-request-view-check-icon" :data-check="check.state" aria-hidden="true" />
                 <a v-if="check.url" data-slot="pull-request-view-check-name" :href="check.url" target="_blank" rel="noopener">{{ check.name }}</a>
                 <span v-else data-slot="pull-request-view-check-name">{{ check.name }}</span>
-                <span data-slot="pull-request-view-check-state">{{ checkStates[check.state].label }}</span>
+                <span data-slot="pull-request-view-check-state">{{ checkState(check.state).label }}</span>
               </li>
             </ul>
             <button v-if="checksOpen && hiddenChecks > 0" type="button" data-slot="pull-request-view-checks-more" @click="allChecks = !allChecks">
@@ -226,7 +199,7 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
           <slot name="description" />
         </div>
 
-        <dl v-if="pull.reviewers?.length || pull.labels?.length || mergeState" data-slot="pull-request-view-meta">
+        <dl v-if="pull.reviewers?.length || pull.labels?.length || merge" data-slot="pull-request-view-meta">
           <div v-if="pull.reviewers?.length" data-slot="pull-request-view-reviewers">
             <dt><Users aria-hidden="true" />Reviewers</dt>
             <dd>
@@ -234,7 +207,7 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
                 <li v-for="reviewer in pull.reviewers" :key="reviewer.actor.login" data-slot="pull-request-view-reviewer" :data-review="reviewer.state">
                   <Avatar size="xs" :src="reviewer.actor.avatarUrl" :fallback="initials(reviewer.actor.name ?? reviewer.actor.login)" aria-hidden="true" />
                   <span data-slot="pull-request-view-reviewer-name">{{ reviewer.actor.name ?? reviewer.actor.login }}</span>
-                  <span v-if="reviewStates[reviewer.state]" data-slot="pull-request-view-reviewer-state">{{ reviewStates[reviewer.state] }}</span>
+                  <span v-if="reviewText(reviewer.state)" data-slot="pull-request-view-reviewer-state">{{ reviewText(reviewer.state) }}</span>
                 </li>
               </ul>
             </dd>
@@ -253,9 +226,9 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
               </ul>
             </dd>
           </div>
-          <div v-if="mergeState" data-slot="pull-request-view-merge" :data-merge="mergeState">
+          <div v-if="merge" data-slot="pull-request-view-merge" :data-merge="mergeState">
             <dt><GitMerge aria-hidden="true" />Merge</dt>
-            <dd>{{ mergeStates[mergeState] }}</dd>
+            <dd>{{ merge }}</dd>
           </div>
         </dl>
       </template>
