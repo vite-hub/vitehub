@@ -2,7 +2,7 @@ import { emulate } from "@vite-hub/gateways"
 import { aiGatewayLanguageModel } from "@vite-hub/gateways/internal"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readHostEnv } from "@vite-hub/channels/server/internal"
 
 import type { AiGatewayLanguageModelRoute } from "@vite-hub/gateways/internal"
