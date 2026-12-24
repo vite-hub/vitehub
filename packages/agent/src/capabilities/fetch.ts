@@ -119,7 +119,7 @@ function createFetchTool(name: string, options: FetchCapabilityToolOptions): Age
       })
       if (context) responseStatusByCall.set(context, result.status)
       return options.transform
-        ? await options.transform(result.data as never, parsedInput as never)
+        ? await options.transform(result.data, parsedInput)
         : result.data
     },
   })
