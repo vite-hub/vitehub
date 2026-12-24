@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
@@ -21,15 +21,11 @@ export const paymentsRoute = "/_vitehub/payments"
 
 const entryNames = ["payments.ts", "payments.mts", "payments.js", "payments.mjs"]
 
-/** The first `<serverDir>/payments.ts` of the app. */
+/** The `<serverDir>/payments.ts` of the app. Two such files are an error. */
 export function findPaymentsEntry(projectRoot: string, serverDirs: readonly string[] = ["server"]): string | undefined {
-  for (const directory of serverDirs) {
-    for (const name of entryNames) {
-      const file = resolve(projectRoot, directory, name)
-      if (existsSync(file)) return file
-    }
-  }
-  return undefined
+  const files = serverDirs.flatMap(directory => entryNames.map(name => resolve(projectRoot, directory, name))).filter(file => existsSync(file))
+  if (files.length > 1) throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: `two files define the payments: ${files.map(file => relative(projectRoot, file)).join(" and ")}. Keep one server/payments.ts.` })
+  return files[0]
 }
 
 /** Whether the app has `server/payments.ts`. `vite-hub` uses it to turn the Database on. */
@@ -80,16 +76,6 @@ interface PaymentsDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: PaymentsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: (context.serverDirs ?? serverDirs)?.slice() })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Payments in a ViteHub app: `server/payments.ts` that default-exports `definePayments()` gets the route
  * `POST <base>_vitehub/payments/webhook`, and its orders go to the `vitehub_payments` table of the default Database.
@@ -112,7 +98,8 @@ export function hubPayments(options: HubPaymentsOptions = {}): Plugin & { vitehu
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         const dirs = context.serverDirs ?? serverDirs
         if (!options.database || !usesPayments({ projectRoot: root, ...(dirs ? { serverDirs: dirs } : {}) })) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "paymentsPostgresSchema" : "paymentsSchema", module: imports.database },
           dialect,

@@ -94,7 +94,7 @@ import type {
   WorkspaceSourceInput,
   WorkspaceSourceMaterializationStatus,
 } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 const defaultWorkspaceName = "workspace"
 const colocatedAgentInstructionsPath = "instructions.md"

@@ -51,9 +51,9 @@ Each error has its HTTP status, so `throw error` in a route answers with that st
 
 | Answer | When |
 | --- | --- |
-| 200 | ViteHub applied the event, or the event changes nothing, such as a repeat or an unknown session. |
-| 400 | The signature, the body, or the currency is wrong. |
-| 409 | Another request runs `onPaid` for the order now. Stripe sends the event again later. |
+| 200 | ViteHub applied the event, or the event changes nothing, such as a repeat or an unknown session. A paid session in another currency also gets 200: the order stays open with the reason in `lastError`, and `onPaid` does not run. |
+| 400 | The signature or the body is wrong. |
+| 409 | Another request runs `onPaid` for the order now, or took the order after the 5-minute hold ended. Stripe sends the event again later. |
 | 500 | `onPaid` threw. Stripe sends the event again later. |
 | 503 | The webhook secret is not set. |
 
@@ -63,6 +63,6 @@ Each error has its HTTP status, so `throw error` in a route answers with that st
 | --- | --- | --- |
 | `payments.list` | `vitehub payments list --status paid` | List orders, newest first. |
 | `payments.get` | `vitehub payments get <order>` | Read one order. |
-| `payments.retry` | `vitehub payments retry <order>` | Run `onPaid` again for a paid order that no request holds. |
+| `payments.retry` | `vitehub payments retry <order>` | Run `onPaid` again for a paid order that no request holds. A fulfilled order is returned unchanged. An open, failed, refunded, or held order is an error that says why. |
 
 The MCP server has the same operations as tools.

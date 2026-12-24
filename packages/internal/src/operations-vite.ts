@@ -12,7 +12,7 @@ import type { CollectedOperationContribution } from "./operations.ts"
 import type { AnyOperation, OperationContributionEntry } from "./operation-definition.ts"
 import type { AliasOptions } from "vite"
 
-const owners = new Set(["@vite-hub/analytics/vite", "@vite-hub/kv/vite", "@vite-hub/blob/vite", "@vite-hub/email/vite", "@vite-hub/rate-limit/vite", "@vite-hub/forms/vite", "@vite-hub/search/vite", "@vite-hub/sync/vite"])
+const owners = new Set(["@vite-hub/analytics/vite", "@vite-hub/kv/vite", "@vite-hub/blob/vite", "@vite-hub/email/vite", "@vite-hub/rate-limit/vite", "@vite-hub/forms/vite", "@vite-hub/quotas/vite", "@vite-hub/search/vite", "@vite-hub/sync/vite", "@vite-hub/payments/vite"])
 const discoveryInstalled = Symbol.for("vitehub.operations.dev.discovery")
 
 interface OperationDevServer {

@@ -1,7 +1,7 @@
 import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { quotasDiagnostics } from "./errors.ts"
+import { quotasErrors } from "./errors.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { Result } from "@vite-hub/runtime"
@@ -9,7 +9,7 @@ import type { Quotas, QuotaState, QuotaUsageRow } from "./types.ts"
 
 async function engine(): Promise<Quotas> {
   const installed = (await import("./runtime.ts")).installedQuotas()
-  if (!installed) throw quotasDiagnostics.QUOTAS_NOT_INSTALLED()
+  if (!installed) throw quotasErrors.QUOTAS_NOT_INSTALLED()
   return installed.quotas
 }
 

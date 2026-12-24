@@ -1,3 +1,4 @@
+/* Lists the owner packages that generated imports can use. */
 import type frameworkPackageManifest from "../../package.json"
 
 type FrameworkDependencyName = Extract<keyof typeof frameworkPackageManifest.dependencies | keyof typeof frameworkPackageManifest.peerDependencies, `@vite-hub/${string}`>
@@ -33,8 +34,8 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
   "@vite-hub/payments": true,
-  "@vite-hub/presets": true,
   "@vite-hub/quotas": true,
+  "@vite-hub/presets": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
   "@vite-hub/realtime": true,

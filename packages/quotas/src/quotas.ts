@@ -6,24 +6,27 @@
  *   advisory lock on the subject, and never joins a transaction of the caller.
  * - A count also deletes the older windows of the same subject and meter, so each counter keeps one row. A late commit
  *   into an old window deletes only the windows before it.
- * - A commit adds literal amounts to the counter rows and deletes the hold. It does not read the hold row, so a hold
- *   that expired, or that a reserve deleted, still counts. Expiry ends only the guarantee.
+ * - A commit adds literal amounts to the counter rows and deletes the hold. Before the hold expires, it counts only
+ *   while the hold row exists, so a second run of the same statements, or a commit after the user was deleted, counts
+ *   nothing. A commit after expiry counts without the row: expiry ends only the guarantee. The commit first updates the
+ *   hold row, so on Postgres a batch and a commit of one hold at the same time wait for each other.
  * - A `when` condition becomes an insert that the `vitehub_quota_holds_when` CHECK refuses, so the whole batch rolls
  *   back. The same batch deletes the inserted row when the condition is true.
- * - A stock meter counts only in pending holds. After the commit, the rows of the app are the truth.
+ * - A stock meter counts only in pending holds. After the commit, the rows of the app are the truth. A `per` meter counts
+ *   only the pending holds that were created in its current window, because their commit counts in that window.
  */
 import { is, sql } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
-import { quotasAborted, quotasBusy, quotasExceeded, quotasFailed, quotasInvalid, quotasSettled } from "./errors.ts"
-import { windowEnd, windowOf } from "./windows.ts"
+import { quotasErrors, quotasExceeded, quotasFailed, quotasInvalid } from "./errors.ts"
+import { windowEnd, windowOf, windowStart } from "./windows.ts"
 
 import type { AnyRelations, SQL } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { Result, ResultError } from "@vite-hub/runtime"
-import type { QuotaAmounts, QuotaHold, QuotaMeter, QuotaPeriod, Quotas, QuotasDefinition, QuotaState, QuotaStatement } from "./types.ts"
+import type { QuotaHold, QuotaMeter, QuotaPeriod, Quotas, QuotasDefinition, QuotaState, QuotaStatement } from "./types.ts"
 
 interface SqliteBatch {
   batch(statements: readonly BatchItem<"sqlite">[]): Promise<readonly unknown[]>
@@ -43,6 +46,7 @@ export interface CreateQuotasOptions {
 export const quotaHoldTtlMs = 15 * 60 * 1000
 
 type Rows = Record<string, unknown>[]
+type Amounts = Record<string, number>
 
 function rowsOf(result: unknown): Rows {
   const rows: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "rows")
@@ -58,7 +62,7 @@ function errorText(error: unknown): string {
 
 /** The `QUOTAS_ABORTED` error when `error` comes from a false `when` condition. */
 export function abortedBy(error: unknown): ResultError<"QUOTAS_ABORTED"> | undefined {
-  return /vitehub_quota_holds_when/.test(errorText(error)) ? quotasAborted(error) : undefined
+  return /vitehub_quota_holds_when/.test(errorText(error)) ? quotasErrors.QUOTAS_ABORTED({ cause: error }) : undefined
 }
 
 function periodOf(meter: QuotaMeter | undefined): QuotaPeriod | undefined {
@@ -74,8 +78,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return Object.hasOwn(meters, name) ? meters[name] : undefined
   }
 
-  function adapter() {
-    const db = connect()
+  function adapter(db: QuotasDatabase = connect()) {
     if (is(db, PgAsyncDatabase)) {
       const pg = db
       return {
@@ -116,14 +119,22 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     }
   }
 
-  function check(amounts: QuotaAmounts, allowed: (meter: string) => string | undefined): ResultError | undefined {
-    if (!amounts || typeof amounts !== "object") return quotasInvalid("The amounts must be an object, such as `{ publishes: 1 }`.")
+  /** A copy of valid amounts, so a change of the caller's object after the call changes nothing. */
+  function check(amounts: unknown, allowed: (meter: string) => string | undefined): Result<Amounts> {
+    if (!amounts || typeof amounts !== "object") return [quotasInvalid("The amounts must be an object, such as `{ publishes: 1 }`."), undefined]
+    const copy: Amounts = {}
     for (const [name, amount] of Object.entries(amounts)) {
       const issue = allowed(name)
-      if (issue) return quotasInvalid(issue)
-      if (!Number.isSafeInteger(amount) || amount < 0) return quotasInvalid(`The amount of \`${name}\` is ${JSON.stringify(amount)}. Use a whole number of 0 or more.`)
+      if (issue) return [quotasInvalid(issue), undefined]
+      if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0) return [quotasInvalid(`The amount of \`${name}\` is ${JSON.stringify(amount)}. Use a whole number of 0 or more.`), undefined]
+      copy[name] = amount
     }
-    return undefined
+    return [undefined, copy]
+  }
+
+  function checkSubject(subject: unknown): ResultError | undefined {
+    if (typeof subject === "string" && subject !== "") return undefined
+    return quotasInvalid(`The subject is ${subject === "" ? "an empty string" : typeof subject}. Pass the id of the user or team, such as \`user.id\`, so that each subject has its own counters.`)
   }
 
   const defined = (name: string) => Object.hasOwn(meters, name) ? undefined : `No meter is named \`${name}\`.`
@@ -132,13 +143,15 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     const [error, plan] = await attempt("read the plan", async () => await definition.plan(subject))
     if (error) return [error, undefined]
     const limits = Object.hasOwn(definition.plans, plan) ? definition.plans[plan] : undefined
-    if (!limits) return [quotasInvalid(`\`plan()\` returned ${JSON.stringify(plan)}, but \`plans\` has no plan with that name.`), undefined]
+    if (!limits) return [quotasErrors.QUOTAS_PLAN_UNKNOWN({ plan: String(plan) }), undefined]
     return [undefined, { plan, limits }]
   }
 
   function pending(postgres: boolean, subject: string, meter: string, now: number): SQL {
     const amount = postgres ? sql`(amounts::jsonb ->> ${meter})::bigint` : sql`json_extract(amounts, ${`$.${meter}`})`
-    return sql`(SELECT coalesce(sum(${amount}), 0) FROM vitehub_quota_holds WHERE subject = ${subject} AND expires_at > ${now})`
+    const period = periodOf(meterFor(meter))
+    const window = period ? sql` AND created_at >= ${windowStart(period, now)}` : sql``
+    return sql`(SELECT coalesce(sum(${amount}), 0) FROM vitehub_quota_holds WHERE subject = ${subject} AND expires_at > ${now}${window})`
   }
 
   function used(postgres: boolean, subject: string, name: string, now: number): SQL {
@@ -157,13 +170,17 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return Object.fromEntries(names.map((name, index) => [name, Number(row?.[`m${index}`] ?? 0)]))
   }
 
-  function countQueries(subject: string, amounts: QuotaAmounts, time: number): SQL[] {
+  /** With `hold`, the count needs the row of that hold, for a hold that has not expired. */
+  function countQueries(subject: string, amounts: Amounts, time: number, hold?: string): SQL[] {
     return Object.entries(amounts).flatMap(([name, amount]) => {
       const period = periodOf(meterFor(name))
       if (!period || amount === 0) return []
       const window = windowOf(period, time)
+      const values = hold === undefined
+        ? sql`VALUES (${subject}, ${name}, ${window}, ${amount})`
+        : sql`SELECT ${subject}, ${name}, ${window}, ${amount} WHERE EXISTS (SELECT 1 FROM vitehub_quota_holds WHERE id = ${hold})`
       return [
-        sql`INSERT INTO vitehub_quota_usage (subject, meter, "window", used) VALUES (${subject}, ${name}, ${window}, ${amount}) ON CONFLICT (subject, meter, "window") DO UPDATE SET used = vitehub_quota_usage.used + excluded.used`,
+        sql`INSERT INTO vitehub_quota_usage (subject, meter, "window", used) ${values} ON CONFLICT (subject, meter, "window") DO UPDATE SET used = vitehub_quota_usage.used + excluded.used`,
         sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject} AND meter = ${name} AND "window" < ${window}`,
       ]
     })
@@ -175,12 +192,14 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return quotasExceeded({ meter: name, used: value, limit, requested, resetAt, ...(resetAt ? { retryAfter: Math.max(1, Math.ceil((resetAt.getTime() - now) / 1000)) } : {}) })
   }
 
-  function createHold(subject: string, amounts: QuotaAmounts, id: string, createdAt: number): QuotaHold {
+  function createHold(subject: string, amounts: Readonly<Amounts>, id: string, createdAt: number): QuotaHold {
     let state: "pending" | "committing" | "committed" | "released" = "pending"
+    const expiresAt = createdAt + quotaHoldTtlMs
     const remove = sql`DELETE FROM vitehub_quota_holds WHERE id IN (${id}, ${`${id}:when`})`
-    const queries = (counted: QuotaAmounts, when?: SQL) => [
+    const queries = (counted: Amounts, when?: SQL) => [
       ...when ? [sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) VALUES (${`${id}:when`}, ${subject}, NULL, '{}', ${createdAt}, CASE WHEN (${when}) THEN 0 ELSE -1 END)`] : [],
-      ...countQueries(subject, counted, createdAt),
+      sql`UPDATE vitehub_quota_holds SET expires_at = expires_at WHERE id = ${id}`,
+      ...countQueries(subject, counted, createdAt, Date.now() < expiresAt ? id : undefined),
       remove,
     ]
     const release = async () => {
@@ -193,22 +212,23 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       subject,
       amounts,
       createdAt,
-      expiresAt: createdAt + quotaHoldTtlMs,
+      expiresAt,
       statements(statementOptions = {}) {
-        if (state !== "pending") throw quotasSettled(id)
-        const db = adapter()
-        const statements = queries(amounts, statementOptions.when).map(query => db.statement(query))
-        const last = statements.at(-1)!
-        if (options.afterBatchCommit) options.afterBatchCommit(last, () => { state = "committed" })
+        if (state !== "pending") throw quotasErrors.QUOTAS_HOLD_SETTLED({ id })
+        const { transaction, when } = statementOptions
+        // SAFETY: a transaction of the app's Drizzle Database has the same query builders as the Database.
+        const db = adapter(transaction as QuotasDatabase | undefined)
+        const statements = queries(amounts, when).map(query => db.statement(query))
+        if (!transaction && options.afterBatchCommit) options.afterBatchCommit(statements.at(-1)!, () => { state = "committed" })
         // SAFETY: the generated `.vitehub/quotas.d.ts` sets `QuotasDialect` to the dialect of the app's Database, which built them.
         return statements as QuotaStatement[]
       },
       async commit(actual) {
-        if (state !== "pending") return [quotasSettled(id), undefined]
-        const issue = actual && check(actual, name => Object.hasOwn(amounts, name) ? undefined : `\`actual\` has \`${name}\`, but the hold did not reserve it.`)
+        if (state !== "pending") return [quotasErrors.QUOTAS_HOLD_SETTLED({ id }), undefined]
+        const [issue, counted] = actual === undefined ? [undefined, {}] : check(actual, name => Object.hasOwn(amounts, name) ? undefined : `\`actual\` has \`${name}\`, but the hold did not reserve it.`)
         if (issue) return [issue, undefined]
         state = "committing"
-        const result = await attempt("commit a hold", () => adapter().run(queries({ ...amounts, ...actual })))
+        const result = await attempt("commit a hold", () => adapter().run(queries({ ...amounts, ...counted })))
         state = result[0] ? "pending" : "committed"
         return result
       },
@@ -225,9 +245,11 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   }
 
   return {
-    async reserve(subject, amounts, reserveOptions = {}) {
-      const issue = check(amounts, defined)
+    async reserve(subject, input, reserveOptions = {}) {
+      const [issue, amounts] = check(input, defined)
       if (issue) return [issue, undefined]
+      const subjectIssue = checkSubject(subject)
+      if (subjectIssue) return [subjectIssue, undefined]
       const { key } = reserveOptions
       const [planError, planned] = await planOf(subject)
       if (planError) return [planError, undefined]
@@ -246,14 +268,14 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
           ])
           if (!rows.length && key !== undefined) {
             const [existing] = await db.rows(sql`SELECT id FROM vitehub_quota_holds WHERE subject = ${subject} AND key = ${key} AND expires_at > ${now}`)
-            if (existing) return [quotasBusy(key), undefined]
+            if (existing) return [quotasErrors.QUOTAS_BUSY({ key }), undefined]
           }
         }
         catch (error) {
-          if (key !== undefined && /vitehub_quota_holds_key|vitehub_quota_holds\.key/.test(errorText(error))) return [quotasBusy(key), undefined]
+          if (key !== undefined && /vitehub_quota_holds_key|vitehub_quota_holds\.key/.test(errorText(error))) return [quotasErrors.QUOTAS_BUSY({ key }), undefined]
           return [quotasFailed("reserve", error), undefined]
         }
-        if (rows.length) return [undefined, createHold(subject, amounts, id, now)]
+        if (rows.length) return [undefined, createHold(subject, Object.freeze(amounts), id, now)]
         const names = Object.keys(amounts).filter(name => (amounts[name] ?? 0) > 0 && limits[name] !== null)
         const [error, values] = await attempt("read the usage", () => readUsed(subject, names, now))
         if (error) return [error, undefined]
@@ -262,12 +284,16 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       }
       return [quotasFailed("reserve", new Error("The usage changed during the reserve.")), undefined]
     },
-    async record(subject, amounts) {
-      const issue = check(amounts, name => defined(name) ?? (periodOf(meterFor(name)) ? undefined : `\`${name}\` is a stock meter. The rows of the app hold its value, so \`record()\` cannot count it.`))
+    async record(subject, input) {
+      const [issue, amounts] = check(input, name => defined(name) ?? (periodOf(meterFor(name)) ? undefined : `\`${name}\` is a stock meter. The rows of the app hold its value, so \`record()\` cannot count it.`))
       if (issue) return [issue, undefined]
+      const subjectIssue = checkSubject(subject)
+      if (subjectIssue) return [subjectIssue, undefined]
       return await attempt("record usage", () => adapter().run(countQueries(subject, amounts, Date.now())))
     },
     async read(subject) {
+      const subjectIssue = checkSubject(subject)
+      if (subjectIssue) return [subjectIssue, undefined]
       const [planError, planned] = await planOf(subject)
       if (planError) return [planError, undefined]
       const { plan, limits } = planned
@@ -297,6 +323,8 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) })))
     },
     async reset(subject, meter) {
+      const subjectIssue = checkSubject(subject)
+      if (subjectIssue) return [subjectIssue, undefined]
       const period = periodOf(meterFor(meter))
       if (!period) return [quotasInvalid(defined(meter) ?? `\`${meter}\` is a stock meter. Remove the rows of the app to lower it.`), undefined]
       return await attempt("reset a meter", () => adapter().run([sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject} AND meter = ${meter} AND "window" = ${windowOf(period, Date.now())}`]))

@@ -86,3 +86,5 @@ const retry = definePaymentsOperation<{ order: string }, Payment>({
 })
 
 export const paymentsOperations: readonly AnyOperation[] = [list, get, retry]
+
+export { createStandaloneOperationHandler } from "@vite-hub/internal/operations-dev"

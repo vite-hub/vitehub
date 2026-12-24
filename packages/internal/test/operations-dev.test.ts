@@ -183,6 +183,18 @@ describe("standalone operation installation", () => {
     expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
   })
 
+  it("serves the operations of Quotas without vite-hub", async () => {
+    const root = await tempDir(".operations-install-", import.meta.dirname)
+    const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
+    const module = "@vite-hub/quotas/operations"
+    const config = { root, plugins: [{ name: "@vite-hub/quotas/vite", vitehub: { operations: [{ module }] } }] }
+    await installStandaloneOperationRpc(config, "serve", module)
+    const handler = join(root, ".vitehub/nitro/operations/rpc.mjs")
+    expect(await readFile(handler, "utf8")).toContain(`import { createStandaloneOperationHandler } from ${JSON.stringify(module)}`)
+    const nitro = Reflect.get(config, "nitro") as { handlers: Array<{ handler: string }> }
+    expect(nitro.handlers).toEqual([{ handler, meta: { vitehubOwnAccess: true }, route: "/_vitehub/rpc/**" }])
+  })
+
   it.each(["build", "root-disabled", "console"])("leaves the transport absent when another policy owns it: %s", async (mode) => {
     const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
     const config = { root: "/unused", plugins: mode === "build" ? [] : [{ name: mode === "console" ? "vite-hub/console" : "vite-hub/dependencies" }] }

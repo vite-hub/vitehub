@@ -975,6 +975,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
+    auth: effectiveAuth,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
     flags: definitionFiles.flags,

@@ -37,8 +37,16 @@ export interface QuotasDefinition<TMeters extends Record<string, QuotaMeter> = R
   readonly plan: (subject: string) => TPlan | Promise<TPlan>
 }
 
+type RegisteredMeters = QuotasRegister extends { definition: QuotasDefinition<infer TMeters, string> } ? TMeters : Record<string, QuotaMeter>
+
+/** The name of a meter of `server/quotas.ts`. */
+export type QuotaMeterName = keyof RegisteredMeters & string
+
+/** The name of a `per` meter of `server/quotas.ts`. */
+export type QuotaFlowMeterName = string extends QuotaMeterName ? string : { [K in QuotaMeterName]: RegisteredMeters[K] extends QuotaFlowMeter ? K : never }[QuotaMeterName]
+
 /** An amount for each meter, such as `{ publishes: 1, bytes: 2048 }`. */
-export type QuotaAmounts = Readonly<Record<string, number>>
+export type QuotaAmounts<TMeter extends string = QuotaMeterName> = { readonly [K in TMeter]?: number }
 
 export interface QuotaReserveOptions {
   /**
@@ -54,11 +62,17 @@ export interface QuotaStatementsOptions {
    * Put the statements after your own writes, so that the condition sees them.
    */
   when?: SQL
+  /**
+   * A transaction of the app's Database, such as the `tx` of `db.transaction(async tx => ...)`. The statements then run
+   * on it, so await them in the transaction. The hold stays pending in memory, so keep `await using`: after a commit its
+   * release query finds no row, and after a rollback it removes the hold.
+   */
+  transaction?: object
 }
 
 /**
- * The Database dialect of the app. The generated `.vitehub/quotas.d.ts` fills it, so `hold.statements()` returns
- * statements for the `db.batch([...])` of the app's Database.
+ * The Database dialect and the definition of the app. The generated `.vitehub/quotas.d.ts` fills them, so
+ * `hold.statements()` returns statements for the `db.batch([...])` of the app's Database, and meter names are checked.
  */
 export interface QuotasRegister {}
 
@@ -119,13 +133,13 @@ export interface Quotas {
   /** Keeps the amounts for the subject, or fails with `QUOTAS_EXCEEDED` when a meter would pass its limit. */
   reserve: (subject: string, amounts: QuotaAmounts, options?: QuotaReserveOptions) => Promise<Result<QuotaHold>>
   /** Counts work that is already done. It never refuses. Only `per` meters. */
-  record: (subject: string, amounts: QuotaAmounts) => Promise<Result<void>>
+  record: (subject: string, amounts: QuotaAmounts<QuotaFlowMeterName>) => Promise<Result<void>>
   /** The plan and the state of each meter. */
   read: (subject: string) => Promise<Result<QuotaState>>
   /** The subjects that used the most of a `per` meter in its current window. */
-  list: (options?: { meter?: string, limit?: number }) => Promise<Result<QuotaUsageRow[]>>
+  list: (options?: { meter?: QuotaFlowMeterName, limit?: number }) => Promise<Result<QuotaUsageRow[]>>
   /** Sets a `per` meter of the subject to 0 for the current window. */
-  reset: (subject: string, meter: string) => Promise<Result<void>>
+  reset: (subject: string, meter: QuotaFlowMeterName) => Promise<Result<void>>
   /** The `QUOTAS_ABORTED` error when a batch failed because a `when` condition was false, else `undefined`. */
   aborted: (error: unknown) => ResultError<"QUOTAS_ABORTED"> | undefined
 }
