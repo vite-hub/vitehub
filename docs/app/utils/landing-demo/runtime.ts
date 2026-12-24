@@ -8,6 +8,7 @@ export const MAX_DEMO_TABS = 3;
 
 const landingDemoLoaders = {
   agents: () => import("./specs/agents"),
+  analytics: () => import("./specs/analytics"),
   auth: () => import("./specs/auth"),
   blob: () => import("./specs/blob"),
   browser: () => import("./specs/browser"),
