@@ -1,6 +1,6 @@
 ---
 title: Search limits and errors
-description: Which words a query finds, what a rebuild does during writes, and how to handle errors.
+description: Which words a query finds, Database limits, what a rebuild does during writes, and how to handle errors.
 navigation.title: Limits and errors
 navigation.order: 6
 icon: i-lucide-circle-alert
@@ -8,22 +8,22 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-- Search matches the start of words, not the middle. `edi` finds "editor", `ditor` does not.
-- Only the last word of a query can be the start of a word. The other words must be whole words.
-- Symbols do not count, and a query uses its first ten words. A query without letters or digits gives no rows.
-- There is no stemming and no synonyms: `post` finds "posts" as the start of a word, but `posts` does not find "post".
-- Case and the accents of Latin letters do not count. In other scripts, such as Cyrillic, Greek, Japanese, Hindi, and Arabic, the marks are part of the word.
-- An index has at most four fields. On Postgres, a word longer than 500 characters is not indexed. SQLite indexes it, so only SQLite finds it by its start.
-- On Postgres, a `tsvector` holds at most 1,048,575 bytes. Each different word costs its UTF-8 bytes and 3 bytes more, and each place of a word costs 2 bytes, for at most 256 places of one word. `put()` indexes the words of an entry in order until this limit, so the row saves and the later words of a very long text are not found. The snippet reads the first 100,000 characters of each field.
-- On D1, a [table row holds at most 2,000,000 bytes](https://developers.cloudflare.com/d1/platform/limits/). The index keeps the fields of an entry in one row, so a larger text fails the app's batch. Text that is in your D1 table already fits. If you keep the text in another place, such as Blob, give `put()` only its start, for example the first 100,000 characters of each field. SQLite and libSQL allow 1,000,000,000 bytes by default.
-- On D1, a Worker invocation can send [at most 1,000 queries on Workers Free and 10,000 on Workers Paid](https://developers.cloudflare.com/d1/platform/limits/). A `db.batch()` counts as one query, and each query or batch can run for at most 30 seconds. So one rebuild call reads at most five pages of 200 rows, or removes at most 2,500 old entries, and then returns `next`. For each page, it sends your `rows()` query, one read of the index, and one batch, and it reads `rows()` once more when a text changed. The CLI and the Console call again with `next` until the rebuild is done, so the size of the table does not count.
-- SQLite and Postgres can fold the case of a few letters differently, such as Cherokee and Georgian Mtavruli capitals, because the Unicode tables of FTS5 are older. For the same reason, FTS5 reads some newer characters, such as the emoji 🧑, as part of a word: on SQLite, `hello🧑world` is one word, so `world` does not find it. On Postgres, it is two words.
-- `score` compares rows of one query. Do not compare scores of two queries, or of SQLite and Postgres. On SQLite, a row with a word many times in its last field can come before a row with the word once in its first field. On Postgres, the first field wins.
-- A row that the app deletes during a rebuild, after the rebuild read its page, can stay in the index until the next rebuild. Your query joins the index to your table, so the row does not come back.
-- On Postgres, a row that the app writes in a transaction that starts before a rebuild and ends after the rebuild read its page can lose its entry. The next rebuild adds it again.
+- Search matches the start of words, not the middle (`edi` finds "editor", `ditor` does not). Only the last query word is a prefix; earlier words must match whole words.
+- Symbols split words and do not count. A query uses its first ten words, and a query without letters or digits gives no rows.
+- There is no stemming and no synonyms: `post` finds "posts", but `posts` does not find "post".
+- Case and Latin accents do not count. In other scripts (such as Cyrillic, Greek, Japanese, Hindi, and Arabic), marks stay part of the word.
+- An index has at most four fields. On Postgres, words longer than 500 characters are not indexed; SQLite indexes them, so only SQLite finds them by prefix.
+- On Postgres, a `tsvector` holds at most 1,048,575 bytes (each distinct word costs its UTF-8 bytes plus 3, and each position costs 2 bytes, up to 256 positions per word). `put()` stops indexing words past this limit so the row still saves. The snippet reads the first 100,000 characters of each field, taking the first field that has all the words, else the first that has one of them.
+- On D1, a [table row holds at most 2,000,000 bytes](https://developers.cloudflare.com/d1/platform/limits/). The index stores all fields of an entry in one row, so larger text fails the batch (for external text such as Blob, pass only its start, such as the first 100,000 characters per field). SQLite and libSQL allow 1,000,000,000 bytes by default.
+- On D1, a Worker invocation allows [1,000 queries on Workers Free and 10,000 on Workers Paid by default](https://developers.cloudflare.com/d1/platform/limits/) (a `db.batch()` counts as one query, with a 30-second limit per query). Because [rebuilds](/docs/search/configure#rebuild-an-index) run in bounded calls, tables of any size rebuild within that limit.
+- SQLite FTS5 uses older Unicode tables than Postgres, so a few letters fold case differently (such as Cherokee and Georgian Mtavruli capitals) and some newer characters (such as 🧑) act as word characters (`hello🧑world` is one word on SQLite and two on Postgres).
+- Compare `score` only within one query and one Database engine. On SQLite, repeated matches in a later field can outrank one match in the first field; on Postgres, the first field wins.
+- A row deleted during a rebuild after its page was read can stay in the index until the next rebuild, but your join excludes it. On Postgres, a row written in a transaction that starts before a rebuild and commits after its page was read can miss the index until the next rebuild.
 
 ## Handle errors
 
-`put()`, `remove()`, and `match()` build statements and throw when their input is wrong. The Database errors come from your own `db.batch()` and query. The operations return `[error, data]`. Errors in `server/search/` stop the build.
+`put()`, `remove()`, and `match()` build statements and throw on invalid input. Database errors come from your own `db.batch()` and query. Operations return `[error, data]`. Invalid files in `server/search/` stop the build.
 
-See [Search diagnostics](/docs/search/diagnostics) for causes and fixes.
+## Diagnostics
+
+See [Search diagnostics](/docs/search/diagnostics) for each error code and how to fix it.

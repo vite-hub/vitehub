@@ -1,6 +1,6 @@
 # @vite-hub/search
 
-`@vite-hub/search` adds full-text search over the rows of the app's own Database tables. Each index is one `defineSearch()` file. Its text changes in the same batch as the row, and a Drizzle subquery keeps the app's access rule in the same query. See the [Search docs](https://vitehub.dev/docs/search) for ViteHub app setup and guides.
+`@vite-hub/search` adds full-text search over the rows of the app's own Database tables. Each index is one `defineSearch()` file. Its text changes in the same batch as the row, and a Drizzle subquery keeps the app's access rule in the same query. In a ViteHub app, run `vitehub add search` to install the packages and create `server/search/posts.ts`. See the [Search docs](https://vitehub.dev/docs/search) for app setup and guides.
 
 ## Exports
 
@@ -48,4 +48,4 @@ const rows = await db.select({ title: schema.posts.title, snippet: match.snippet
   .orderBy(desc(match.score))
 ```
 
-Search matches the start of words, not the middle. The last word of a query can be the start of a word. Case and the accents of Latin letters do not count. SQLite, libSQL, and D1 use FTS5. Postgres uses `tsvector`.
+`put()` writes all fields of the entry, so leaving out a field or passing `null` clears its old text. Search matches the start of words, not the middle. The last word of a query can be the start of a word. Case and the accents of Latin letters do not count. SQLite, libSQL, and D1 use FTS5. Postgres uses `tsvector`.
