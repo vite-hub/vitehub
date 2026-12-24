@@ -15,12 +15,17 @@ test("Export HTML saves a styled, offline copy of the current Console page", asy
     await table.waitFor()
     const rows = await table.innerText()
     const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-    await page.locator(".vitehub-console").evaluate(root => {
+    await page.locator(".vitehub-console").evaluate(async root => {
       root.insertAdjacentHTML("beforeend", `<input type="password" value="private-password">
         <span class="max-sm:hidden">Desktop status</span><span class="sm:hidden">private-mobile</span>
+        <div data-export-omit data-slot="prompt-input-attachments">
+          <img alt="private-upload.gif" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+          <span>private-upload.gif</span>
+        </div>
         <textarea>private-draft</textarea><span hidden>private-hidden</span>
         <a href="/?token=private-token" onclick="alert(1)">Café ✓</a>
         <script type="application/json">"private-state"</script>`)
+      await root.querySelector('[data-slot="prompt-input-attachments"] img').decode()
     })
     await page.getByLabel("Preferences", { exact: true }).click()
     const pending = page.waitForEvent("download")
@@ -29,7 +34,7 @@ test("Export HTML saves a styled, offline copy of the current Console page", asy
     assert.equal(download.suggestedFilename(), "vitehub-console.html")
     const path = `${await download.path()}.html`
     await download.saveAs(path)
-    assert.doesNotMatch(await readFile(path, "utf8"), /private-(mobile|password|draft|hidden|token|state)/)
+    assert.doesNotMatch(await readFile(path, "utf8"), /R0lGODlhAQABAIAAAAAAAP|private-(upload|mobile|password|draft|hidden|token|state)/)
     const offline = await browser.newPage({ offline: true, colorScheme: "light" })
     const requests = []
     offline.on("request", request => {
