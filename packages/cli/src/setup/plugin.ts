@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve, sep } from "node:path"
 import { parseArgs, types } from "node:util"
 
 import { resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
-import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
+import { optionalSkillFieldProblem, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
@@ -61,11 +61,12 @@ function skillProblem(folder: string, markdown: string): string | undefined {
   catch {
     return "The frontmatter is not YAML."
   }
-  const { description, name } = isPlainRecord(fields) ? fields : {}
+  const record: Record<string, unknown> = isPlainRecord(fields) ? fields : {}
+  const { description, name } = record
   if (typeof name !== "string" || name.length > 64 || !skillNamePattern.test(name)) return "The frontmatter needs a `name` of lowercase letters, digits, and single hyphens, at most 64 characters."
   if (name !== folder) return `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.`
   if (typeof description !== "string" || !description.trim() || description.length > 1024) return "The frontmatter needs a `description` of 1 to 1024 characters."
-  return undefined
+  return optionalSkillFieldProblem(record)
 }
 
 /**

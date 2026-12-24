@@ -28,8 +28,8 @@ it.each(["L", "x"])("rejects a %s header without a following entry", async (type
   }
 })
 
-it("normalizes dot segments before stripping the shared archive wrapper", () => {
-  const files = ["./package/plugin.json", "./package/skills/a/SKILL.md"].map(path => ({ path, bytes: new Uint8Array(), mode: 0o644 }))
+it("normalizes dot segments before and after stripping the shared archive wrapper", () => {
+  const files = ["./package/./plugin.json", "./package/skills/a/SKILL.md"].map(path => ({ path, bytes: new Uint8Array(), mode: 0o644 }))
   expect(unwrapTarFiles(files).map(file => file.path)).toEqual(["plugin.json", "skills/a/SKILL.md"])
 })
 

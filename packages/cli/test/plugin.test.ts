@@ -96,6 +96,17 @@ describe("vitehub plugin emit", () => {
 })
 
 describe("vitehub plugin validate", () => {
+  it.each(["metadata: { version: 1 }", "compatibility: 1", "allowed-tools: [Read]"])("rejects invalid Skill fields such as %s", async (field) => {
+    const cwd = await createProject()
+    await writePackage(cwd, {
+      "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }),
+      "skills/check/SKILL.md": `---\nname: check\ndescription: Check files.\n${field}\n---\n`,
+    })
+    const run = await runSetup<PluginValidation>(["plugin", "validate", ".", "--json"], cwd)
+    expect(run.exitCode).toBe(1)
+    expect(run.json.reports).toContainEqual(expect.objectContaining({ code: "skills.skill-invalid" }))
+  })
+
   it("normalizes relative hook commands before looking up executables", async () => {
     const cwd = await createProject()
     const files = {
