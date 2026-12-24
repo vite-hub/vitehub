@@ -345,6 +345,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-logs",
   },
   {
+    id: "analytics",
+    name: "Analytics",
+    description: "Page views and events",
+    text: "Count visits and app events",
+    to: "/docs/analytics",
+    icon: "i-vitehub-analytics",
+  },
+  {
     id: "content",
     name: "Content",
     description: "Parse and search",
@@ -417,6 +425,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-channels",
   },
   {
+    id: "web-push",
+    name: "Web Push",
+    description: "Notifications on phones and computers",
+    text: "Notify the devices of a user",
+    to: "/docs/web-push",
+    icon: "i-vitehub-web-push",
+  },
+  {
     id: "email",
     name: "Email",
     description: "Transactional email",
@@ -431,6 +447,14 @@ export const landingPrimitives = [
     text: "Collect and store visitor messages",
     to: "/docs/forms",
     icon: "i-vitehub-forms",
+  },
+  {
+    id: "flags",
+    name: "Flags",
+    description: "Feature flags",
+    text: "Change features with no deploy",
+    to: "/docs/flags",
+    icon: "i-vitehub-flags",
   },
   {
     id: "rate-limit",
@@ -527,10 +551,12 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
-  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
-  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress", "forms"] },
-  { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
-  { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
+  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks"] },
+  { label: "Messages", ids: ["email", "web-push", "channels", "realtime"] },
+  { label: "Users and access", ids: ["auth", "connections", "rate-limit", "compress"] },
+  { label: "Product", ids: ["forms", "flags", "analytics"] },
+  { label: "Agents", ids: ["agent", "gateways", "choices", "mcp", "ui"] },
+  { label: "Content", ids: ["content", "source", "cms", "i18n", "comments"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },
 ];
 

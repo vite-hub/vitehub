@@ -190,6 +190,7 @@ export interface PostgresConnectionConfig {
  * The client of a Postgres Database. Without `driver`, ViteHub uses postgres.js, and a Database with no URL and no PG*
  * variables runs on PGlite in development and in the CLI.
  *
+ * - `supabase` uses postgres.js with `SUPABASE_DB_URL` and no local fallback. Set `connection.url` to override it.
  * - `postgres-js` uses postgres.js with no PGlite fallback. With no URL and no PG* variables, development queries and
  *   `vitehub database migrate` fail with `DATABASE_MISSING_CONNECTION`. It works on Cloudflare, where postgres.js is
  *   the client. `db.$client` is the `sql` function of postgres.js.
@@ -201,7 +202,7 @@ export interface PostgresConnectionConfig {
  * - `pglite` runs the Database on PGlite, a Postgres that runs in the Node process, in `vite dev`, app tests, and
  *   `vitehub database migrate`. It ignores `connection.url` and the PG* variables. A production build fails with it.
  */
-export type PostgresDatabaseDriver = "drizzle-postgres" | "node-postgres" | "pglite" | "postgres-js"
+export type PostgresDatabaseDriver = "drizzle-postgres" | "node-postgres" | "pglite" | "postgres-js" | "supabase"
 
 export interface PostgresDatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -212,7 +213,7 @@ export interface PostgresDatabaseDefinitionOptions<
   dialect: "postgresql"
   /**
    * Without it, a Database that has no URL or PG* variables runs on PGlite in development and in the CLI. With
-   * `postgres-js`, `drizzle-postgres`, or `node-postgres`, it fails with `DATABASE_MISSING_CONNECTION` instead.
+   * `supabase`, `postgres-js`, `drizzle-postgres`, or `node-postgres`, it fails with `DATABASE_MISSING_CONNECTION` instead.
    */
   driver?: PostgresDatabaseDriver
   /**

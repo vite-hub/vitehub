@@ -226,6 +226,20 @@ describe("@vite-hub/source local file sources", () => {
       .rejects.toThrow("glob cwd escapes the source root")
     await expect(glob({ cwd: "workspace/outside", include: "**/*.md" }).getKeys({ rootDir: root }))
       .rejects.toThrow("glob cwd escapes the source root")
+    await expect(glob({ cwd: outside, include: "**/*.md" }).getKeys({ rootDir: root }))
+      .rejects.toMatchObject({ code: "SOURCE_GLOB_CWD_OUTSIDE_ROOT", fix: expect.stringContaining(root) })
+  })
+
+  it("names the glob cwd that does not exist", async () => {
+    const root = await createRoot()
+
+    await expect(glob({ cwd: "docs", include: "**/*.md" }).getKeys({ rootDir: root })).rejects.toMatchObject({
+      code: "SOURCE_GLOB_CWD_MISSING",
+      message: expect.stringContaining(`glob({ cwd: "docs" })`),
+      fix: expect.stringContaining("Create the folder"),
+      docs: "https://vitehub.dev/docs/source/diagnostics/source_glob_cwd_missing",
+      cause: expect.objectContaining({ code: "ENOENT" }),
+    })
   })
 
   it("rejects file provider symlinks that escape the source root", async () => {

@@ -17,8 +17,8 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | Capability | fs | Cloudflare | Vercel | Netlify | S3 | MinIO | GCS | Azure |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `cacheControl` | Yes | Yes | No. No cache header on the object. | No. No cache header on the object. | Yes | Yes | Yes | Yes |
-| `createOnly` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
-| `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
+| `createOnly` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | Yes | Yes |
+| `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | Yes | Yes |
 | `metadata` | Yes | Yes | No. No custom metadata. | Yes | Yes | Yes | Yes | Yes |
 | `multipart` | Yes | Yes | Yes | No. Upload with one `put()`. | Yes | Yes | No. A resumable upload takes chunks in order. | Yes |
 | `nativeRange` | No. Reads the object and slices locally. | Yes | No. Reads the object and slices locally. | No. Reads the object and slices locally. | Yes | Yes | Yes | Yes |

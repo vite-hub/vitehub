@@ -569,6 +569,16 @@ export default {
   })
 
   it.each([
+    { args: ["deplyo"], hint: "Did you mean `deploy`?\n" },
+    { args: ["kv", "list"], hint: "" },
+  ])("names the closest built-in command when vite is not installed ($args)", async ({ args, hint }) => {
+    const stderr = createStream()
+
+    await expect(runViteHubCli({ args, cwd: "/empty", loadConfig: missingVite().loadConfig, stderr, stdout: createStream() })).rejects.toThrow("Cannot find package 'vite'")
+    expect(stderr.output()).toBe(hint)
+  })
+
+  it.each([
     { args: ["cache", "delete", "--yes", "--", "--help"] },
     { args: ["cache", "list", "--prefix", "-h"] },
   ])("does not treat a literal argument as help without Vite ($args)", async ({ args }) => {
@@ -627,12 +637,51 @@ export default {
     expect(help.indexOf("Project:")).toBeLessThan(help.indexOf("Available namespaces:"))
   })
 
+  it("lists the Console account commands after the project commands and the namespaces", async () => {
+    const { stdout: help } = await runCli({ args: ["--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+    const project = help.slice(help.indexOf("Project:"), help.indexOf("Available namespaces:"))
+    const account = help.slice(help.indexOf("Console account:"))
+
+    expect(help.indexOf("Available namespaces:")).toBeLessThan(help.indexOf("Console account:"))
+    expect(project).toMatch(/^  deploy /m)
+    for (const name of ["login", "whoami", "apps", "teams", "trash", "members", "invitations", "keys", "mcp-connections", "app-env", "access"]) {
+      expect(account).toMatch(new RegExp(`^  ${name} `, "m"))
+      expect(project).not.toMatch(new RegExp(`^  ${name} `, "m"))
+    }
+  })
+
+  it("fits every root help entry of the built-in commands and namespaces on one line", async () => {
+    const { stdout: help } = await runCli({ args: ["--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+    const entries = help.split("\n").filter(line => line.startsWith("  "))
+
+    expect(entries.length).toBeGreaterThan(setupCommands.length)
+    for (const entry of entries) expect(entry.length, entry).toBeLessThanOrEqual(100)
+  })
+
+  it("keeps the whole description in the help of a command", async () => {
+    const { stdout } = await runCli({ args: ["status", "--help"], cwd: "/app", loadConfig: vi.fn(emptyConfig) })
+
+    expect(stdout).toContain("--offline skips the host request.")
+  })
+
+  it.each([
+    { args: ["deplyo"], suggestion: "Did you mean `deploy`?" },
+    { args: ["inspcet"], suggestion: "Did you mean `inspect`?" },
+    { args: ["provision", "statsu"], suggestion: "Did you mean `provision status`?" },
+  ])("names the closest command for $args", async ({ args, suggestion }) => {
+    const { exitCode, stderr } = await runCli({ args, cwd: "/app", loadConfig: emptyConfig })
+
+    expect(exitCode).toBe(1)
+    expect(stderr).toContain(suggestion)
+    expect(stderr).not.toContain("Available namespaces:")
+  })
+
   it("runs `vitehub drain` without loading the project", async () => {
     const loadConfig = vi.fn(emptyConfig)
 
     const help = await runCli({ args: ["drain", "--help"], cwd: "/app", loadConfig })
     expect(help.exitCode).toBe(0)
-    expect(help.stdout).toBe("Usage: vitehub drain MAINPID [STATUS_URL]\n")
+    expect(help.stdout).toBe("Usage: vitehub drain MAINPID [STATUS_URL]\n\nDrain a running Node server before it stops, for systemd ExecStop. Needs no project.\n")
     const bad = await runCli({ args: ["drain", "nope"], cwd: "/app", loadConfig })
     expect(bad.exitCode).toBe(2)
     expect(bad.stderr).toBe("usage: vitehub drain MAINPID [STATUS_URL]\n")
@@ -687,8 +736,9 @@ export default {
     })
 
     expect(exitCode).toBe(1)
-    expect(stderr).toContain("Unknown ViteHub CLI namespace: kv")
+    expect(stderr).toContain("Unknown ViteHub CLI command: kv")
     expect(stderr).toContain("No ViteHub integration contributed the \"kv\" commands")
+    expect(stderr).not.toContain("Did you mean")
   })
 
   it("resolves the provision host like deploy, and names --host when that host has no provision", async () => {
@@ -1528,6 +1578,20 @@ export default function (_options, nuxt) {
     expect(exitCode).toBe(1)
     expect(stderr).toContain("Unknown provision argument: --dry-run")
     expect(stderr).toContain("Usage: vitehub provision status")
+  })
+
+  it("loads the built setup commands without the optional Vite peer", async () => {
+    const entry = pathToFileURL(resolve(import.meta.dirname, "../dist/setup/index.js")).href
+    await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+      import { registerHooks } from "node:module"
+      registerHooks({
+        resolve(id, context, next) {
+          if (id === "vite") throw new Error("Vite is not installed")
+          return next(id, context)
+        },
+      })
+      await import(${JSON.stringify(entry)})
+    `])
   })
 
   it("keeps --version off the command graph in the built CLI entry", async () => {

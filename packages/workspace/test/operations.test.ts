@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -19,6 +18,7 @@ import { workspaceOperations } from "../src/operations.ts"
 
 import type { OperationApp } from "@vite-hub/internal/operations"
 import type { WorkspaceDefinition } from "../src/core/types.ts"
+import { tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -39,8 +39,7 @@ async function call(name: string, input: unknown, access?: OperationApp["access"
 }
 
 async function tempRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-operations-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-workspace-operations-")
   return root
 }
 

@@ -15,12 +15,14 @@ To see which host runs which driver, read the [support matrix](/docs/hosts/suppo
 
 | Primitive | Page | The table lists |
 | --- | --- | --- |
+| Analytics | [Analytics hosts](/docs/analytics/hosts#compare-the-drivers) | Capabilities of each driver |
 | Blob | [Blob hosts](/docs/blob/hosts#what-each-host-can-do) | What each host can do |
 | Browser | [Browser hosts](/docs/browser/hosts#capabilities) | Capabilities of each driver |
 | Channels | [Channels platforms](/docs/channels/hosts#capabilities) | Operations of each adapter |
 | Database | [Database hosts](/docs/database/hosts#capabilities) | Capabilities of each driver |
 | Email | [Email hosts](/docs/email/hosts#what-each-driver-can-do) | What each driver can do |
 | KV | [KV hosts](/docs/kv/hosts#capabilities) | Capabilities of each driver |
+| Web Push | [Web Push hosts](/docs/web-push/hosts#what-each-host-needs) | What each host needs |
 | Queue | [Queue hosts](/docs/queue/hosts#capabilities) | Capabilities of each host |
 | Rate Limit | [Rate Limit hosts](/docs/rate-limit/hosts#compare-the-drivers) | What each driver supports |
 | Realtime | [Realtime hosts](/docs/realtime/hosts#capabilities) | Capabilities of each room driver |
