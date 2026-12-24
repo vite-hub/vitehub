@@ -16,7 +16,7 @@ import {
   sandboxRequirementSignal,
 } from "./requirements.ts";
 import { createSandboxSession, failureMessage, type RuntimeSession } from "./session.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
 interface RemoteRuntimeOptions {

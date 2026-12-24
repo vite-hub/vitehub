@@ -134,6 +134,9 @@ function isDefinedRuntimeConfigValue(value: unknown): boolean {
 
 function inferDriver(options: Record<string, unknown>, hosting: string, inline: boolean): "cloudflare" | "openworkflow" | "vercel" {
   const driver = options.driver
+  if (hosting === "aws-lambda" && !inline && (driver === undefined || driver === "openworkflow")) {
+    if (options.sqlite || (!driver && !hasOpenWorkflowStorageConfig(options))) throw workflowErrorDiagnostics.WORKFLOW_LAMBDA_REQUIRES_POSTGRES()
+  }
   if (driver === "cloudflare" || driver === "openworkflow" || driver === "vercel") {
     return driver
   }

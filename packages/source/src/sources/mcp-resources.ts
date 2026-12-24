@@ -3,6 +3,7 @@ import { abortable } from "@vite-hub/internal/abort"
 import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath } from "../core/path.ts"
+import { createMcpResourceClient } from "./mcp-resource-client.ts"
 import { createPathMatcher, matchesAny } from "./path.ts"
 
 import type { FileSource, SourceCacheOptions, SourceContent, SourceContext } from "../core/types.ts"
@@ -187,14 +188,11 @@ async function createMcpTransport(config: McpResourcesTransportConfig): Promise<
 }
 
 async function createMcpClient(config: McpResourcesClientConfig) {
-  const [{ Client }, transport] = await Promise.all([
-    import("@modelcontextprotocol/sdk/client/index.js"),
+  const [client, transport] = await Promise.all([
+    createMcpResourceClient(),
     createMcpTransport(config.transport),
   ])
-  return {
-    client: new Client({ name: "vitehub-source", version: "0.0.1" }),
-    transport,
-  }
+  return { client, transport }
 }
 
 async function resolveMcpServer(server: McpResourcesServer, ctx: SourceContext) {

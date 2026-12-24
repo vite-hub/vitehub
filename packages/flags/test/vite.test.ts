@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -73,4 +73,37 @@ it("gives the Vue client the base path of the app", async () => {
   const hook = plugin.config as { handler: (config: object, env: { command: "build", mode: string }) => Promise<void> }
   await hook.handler(config, { command: "build", mode: "production" })
   expect(config.define).toMatchObject({ __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") })
+})
+
+it("keeps served Flags files stable across repeat configuration and CLI discovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-flags-"))
+  roots.push(root)
+  mkdirSync(join(root, "server"), { recursive: true })
+  writeFileSync(join(root, "server/flags.ts"), "export default {}\n")
+  const configure = async (command: "build" | "serve", extra: Record<string, unknown> = {}, auth = false) => {
+    const hook = hubFlags({ database: true, auth }).config as { handler: (config: object, env: { command: "build" | "serve", mode: string }) => Promise<void> }
+    await hook.handler({ root, ...extra }, { command, mode: command === "serve" ? "development" : "production" })
+  }
+  const discovery = { vitehubCliDiscovery: true }
+  const types = join(root, ".vitehub/flags.d.ts")
+  await configure("build", discovery)
+  expect(existsSync(types)).toBe(true)
+  await configure("serve")
+  const files = ["nitro/flags/install.mjs", "nitro/flags/route.mjs", "nitro/flags/plugin.mjs", "flags.d.ts"].map(name => join(root, ".vitehub", name))
+  const served = files.map(file => readFileSync(file, "utf8"))
+  const past = new Date(1_700_000_000_000)
+  for (const file of files) utimesSync(file, past, past)
+  await configure("serve")
+  await configure("build", { vitehubCliDiscovery: true })
+  expect(files.map(file => statSync(file).mtimeMs)).toEqual(files.map(() => past.getTime()))
+  await configure("build", discovery, true)
+  const cliDirectory = join(root, ".vitehub/cli/nitro/flags")
+  expect(readFileSync(join(cliDirectory, "install.mjs"), "utf8")).not.toBe(served[0])
+  expect(files.map(file => readFileSync(file, "utf8"))).toEqual(served)
+  expect(files.map(file => statSync(file).mtimeMs)).toEqual(files.map(() => past.getTime()))
+  rmSync(join(root, "server/flags.ts"))
+  await configure("build", discovery)
+  expect(existsSync(cliDirectory)).toBe(false)
+  expect(existsSync(types)).toBe(false)
+  expect(files.slice(0, 3).map(file => readFileSync(file, "utf8"))).toEqual(served.slice(0, 3))
 })

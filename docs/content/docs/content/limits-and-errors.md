@@ -37,6 +37,7 @@ icon: i-lucide-circle-alert
 - Each read checks the `published` head with one Database query, so it sees publishes from other instances.
 - `updatedAt` walks the ref back once per revision per runtime, with one Database query per 100 revisions plus one per outside commit. It stops at a cached answer, and reports `null` past 5,000 revisions.
 - Frontmatter is YAML, and values must survive a JSON round trip. A `Date` is stored as an ISO string.
+- When the frontmatter of one Markdown file does not parse, every read of its Source fails with `CONTENT_R0060`, which names the file. Run [`vitehub content check`](/docs/content/cli#check) to list files that do not parse. For a `github()` Source, the check stops at the first parse failure. A live `github()` head keeps serving its last good commit.
 - A field without a Standard JSON Schema, such as an async Valibot schema, shows as `{}` in `schema`, and `defineContent()` warns once per field. Content converts synchronous Valibot schemas itself.
 - `/api/content/**` serves published documents, or drafts with a valid [preview cookie](/docs/content/preview). With a policy, it, the SEO routes except `/robots.txt`, and preview URLs ask `authorize` for `read` first, and a denied request gets `401` or `403`. Content has no write routes, and runtime methods do not call `authorize`.
 - When a read fails, `/api/content/**` answers `500` with `{ error: "internal_error", message }`. A ViteHub error also gives its `code`, `fix`, and `docs` link, such as `WORKSPACE_R0072` for a GitHub Store without a token.
@@ -61,7 +62,7 @@ icon: i-lucide-circle-alert
 
 ## Tenants
 
-- [Tenants](/docs/cms/configure#tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
+- [Tenants](/docs/cms/tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
 - Tenant ids are 1 to 63 lower-case letters, digits, dots, and dashes. They start and end with a letter or digit, and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 - A runtime keeps up to 64 tenant runtimes and drops the least recently used one. A tenant runtime that your code still holds keeps reading and writing, but its `onChange` listeners no longer hear writes made through the runtime that replaced it.
 - Live rooms belong to the tenant of the request: editors of one tenant share a room, and a room of another tenant gets 403. A preview, a preview frame, or a share link works only on the tenant that signed it. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.

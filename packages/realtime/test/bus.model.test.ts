@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
+import postgres from "postgres"
 import { describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
@@ -128,7 +129,7 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
           },
         }
       },
-      options: {},
+      options: postgres().options,
     },
   )
   return sql

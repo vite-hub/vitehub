@@ -25,8 +25,8 @@ const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
 const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
-const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
-const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
+const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@types/react", "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
+const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer === "@types/react" ? "@types/react/package.json" : peer)
 const parallelism = availableParallelism()
 const processSlots = createLimit(parallelism)
 const packagesByExportCount = [...packageInfos].sort((left, right) =>
@@ -433,7 +433,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, true)].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -505,7 +505,7 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, includeOptionalPeers = false) {
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -520,12 +520,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        includeOptionalPeers || !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        includeOptionalPeers || !packedManifest.peerDependenciesMeta?.[name]?.optional,
       ),
     ]
     for (const dependency of dependencies) {
@@ -631,8 +631,8 @@ async function addOptionalPeers(appDir: string) {
   const agentManifest = await readManifest(join(appDir, "node_modules/@vite-hub/agent/package.json"))
   const tiptapVersion = await installedVersion(join(repoRoot, "packages/ui/node_modules/@tiptap/vue-3/package.json"))
   const peers = {
-    "@ai-sdk/react": agentManifest.peerDependencies!["@ai-sdk/react"]!,
-    "@ai-sdk/svelte": agentManifest.peerDependencies!["@ai-sdk/svelte"]!,
+    "@ai-sdk/react": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/react/package.json")),
+    "@ai-sdk/svelte": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/svelte/package.json")),
     "@emulators/ai": agentManifest.peerDependencies!["@emulators/ai"]!,
     "@emulators/core": agentManifest.peerDependencies!["@emulators/core"]!,
     "@formisch/vue": await installedVersion(join(repoRoot, "packages/forms/node_modules/@formisch/vue/package.json")),
@@ -643,6 +643,7 @@ async function addOptionalPeers(appDir: string) {
     "@nuxt/ui": await installedVersion(join(repoRoot, "test/fixtures/nuxt-ui-host/node_modules/@nuxt/ui/package.json")),
     ...Object.fromEntries(markdownEditorTiptapPeers.map(name => [name, tiptapVersion])),
     ...Object.fromEntries(await Promise.all(markdownEditorDragHandlePeers.map(async name => [name, await installedVersion(join(repoRoot, `packages/ui/node_modules/${name}/package.json`))]))),
+    "@types/react": (await readManifest(join(appDir, "node_modules/@vite-hub/auth/package.json"))).peerDependencies!["@types/react"]!,
     "@upstash/redis": await installedVersion(join(repoRoot, "packages/kv/node_modules/@upstash/redis/package.json")),
     "@vueuse/core": await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/@vueuse/core/package.json")),
     evalite: await installedVersion(join(repoRoot, "packages/agent/node_modules/evalite/package.json")),
@@ -804,6 +805,18 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("uses packed optional workspace peers in mixed fixtures only", async () => {
+    const specs = {
+      "@vite-hub/agent": "file:agent.tgz",
+      "@vite-hub/workspace": "file:workspace.tgz",
+      "@vite-hub/shell": "file:shell.tgz",
+    }
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(mixed).toContain("@vite-hub/shell")
+    expect(absent).not.toContain("@vite-hub/shell")
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
@@ -979,6 +992,15 @@ describe("published declaration diagnostics", () => {
 
     expect(fixtureSpecs).toMatchObject({ "@cloudflare/playwright": peerSpecs["@cloudflare/playwright"] })
     expect(fixtureSpecs).not.toHaveProperty("playwright-core")
+  })
+
+  it("uses local tarballs for transitive workspace peers in mixed fixtures", async () => {
+    const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
+    const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const fixture = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...dependencies, "@emulators/ai"], specs, { "@types/node": "1.0.0" })
+    expect(fixture["@vite-hub/shell"]).toBe("file:shell.tgz")
+    expect(fixture).not.toHaveProperty("@emulators/ai")
+    expect(await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())).not.toContain("@vite-hub/shell")
   })
 
   it("provides install specs for Agent's optional runtime peers", async () => {

@@ -3,7 +3,7 @@ import { toResultError } from "@vite-hub/runtime"
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult } from "../types.ts"
 import { kvRateLimitCapabilities } from "../capabilities.ts"
-import { rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
+import { assertWindowTimestamp, rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 /**
@@ -59,10 +59,7 @@ function keySegment(value: string): string {
 
 function counterWindow(input: RateLimitDriverInput, timestamp: number, prefix: string, offset = 0): CounterWindow {
   const start = Math.floor(timestamp / input.windowMs) * input.windowMs - offset * input.windowMs
-  const resetAt = start + input.windowMs
-  if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] KV Rate Limit window end must be a positive timestamp at most 8640000000000000 milliseconds." })
-  }
+  const resetAt = assertWindowTimestamp(start + input.windowMs, "KV")
   const kind = input.algorithm === "sliding-window" ? ":sliding" : ""
   const key = `${prefix}:${keySegment(input.name ?? "default")}:${input.windowMs}:${keySegment(input.key)}${kind}:${start}`
   return { key, resetAt, start }
@@ -134,9 +131,19 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     return Math.round(admitted(previous) * (input.windowMs - (timestamp - window.start)) / input.windowMs)
   }
 
-  async function readPrevious(input: RateLimitDriverInput, timestamp: number): Promise<Result<Counter | undefined>> {
-    if (input.algorithm !== "sliding-window") return [undefined, undefined]
-    return await readCounter(counterWindow(input, timestamp, prefix, 1), ["count", "refunds", "rejected"])
+  async function readWindowCounters(
+    input: RateLimitDriverInput,
+    timestamp: number,
+    fields: readonly (keyof Omit<Counter, "key">)[],
+  ): Promise<Result<{ counter: Counter, previous: Counter | undefined, window: CounterWindow }>> {
+    const window = counterWindow(input, timestamp, prefix)
+    const [[counterError, counter], [previousError, previous]] = await Promise.all([
+      readCounter(window, fields),
+      input.algorithm === "sliding-window" ? readCounter(counterWindow(input, timestamp, prefix, 1), ["count", "refunds", "rejected"]) : [undefined, undefined] as const,
+    ])
+    if (counterError) return [counterError, undefined]
+    if (previousError) return [previousError, undefined]
+    return [undefined, { counter, previous, window }]
   }
 
   function slideDelay(carried: number, room: number, windowMs: number, elapsed: number): number {
@@ -164,12 +171,9 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     },
     async consume(input) {
       const timestamp = now()
-      const window = counterWindow(input, timestamp, prefix)
-      const [counterResult, previousResult] = await Promise.all([readCounter(window, ["refunds", "rejected"]), readPrevious(input, timestamp)])
-      const [counterError, counter] = counterResult
-      if (counterError) return [counterError, undefined]
-      const [previousError, previous] = previousResult
-      if (previousError) return [previousError, undefined]
+      const [readError, loaded] = await readWindowCounters(input, timestamp, ["refunds", "rejected"])
+      if (readError) return [readError, undefined]
+      const { counter, previous, window } = loaded
       const [error, count] = await withKVDeadline(storage.increment(counter.key, { by: input.cost, ttl: counterTtl(input) }))
       if (error) return [error, undefined]
       const counted = Math.max(0, count - counter.refunds)
@@ -192,12 +196,9 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     name: "kv",
     async peek(input) {
       const timestamp = now()
-      const window = counterWindow(input, timestamp, prefix)
-      const [counterResult, previousResult] = await Promise.all([readCounter(window, ["count", "refunds", "rejected"]), readPrevious(input, timestamp)])
-      const [counterError, counter] = counterResult
-      if (counterError) return [counterError, undefined]
-      const [previousError, previous] = previousResult
-      if (previousError) return [previousError, undefined]
+      const [readError, loaded] = await readWindowCounters(input, timestamp, ["count", "refunds", "rejected"])
+      if (readError) return [readError, undefined]
+      const { counter, previous, window } = loaded
       const share = previousShare(previous, input, window, timestamp)
       const result: RateLimitDriverPeekResult = {
         remaining: Math.max(0, input.limit - admitted(counter) - share),

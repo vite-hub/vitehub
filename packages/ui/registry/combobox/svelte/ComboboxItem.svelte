@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check } from "@lucide/svelte";
+  import Check from "@lucide/svelte/icons/check";
   import { ComboboxItem as ComboboxItemPart, ComboboxItemIndicator } from "@ui-sdk/svelte/combobox";
   import type { ComponentProps } from "svelte";
   import type { NoEmits } from "../../core/contract.ts";

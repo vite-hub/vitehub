@@ -12,6 +12,7 @@ import { createOut, failure, FailureError, readerFlags, resolveProfile, type Dia
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import { caseHash, isRegression, measureSize, readBaseline, staleCases, surfaceHash, type McpEvalRun, type McpEvalRunCase, type McpEvalSize } from "./eval/baseline.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { loadCases, validateCasesAgainstTools, type McpEvalTool } from "./eval/cases.ts"
 import { mcpOkReport } from "./eval/mcp-ok.ts"
 import { scoreMcpEvalRun, type McpEvalBudgets, type McpEvalScore } from "./eval/score.ts"
@@ -265,12 +266,8 @@ function shownPath(path: string): string {
   return fromHere && !fromHere.startsWith("..") ? fromHere : path
 }
 
-function shellQuote(value: string): string {
-  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
-}
-
 function summaryCommand(outDir: string): string {
-  return `cat -- ${shellQuote(shownPath(join(outDir, "summary.md")))}`
+  return `cat -- ${shellArgument(shownPath(join(outDir, "summary.md")))}`
 }
 
 function formatFinding(finding: McpEvalFinding): string {
@@ -520,7 +517,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     return report
   }
 
-  const rerun = script ? `node -- ${shellQuote(shownPath(script))}` : command
+  const rerun = script ? `node -- ${shellArgument(shownPath(script))}` : command
   try {
     report.exitCode = await executeEval(options, readFlags(readers.rest), report, out, rerun)
   }
@@ -610,7 +607,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       }
       if (base && stale.length) {
         for (const reason of stale) out.error({ code: "stale-baseline", message: reason })
-        const modelFlag = modelKey === undefined ? "" : ` --model ${shellQuote(modelKey)}`
+        const modelFlag = modelKey === undefined ? "" : ` --model ${shellArgument(modelKey)}`
         out.next(`${rerun}${modelFlag}`, `then copy run.json from the new output folder to ${base.path}`)
         return 1
       }

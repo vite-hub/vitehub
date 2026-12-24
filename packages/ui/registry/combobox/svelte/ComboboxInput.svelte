@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronDown, X } from "@lucide/svelte";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import X from "@lucide/svelte/icons/x";
   import { ComboboxChip, ComboboxChipRemove, ComboboxChips, ComboboxInput as ComboboxInputPart, ComboboxTrigger, ComboboxValue } from "@ui-sdk/svelte/combobox";
   import type { ComponentProps } from "svelte";
   import type { NoEmits } from "../../core/contract.ts";
