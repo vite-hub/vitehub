@@ -46,6 +46,7 @@ describe("ViteHub UI Nuxt module", () => {
       ),
     ).toBe(true);
     expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui");
+    expect(nuxt.options.build.transpile).not.toContain(join(packageRoot, "dist"));
     expect(nuxt.options.build.transpile.filter((entry) => entry === packageRoot)).toHaveLength(explicit ? 1 : 0);
     expect(
       nuxt.options.build.transpile.some((entry) => typeof entry === "string" && entry.endsWith("/dist/runtime")),
