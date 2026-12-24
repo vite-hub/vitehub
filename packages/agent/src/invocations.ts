@@ -62,7 +62,7 @@ export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUN
 export { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
-const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
+export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
 export const INVOKER_PROFILE_TRUNCATED_ATTRIBUTE = "agent.invoker.profile.id.truncated"
 const APPENDED_OBSERVATION_ATTRIBUTE = "vitehub.observation.appended"
