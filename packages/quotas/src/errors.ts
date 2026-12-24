@@ -58,6 +58,11 @@ export const quotasErrors = /*#__PURE__*/ defineErrors({
       why: "[vitehub] The app has no quotas. Add server/quotas.ts with defineQuotas().",
       fix: "Add `server/quotas.ts` that default-exports `defineQuotas({ ... })`, then build or start the app again.",
     },
+    QUOTAS_PLAN_FAILED: {
+      why: "`plan()` in `server/quotas.ts` threw an error, so Quotas does not know the limits of the subject.",
+      fix: "Read `error.cause` for the error of `plan()`, and fix the code or the service that it reads the plan from.",
+      status: 503,
+    },
     QUOTAS_PLAN_UNKNOWN: {
       why: ({ plan }: { plan: string }) => `\`plan()\` returned ${JSON.stringify(plan)}, but \`plans\` in \`server/quotas.ts\` has no plan with that name.`,
       fix: "Make `plan()` return a name of `plans`, or add the plan to `plans`.",
