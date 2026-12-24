@@ -43,8 +43,4 @@ To authenticate through a [ViteHub Connection](/docs/connections), pass `{ conne
 
 When an optional or unreachable MCP server produces discovery warnings, call `getMcpWarnings(input)` from `vite-hub/agent/capabilities` inside a Driver or hook to inspect structured `{ phase, server, kind, statusCode, code, message }` entries.
 
-## Related pages
-
-- [MCP capability reference](/docs/agents/capabilities/mcp)
-- [MCP server configuration](/docs/mcp/configure)
-- [MCP server API](/docs/mcp/server-api)
+See the [MCP capability reference](/docs/agents/capabilities/mcp), [MCP server configuration](/docs/mcp/configure), and [MCP server API](/docs/mcp/server-api).

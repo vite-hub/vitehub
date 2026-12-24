@@ -43,19 +43,14 @@ The server uses the values for each request:
 
 ```ts [server/sync/projects.ts] fragment
 import { defineSync } from 'vite-hub/sync'
-import { useDatabase } from 'vite-hub/database'
-import { eq } from 'drizzle-orm'
 import * as v from 'valibot'
-import { members, projects } from '../databases/default'
+import { projects } from '../databases/default'
+import { teamIdsOf } from '../utils/teams'
 
 export default defineSync({
   table: projects,
   // Everyone sees the projects of each team that they are in
-  where: async ({ user }) => {
-    if (!user) return false
-    const teams = await useDatabase().db.select({ teamId: members.teamId }).from(members).where(eq(members.userId, user.id))
-    return { teamId: teams.map(team => team.teamId) }
-  },
+  where: async ({ user }) => user ? { teamId: await teamIdsOf(user.id) } : false,
   // Only admins delete
   write: ({ user, op }) => op !== 'delete' || user?.role === 'admin',
   schema: v.object({ id: v.string(), teamId: v.string(), name: v.pipe(v.string(), v.minLength(1)) }),
@@ -114,12 +109,7 @@ export default defineSync({
 })
 ```
 
-The browser sends `where` with single column values. The server adds them to the values of `where`, so a subset can only narrow what the caller may see. A route param can be a list, so turn it into text with `String()`:
-
-```ts [app/pages/issues/[id].vue] fragment
-const route = useRoute()
-const comments = useSync('comments', { where: () => ({ issueId: String(route.params.id) }) })
-```
+The browser passes single column values in `useSync('comments', { where: () => ({ issueId: String(route.params.id) }) })` (use `String()` because a route param can be a list; see [Subsets in Vue](/docs/sync/vue#subsets)). The server adds them to `where`, so a subset can only narrow what the caller may see:
 
 - A column that `where` sets to one value must have the same value in the subset.
 - A column that `where` sets to a list must have one of its values in the subset.
@@ -193,11 +183,9 @@ Rules:
 - Call `refuse(message)` to refuse the action. It needs no import. Do not import `HTTPError` from `h3` for this: a pnpm app often cannot import `h3`, because it is not a direct dependency.
 - A thrown error refuses the action too, with `SYNC_ACTION_REFUSED`. The message of the error goes to the browser when it is a ViteHub error, an error with an HTTP `status` below 500, or a schema error with `issues` (such as from `v.parse()`). Any other error gives "The action failed.", and the server log gets the error and its stack.
 - One refused write, such as an insert into a team the caller is not in, refuses the whole action with the code of that write.
-- `write: false` does not stop actions. Without `write`, the writes of a visitor's action are refused with `SYNC_FORBIDDEN`, as browser writes are.
-- An action id applies once. A retry with the same id is a `duplicate`, the action does not run again, and the browser gets the result of the first run. The server keeps write ids and results for 7 days.
-- The action function can run more than once for one call: when another write changes a row that the action read before its writes apply, the server runs it again, up to 3 times. Only its writes apply once. Put effects outside its writes in [`onCommit`](#after-the-writes), or in a [Queue](/docs/queue) job, such as an email.
+- An action id applies once; a retry returns `duplicate` with the first result (kept for 7 days).
+- Because D1 has no interactive transactions, reads and writes are not one transaction: if another write changes a row the action read before its writes apply, the server retries the action function up to 3 times. Only its writes apply once, so put side effects in [`onCommit`](#after-the-writes) or a [Queue](/docs/queue) job.
 - The return value goes to the browser as JSON. A value that has no JSON form, such as a function, is left out.
-- Reads and writes are not one transaction: D1 has no interactive transactions. The writes apply only when the rows that the action read did not change, else the action runs again.
 - Call `insert`, `update`, and `delete` before the action returns. A call after it returns throws.
 
 ### After the writes
@@ -260,7 +248,7 @@ The stream is `POST <base>_vitehub/sync` with `{ pulls: [{ name, where, cursor, 
 4. Wakes at once after a push in the same server process, also for the stores of each table that an action wrote. A write of server code shows at the next check.
 5. Sends the comment `: ping` every 15 seconds, and ends the stream after 25 seconds, also while it sends a long backlog. It also ends the stream before a check could pass 40 Database calls. The browser then opens a new one.
 
-The cost is one indexed query for each second and each open stream, for any number of stores, and one batch when tables changed. A batch is one Database call. On the Workers Free plan, D1 allows 50 calls in a Worker invocation, and each new stream is a new invocation. A store open in two tabs streams in one of them. Set `live: false` to turn streams off for a table: the server refuses its store with `SYNC_BAD_REQUEST`, and the browser pulls it on focus, on reconnect, on a timer, and after writes.
+The cost is one indexed query per second per open stream across all stores, plus one batch when tables change. See [Limits](/docs/sync/limits-and-errors#limits) for the 40-call Database budget and tab sharing. Set `live: false` to turn streams off for a table: the server refuses its store with `SYNC_BAD_REQUEST`, and the browser pulls on focus, reconnect, `interval`, and writes.
 
 ## The route
 
@@ -279,7 +267,7 @@ The types of the requests and answers are in `@vite-hub/sync`'s `protocol.ts`: `
 
 Each write applies in one transaction with its id. A write that the server applied before is answered `duplicate`, and is not applied again. One refused write does not stop the others of a push.
 
-A push has a budget of 40 Database calls, where a batch is one call. It reads the ledger once for the whole push. A plain write usually makes two more calls: one row read and one batch. The budget leaves room for the response but does not count request setup or stop the first mutation. The server returns results for the mutations it finished, and the browser sends the rest in a new push. A long queue drains as long as each mutation fits in its own Worker invocation. On the Workers Free plan, D1 allows 50 calls in an invocation. Without a ViteHub app, set the budget with `push: { calls }` of the services.
+Each push reads the ledger once and makes about two more calls per plain write (one row read and one batch) within the [40-call Database budget](/docs/sync/limits-and-errors#limits). Without a ViteHub app, set the budget with `push: { calls }` on the services object.
 
 ## Writes from server code
 
@@ -303,15 +291,7 @@ Five triggers on the table write the change log: `vitehub_sync_<table>_insert`, 
 
 ## Inspect
 
-```bash [terminal]
-# Each Sync name with its table, key column, write mode, live, subsets, actions, rows, changes, exits, last cursor, triggers, and scope columns
-vitehub sync list
-
-# The last changes of one name: cursor, key, put, delete or move, and time. No row data.
-vitehub sync changes todos
-```
-
-Both read the `sync.list` and `sync.changes` operations, which the Console and Agents can call too.
+Run `vitehub sync list` to show each Sync name with its table, key column, write mode, live, subsets, actions, rows, changes, exits, last cursor, triggers, and scope columns. Run `vitehub sync changes <name>` for recent changes (`cursor`, `key`, `put`/`delete`/`move`, and time; no row data). Both call the `sync.list` and `sync.changes` operations, which the Console and Agents can call too.
 
 ## Tables
 

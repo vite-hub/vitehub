@@ -1,7 +1,8 @@
 import type { AgentInspectionValue } from "../src/types.ts"
 import { expect, it, vi } from "vitest"
+import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
-import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, setAgentCapabilityInspection, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
+import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, hasAgentTelemetryConfiguration, setAgentTelemetryConfiguration, setAgentCapabilityInspection, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
 it("preserves raw configuration fingerprints and public redaction across updates", async () => {
   const context = createAgentInvocationContextStore()
@@ -163,4 +164,72 @@ it("does not expose a repeatable credential digest across runtime instances", as
   expect(await fresh.agentTelemetryConfigurationFingerprint(configuration)).not.toBe(first)
   const publicConfiguration = { ...configuration, instructions: ["Public instructions"] }
   expect(await fresh.agentTelemetryConfigurationFingerprint(publicConfiguration)).toBe(await agentTelemetryConfigurationFingerprint(publicConfiguration))
+})
+
+it("tracks telemetry configuration availability and skips unused tool inspection when telemetry is disabled", async () => {
+  const context = createAgentInvocationContextStore()
+  expect(hasAgentTelemetryConfiguration(context)).toBe(false)
+  const pending = setAgentTelemetryConfiguration(context, { driver: { kind: "run" }, runtime: { name: "node" } })
+  expect(hasAgentTelemetryConfiguration(context)).toBe(true)
+  await pending
+
+  const convertInputSchema = vi.fn(() => ({ properties: { query: { type: "string" } }, type: "object" }))
+  const customTool = {
+    description: "Look up a record",
+    execute: async () => ({ ok: true }),
+    inputSchema: {
+      "~standard": {
+        jsonSchema: { input: convertInputSchema, output: () => ({ type: "object" }) },
+        validate: (value: unknown) => ({ value }),
+        vendor: "custom-test",
+        version: 1 as const,
+      },
+    },
+    name: "lookup",
+  }
+
+  let observedWithoutTelemetry: unknown
+  const withoutTelemetry = defineAgent({
+    capabilities: [defineCapability({ id: "lookup-tools", tools: { lookup: customTool } })],
+    driver: {
+      run: async (runContext) => {
+        observedWithoutTelemetry = getAgentTelemetryConfiguration(runContext.context)?.value
+        return "done"
+      },
+    },
+    name: "no-telemetry-agent",
+  })
+  await runAgent(withoutTelemetry, { prompt: "hello" })
+  expect(convertInputSchema).not.toHaveBeenCalled()
+  expect(observedWithoutTelemetry).toBeUndefined()
+
+  let observedWithTelemetry: ReturnType<typeof getAgentTelemetryConfiguration>
+  const withTelemetry = defineAgent({
+    capabilities: [
+      defineCapability({ id: "lookup-tools", tools: { lookup: customTool } }),
+      defineCapability({
+        id: "observe-config",
+        telemetry: {
+          exporter: () => undefined,
+        },
+      }),
+    ],
+    driver: {
+      run: async (runContext) => {
+        observedWithTelemetry = getAgentTelemetryConfiguration(runContext.context)
+        return "done"
+      },
+    },
+    name: "with-telemetry-agent",
+  })
+  await runAgent(withTelemetry, { prompt: "hello" })
+  expect(convertInputSchema).toHaveBeenCalledTimes(1)
+  expect(observedWithTelemetry?.value.tools).toEqual([
+    {
+      capabilityId: "lookup-tools",
+      description: "Look up a record",
+      inputSchema: { properties: { query: { type: "string" } }, type: "object" },
+      name: "lookup",
+    },
+  ])
 })

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { agentPlugins } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
-import { claudeCodeDriver } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, fallbackDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { claudeBuiltinPlugins, stageClaudePlugins } from "../src/internal/claude-plugin.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
@@ -55,12 +55,12 @@ beforeAll(async () => {
   await write(join(root, "bin/fail.mjs"), "process.exit(3)")
   await write(join(root, "bin/deny.mjs"), "process.stdin.resume();process.stdin.on(\"end\",()=>process.stdout.write(JSON.stringify({decision:\"deny\",reason:\"No pushes.\"})))")
   await write(join(root, "bin/allow.mjs"), "process.stdin.resume();process.stdin.on(\"end\",()=>process.stdout.write(JSON.stringify({decision:\"allow\"})))")
-  await write(join(root, "bin/server.mjs"), "process.stdout.write(JSON.stringify({cwd:process.cwd(),root:process.env.PLUGIN_ROOT,token:process.env.TOKEN,secret:process.env.SECRET??null,argv:process.argv.slice(2)}))")
+  await write(join(root, "bin/server.mjs"), "process.stdout.write(JSON.stringify({cwd:process.cwd(),root:process.env.PLUGIN_ROOT,home:process.env.HOME,token:process.env.TOKEN,secret:process.env.SECRET??null,argv:process.argv.slice(2)}))")
   await symlink(outside, join(root, "bin/escape.mjs"))
   await write(join(root, "mcp.json"), JSON.stringify({
     $schema: schema("mcp"),
     mcpServers: {
-      local: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/bin/server.mjs", "${PLUGIN_DATA}/db"], env: { TOKEN: "t" }, cwd: "./bin" },
+      local: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/bin/server.mjs", "${PLUGIN_DATA}/db"], env: { HOME: root, TOKEN: "t" }, cwd: "./bin" },
       remote: { type: "streamable-http", url: "https://example.com/mcp", headers: { "X-Team": "core" } },
       escaped: { type: "stdio", command: "./bin/escape.mjs" },
     },
@@ -121,9 +121,9 @@ describe("stageClaudePlugins()", () => {
     expect(mcpServers.local).toMatchObject({ type: "stdio", command: process.execPath })
     expect(plugin.reports).toContainEqual(expect.objectContaining({ code: "mcp.server-invalid", path: ["mcpServers", "escaped"] }))
 
-    const run = spawnSync(mcpServers.local.command, mcpServers.local.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", SECRET: "leak" } })
+    const run = spawnSync(mcpServers.local.command, mcpServers.local.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: scratch, SECRET: "leak" } })
     expect(run.status).toBe(0)
-    expect(JSON.parse(run.stdout)).toEqual({ cwd: join(root, "bin"), root, token: "t", secret: null, argv: [join(plugin.data, "db")] })
+    expect(JSON.parse(run.stdout)).toEqual({ cwd: join(root, "bin"), root, home: root, token: "t", secret: null, argv: [join(plugin.data, "db")] })
   })
 
   it("generates native hook groups with a matcher only for tool events", () => {
@@ -169,28 +169,44 @@ describe("stageClaudePlugins()", () => {
 
 describe("claudeCodeDriver({ plugins })", () => {
   it("accepts plugin keys on Claude Code and Codex only", () => {
-    expect(normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never)).toMatchObject({ plugins: ["release"], provider: "claude-code" })
+    expect(normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"], reasoningEffort: "high" }) } as never)).toMatchObject({ plugins: ["release"], reasoningEffort: "high", provider: "claude-code" })
     expect(() => normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["../up"] }) } as never)).toThrow(expect.objectContaining({ code: "AGENT_R0454" }))
     expect(() => normalizeAgentDriver({ driver: { ...claudeCodeDriver(), kind: "provider", provider: "gemini", plugins: ["release"] } } as never)).toThrow()
   })
 
-  it("leaves the Skills and MCP servers of a native plugin to Claude Code", async () => {
+  it("requires compatible native Claude plugins across fallback Drivers", () => {
+    const claude = claudeCodeDriver({ plugins: ["release"] })
+    for (const driver of [fallbackDriver([claude, codexDriver()]), fallbackDriver([codexDriver(), claude])]) {
+      expect(() => normalizeAgentDriver({ driver } as never)).toThrow(/same set of native Claude Code plugins/)
+    }
+  })
+
+  it("rejects native Claude plugins with an MCP Connection before launch", async () => {
+    const capability = agentPlugins({ plugins: { release: { source: root, mcp: { remote: { connection: "team" } } } } })
+    const agentDriver = normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never)
+    await expect(capability.resolve!({ agentDriver } as never)).rejects.toMatchObject({ code: "AGENT_PLUGIN_DRIVER_UNSUPPORTED" })
+  })
+
+  it.each([
+    { provider: "Claude Code", driver: claudeCodeDriver({ plugins: ["release"] }), native: true },
+    { provider: "Codex", driver: codexDriver({ isolated: true, plugins: ["release"] }), native: false },
+  ])("resolves plugin Skills for $provider", async ({ driver, native }) => {
     const name = `claude-plugins-${crypto.randomUUID()}`
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: {} })
     registerWorkspace(name, definition)
     const context = createAgentInvocationContextStore()
     const host = { agentIdentity: createAgentEnvIdentity({ name: "agent" }), capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
-    const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: root } })
+    const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: native ? root : { source: root, components: { mcp: false } } } })
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, host, {}, useWorkspaceFacade(name, { mode: "write" }) as never, "write", {
       context,
-      driver: normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never),
+      driver: normalizeAgentDriver({ driver } as never),
       driverKind: "provider",
       invocationKind: "run",
       workspaceDefinition: { ...definition, name },
     })
     try {
-      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native: true })])
-      await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(false)
+      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native })])
+      await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(!native)
       expect(Object.keys(resolved.tools ?? {}).filter(tool => tool.startsWith("plugin_"))).toEqual([])
     }
     finally {

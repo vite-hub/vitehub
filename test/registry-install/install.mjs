@@ -34,8 +34,8 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-review-diff", "example-file-tree", "example-markdown", "example-markdown-editor", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
-const engineItems = new Set([...engineExamples, "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-review-diff", "example-file-tree", "example-markdown", "example-markdown-editor", "example-editor-preview", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
+const engineItems = new Set([...engineExamples, "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
 
@@ -625,8 +625,8 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await textarea.press("Enter");
         await page.getByText("Sent: Hello").waitFor();
 
-        assert.equal(await page.locator("[data-slot=sync-status]").count(), 5);
-        assert.equal(await page.locator("[data-slot=connection-status]").count(), 3);
+        assert.equal(await page.locator("[data-slot=sync-status]").count(), 6);
+        assert.equal(await page.locator("[data-slot=connection-status]").count(), 4);
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
         assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
         assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);

@@ -4,7 +4,6 @@ import { computed, inject } from "vue";
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
 import { consoleDocsItem } from "../client/sidebar";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
-import Icon from "./console-icon.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 
@@ -28,10 +27,6 @@ const items = computed<ConsoleMenuItem[][]>(() => [
 
 <template>
   <ConsoleMenu :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-56' }">
-    <ConsoleSidebarItem label="Preferences" icon="i-lucide-settings-2">
-      <template #trailing>
-        <Icon name="i-lucide-chevrons-up-down" class="vitehub-sidebar__fade size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
-      </template>
-    </ConsoleSidebarItem>
+    <ConsoleSidebarItem icon-only label="Preferences" icon="i-lucide-settings-2" />
   </ConsoleMenu>
 </template>

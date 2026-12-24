@@ -9,13 +9,15 @@ import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
 import { attachWorkspaceReplacement } from "../storage/replacement.ts"
 import { createWorkspaceMetadataTarget, workspaceInternalMetadataCapability, attachWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { assertPublicWorkspaceMetaKey } from "../storage/metadata-keys.ts"
-import { getCachedWorkspaceStore } from "./workspace-cache.ts"
+import { dropCachedPartitionStore, getCachedPartitionStore, getCachedWorkspaceStore, peekCachedPartitionStore } from "./workspace-cache.ts"
 import { trackStagedWrites } from "./request-scope.ts"
 import { createWorkspaceHistory } from "./history.ts"
+import { assertWorkspacePartition, workspaceStorePartitions } from "./partitions.ts"
 import type {
   Workspace,
   WorkspaceDefinition,
   WorkspaceSession,
+  WorkspaceStore,
 } from "./types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -24,26 +26,34 @@ type WorkspaceWithDefinitionSync = Workspace & {
   __syncWorkspaceDefinition?: (abortSignal?: AbortSignal) => Promise<void>
 }
 
-function getStore(definition: WorkspaceDefinition) {
-  return getCachedWorkspaceStore(definition, () => trackStagedWrites(createWorkspaceStoreFromProvider(definition)))
+function getStore(definition: WorkspaceDefinition, partition?: string): WorkspaceStore {
+  if (partition === undefined) return getCachedWorkspaceStore(definition, () => trackStagedWrites(createWorkspaceStoreFromProvider(definition)))
+  const partitions = workspaceStorePartitions(getStore(definition), definition.name)
+  return getCachedPartitionStore(definition, partition, () => {
+    const store = partitions.open(assertWorkspacePartition(partition))
+    trackStagedWrites(store)
+    return store
+  })
 }
 
-export function createWorkspace(definition: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
-  const store = getStore(definition)
-  const files = createWorkspaceSourceView(definition, store, options)
+/** With `partition`, the Workspace reads and writes only that partition, and mounts, materializes, and syncs no Definition Sources. */
+export function createWorkspace(definition: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean, partition?: string } = {}): Workspace {
+  const store = getStore(definition, options.partition)
+  const sourceDefinition = options.partition === undefined ? definition : { ...definition, sources: {} }
+  const files = createWorkspaceSourceView(sourceDefinition, store, options)
 
   const metadata = createWorkspaceMetadataTarget(store, definition.name)
   const rebaseStore = files.requireRebaseGrants(async options => await store.rebase?.(options))
   const workspace: Workspace = {
     name: definition.name,
-    history: createWorkspaceHistory(definition, store, files),
+    history: createWorkspaceHistory(definition, store, files, options.partition),
     storeCapabilities: workspaceStoreCapabilities(store),
     async capabilities() {
       return workspaceStoreCapabilities(store)
     },
     async sync(options) {
       const { syncWorkspaceSources } = await import("../sources/sync.ts")
-      return await syncWorkspaceSources(definition, store, options)
+      return await syncWorkspaceSources(sourceDefinition, store, options)
     },
     async materializeSources(options) {
       return await files.materializeSources(options)
@@ -103,22 +113,33 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
 
       return await createBasicWorkspaceSession(workspace, options)
     },
+    async listPartitions(options) {
+      return await workspaceStorePartitions(getStore(definition), definition.name).list(options)
+    },
+    async deletePartition(partition) {
+      const partitions = workspaceStorePartitions(getStore(definition), definition.name)
+      assertWorkspacePartition(partition)
+      await (peekCachedPartitionStore(definition, partition) ?? partitions.open(partition)).delete()
+      dropCachedPartitionStore(definition, partition)
+    },
   }
 
   attachWorkspaceMetadataTarget(workspace, () => metadata)
   attachWorkspaceReplacement(workspace, files.replacePath)
   forwardWorkspaceStoreTarget(store, workspace)
-  if (!normalizeWorkspaceSources(definition.sources).some(source => source.requestDescriptor || source.livePaths)) {
+  if (!normalizeWorkspaceSources(sourceDefinition.sources).some(source => source.requestDescriptor || source.livePaths)) {
     forwardWorkspaceRevisionMaterializer(store, workspace)
   }
 
   // SAFETY: This module owns the private synchronization member attached to its Workspace facade.
   const synchronizedWorkspace = workspace as WorkspaceWithDefinitionSync
   synchronizedWorkspace.__workspaceDefinitionSyncKey = definition
-  synchronizedWorkspace.__syncWorkspaceDefinition = async (abortSignal) => {
-    const { syncWorkspaceDefinition } = await import("../lifecycle.ts")
-    await syncWorkspaceDefinition(definition, store, abortSignal)
+  if (options.partition === undefined) {
+    synchronizedWorkspace.__syncWorkspaceDefinition = async (abortSignal) => {
+      const { syncWorkspaceDefinition } = await import("../lifecycle.ts")
+      await syncWorkspaceDefinition(definition, store, abortSignal)
+    }
   }
 
-  return attachWorkspaceSourceRequestExecution(workspace, createWorkspaceSourceRequestExecution(definition))
+  return attachWorkspaceSourceRequestExecution(workspace, createWorkspaceSourceRequestExecution(sourceDefinition))
 }

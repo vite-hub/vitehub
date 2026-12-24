@@ -1,15 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { getDeploymentHost } from "@vite-hub/internal/build/vite"
 import { collectDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 
 import { detectHost } from "../src/deployment.ts"
 import { vitehub } from "../src/index.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 const hostVariables = [
   "VITEHUB_HOST",
@@ -32,8 +29,7 @@ afterEach(() => {
 
 it.each([true, false, undefined])("exposes Console deployment variables in resolved Vite plugins with console: %s", async (console) => {
   for (const variable of hostVariables) vi.stubEnv(variable, "")
-  const root = await mkdtemp(join(tmpdir(), "vitehub-console-env-"))
-  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-console-env-")
   const config = await resolveConfig({
     configFile: false,
     root,
@@ -76,8 +72,7 @@ describe("detectHost", () => {
 
 describe("vitehub() without a host", () => {
   async function buildConfig() {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-preset-detect-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDir("vitehub-preset-detect-")
     const config = await resolveConfig({
       root,
       plugins: [vitehub({ blob: false, env: false, queue: false, rateLimit: false })],
@@ -107,8 +102,7 @@ describe("vitehub() without a host", () => {
 
   it("needs no options", async () => {
     for (const variable of hostVariables) vi.stubEnv(variable, "")
-    const root = await mkdtemp(join(tmpdir(), "vitehub-no-options-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDir("vitehub-no-options-")
     const config = await resolveConfig({ root, plugins: [vitehub()] }, "build")
     expect(getDeploymentHost(config)).toBe("node")
   })
@@ -124,8 +118,7 @@ describe("vitehub() without a host", () => {
 
 describe("vitehub() with a host and the host of vitehub deploy", () => {
   async function buildConfig(host: "cloudflare" | "vercel") {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-host-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDir("vitehub-cli-host-")
     const config = await resolveConfig({ root, plugins: [vitehub({ blob: false, env: false, host, queue: false, rateLimit: false })] }, "build")
     return config as typeof config & { nitro?: { preset?: string } }
   }

@@ -139,7 +139,7 @@ triggers: {
 - An item answered below 400 without a delivery, such as `ignored()`, is skipped as `handled`. An already-queued delivery ID is skipped as `duplicate`.
 - When a queued item fails its last attempt, ViteHub runs the `failed` callback of the receiving trigger.
 
-Queued dispatch needs the webhook route to run the calling trigger with a queue-capable State, such as SQLite or libSQL. `dryRun` and `queue` do not combine.
+Queued dispatch needs the webhook route to run the calling trigger with a State that has a webhook queue: SQLite, libSQL, or Postgres. `dryRun` and `queue` do not combine.
 
 Providers can resend changes or send them out of order. Give an item `order: { key, version }`, and ViteHub skips it as `stale` before the trigger runs unless `version` beats the last one that the trigger admitted or answered for `key`.
 
@@ -229,18 +229,4 @@ A throw, a `Response` of 400 or above, or a failed admission writes nothing and 
 | A custom State with `commitWebhookState()` | Its own transaction, with the same contract. |
 | Other States, such as Cloudflare Durable Objects | ViteHub extends the locks, queues the delivery, then writes the values. A crash between these steps keeps the delivery and loses the write. The retry decides again, and the delivery ID removes the duplicate. Without a webhook queue, only `ignored()` and inline deliveries commit. |
 
-## Next steps
-
-::card-group
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
-Paths, signatures, and early answers.
-:::
-
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
-Run an Agent on past messages.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages#control-admission-and-delivery"}
-Control admission and replies.
-:::
-::
+See [Webhook routes](/docs/channels/webhooks) and [Admission and delivery](/docs/channels/messages#control-admission-and-delivery).

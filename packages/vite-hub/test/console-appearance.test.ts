@@ -8,18 +8,9 @@ import {
   resolveConsoleColorScheme,
   startConsoleAppearance,
 } from "../src/console/runtime/client/appearance.ts"
+import { memoryStorage as createMemoryStorage } from "./support/console-harness.ts"
 
-function memoryStorage(initial?: string) {
-  const values = new Map<string, string>()
-  if (initial !== undefined) values.set("vitehub-console:appearance", initial)
-  return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      values.set(key, value)
-    },
-    values,
-  }
-}
+const memoryStorage = (initial?: string) => createMemoryStorage(initial !== undefined ? { "vitehub-console:appearance": initial } : {})
 
 function classRoot() {
   const classes = new Set<string>()

@@ -20,7 +20,7 @@ export interface CachedHelpNamespace {
 }
 
 export interface CachedHelp {
-  commands: { description: string, name: string }[]
+  commands: { description: string, group?: "console", name: string }[]
   namespaces: CachedHelpNamespace[]
 }
 
@@ -32,7 +32,7 @@ interface CacheFile {
   version: number
 }
 
-const cacheVersion = 3
+const cacheVersion = 4
 const configExtensions = ["js", "mjs", "cjs", "ts", "mts", "cts"]
 const maxProjectFiles = 10_000
 const generatedDirs = new Set([".git", ".cache", ".data", ".netlify", ".nitro", ".nuxt", ".output", ".vercel", ".vitehub", ".wrangler", "coverage", "dist", "node_modules"])

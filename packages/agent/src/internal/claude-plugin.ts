@@ -154,8 +154,9 @@ import { mkdirSync, readFileSync } from "node:fs"
 const [mode, file, index] = process.argv.slice(2)
 const entry = JSON.parse(readFileSync(file, "utf8"))[Number(index)]
 mkdirSync(entry.data, { recursive: true })
-const env = { ...entry.env, PLUGIN_ROOT: entry.root, PLUGIN_DATA: entry.data }
-for (const name of ["PATH", "HOME", "LANG", "TMPDIR"]) if (process.env[name] !== undefined) env[name] = process.env[name]
+const inherited = {}
+for (const name of ["PATH", "HOME", "LANG", "TMPDIR"]) if (process.env[name] !== undefined) inherited[name] = process.env[name]
+const env = { ...inherited, ...entry.env, PLUGIN_ROOT: entry.root, PLUGIN_DATA: entry.data }
 
 if (mode === "mcp") {
   const child = spawn(entry.command, entry.args, { cwd: entry.cwd, env, stdio: "inherit" })

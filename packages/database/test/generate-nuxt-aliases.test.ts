@@ -1,31 +1,20 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { readFile, readdir } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, relative } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function writeModule(file: string, lines: string[]) {
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [...lines, ""].join("\n"))
-}
+const writeModule = writeProjectFile
 
 async function createNuxtApp() {
-  const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
-  await mkdir(baseDir, { recursive: true })
-  const root = await mkdtemp(join(baseDir, "nuxt-aliases-"))
-  tempDirs.push(root)
+  const root = await tempDir("nuxt-aliases-", vitestTmpDir)
   const appDir = join(root, "app")
   const layerDir = join(root, "layers/auth")
   await writeModule(join(appDir, "tsconfig.json"), [JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] })])

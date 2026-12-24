@@ -1,8 +1,3 @@
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { H3Event } from "nitro/h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -15,6 +10,8 @@ import { authorizeHostedComments, handleHostedCommentsApi, hostedCommentsRealtim
 import { setMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
+import { jsonPost } from "./support/auth.ts"
+import { consoleOrigin, consoleTestSecret, openConsoleDatabase, seedConsole } from "./support/database.ts"
 
 import type { ConsoleDatabase, ConsoleProject } from "../src/projects.ts"
 
@@ -36,14 +33,11 @@ vi.mock("vite-hub/realtime/server", async original => ({
   }),
 }))
 
-const secret = "c".repeat(64)
-const consoleOrigin = "https://console.test"
 const allRoles = ["comments-read", "comments-write", "comments-resolve", "comments-delete"]
-const clients: ReturnType<typeof createClient>[] = []
 const anchor = { kind: "page" as const }
+const noticesFor = (user: string | false) => notices.filter(notice => notice.user === user).map(notice => notice.body)
 
 afterEach(() => {
-  clients.splice(0).forEach(client => client.close())
   notices.length = 0
   deliveries.mockClear()
   vi.useRealTimers()
@@ -59,21 +53,18 @@ async function pkce() {
 }
 
 async function setup() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
   const queries = vi.fn<(statement: string) => void>()
-  const db = drizzle({ client, logger: { logQuery: queries } }) as unknown as ConsoleDatabase
-  await migrate(drizzle({ client }), { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
   const now = Date.now()
-  for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-eve", "Eve"]] as const) {
-    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 0, ?, ?)", args: [id, name, `${name.toLowerCase()}@example.com`, now, now] })
-  }
-  for (const [team, user] of [["t-ada", "u-ada"], ["t-eve", "u-eve"]] as const) {
-    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: [team, team, team, now] })
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: [`m-${user}`, team, user, "owner", now] })
-  }
-  const link = async (team: string, user: string, url: string) => (await createConsoleProjectStore(db, secret, team).create({ url, createdBy: user }))!
+  const { client, count, db } = await openConsoleDatabase({
+    logger: { logQuery: queries },
+    seed: {
+      users: [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-eve", "Eve"]],
+      teams: ["t-ada", "t-eve"],
+      members: [["m-u-ada", "t-ada", "u-ada", "owner"], ["m-u-eve", "t-eve", "u-eve", "owner"]],
+      now,
+    },
+  })
+  const link = async (team: string, user: string, url: string) => (await createConsoleProjectStore(db, consoleTestSecret, team).create({ url, createdBy: user }))!
   const portal = await link("t-ada", "u-ada", "https://app.example.com/portal")
   const other = await link("t-eve", "u-eve", "https://other.example.com")
   const grant = async (id: string, roles: string[], extra: { revokedAt?: number, expiresAt?: number, createdBy?: string } = {}) => {
@@ -84,9 +75,8 @@ async function setup() {
     })
     return `${sitePassCookie(portal.id, true, "comments")}=${pass}`
   }
-  const join = (user: string) => client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, 't-ada', ?, 'member', ?)", args: [`m-${user}`, user, now] })
+  const join = (user: string) => seedConsole(client, { members: [[`m-${user}`, "t-ada", user, "member"]], now })
   const leave = (user: string) => client.execute({ sql: "delete from member where user_id = ?", args: [user] })
-  const count = async (table: string) => Number((await client.execute(`select count(*) as n from ${table}`)).rows[0]!.n)
   return { client, db, portal, other, grant, join, leave, count, queries }
 }
 
@@ -105,11 +95,7 @@ function codeOf(response: Response): string {
 }
 
 function redeem(db: ConsoleDatabase, projectId: string, body: unknown, init: { headers?: Record<string, string>, now?: number } = {}) {
-  const request = new Request(`${consoleOrigin}/comments/${projectId}/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "origin": consoleOrigin, ...init.headers },
-    body: JSON.stringify(body),
-  })
+  const request = jsonPost(`${consoleOrigin}/comments/${projectId}/redeem`, body, { "sec-fetch-site": "same-origin", "origin": consoleOrigin, ...init.headers })
   return redeemHostedComments(request, { db, ...(init.now === undefined ? {} : { now: init.now }) })
 }
 
@@ -134,6 +120,11 @@ function call(db: ConsoleDatabase, projectId: string, token: string | undefined,
   })
   return handleHostedCommentsApi(request, { db, ...(init.now === undefined ? {} : { now: init.now }) })
     .then(async response => ({ status: response.status, headers: response.headers, body: await response.json() as { data?: unknown, error?: { code: string } } }))
+}
+
+function postThread(db: ConsoleDatabase, projectId: string, token: string, body: string, extra: { page?: string, headers?: Record<string, string>, context?: Record<string, unknown> } = {}) {
+  const { headers, page = "/portal/docs", ...rest } = extra
+  return call(db, projectId, token, "/threads", { method: "POST", json: { page, anchor, body, ...rest }, headers })
 }
 
 function embed(db: ConsoleDatabase, project: ConsoleProject, token: string) {
@@ -331,8 +322,8 @@ describe("hosted Comments API", () => {
     const { db, portal, other } = await setup()
     const ada = await signIn(db, portal, { userId: "u-ada" })
     const eve = await signIn(db, other, { userId: "u-eve" })
-    const mine = dataOf<{ id: string }>(await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Portal" } }))
-    const theirs = dataOf<{ id: string, n: number }>(await call(db, other.id, eve, "/threads", { method: "POST", json: { page: "/", anchor, body: "Other" } }))
+    const mine = dataOf<{ id: string }>(await postThread(db, portal.id, ada, "Portal"))
+    const theirs = dataOf<{ id: string, n: number }>(await postThread(db, other.id, eve, "Other", { page: "/" }))
     expect(theirs.n).toBe(1)
     expect((await call(db, other.id, eve, `/threads/${mine.id}`)).body.data).toBeNull()
     expect((await call(db, other.id, eve, `/threads/${mine.id}/comments`, { method: "POST", json: { body: "Hi" } })).status).toBe(404)
@@ -352,14 +343,13 @@ describe("hosted Comments API", () => {
     await limit(["comments:read"])
     const session = await joins(db, room, bob)
     expect(session).toEqual(expect.any(String))
-    const write = { method: "POST", json: { page: "/portal/docs", anchor, body: "Review" } }
-    expect((await call(db, portal.id, bob, "/threads", write)).status).toBe(403)
+    expect((await postThread(db, portal.id, bob, "Review")).status).toBe(403)
     expect((await call(db, portal.id, bob, "/session")).body.data).toMatchObject({ can: { read: true, comment: false, resolve: false } })
     await limit(["logs"])
     expect(await joins(db, room, bob)).toBe(false)
     expect(await (await authorize(db, portal, { userId: "u-bob" })).text()).toContain('data-state="forbidden"')
-    expect((await call(db, portal.id, ada, "/threads", write)).status).toBe(200)
-    await vi.waitFor(() => expect(notices.filter(notice => notice.user === session).map(notice => notice.body)).toEqual([{ type: "ended" }]))
+    expect((await postThread(db, portal.id, ada, "Review")).status).toBe(200)
+    await vi.waitFor(() => expect(noticesFor(session)).toEqual([{ type: "ended" }]))
     expect((await call(db, portal.id, bob, "/threads")).status).toBe(401)
   })
 
@@ -369,7 +359,7 @@ describe("hosted Comments API", () => {
     const bob = await signIn(db, portal, { userId: "u-bob" })
     expect((await call(db, portal.id, bob, "/session")).body.data).toMatchObject({ can: { read: true, comment: false, resolve: false } })
     expect((await call(db, portal.id, bob, "/threads")).status).toBe(200)
-    expect((await call(db, portal.id, bob, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Review" } })).status).toBe(403)
+    expect((await postThread(db, portal.id, bob, "Review")).status).toBe(403)
     expect((await authorize(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })).status).toBe(401)
     await setMemberApps(db, "m-u-bob", "write")
     expect((await authorize(db, portal, { cookie: await grant("g-bob-write", allRoles, { createdBy: "u-bob" }) })).status).toBe(303)
@@ -378,7 +368,7 @@ describe("hosted Comments API", () => {
   it("lets a guest act with the comment roles of a live pass only, and ends the session when the pass ends", async () => {
     const { db, portal, grant, count } = await setup()
     const guest = await signIn(db, portal, { cookie: await grant("g-live", ["comments-read", "comments-write"]) })
-    const created = await call(db, portal.id, guest, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Guest" } })
+    const created = await postThread(db, portal.id, guest, "Guest")
     const { id, author, messages: [first] } = dataOf<{ id: string, author: unknown, messages: [{ id: string }] }>(created)
     expect(author).toMatchObject({ id: "guest:g-live", name: "Grace", guest: true })
     expect((await call(db, portal.id, guest, `/threads/${id}/comments`, { method: "POST", json: { body: "Guest reply" } })).status).toBe(200)
@@ -421,26 +411,25 @@ describe("hosted Comments API", () => {
   it("refuses cookies, other origins, other bodies, and pages outside the project", async () => {
     const { db, portal } = await setup()
     const token = await signIn(db, portal, { userId: "u-ada" })
-    const create = { method: "POST", json: { page: "/portal/docs", anchor, body: "Hi" } }
     const refusals: Record<string, string>[] = [{ cookie: "better-auth.session_token=x" }, { "sec-fetch-site": "cross-site" }, { origin: "https://app.example.com" }, { origin: "null" }]
     for (const headers of refusals) {
-      expect((await call(db, portal.id, token, "/threads", { ...create, headers })).body.error?.code).toBe("CONSOLE_HOSTED_COMMENTS_REQUEST_REFUSED")
+      expect((await postThread(db, portal.id, token, "Hi", { headers })).body.error?.code).toBe("CONSOLE_HOSTED_COMMENTS_REQUEST_REFUSED")
     }
-    expect((await call(db, portal.id, token, "/threads", { ...create, headers: { origin: consoleOrigin, "sec-fetch-site": "same-origin" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, token, "Hi", { headers: { origin: consoleOrigin, "sec-fetch-site": "same-origin" } })).status).toBe(200)
     const plain = new Request(`${consoleOrigin}/comments/${portal.id}/api/threads`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "text/plain" }, body: "Hi" })
     expect((await handleHostedCommentsApi(plain, { db })).status).toBe(415)
 
-    expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/elsewhere", anchor, body: "Hi" } })).body.error?.code).toBe("COMMENTS_FORBIDDEN")
+    expect((await postThread(db, portal.id, token, "Hi", { page: "/elsewhere" })).body.error?.code).toBe("COMMENTS_FORBIDDEN")
     expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { subject: { kind: "content", id: "docs/1" }, anchor, body: "Hi" } })).body.error?.code).toBe("COMMENTS_FORBIDDEN")
-    const spoofed = await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Hi", context: { url: "https://evil.example/portal/docs" } }, headers: { "x-forwarded-host": "evil.example" } })
+    const spoofed = await postThread(db, portal.id, token, "Hi", { context: { url: "https://evil.example/portal/docs" }, headers: { "x-forwarded-host": "evil.example" } })
     expect(spoofed.body.error?.code).toBe("COMMENTS_INVALID_INPUT")
   })
 
   it("keeps the threads, messages, and sessions of a project in Trash, and deletes them when the project is deleted forever", async () => {
     const { db, portal, count } = await setup()
-    const store = createConsoleProjectStore(db, secret, "t-ada")
+    const store = createConsoleProjectStore(db, consoleTestSecret, "t-ada")
     const token = await signIn(db, portal, { userId: "u-ada" })
-    const created = dataOf<{ id: string }>(await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Gone soon" } }))
+    const created = dataOf<{ id: string }>(await postThread(db, portal.id, token, "Gone soon"))
     await call(db, portal.id, token, `/threads/${created.id}/comments`, { method: "POST", json: { body: "Reply" } })
     const tables = ["console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions"]
     const counts = () => Promise.all(tables.map(count))
@@ -463,7 +452,7 @@ describe("hosted Comments API", () => {
 describe("comment operations of a site", () => {
   async function site() {
     const context = await setup()
-    const docs = (await createConsoleProjectStore(context.db, secret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
+    const docs = (await createConsoleProjectStore(context.db, consoleTestSecret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
     const run = (operation: string, input: unknown, extra: { userId?: string, readOnly?: boolean, reference?: boolean } = {}) =>
       runHostedCommentsOperation(context.db, docs, { userId: extra.userId ?? "u-ada", operation, input, ...extra })
     return { ...context, docs, run }
@@ -524,7 +513,7 @@ describe("hosted Comments notices", () => {
     const sessions = await Promise.all(tokens.map(token => joins(db, room, token)))
     queries.mockClear()
 
-    expect((await call(db, portal.id, tokens[0]!, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Changed" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, tokens[0]!, "Changed")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(sessions.length))
     expect(new Set(notices.map(notice => notice.user))).toEqual(new Set(sessions))
     expect(queries.mock.calls.length).toBeLessThan(25)
@@ -533,7 +522,7 @@ describe("hosted Comments notices", () => {
 
   it("tells the open pages of a site when an Agent replies, resolves, or reopens through the Console", async () => {
     const { db } = await setup()
-    const docs = (await createConsoleProjectStore(db, secret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
+    const docs = (await createConsoleProjectStore(db, consoleTestSecret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
     const token = await signIn(db, docs, { userId: "u-ada" })
     const session = await joins(db, hostedCommentNoticeRoom(docs.id), token)
     const thread = await embed(db, docs, token).create({ subject: { kind: "page", id: "/guide" }, anchor, body: "Typo here" })
@@ -573,7 +562,7 @@ describe("hosted Comments notices", () => {
     })
     queries.mockClear()
 
-    expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Busy" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, token, "Busy")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(159))
     expect(notices.filter(notice => notice.user?.startsWith("ended-")).map(notice => notice.body)).toEqual(Array.from({ length: 128 }, () => ({ type: "ended" })))
     expect(notices.find(notice => notice.user === session)?.body).toMatchObject({ type: "comments" })
@@ -588,14 +577,14 @@ describe("hosted Comments notices", () => {
     const eve = await signIn(db, other, { userId: "u-eve" })
     const adaSession = await joins(db, hostedCommentNoticeRoom(portal.id), ada)
     const page = { kind: "page", id: "/portal/docs" }
-    const created = dataOf<{ id: string }>(await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Typo" } }))
+    const created = dataOf<{ id: string }>(await postThread(db, portal.id, ada, "Typo"))
     expect((await call(db, portal.id, ada, `/threads/${created.id}/comments`, { method: "POST", json: { body: "Fixed" } })).status).toBe(200)
     expect((await call(db, portal.id, ada, `/threads/${created.id}/resolve`, { method: "POST" })).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(3))
     expect(notices).toEqual(Array.from({ length: 3 }, () => ({ definition: "hosted-comments", room: hostedCommentNoticeRoom(portal.id), body: { type: "comments", subject: page }, user: adaSession })))
 
     notices.length = 0
-    expect((await call(db, other.id, eve, "/threads", { method: "POST", json: { page: "/", anchor, body: "Other" } })).status).toBe(200)
+    expect((await postThread(db, other.id, eve, "Other", { page: "/" })).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(1))
     expect(notices[0]).toMatchObject({ room: hostedCommentNoticeRoom(other.id), user: await joins(db, hostedCommentNoticeRoom(other.id), eve) })
   })
@@ -637,10 +626,10 @@ describe("hosted Comments notices", () => {
     const lateSession = await joins(db, room, late)
     vi.setSystemTime(start + 12 * 3_600_000)
 
-    expect((await call(db, portal.id, late, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Late" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, late, "Late")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.filter(notice => notice.user === earlySession).map(notice => notice.body)).toEqual([{ type: "ended" }])
-    expect(notices.filter(notice => notice.user === lateSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+    expect(noticesFor(earlySession)).toEqual([{ type: "ended" }])
+    expect(noticesFor(lateSession)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
     expect(await joins(db, room, early)).toBe(false)
     expect(await count("console_comment_sessions")).toBe(1)
   })
@@ -662,10 +651,10 @@ describe("hosted Comments notices", () => {
       if (statement.includes('from "console_comment_sessions" inner join')) vi.setSystemTime(start + 12 * 3_600_000)
     })
 
-    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Now" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, ada, "Now")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.filter(notice => notice.user === guestSession).map(notice => notice.body)).toEqual([{ type: "ended" }])
-    expect(notices.filter(notice => notice.user === adaSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+    expect(noticesFor(guestSession)).toEqual([{ type: "ended" }])
+    expect(noticesFor(adaSession)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
   })
 
   it("sends no notice to the open page of a revoked guest, ends its session, and tells the page to close", async () => {
@@ -678,15 +667,15 @@ describe("hosted Comments notices", () => {
     expect(guestSession).toEqual(expect.any(String))
     await createConsoleSiteStore(db, portal.id, "comments").revoke("g-reader")
 
-    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "After" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, ada, "After")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.filter(notice => notice.user === guestSession).map(notice => notice.body)).toEqual([{ type: "ended" }])
-    expect(notices.filter(notice => notice.user === adaSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+    expect(noticesFor(guestSession)).toEqual([{ type: "ended" }])
+    expect(noticesFor(adaSession)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
     expect(await joins(db, room, guest)).toBe(false)
     expect(await count("console_comment_sessions")).toBe(1)
 
     notices.length = 0
-    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Again" } })).status).toBe(200)
+    expect((await postThread(db, portal.id, ada, "Again")).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(1))
     expect(notices[0]!.user).toBe(adaSession)
   })

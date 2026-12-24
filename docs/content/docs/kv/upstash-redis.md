@@ -64,21 +64,15 @@ That host uses Upstash for KV by default.
 
 ## Verify remote persistence
 
-```bash [Terminal]
-curl --fail-with-body -X PUT http://localhost:3000/api/settings \
-  -H 'content-type: application/json' -d '{"theme":"dark"}'
-curl --fail-with-body http://localhost:3000/api/settings
-```
-
-Both responses contain `{ "settings": { "theme": "dark" } }`. Restart the app,
-repeat the GET, and find the key in Upstash. The value must survive without a
-local `.vitehub/data/kv` directory.
+Run the `PUT` and `GET` requests from
+[Store your first KV value](/docs/kv/get-started) with `{"theme":"dark"}`.
+Restart the app, repeat the `GET`, and find the key in Upstash. The value must
+survive without a local `.vitehub/data/kv` directory.
 
 ## Keep Redis-specific work separate
 
 ViteHub KV is a storage API, not every Redis command. For Redis data
-structures or commands, use the Upstash SDK. Do not build a distributed lock
-from separate `kv.get()` and `kv.set()` calls.
+structures or commands, use the Upstash SDK.
 
 See [KV configuration](/docs/kv/configure) for named stores,
 [KV limits](/docs/kv/limits-and-errors) for supported operations, and the

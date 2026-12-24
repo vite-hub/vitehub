@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { join, posix } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
@@ -15,6 +15,9 @@ import {
   type CloudflareContainerExecProcess,
   type CloudflareSandboxFiles,
 } from "../src/internal/cloudflare-durable-object.ts";
+import { deferred } from "./support/fs.ts";
+import { createDurableObjectSandbox, FakeDurableObject } from "./support/providers.ts";
+import { openSession } from "./support/sandbox.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -48,10 +51,6 @@ class FileError extends Error {
   constructor(readonly code: string) {
     super(code);
   }
-}
-
-class FakeDurableObject {
-  constructor(readonly ctx: unknown, readonly env: unknown) {}
 }
 
 interface Execution {
@@ -263,15 +262,16 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("reads the idle policy again at the next start after a failed read", async () => {
     const { container, timeouts } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
     const get = vi.fn()
       .mockRejectedValueOnce(new Error("transient storage failure"))
       .mockResolvedValue({ sleepAfter: "30s" });
-    const sandbox = new Sandbox({ container, id: { name: "a", toString: () => "a" }, storage: { get, put: async () => {} } }, {});
+    const sandbox = createDurableObjectSandbox({
+      container,
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
+      storage: { get, put: async () => {} },
+    });
 
     await expect(sandbox.mkdir("/workspace/a")).rejects.toThrow("transient storage failure");
     (container as { running: boolean }).running = false;
@@ -282,7 +282,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("retries a completed deletion after its response is lost", async () => {
     vi.useFakeTimers();
     const { files, objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     await session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const object = objects.get("Task-1")!;
     const remove = object.deleteFile.bind(object);
@@ -295,12 +295,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await Promise.all([result, vi.runAllTimersAsync()]);
     expect(request).toHaveBeenCalledTimes(2);
     expect(files.has("/workspace/output")).toBe(false);
-    await session.close();
   });
 
   it("resolves relative file operations against /workspace", async () => {
     const { files, runtime, timeouts } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     expect(timeouts).toEqual([600_000]);
     await session.fs.mkdir("input", { recursive: true });
     await expect(session.fs.exists("input")).resolves.toBe(true);
@@ -313,12 +312,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await session.fs.rename!("/workspace/input/b.txt", "input/c.txt");
     await session.fs.rm("input/c.txt");
     await expect(session.fs.exists("input/c.txt")).resolves.toBe(false);
-    await session.close();
   });
 
   it("replays stdout and stderr when a process exits before log attachment", async () => {
     const { objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const object = objects.get("Task-1")!;
     const command = await object.startProcess("short-command");
     await expect(command.waitForExit()).resolves.toEqual({ exitCode: 0 });
@@ -331,12 +329,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await expect(new Response(process.stdout).text()).resolves.toContain("short-command");
     await expect(new Response(process.stderr).text()).resolves.toBe("warning\n");
     await expect(process.wait()).resolves.toEqual({ code: 0 });
-    await session.close();
   });
 
   it.each(["stdout", "stderr"] as const)("propagates a Container %s read failure through process logs", async (type) => {
     const { container, objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const exec = container.exec.bind(container);
     container.exec = async (...args) => ({
       ...await exec(...args),
@@ -344,21 +341,17 @@ describe("Cloudflare Sandbox Durable Object", () => {
         start(controller) { controller.error(new Error(`${type} read failed`)); },
       }),
     });
-    try {
-      const object = objects.get("Task-1")!;
-      const command = await object.startProcess("short-command");
-      const events = await new Response(await object.streamProcessLogs(command.id)).text();
-      expect(events).toContain(`"data":"${type} read failed","type":"error"`);
-      expect(events).not.toContain('"type":"exit"');
+    const object = objects.get("Task-1")!;
+    const command = await object.startProcess("short-command");
+    const events = await new Response(await object.streamProcessLogs(command.id)).text();
+    expect(events).toContain(`"data":"${type} read failed","type":"error"`);
+    expect(events).not.toContain('"type":"exit"');
 
-      const process = await session.spawn!("short-command");
-      await Promise.all([process.stdout, process.stderr].map(async (stream) => {
-        await expect(new Response(stream).text()).rejects.toThrow(`${type} read failed`);
-      }));
-      await expect(process.wait()).resolves.toEqual({ code: 0 });
-    } finally {
-      await session.close();
-    }
+    const process = await session.spawn!("short-command");
+    await Promise.all([process.stdout, process.stderr].map(async (stream) => {
+      await expect(new Response(stream).text()).rejects.toThrow(`${type} read failed`);
+    }));
+    await expect(process.wait()).resolves.toEqual({ code: 0 });
   });
 
   it.skipIf(process.platform === "win32").each([
@@ -397,34 +390,33 @@ describe("Cloudflare Sandbox Durable Object", () => {
       };
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      for (const exitCode of [124, 137]) {
-        await expect(objects.get("Task-1")!.exec(`exit ${exitCode}`, { timeout: 10_000 }))
-          .resolves.toMatchObject({ exitCode, success: false });
-      }
-      await expect(objects.get("Task-1")!.exec("printf output; printf warning >&2; exit 4", { timeout: 10_000 }))
-        .resolves.toEqual({ exitCode: 4, stderr: "warning", stdout: "output", success: false });
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Descendants kept output open")), 2_000);
-      });
-      await expect(Promise.race([
-        objects.get("Task-1")!.exec(command, { timeout: 50 }),
-        deadline,
-      ])).rejects.toThrow("Command timed out after 50ms.");
-      const processes = execFileSync("ps", ["-eo", "pgid=,stat="], { encoding: "utf8" });
-      const group = children.at(-1)!.pid;
-      const running = processes.trim().split("\n").filter((line) => {
-        const [pgid, status] = line.trim().split(/\s+/);
-        return Number(pgid) === group && !status!.startsWith("Z");
-      });
-      expect(running).toEqual([]);
-    } finally {
+    onTestFinished(async () => {
       clearTimeout(timer);
       for (const child of children) {
         try { process.kill(-child.pid!, "SIGKILL"); } catch {}
       }
       await session.close();
+    });
+    for (const exitCode of [124, 137]) {
+      await expect(objects.get("Task-1")!.exec(`exit ${exitCode}`, { timeout: 10_000 }))
+        .resolves.toMatchObject({ exitCode, success: false });
     }
+    await expect(objects.get("Task-1")!.exec("printf output; printf warning >&2; exit 4", { timeout: 10_000 }))
+      .resolves.toEqual({ exitCode: 4, stderr: "warning", stdout: "output", success: false });
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Descendants kept output open")), 2_000);
+    });
+    await expect(Promise.race([
+      objects.get("Task-1")!.exec(command, { timeout: 50 }),
+      deadline,
+    ])).rejects.toThrow("Command timed out after 50ms.");
+    const processes = execFileSync("ps", ["-eo", "pgid=,stat="], { encoding: "utf8" });
+    const group = children.at(-1)!.pid;
+    const running = processes.trim().split("\n").filter((line) => {
+      const [pgid, status] = line.trim().split(/\s+/);
+      return Number(pgid) === group && !status!.startsWith("Z");
+    });
+    expect(running).toEqual([]);
   });
 
   it.skipIf(process.platform !== "linux").each([
@@ -462,31 +454,29 @@ describe("Cloudflare Sandbox Durable Object", () => {
         async output() { throw new Error("not used"); },
       };
     };
-    try {
-      const child = await objects.get("Task-1")!.startProcess(`echo started; ${template.replaceAll("$MARK", mark)}`);
-      await vi.waitFor(() => expect(markedProcesses(mark).length).toBeGreaterThanOrEqual(template.includes("trap") ? 2 : 1));
-
-      await child.kill(signal);
-
-      await expect(child.waitForExit()).resolves.toEqual({ exitCode: 128 + signals[signal] });
-      await vi.waitFor(() => expect(markedProcesses(mark)).toEqual([]));
-      await expect(child.getLogs()).resolves.toEqual({ stderr: "", stdout: "started\n" });
-      const groupFile = children[0]!.spawnargs.at(-1)!;
-      expect(groupFile).toMatch(/^\/tmp\/vitehub-process-.+\.pgid$/);
-      expect(existsSync(groupFile)).toBe(false);
-    } finally {
+    onTestFinished(async () => {
       for (const [pid] of markedProcesses(mark)) {
         try { process.kill(Number(pid), "SIGKILL"); } catch {}
       }
       if (bin) rmSync(bin, { force: true, recursive: true });
       await session.close();
-    }
+    });
+    const child = await objects.get("Task-1")!.startProcess(`echo started; ${template.replaceAll("$MARK", mark)}`);
+    await vi.waitFor(() => expect(markedProcesses(mark).length).toBeGreaterThanOrEqual(template.includes("trap") ? 2 : 1));
+
+    await child.kill(signal);
+
+    await expect(child.waitForExit()).resolves.toEqual({ exitCode: 128 + signals[signal] });
+    await vi.waitFor(() => expect(markedProcesses(mark)).toEqual([]));
+    await expect(child.getLogs()).resolves.toEqual({ stderr: "", stdout: "started\n" });
+    const groupFile = children[0]!.spawnargs.at(-1)!;
+    expect(groupFile).toMatch(/^\/tmp\/vitehub-process-.+\.pgid$/);
+    expect(existsSync(groupFile)).toBe(false);
   });
 
   it("streams spawned output live, forwards stdin and reports the exit code", async () => {
     const { executions, runtime } = setup();
-    const sandbox = await resolveSandbox({ runtime }, {});
-    const session = await sandbox.open();
+    const session = await openSession({ runtime });
     const process = await session.spawn!("long-running", [], { stdin: true });
     const execution = executions.at(-1)!;
     expect(execution.options).toMatchObject({ stdin: "pipe" });
@@ -510,13 +500,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect((await reader.read()).done).toBe(true);
     await expect(stderr).resolves.toBe("warning\n");
     await expect(process.wait()).resolves.toEqual({ code: 4 });
-    await session.close();
   });
 
   it("does not open stdin unless the caller asks, and maps signal names", async () => {
     const { executions, runtime, timeouts } = setup({ keepAlive: true });
-    const sandbox = await resolveSandbox({ runtime }, {});
-    const session = await sandbox.open();
+    const session = await openSession({ runtime });
     const process = await session.spawn!("long-running");
     const execution = executions.at(-1)!;
 
@@ -526,33 +514,28 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await process.kill("SIGINT");
     expect(groupKills(executions)).toEqual([["2", groupFile(execution)]]);
     execution.exit(130);
-    await session.close();
   });
 
   it("feeds stdin to the native exec RPC and collects both output channels", async () => {
     const { executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
-    try {
-      const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
-      const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
-      await vi.waitFor(() => expect(running()).toBeDefined());
-      const execution = running()!;
-      expect(execution.command.slice(0, 3)).toEqual(["timeout", "--signal=KILL", "180s"]);
-      expect(execution.options?.stdin).toBe("pipe");
-      await expect(execution.stdinText).resolves.toBe("\0A");
-      const stdout = "x".repeat(1024 * 1024 + 1);
-      execution.stdout.enqueue(new TextEncoder().encode(stdout));
-      execution.stderr.enqueue(new TextEncoder().encode("warning"));
-      execution.exit(3);
-      await expect(result).resolves.toMatchObject({ code: 3, stdout, stderr: "warning" });
-    } finally {
-      await session.close();
-    }
+    const session = await openSession({ runtime });
+    const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
+    const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
+    await vi.waitFor(() => expect(running()).toBeDefined());
+    const execution = running()!;
+    expect(execution.command.slice(0, 3)).toEqual(["timeout", "--signal=KILL", "180s"]);
+    expect(execution.options?.stdin).toBe("pipe");
+    await expect(execution.stdinText).resolves.toBe("\0A");
+    const stdout = "x".repeat(1024 * 1024 + 1);
+    execution.stdout.enqueue(new TextEncoder().encode(stdout));
+    execution.stderr.enqueue(new TextEncoder().encode("warning"));
+    execution.exit(3);
+    await expect(result).resolves.toMatchObject({ code: 3, stdout, stderr: "warning" });
   });
 
   it("stops only the aborted command when exec times out or is cancelled", async () => {
     const { container, executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const controller = new AbortController();
 
     const running = () => executions.filter(execution => execution.command.at(-1) === "long-running");
@@ -579,7 +562,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("cancels an exec whose cancellation arrives before the command starts", async () => {
     const { executions, objects, runtime } = setup();
-    await (await resolveSandbox({ runtime }, {})).open();
+    await openSession({ runtime });
     const object = objects.get("Task-1")!;
 
     const before = executions.length;
@@ -590,7 +573,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("kills a spawned process when its signal aborts or its timeout elapses", async () => {
     const { container, executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const controller = new AbortController();
     const reason = new Error("cancel spawn");
 
@@ -608,7 +591,6 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await expect(timed.wait()).rejects.toMatchObject({ name: "TimeoutError" });
 
     expect(container.destroyed).toBe(0);
-    await session.close();
   });
 
   it("starts the Container without internet for networkPolicy deny-all", async () => {
@@ -652,26 +634,21 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("holds commands until the intercepts of a starting Container exist", async () => {
     const { container, executions } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      outboundEntrypoint: "SandboxOutbound",
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
-    let release!: () => void;
-    const registered = new Promise<void>(resolve => release = resolve);
+    const registered = deferred();
     const intercept = container.interceptOutboundHttp!.bind(container);
     container.interceptOutboundHttp = async (target, handler) => {
-      await registered;
+      await registered.promise;
       await intercept(target, handler);
     };
     const configuration = { networkPolicy: { allow: ["example.com"] } };
-    const sandbox = new Sandbox({
+    const sandbox = createDurableObjectSandbox({
       container,
       exports: { SandboxOutbound: outbound },
-      id: { name: "a", toString: () => "a" },
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
       storage: { get: async <T>() => configuration as T, put: async () => {} },
-    }, {});
+    });
 
     const first = sandbox.exec("true");
     await vi.waitFor(() => expect(container.running).toBe(true));
@@ -679,7 +656,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(executions).toEqual([]);
 
-    release();
+    registered.resolve();
     await Promise.all([first, second]);
     expect(container.starts).toHaveLength(1);
     expect(container.intercepts.map(([protocol]) => protocol)).toEqual(["http", "https"]);
@@ -747,14 +724,14 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("does not start a Container for an allowlist when the Worker does not export the outbound entrypoint", async () => {
     const { container } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      outboundEntrypoint: "SandboxOutbound",
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
     const configuration = { networkPolicy: { allow: ["api.example.com"] } };
-    const sandbox = new Sandbox({ container, id: { name: "a", toString: () => "a" }, storage: { get: async <T>() => configuration as T, put: async () => {} } }, {});
+    const sandbox = createDurableObjectSandbox({
+      container,
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
+      storage: { get: async <T>() => configuration as T, put: async () => {} },
+    });
 
     await expect(sandbox.exec("true")).rejects.toThrow("needs the \"SandboxOutbound\" entrypoint in ctx.exports");
     expect(container.starts).toEqual([]);

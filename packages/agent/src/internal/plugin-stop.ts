@@ -24,13 +24,13 @@ export async function continueAfterStop(
   let result = first
   while (result.finishReason === "stop" && await plugins.stop()) {
     steps.push(...result.steps)
-    messages.push(...result.response.messages)
+    messages.push(...result.responseMessages)
     result = await generate({ ...settings, messages: [...history, ...messages] })
   }
   if (!steps.length) return result
   return new Proxy(result, {
     get: (target, key) => key === "steps"
       ? [...steps, ...target.steps]
-      : key === "response" ? { ...target.response, messages: [...messages, ...target.response.messages] } : Reflect.get(target, key),
+      : key === "responseMessages" ? [...messages, ...target.responseMessages] : Reflect.get(target, key),
   })
 }

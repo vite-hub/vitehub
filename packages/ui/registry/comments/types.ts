@@ -49,6 +49,7 @@ export interface CommentRowProps {
   thread: CommentThread;
   detached?: boolean;
   site?: boolean;
+  unnumbered?: boolean;
 }
 
 export interface CommentRowPartSlots {

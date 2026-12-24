@@ -12,6 +12,12 @@ export interface ConsolePreviewDocument {
   body?: string
 }
 
+/** A body block to show in the preview: its Markdown source path, and its text for pages that do not mark blocks. */
+export interface ConsoleBlockTarget {
+  path?: string
+  text: string[]
+}
+
 /** The narrowest preview, in pixels, and the narrowest editor next to it. */
 export const consolePreviewMinWidth = 320
 export const consoleEditorMinWidth = 420

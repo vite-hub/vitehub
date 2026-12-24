@@ -1,35 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
 
-import { afterAll, describe, expect, it } from "vitest"
-
-import { formatReport, runCodemod } from "../src/index.ts"
-import { withVersionPlaceholder } from "./fixture-version.ts"
-
-const fixtures = fileURLToPath(new URL("./fixtures/owner-plugins/", import.meta.url))
-const scratch = fileURLToPath(new URL("../.tmp/owner-plugins-test/", import.meta.url))
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
+import { runCodemod } from "../src/index.ts"
+import { expectFixtureSnapshot } from "./support/codemod.ts"
+import { createApp, readText } from "./support/temp.ts"
 
 async function migrateConfig(config: string, file = "vite.config.ts") {
-  await mkdir(scratch, { recursive: true })
-  const cwd = await mkdtemp(join(scratch, "app-"))
-  await writeFile(join(cwd, file), config)
-  await writeFile(join(cwd, "package.json"), JSON.stringify({ dependencies: { "vite-hub": "^0.0.1" } }))
+  const cwd = await createApp({ [file]: config, "package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.0.1" } }) })
   const run = await runCodemod("owner-plugins", { cwd })
-  return { run, config: await readFile(join(cwd, file), "utf8") }
+  return { run, config: await readText(cwd, file) }
 }
 
 describe("owner-plugins", () => {
   it("moves owner plugins into vitehub() and reports the ones it cannot move", async () => {
-    const input = join(fixtures, "input")
-    const run = await runCodemod("owner-plugins", { cwd: input, dryRun: true })
-    for (const edit of run.result.edits) {
-      if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(fixtures, "output", edit.path))
-    }
-    await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "output", "report.txt"))
+    await expectFixtureSnapshot("owner-plugins")
   })
 
   it("moves hubSandboxTask() into sandbox.tasks", async () => {

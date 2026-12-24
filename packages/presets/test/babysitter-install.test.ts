@@ -1,20 +1,11 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createBabysitterInstaller, pnpmInstallKey } from "../src/babysitter/install.ts";
 import { sweepBabysitterWorkspaces } from "../src/babysitter/host.ts";
+import { tempDir } from "./support/git.ts";
 
-const roots: string[] = [];
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
-});
-
-async function directory(name: string) {
-  const path = await mkdtemp(join(tmpdir(), `vitehub-babysitter-${name}-`));
-  roots.push(path);
-  return path;
-}
+const directory = (name: string) => tempDir(`vitehub-babysitter-${name}-`);
 
 async function fakePnpm() {
   const bin = await directory("bin");

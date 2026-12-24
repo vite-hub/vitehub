@@ -26,6 +26,10 @@ export interface UseMarkdownEditorOptions {
   accept?: MaybeRef<((file: File) => boolean) | undefined>;
   /** Parse plugins the page renders with, so a document only they read opens read-only. */
   plugins?: NonNullable<UseComarkEditorOptions["plugins"]>;
+  /** What each Comark block shows in its header, with the props it edits as typed fields, or `false` for bare elements. */
+  components?: UseComarkEditorOptions["components"];
+  /** Draws a typed prop's field, such as a media picker. Return `undefined` for the editor's own field. */
+  field?: UseComarkEditorOptions["field"];
   /** Extra Tiptap extensions for the editor bound to `markdown`. */
   extensions?: AnyExtension[];
   onError?: (event: MarkdownEditorError) => void;
@@ -89,7 +93,7 @@ const image: EditorSuggestionMenuItem = { kind: "image", label: "Image", descrip
  */
 export function useMarkdownEditor(markdown: Ref<string>, options: UseMarkdownEditorOptions = {}): UseMarkdownEditorReturn {
   const initialEditor = options.editor;
-  const own = initialEditor ? undefined : useComarkEditor(markdown, { extensions: options.extensions, plugins: options.plugins });
+  const own = initialEditor ? undefined : useComarkEditor(markdown, { components: options.components, extensions: options.extensions, field: options.field, plugins: options.plugins });
   const editor = computed(() => initialEditor ?? own?.editor.value);
 
   const upload = shallowRef<UploadOptions>();

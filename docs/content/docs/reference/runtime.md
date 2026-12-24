@@ -55,38 +55,8 @@ Running the script prints:
 node:health
 ```
 
-- `createRuntimeContext()` adds memo storage and tracks background work. The host still gives the runtime name, request, and bindings.
-- `getCapability()` reads only own properties on `context.capabilities`.
-- `flushWaitUntil()` awaits all background work tracked on the context.
-
 ## Know what Runtime does not do
 
 Runtime does not discover framework globals, keep an ambient context, or isolate requests from one another. It does not clone, redact, or encrypt values on a context. Code that receives a context can read every value on it. Pass only the bindings and secrets the operation needs.
 
-## Read next
-
-::card-group
-:::card{title="Runtime Helpers" icon="i-lucide-code-2" to="/docs/reference/helpers"}
-Find the server import path for each feature and fix import errors.
-:::
-
-:::card{title="Runtime Context" icon="i-lucide-waypoints" to="/docs/reference/context"}
-Pass host resources from a route to an Agent or server operation.
-:::
-
-:::card{title="Runtime events" icon="i-lucide-activity" to="/docs/reference/events"}
-Inspect Trace Event, policy, approval, stream, and usage records.
-:::
-
-:::card{title="Errors" icon="i-lucide-circle-alert" to="/docs/reference/errors-diagnostics"}
-Return `[error, data]` tuples and define a catalog of error codes.
-:::
-
-:::card{title="Grammar" icon="i-lucide-spell-check" to="/docs/reference/grammar"}
-Write durations, delays, pages, retries, and capabilities the same way in every primitive.
-:::
-
-:::card{title="Server API" icon="i-lucide-square-function" to="/docs/reference/runtime-server-api"}
-Use host bindings, Capabilities, policy, traces, leases, and shutdown.
-:::
-::
+Read [Runtime Helpers](/docs/reference/helpers), [Runtime Context](/docs/reference/context), [Runtime events](/docs/reference/events), [Errors](/docs/reference/errors-diagnostics), [One grammar](/docs/reference/grammar), and [Runtime Server API](/docs/reference/runtime-server-api).

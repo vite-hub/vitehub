@@ -13,6 +13,8 @@ import { array, boolean, type InferOutput, object, optional, parse, record, stri
 import { parse as parseYaml } from "yaml"
 
 import { publicPackageBinContracts, publicPackageExportContracts } from "../public-package-exports"
+import { assertRootDeclarationsAvoidOptionalPeers, packedManifest } from "./packed-app"
+import { skipVersionsYoungerThanADay } from "./release-age"
 import { type DeclarationDiagnostic, type DeclarationProgram, isPackageDeclarationFile } from "./declaration-diagnostics"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "../utils/release-artifacts"
 import { packageInfos } from "../utils/repo"
@@ -23,8 +25,8 @@ const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
 const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
-const optionalPeers = ["@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "vite", "vite-doctor", "vitest", "vue"]
-const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
+const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@types/react", "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
+const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer === "@types/react" ? "@types/react/package.json" : peer)
 const parallelism = availableParallelism()
 const processSlots = createLimit(parallelism)
 const packagesByExportCount = [...packageInfos].sort((left, right) =>
@@ -58,6 +60,10 @@ async function settled<T>(tasks: Iterable<Promise<T>>) {
     if (result.status === "rejected") throw result.reason
     return result.value
   })
+}
+
+function isNodeImportable(contract: (typeof publicPackageExportContracts)[number]) {
+  return isJavaScriptModule(contract.target) && contract.kind !== "svelte-source"
 }
 
 function isJavaScriptModule(target: string) {
@@ -115,7 +121,7 @@ async function workspaceConfig(specs: Record<string, string>) {
   })
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`)
-  return ["packages:", "  - .", "overrides:", ...overrides, ""].join("\n")
+  return ["packages:", "  - .", ...skipVersionsYoungerThanADay(repoRoot), "overrides:", ...overrides, ""].join("\n")
 }
 
 async function readManifest(path: string) {
@@ -139,7 +145,7 @@ async function requiredPeerSpecs() {
     ...agentCatalog,
     ...browserCatalog,
     ...chatCatalog,
-    ...await catalogDependencySpecs("markdown-ui", ["comark-ui"]),
+    ...await catalogDependencySpecs("markdown-ui", ["comark-ui", "markshape"]),
     ...await catalogDependencySpecs("nuxt", ["nuxt"]),
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),
@@ -209,6 +215,7 @@ async function packPublicPackages(packDir: string) {
       return join(destination, tarballs[0]!)
     })
     await assertPackedTargets(info.packageName, tarball)
+    await assertRootDeclarationsAvoidOptionalPeers(tarball, await packedManifest(tarball))
     return [info.packageName, `file:${tarball}`] as const
   }))
   if (releaseTarballs) expect(releaseTarballs.size).toBe(packageInfos.length)
@@ -372,7 +379,7 @@ async function importPackageWithoutRootFallback(
     }
     const importableContracts = publicPackageExportContracts
       .filter(contract => contract.packageName === info.packageName
-        && isJavaScriptModule(contract.target)
+        && isNodeImportable(contract)
         && (includeOptionalPeers || contract.optionalRuntimePeers.length === 0))
     const cloudflareContracts = importableContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
     await settled([
@@ -616,7 +623,7 @@ async function assertResolution(appDir: string, specifiers: readonly string[], e
     "})",
     "process.stdout.write(JSON.stringify(resolved))",
   ].join("\n")
-  const { stdout } = await run(process.execPath, ["--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
+  const { stdout } = await run(process.execPath, ["--conditions=svelte", "--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
   expect(JSON.parse(stdout)).toEqual(specifiers.map(() => expected))
 }
 
@@ -624,6 +631,8 @@ async function addOptionalPeers(appDir: string) {
   const agentManifest = await readManifest(join(appDir, "node_modules/@vite-hub/agent/package.json"))
   const tiptapVersion = await installedVersion(join(repoRoot, "packages/ui/node_modules/@tiptap/vue-3/package.json"))
   const peers = {
+    "@ai-sdk/react": agentManifest.peerDependencies!["@ai-sdk/react"]!,
+    "@ai-sdk/svelte": agentManifest.peerDependencies!["@ai-sdk/svelte"]!,
     "@emulators/ai": agentManifest.peerDependencies!["@emulators/ai"]!,
     "@emulators/core": agentManifest.peerDependencies!["@emulators/core"]!,
     "@formisch/vue": await installedVersion(join(repoRoot, "packages/forms/node_modules/@formisch/vue/package.json")),
@@ -634,6 +643,7 @@ async function addOptionalPeers(appDir: string) {
     "@nuxt/ui": await installedVersion(join(repoRoot, "test/fixtures/nuxt-ui-host/node_modules/@nuxt/ui/package.json")),
     ...Object.fromEntries(markdownEditorTiptapPeers.map(name => [name, tiptapVersion])),
     ...Object.fromEntries(await Promise.all(markdownEditorDragHandlePeers.map(async name => [name, await installedVersion(join(repoRoot, `packages/ui/node_modules/${name}/package.json`))]))),
+    "@types/react": (await readManifest(join(appDir, "node_modules/@vite-hub/auth/package.json"))).peerDependencies!["@types/react"]!,
     "@upstash/redis": await installedVersion(join(repoRoot, "packages/kv/node_modules/@upstash/redis/package.json")),
     "@vueuse/core": await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/@vueuse/core/package.json")),
     evalite: await installedVersion(join(repoRoot, "packages/agent/node_modules/evalite/package.json")),
@@ -643,6 +653,8 @@ async function addOptionalPeers(appDir: string) {
     "playwright-core": await installedVersion(join(repoRoot, "packages/browser/node_modules/playwright-core/package.json")),
     "posthog-node": agentManifest.peerDependencies!["posthog-node"]!,
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
+    react: agentManifest.peerDependencies!.react!,
+    svelte: agentManifest.peerDependencies!.svelte!,
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     "vite-doctor": await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")),
     vitest: agentManifest.peerDependencies!.vitest!,
@@ -801,6 +813,10 @@ describe("published declaration diagnostics", () => {
       const version = await installedVersion(doctor.resolve(`${dependency}/package.json`))
       expect(config).toContain(`"vite-doctor>${dependency}": "${version}"`)
     }
+  })
+
+  it("resolves the Svelte SDK under its framework condition", async () => {
+    await assertResolution(join(repoRoot, "packages/agent"), ["@ai-sdk/svelte"], true)
   })
 
   it("probes optional peers that only export subpaths", async () => {
@@ -1122,8 +1138,7 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("public package e
       expect(Object.keys(optionalPeerSpecs)).toEqual(optionalPeers)
       await assertResolution(appDir, optionalPeerProbes, true)
       await settled(optionalPeers.map(optionalPeer => importPackagesWithoutDeclarationPeer(root, specs, packedManifests, optionalPeer, peerSpecs)))
-      const presentPeerContracts = publicPackageExportContracts
-        .filter(contract => isJavaScriptModule(contract.target))
+      const presentPeerContracts = publicPackageExportContracts.filter(isNodeImportable)
       const presentCloudflareContracts = presentPeerContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
       await settled([
         importSpecifiers(appDir, presentPeerContracts

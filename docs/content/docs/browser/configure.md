@@ -62,8 +62,6 @@ These variables configure the driver at runtime on Node, Docker, Vercel, and in 
 | `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
 | `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 
-`browser: false` disables Browser Provider Output.
-
 ## Ask for what a session needs
 
 Browser Run has two engines. Kitesurf is light and opens through the binding for each request. Chromium is a persistent session through `@cloudflare/playwright`. You do not pick the engine. `browser.open()` uses Kitesurf, and Chromium when the session needs something that Kitesurf cannot do:
@@ -88,16 +86,7 @@ On a driver that cannot give the session what it needs, `open()` returns `BROWSE
 npx vitehub inspect capabilities browser
 ```
 
-| Capability | `cloudflare` | `local` | `cdp` |
-| --- | --- | --- | --- |
-| `actions` | All nine | All except `json` | All except `json` |
-| `fullChromium` | Yes | Yes | Yes |
-| `idleTimeout` | Yes | No: the Chromium runs until `session.close()`. | No: the browser service sets its own. |
-| `liveHandoff` | Yes | Yes | No: the driver disposes the Browser Context on disconnect. |
-| `maxViewport` | 10000 × 10000 | 10000 × 10000 | 10000 × 10000 |
-| `scale` | Yes | Yes | Yes |
-
-An action that `capabilities.actions` lacks returns `BROWSER_OPERATION_UNSUPPORTED` in its `[error, data]` tuple.
+See [Browser hosts](/docs/browser/hosts#capabilities) for the capability matrix of each driver. An action that `capabilities.actions` lacks returns `BROWSER_OPERATION_UNSUPPORTED` in its `[error, data]` tuple.
 
 ## What the build writes
 
@@ -120,15 +109,11 @@ By default, `wrangler dev` uses local Chrome for both engines. On the first sess
 
 If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, the host does not let Chrome start its sandbox. Wrangler may delete and download Chrome again, but retrying does not fix this failure. Check the Wrangler log even if the error code differs. A stalled `browser.open()` attachment on Kitesurf can raise `BROWSER_ATTACH_TIMEOUT`. On Chromium, a failure to acquire the session raises `BROWSER_PROVIDER_ERROR`. The stateless `browser.content()` action reports `BROWSER_CONTENT_FAILED` instead.
 
-Set `browser: { remote: true }` to use hosted Browser Run for untrusted pages, including URLs supplied by callers. For trusted test pages in a trusted local setup only, you can start Wrangler as shown below. This disables Chrome's sandbox with `--no-sandbox`:
+Set `browser: { remote: true }` (after `wrangler login`) to write `remote: true` on the Wrangler `browser` binding and use hosted Browser Run for untrusted pages, including URLs supplied by callers. Local requests then open hosted sessions and count toward your Browser Run usage. For trusted test pages in a trusted local setup only, you can start Wrangler as shown below. This disables Chrome's sandbox with `--no-sandbox`:
 
 ```bash [Terminal]
 CI=1 pnpm wrangler dev
 ```
-
-## Develop against hosted Browser Run
-
-`remote: true` writes `remote: true` on the Wrangler `browser` binding. Local Wrangler development then uses Browser Run in your Cloudflare account, so local requests open hosted sessions and count toward your Browser Run usage. Sign in with `wrangler login` first.
 
 ## Turn Browser off
 

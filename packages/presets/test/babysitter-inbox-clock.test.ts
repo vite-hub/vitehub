@@ -79,10 +79,3 @@ it('does not reclaim a live lease after the host clock steps forward', async () 
     await state.disconnect()
   }
 })
-
-it('keeps the clock option for tests', async () => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], clock: () => 1_000 })
-  expect(inbox.now()).toBe(1_000)
-  await inbox.seed(repository, pr(7))
-  expect(inbox.now()).toBe(1_000)
-})

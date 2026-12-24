@@ -1,15 +1,14 @@
 import childProcess from "node:child_process"
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createProject, pnpmManifest, runOperationCommand, runSetup, viteConfig } from "./setup-helpers.ts"
+import { consoleToken as token, consoleUrl } from "./fake-console.ts"
+import { createProject, runOperationCommand, runSetup } from "./setup-helpers.ts"
+import { nuxtProject, readJson, viteProject } from "./support/temp.ts"
 
 import type { ConsoleCredential } from "../src/setup/console-auth.ts"
-
-const consoleUrl = "https://console.example.com"
-const token = `vhk_${"S".repeat(43)}`
 
 const ada: ConsoleCredential["user"] = { email: "ada@example.com", id: "u1", name: "Ada" }
 
@@ -63,7 +62,7 @@ describe("vitehub login, whoami, and logout", () => {
     const file = join(home, "vitehub", "credentials.json")
     expect((await stat(file)).mode & 0o777).toBe(0o600)
     expect((await stat(join(home, "vitehub"))).mode & 0o777).toBe(0o700)
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    expect(await readJson(home, "vitehub/credentials.json")).toEqual({
       version: 1,
       consoles: { [consoleUrl]: { expiresAt: expect.any(Number), keyId: "key-1", team: { id: "t1", name: "Ada's team" }, token, user: { email: "ada@example.com", id: "u1", name: "Ada" } } },
     })
@@ -81,7 +80,7 @@ describe("vitehub login, whoami, and logout", () => {
     expect(logout.exitCode).toBe(0)
     expect(logout.stdout).toBe(`Signed out of ${consoleUrl}.\n`)
     expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, method: "DELETE", path: "/api/api-keys/current" })
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ consoles: {}, version: 1 })
+    expect(await readJson(home, "vitehub/credentials.json")).toEqual({ consoles: {}, version: 1 })
 
     const after = await runOperationCommand(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(after.exitCode).toBe(1)
@@ -109,7 +108,7 @@ describe("vitehub login, whoami, and logout", () => {
     expect(login.exitCode).toBe(0)
     expect(login.stdout).toContain(`Signed in to ${consoleUrl} as Ada in team Ada's team.`)
     const file = join(home, "vitehub", "credentials.json")
-    expect(JSON.parse(await readFile(file, "utf8")).consoles[consoleUrl].user).toEqual(passkeyUser)
+    expect((await readJson<{ consoles: Record<string, { user: ConsoleCredential["user"] }> }>(home, "vitehub/credentials.json")).consoles[consoleUrl]!.user).toEqual(passkeyUser)
 
     const whoami = await runOperationCommand(["whoami"], home, env, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
@@ -124,36 +123,34 @@ describe("vitehub login, whoami, and logout", () => {
     const child = new childProcess.ChildProcess()
     const unref = vi.spyOn(child, "unref")
     const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
-    try {
-      const home = await createProject()
-      const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: home }
-      const login = (options = {}, flags: string[] = []) => runSetup(["login", "--console", consoleUrl, ...flags], home, env, { fetch: fakeConsole(options).fetch })
-      expect((await login()).exitCode).toBe(0)
-      expect(spawn).toHaveBeenCalledWith(expect.any(String), [`${consoleUrl}/device?user_code=WDJBMJHT`], expect.objectContaining({ detached: true, shell: false, stdio: "ignore" }))
-      expect(unref).toHaveBeenCalledOnce()
-      spawn.mockClear()
-      expect((await login({}, ["--no-open"])).exitCode).toBe(0)
-      expect((await login({}, ["--json"])).exitCode).toBe(0)
-      expect((await login({ approvalUrl: "file:///device" })).exitCode).not.toBe(0)
-      env.AI_AGENT = "codex"
-      expect((await login()).exitCode).toBe(0)
-      delete env.AI_AGENT
-      env.CI = "true"
-      expect((await login()).exitCode).toBe(0)
-      delete env.CI
-      expect(spawn).not.toHaveBeenCalled()
-      const fallback = await login({ completeUrl: "https://other.example.com/device" })
-      expect(fallback.exitCode).toBe(0)
-      expect(fallback.stdout).not.toContain("other.example.com")
-      expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.any(String), [`${consoleUrl}/device`], expect.objectContaining({ shell: false }))
-    }
-    finally {
+    onTestFinished(() => {
       spawn.mockRestore()
       for (const { descriptor, stream } of tty) {
         if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
         else Reflect.deleteProperty(stream, "isTTY")
       }
-    }
+    })
+    const home = await createProject()
+    const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: home }
+    const login = (options = {}, flags: string[] = []) => runSetup(["login", "--console", consoleUrl, ...flags], home, env, { fetch: fakeConsole(options).fetch })
+    expect((await login()).exitCode).toBe(0)
+    expect(spawn).toHaveBeenCalledWith(expect.any(String), [`${consoleUrl}/device?user_code=WDJBMJHT`], expect.objectContaining({ detached: true, shell: false, stdio: "ignore" }))
+    expect(unref).toHaveBeenCalledOnce()
+    spawn.mockClear()
+    expect((await login({}, ["--no-open"])).exitCode).toBe(0)
+    expect((await login({}, ["--json"])).exitCode).toBe(0)
+    expect((await login({ approvalUrl: "file:///device" })).exitCode).not.toBe(0)
+    env.AI_AGENT = "codex"
+    expect((await login()).exitCode).toBe(0)
+    delete env.AI_AGENT
+    env.CI = "true"
+    expect((await login()).exitCode).toBe(0)
+    delete env.CI
+    expect(spawn).not.toHaveBeenCalled()
+    const fallback = await login({ completeUrl: "https://other.example.com/device" })
+    expect(fallback.exitCode).toBe(0)
+    expect(fallback.stdout).not.toContain("other.example.com")
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.any(String), [`${consoleUrl}/device`], expect.objectContaining({ shell: false }))
   })
 
   it("keeps the code prompt off stdout with --json", async () => {
@@ -191,7 +188,7 @@ describe("vitehub login, whoami, and logout", () => {
   it("uses the console.url of the app config before the saved logins, after --console and VITEHUB_CONSOLE_URL", async () => {
     const selfHosted = "https://console.self.example"
     const keys: Record<string, string> = { [consoleUrl]: `vhk_${"H".repeat(43)}`, [selfHosted]: `vhk_${"O".repeat(43)}` }
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ console: { url: "${selfHosted}" } }`) })
+    const root = await viteProject(`{ console: { url: "${selfHosted}" } }`)
     await mkdir(join(root, "xdg", "vitehub"), { recursive: true })
     const credential = (key: string) => ({ expiresAt: Date.UTC(2027, 1, 13), keyId: "key-1", team: { id: "t1", name: "Ada's team" }, token: key, user: { email: "ada@example.com", id: "u1", name: "Ada" } })
     await writeFile(join(root, "xdg", "vitehub", "credentials.json"), JSON.stringify({ consoles: { [consoleUrl]: credential(keys[consoleUrl]!), [selfHosted]: credential(keys[selfHosted]!) }, version: 1 }))
@@ -225,7 +222,7 @@ describe("vitehub login, whoami, and logout", () => {
   })
 
   it("does not send an environment token to an app Console without explicit authorization", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ console: { url: "${consoleUrl}" } }`) })
+    const root = await viteProject(`{ console: { url: "${consoleUrl}" } }`)
     const { fetch, requests } = fakeConsole()
     const env = { VITEHUB_CONSOLE_TOKEN: token, XDG_CONFIG_HOME: join(root, "xdg") }
     const signedOut = await runOperationCommand(["whoami"], root, env, { fetch })
@@ -245,7 +242,7 @@ describe("vitehub login, whoami, and logout", () => {
     [`url: "${consoleUrl}", [key]: value`, "https://console.vitehub.dev"],
     ["url: process.env.APP_CONSOLE", "https://console.vitehub.dev"],
   ])("selects a Nuxt Console only when its URL is known: %s", async (options, origin) => {
-    const root = await createProject({ "package.json": pnpmManifest, "nuxt.config.ts": `export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { console: { ${options} } } })` })
+    const root = await nuxtProject(`modules: ["vite-hub/nuxt"], vitehub: { console: { ${options} } }`)
     const calls: string[] = []
     const fetch: typeof globalThis.fetch = async (input) => {
       calls.push(new URL(String(input)).origin)

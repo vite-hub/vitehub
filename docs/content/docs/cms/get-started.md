@@ -55,18 +55,4 @@ In `vite dev`, the `vitehub` CLI on your machine needs no policy. The hosted Con
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Configure CMS" icon="i-lucide-sliders-horizontal" to="/docs/cms/configure"}
-Pick the Database, the Blob store, and the Workspace name.
-:::
-
-:::card{title="Roles and access" icon="i-lucide-shield-check" to="/docs/cms/access"}
-Give each user a role with the Better Auth `admin` plugin.
-:::
-
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/cms/hosts"}
-Deploy the app and create its resources.
-:::
-::
+Next, read [Configure CMS](/docs/cms/configure) to choose the Database, Blob store, and Workspace name, [Roles and access](/docs/cms/access), and [CMS hosts](/docs/cms/hosts).

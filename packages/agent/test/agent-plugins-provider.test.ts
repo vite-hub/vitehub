@@ -43,6 +43,9 @@ vi.mock("ai-harnesses", () => ({
 
 import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
 import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
+import { createPluginHooks } from "../src/internal/plugin-hook-host.ts"
+import { loadPlugin } from "../src/internal/plugin-loader.ts"
+import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 import { fail, hookedPlugin } from "./support/plugin-hooks.ts"
 
 import type { HookedPlugin } from "./support/plugin-hooks.ts"
@@ -188,4 +191,22 @@ it("runs no hook of a plugin that Claude Code loads natively", async () => {
   expect(harness.prompts[0]).not.toContain("SESSION_MARKER_1")
   for (const event of ["SessionStart", "UserPromptSubmit", "Stop"] as const) expect(await plugin.inputs(event)).toEqual([])
   expect(reports).toEqual([])
+})
+
+it("leaves native hooks to Codex and starts them once for a fallback Driver", async () => {
+  plugin = await hookedPlugin({ SessionStart: "print({})" })
+  const key = "guard"
+  const source = await openPluginSource({ agent: "agent", dataDir: `${plugin.root}/../data`, key, source: resolvePluginSource(key, plugin.root) })
+  const hooks = createPluginHooks([await loadPlugin({ ...source, key })], async () => {})
+  const fields = { cwd: plugin.root, session_id: "session" }
+  try {
+    await hooks?.run("SessionStart", fields, undefined, [key])
+    expect(await plugin.inputs("SessionStart")).toEqual([])
+    await hooks?.run("SessionStart", fields)
+    await hooks?.run("SessionStart", fields)
+    expect(await plugin.inputs("SessionStart")).toHaveLength(1)
+  }
+  finally {
+    await hooks?.close()
+  }
 })

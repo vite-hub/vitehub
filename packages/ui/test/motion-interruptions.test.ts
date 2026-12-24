@@ -1,34 +1,20 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { defineMotionEffect, installMotion } from "../src/motion.ts";
+import { stubAnimationFrames, useBodyCleanup } from "./support/dom.ts";
 
-let stop: () => void;
-let frames: FrameRequestCallback[];
-let frameTime: number;
-
-function frame(): void {
-  const pending = frames.splice(0);
-  frameTime += 1000 / 60;
-  for (const callback of pending) callback(frameTime);
-}
+let raf: ReturnType<typeof stubAnimationFrames>;
 
 beforeEach(() => {
-  frames = [];
-  frameTime = 0;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
-});
-
-afterEach(() => {
-  stop();
-  for (let count = 0; count < 200 && frames.length; count++) frame();
-  document.body.replaceChildren();
-  vi.unstubAllGlobals();
+  raf = stubAnimationFrames();
+  useBodyCleanup();
 });
 
 const mutations = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 function startMotion(root?: HTMLElement): void {
-  stop = installMotion(root);
+  const stop = installMotion(root);
+  onTestFinished(() => stop());
   defineMotionEffect({ name: "slider", selector: "[role=slider]" });
 }
 
@@ -62,8 +48,7 @@ it("cancels a panel spring when the new width is already reached", async () => {
   expect(panel.style.width).toBe("52px");
   panel.removeAttribute("data-open");
   await mutations();
-  frame();
-  frame();
+  raf.tick(2);
   expect(panel.style.width).toBe("");
 });
 
@@ -94,17 +79,15 @@ it("dispatches added nodes once across overlapping roots", async () => {
   const stopParent = installMotion(parent);
   const stopEnter = defineMotionEffect({ name: "test-enter", selector: "section > p", enter });
   const stopContent = defineMotionEffect({ name: "test-content", selector: "section", content });
-  try {
-    parent.appendChild(child);
-    await mutations();
-    expect(enter.mock.calls).toEqual([[child]]);
-    expect(content.mock.calls).toEqual([[parent, { added: [child], removed: [], oldText: undefined }]]);
-  }
-  finally {
+  onTestFinished(() => {
     stopEnter();
     stopContent();
     stopParent();
-  }
+  });
+  parent.appendChild(child);
+  await mutations();
+  expect(enter.mock.calls).toEqual([[child]]);
+  expect(content.mock.calls).toEqual([[parent, { added: [child], removed: [], oldText: undefined }]]);
 });
 
 it("stops turning a chevron when code closes its disclosure", async () => {
@@ -116,17 +99,13 @@ it("stops turning a chevron when code closes its disclosure", async () => {
   const icon = document.querySelector("svg")!;
   startMotion();
   const stopButton = installMotion(button);
-  try {
-    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }));
-    button.setAttribute("aria-expanded", "true");
-    await mutations();
-    expect(icon.style.rotate).not.toBe("");
-    button.setAttribute("aria-expanded", "false");
-    await mutations();
-    frame();
-    expect(icon.style.rotate).toBe("");
-  }
-  finally {
-    stopButton();
-  }
+  onTestFinished(() => stopButton());
+  button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }));
+  button.setAttribute("aria-expanded", "true");
+  await mutations();
+  expect(icon.style.rotate).not.toBe("");
+  button.setAttribute("aria-expanded", "false");
+  await mutations();
+  raf.tick();
+  expect(icon.style.rotate).toBe("");
 });

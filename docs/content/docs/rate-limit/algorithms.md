@@ -101,129 +101,21 @@ ViteHub Rate Limit counts and rejects. It does not queue or delay. It counts fix
 - A rejected decision has `retryAfter`: seconds to the window end, rounded up, at least 1. `requireRateLimit()` sends it as `Retry-After`. ViteHub does not send the draft `RateLimit` header fields.
 - Counts live in one process's memory. They reset on restart, and app instances do not share them.
 
-**Cloudflare provider.** On a Cloudflare host, ViteHub writes a [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per Rate Limit ID, with your `limit` and a `period` of 10 or 60 seconds. Cloudflare does not document the algorithm. It says counts are local to each Cloudflare location and eventually consistent, so requests can pass the limit before counts reach other instances. The binding returns only success or failure, so there is no `retryAfter` and no `Retry-After` header. A window other than 10 or 60 seconds fails the build, and so does `enforcement: 'strict'`.
+**Cloudflare provider.** On Cloudflare, Rate Limit uses the exact `durable-object` driver by default, or the best-effort `cloudflare-binding` driver for `10s` and `1m` windows. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare) and [Cloudflare limits](/docs/rate-limit/limits-and-errors#cloudflare-limits).
 
 The build writes these guarantees to `.vitehub/rate-limit/manifest.json`. Memory reports `enforcement: "strict"`, `scope: "process"`, and `rejectedAttempts: "not-counted"`. The Cloudflare binding reports `enforcement: "best-effort"`, `scope: "location"`, `rejectedAttempts: "unknown"`, and `windows: [10000, 60000]`. See [Rate Limit hosts](/docs/rate-limit/hosts#inspect-generated-guarantees).
 
 If the edge burst is a problem, use a shorter window and smaller limit. `limit: 2, window: '10s'` allows at most 4 requests in 2 seconds at an edge, not 20. The sustained rate goes from 10 to 12 per minute.
 
-## Add a rate limit to a route
-
-Enable Rate Limit in the Vite config:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { rateLimit: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ rateLimit: true })],
-})
-```
-:::
-::
-
-Call `requireRateLimit()` before the work. This route allows 10 requests per minute per signed-in user. Request 11 in the same clock minute gets a `429` with `Retry-After`.
-
-```ts [server/api/messages.post.ts]
-import { defineEventHandler, type H3Event } from 'vite-hub/server'
-import { withAuth } from 'vite-hub/auth/server'
-import { requireRateLimit } from 'vite-hub/rate-limit'
-
-export default defineEventHandler(
-  withAuth(async (event: H3Event, { user }) => {
-    await requireRateLimit(event, 'send-message', {
-      key: user.id,
-      limit: 10,
-      window: '1m',
-    })
-    return { ok: true }
-  }),
-)
-```
-
-Without `key`, the count is per client address. The build reads this call, so the ID, `limit`, and `window` must be literals. `key` can change at runtime.
-
-To answer a limited request with something cheaper than an error, use `checkRateLimit()`. It takes the same ID, policy, and key, uses the same counter, and returns `[error, decision]`:
-
-```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { checkRateLimit } from 'vite-hub/rate-limit'
-
-export default defineEventHandler(async (event) => {
-  const [error] = await checkRateLimit(event, 'search', {
-    limit: 30,
-    window: '1m',
-  })
-  if (error?.code === 'RATE_LIMIT_LIMITED') {
-    return { results: [], limited: true, retryAfter: error.data.retryAfter }
-  }
-  if (error) throw error
-  return { results: [], limited: false }
-})
-```
-
-On the memory provider, `remaining`, `used`, and `resetAt` (a `Date`) are also set. On Cloudflare only `limit` and `windowMs` are, so do not build billing or UI on the others.
-
-Read one key's counter while the dev server runs. `peek` uses no token:
-
-```bash [Terminal]
-pnpm vitehub rate-limit peek send-message user_123
-pnpm vitehub inspect definitions --kind rate-limit
-```
+To add a rate limit to a route, see [Get started](/docs/rate-limit/get-started) and [Server API](/docs/rate-limit/server-api). To read one key's counter from the CLI, see [CLI primitives](/docs/cli/primitives).
 
 ## Add a rate limit to an Agent
 
-The `rateLimit()` Capability uses one token before each Agent run (Invocation). A rejected run never reaches the Driver, so it costs no model call. Install the package for the memory driver:
+To attach `rateLimit()` to an Agent and choose the identity, see [Rate Limit Agent Capability](/docs/rate-limit/agent-capability) and [Choose identity](/docs/rate-limit/agent-capability#choose-identity).
 
-```bash [Terminal]
-pnpm add @vite-hub/rate-limit
-```
+A rejected Invocation fails with `RATE_LIMIT_REJECTED`. `runAgent()` returns it as `error.cause` of `AGENT_RUN_FAILED`. The generated Agent HTTP routes map it to `429`. In your own route, map it yourself (this needs `agent: true` in ViteHub options; see [First Agent](/docs/getting-started/first-agent)):
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { rateLimit } from 'vite-hub/agent/capabilities'
-import { createRateLimiter } from 'vite-hub/rate-limit'
-import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
-
-const invocations = createRateLimiter({
-  driver: memoryRateLimitDriver(),
-  limit: 20,
-  window: '1m',
-})
-
-export default defineAgent({
-  runtime: false,
-  capabilities: [rateLimit({ limiter: invocations })],
-  driver: {
-    run({ prompt }) {
-      return { text: `You asked: ${String(prompt)}` }
-    },
-  },
-})
-```
-
-The Capability picks the key. With the default `identity: 'auto'`, it uses the Agent Invoker (the caller) when the caller has an identity. An unauthenticated call gets its own counter from its thread or channel, then from the `trustedIpHeaders` that you name.
-
-::warning
-Unauthenticated calls with no thread, no channel, and no trusted IP header share one counter, so here they share 20 runs per minute.
-::
-
-For a per-user limit, pass the signed-in user's identity as the Invoker. Use `identity: 'run'` for thread or channel metadata, or `identity: 'ip'` with `trustedIpHeaders` for IP limits. See [Choose identity](/docs/rate-limit/agent-capability#choose-identity).
-
-A rejected Invocation fails with the code `RATE_LIMIT_REJECTED`. `runAgent()` returns it as `error.cause` of `AGENT_RUN_FAILED`. The generated Agent HTTP routes map it to `429`. In your own route, map it yourself:
-
-```ts [server/api/support.post.ts]
+```ts [server/api/support.post.ts] fragment
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { runAgent } from 'vite-hub/agent'
 import { getViteHubErrorShape } from 'vite-hub/runtime'
@@ -239,8 +131,6 @@ export default defineEventHandler(async (event) => {
   return { text: result.text }
 })
 ```
-
-This example needs `agent: true` in the ViteHub options. See [First Agent](/docs/getting-started/first-agent).
 
 ## Related
 

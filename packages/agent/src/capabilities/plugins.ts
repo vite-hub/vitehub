@@ -19,7 +19,8 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
-import { createPluginHooks, getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
+import { createPluginHooks } from "../internal/plugin-hook-host.ts"
+import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
 import { definePluginMcp } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
@@ -79,11 +80,12 @@ export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
 }
 
 function nativePluginKeys(driver: unknown): ReadonlySet<string> {
-  return new Set(isRecord(driver) && driver.kind === "provider" && Array.isArray(driver.plugins) ? driver.plugins : [])
+  return new Set(isRecord(driver) && driver.kind === "provider" && driver.provider === "claude-code" && Array.isArray(driver.plugins) ? driver.plugins : [])
 }
 
 function reportUnmediatedHooks(plugin: LoadedPlugin, driver: unknown): void {
   if (!plugin.hooks || plugin.native || !isRecord(driver) || driver.kind !== "provider") return
+  if (driver.provider === "codex" && Array.isArray(driver.plugins) && driver.plugins.includes(plugin.key)) return
   for (const event of ["PreToolUse", "PostToolUse"] as const) {
     if (!Object.hasOwn(plugin.hooks.hooks, event)) continue
     const { message } = pluginDiagnostics.AGENT_PLUGIN_HOOKS_UNMEDIATED({ event, plugin: plugin.key, provider: String(driver.provider) })
@@ -102,8 +104,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
     }
     const { components, mcp, source } = isPluginOptions(entry) ? entry : { components: undefined, mcp: undefined, source: entry }
-    return { components, key, mcp, source: resolvePluginSource(key, source) }
+    const servers = components?.mcp !== false && mcp
+      ? Object.fromEntries(Object.entries(mcp).map(([name, server]) => [name, { connection: server.connection }]))
+      : undefined
+    return { components, key, mcp: servers, source: resolvePluginSource(key, source) }
   })
+  const usesConnections = entries.some(entry => entry.mcp && Object.values(entry.mcp).some(server => server.connection !== undefined))
   const opened = new Map<string, Promise<OpenedPluginSource>>()
   const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
@@ -127,10 +133,14 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       },
     },
     metadata: { plugins: entries.map(entry => entry.key) },
+    ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
       const native = nativePluginKeys(context.agentDriver)
-      const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
+      const plugins = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
+        if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
+          throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
+        }
         const cacheKey = `${agent}\0${key}`
         let pending = opened.get(cacheKey)
         if (!pending) {
@@ -142,16 +152,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       }))
       for (const plugin of plugins) reportUnmediatedHooks(plugin, context.agentDriver)
       setLoadedPlugins(context.context, plugins)
-      const hooks = createPluginHooks(plugins)
-      if (hooks) setPluginHooks(context.context, hooks)
       await mcp.resolve(context)
 
-      const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
-      if (reports.length) {
-        const input = context.input.get()
-        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: [...getPluginReports(input), ...reports] } })
-      }
-      await context.inspection.set({
+      const refreshInspection = async () => await context.inspection.set({
         empty: plugins.length ? "" : "No plugins configured.",
         plugins: plugins.map(plugin => ({
           hookHandlers: plugin.hooks ? Object.values(plugin.hooks.hooks).flat().length : 0,
@@ -166,6 +169,18 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           version: plugin.manifest.version ?? "",
         })),
       })
+      const reports = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
+      const input = context.input.get()
+      const published = [...getPluginReports(input), ...reports]
+      const hooks = createPluginHooks(plugins, async (plugin, report) => {
+        published.push({ ...report, plugin })
+        await refreshInspection()
+      })
+      if (hooks) setPluginHooks(context.context, hooks)
+      if (hooks || reports.length) {
+        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: published } })
+      }
+      await refreshInspection()
     },
     async workspace(context) {
       const servers = getLoadedPlugins(context.context).filter(plugin => !plugin.native).map(plugin => ({ server: plugin.key, skills: plugin.skills }))

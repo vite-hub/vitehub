@@ -12,6 +12,7 @@ import { hubBundle } from "@vite-hub/bundle/vite";
 import { hubChannels } from "@vite-hub/channels/vite";
 import { hubDaemon } from "@vite-hub/daemon/vite";
 import { createAgentCliContributor } from "@vite-hub/agent/cli";
+import { hubAnalytics } from "@vite-hub/analytics/vite";
 import { runViteHubCli } from "@vite-hub/cli";
 import { createCmsCliContributor } from "@vite-hub/cms/vite";
 import { createContentCliContributor } from "@vite-hub/content/cli";
@@ -77,7 +78,7 @@ function stream() {
 }
 
 function helpNames(output: string, heading: string): string[] {
-  const section = output.split(`${heading}\n`, 2)[1];
+  const section = output.split(`${heading}\n`, 2)[1]?.split("\n\n", 1)[0];
   if (section === undefined) throw new TypeError(`Missing CLI help heading: ${heading}`);
   return [...new Set([...section.matchAll(/^ {2}(\S+)(?: \S+)*?(?:\s{2,}|$)/gm)].map((match) => match[1]!))];
 }
@@ -89,7 +90,7 @@ function documentedCommands(): string[] {
     .sort();
 }
 
-function documentedProjectCommands(): string[] {
+function documentedRootCommands(): string[] {
   const source = readFileSync(cliReference, "utf8");
   return [...source.matchAll(/^\| `vitehub ([a-z0-9-]+)` \| [^|]+ \| ViteHub CLI \|/gm)].map((match) => match[1]!).sort();
 }
@@ -113,6 +114,7 @@ describe("CLI documentation contract", () => {
     const workflowPlugin: unknown = hubWorkflow();
     const typesPlugin: unknown = viteHubTypesPlugin();
     const plugins: unknown[] = [
+      hubAnalytics(),
       blobPlugin,
       await channelsPlugin(),
       { vitehub: { cli: agent } },
@@ -167,11 +169,13 @@ describe("CLI documentation contract", () => {
       }
     }
 
-    const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
+    const projectCommands = helpNames(rootHelp.output(), "Project:");
+    const accountCommands = helpNames(rootHelp.output(), "Console account:");
     const consoleCommands = [...new Set(consoleOperations.filter(operation => operation.exclude?.cli === undefined).map(operation => operationCliPath(operation).namespace))];
-    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "plugin", "login", "logout", ...consoleCommands, "drain"]);
+    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "plugin", "drain"]);
+    expect(accountCommands).toEqual(["login", "logout", ...consoleCommands]);
     expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));
-    expect(documentedProjectCommands()).toEqual([...projectCommands].sort());
+    expect(documentedRootCommands()).toEqual([...projectCommands, ...accountCommands].sort());
     expect(documentedNamespaces()).toEqual([...namespaces].sort());
     expect(documentedCommands()).toEqual(commands.sort());
     const reference = readFileSync(cliReference, "utf8");

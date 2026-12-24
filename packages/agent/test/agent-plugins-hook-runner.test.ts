@@ -101,6 +101,28 @@ describe("runPluginHookEvent", () => {
     expect(run.result).toEqual(["literal file"])
   })
 
+  it("does not run an argument as the command after an environment assignment", async () => {
+    const { session, plugin } = await setup()
+    const target = await plugin("assignment", {}, [{ command: "EXTRA=value", args: ["node", "-e", print("process.env.EXTRA")] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session })
+    expect(run.result).toEqual([])
+    expect(run.handlers[0]!.outcome.kind).toBe("failed")
+  })
+
+  it("keeps other results when a process wait rejects", async () => {
+    const { session, plugin } = await setup()
+    const spawn = session.spawn!.bind(session)
+    const start = vi.fn(spawn).mockImplementationOnce(async (...args) => {
+      const child = await spawn(...args)
+      vi.spyOn(child, "wait").mockRejectedValueOnce(new Error("lost process"))
+      return child
+    })
+    const target = await plugin("wait", {}, Array.from({ length: 2 }, () => ({ command: "node", args: ["-e", print("'ok'")] })))
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session: { ...session, spawn: start }, concurrency: 1 })
+    expect(run.result).toEqual(["ok"])
+    expect(run.handlers[0]!.outcome.kind).toBe("failed")
+  })
+
   it("finds a bare command on PATH and a ./ command in the plugin root", async () => {
     const { session, plugin } = await setup()
     const target = await plugin("forms", { "hooks/bare.cjs": print("\"bare\""), "hooks/relative.cjs": print("\"relative\"") }, [
@@ -159,6 +181,20 @@ describe("runPluginHookEvent", () => {
     const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session, timeout: 500 })
     expect(performance.now() - started).toBeLessThan(10_000)
     expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ code: "hooks.invocation-failed", message: expect.stringContaining("timed out") }] })
+  })
+
+  it("continues after timeout even if the driver never settles wait", async () => {
+    const { session, plugin } = await setup()
+    const spawn = session.spawn!.bind(session)
+    const start = vi.fn(spawn).mockImplementationOnce(async (...args) => {
+      const child = await spawn(...args)
+      vi.spyOn(child, "wait").mockReturnValue(new Promise(() => {}))
+      return child
+    })
+    const target = await plugin("stalled", {}, [{ command: "true" }, { command: "echo", args: [JSON.stringify({ additional_context: "ok" })] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session: { ...session, spawn: start }, concurrency: 1, timeout: 500 })
+    expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ message: expect.stringContaining("timed out") }] })
+    expect(run.result).toEqual(["ok"])
   })
 
   it("kills a handler when the signal aborts", async () => {

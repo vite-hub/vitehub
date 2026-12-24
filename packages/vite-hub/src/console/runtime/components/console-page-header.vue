@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from "vue-router";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
@@ -25,9 +24,6 @@ withDefaults(defineProps<{
     toggle-class="max-sm:hidden"
   >
     <template #leading>
-      <span class="contents" :class="{ 'max-sm:hidden': toggle }">
-        <ConsoleSidebarTrigger />
-      </span>
       <RouterLink v-if="back" data-slot="button" :aria-label="`Back to ${back.label}`" data-variant="ghost" data-size="sm" data-square :to="back.to"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /></RouterLink>
       <ConsoleSectionToggle v-if="toggle" class="sm:hidden" :title="title" />
     </template>

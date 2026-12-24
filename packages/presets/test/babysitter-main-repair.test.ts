@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { codexDriver, defineAgent } from "@vite-hub/agent";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { babysitter } from "../src/babysitter.ts";
 import { isFailedBaseRun, mainRepairWorkerContext, repairBaseBranch, type BabysitterMainRepair, type MainRepairGitHub } from "../src/babysitter/main-repair.ts";
-import { createBabysitterRuntime } from "../src/babysitter/server.ts";
-import type { GitHubHost } from "../src/github/index.ts";
-import { githubForge } from "./fixtures/github-forge.ts";
+import { tempDir } from "./support/git.ts";
+import { createTestBabysitterRuntime } from "./support/inbox.ts";
 
 const repository = "acme/app";
 const tip = "a".repeat(40);
@@ -228,11 +223,15 @@ describe("Babysitter main repair", () => {
 
 describe("Babysitter main repair in the runtime", () => {
   it("opens a repair on failure and closes it after CI passes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-main-repair-"));
-    try {
-      let open = false;
-      let conclusion = "failure";
-      const { provider, calls } = await githubForge(request => {
+    const root = await tempDir("vitehub-main-repair-");
+    let open = false;
+    let conclusion = "failure";
+    const events = vi.fn();
+    const errors = vi.fn();
+    const { runtime, calls } = await createTestBabysitterRuntime({
+      repository,
+      identity: repairAuthor,
+      route: request => {
         const path = request.path;
         if (path === `/repos/${repository}`) return { full_name: repository, default_branch: "main" };
         if (path === `/repos/${repository}/branches/main`) return { name: "main", commit: { sha: tip, commit: { tree: { sha: "t".repeat(40) } } } };
@@ -246,48 +245,37 @@ describe("Babysitter main repair in the runtime", () => {
         if (path === `/repos/${repository}/issues/77/comments`) return { id: 88 };
         if (path === `/repos/${repository}/pulls/77` && request.method === "PATCH") { open = false; return { number: 77, state: "closed" }; }
         return undefined;
-      });
-      const github = { identity: () => repairAuthor, forge: async () => provider } as unknown as GitHubHost;
-      const agent = defineAgent({
-        name: "babysitter",
-        extends: babysitter,
-        options: { filter: {}, merge: false, status: { comment: false, checkRun: false }, mainRepairBranchPrefix: prefix, mainRepair: { workflows: ["ci"], stuckJobMinutes: false } },
-        driver: codexDriver({}),
-      });
-      const events = vi.fn();
-      const errors = vi.fn();
-      const runtime = createBabysitterRuntime({ agent, github, inboxPath: join(root, "inbox.sqlite"), repositories: [repository], concurrency: 1, activityAuthors: [repairAuthor], event: events, error: errors });
-      const reconcile = async () => {
-        const tracked: Promise<unknown>[] = [];
-        await runtime.reconcile("test", { track: (work: Promise<unknown>) => { tracked.push(work) } } as Parameters<typeof runtime.reconcile>[1]);
-        await Promise.all(tracked);
-      };
-      const writes = () => calls.filter(call => call.method === "POST" && call.path !== "/graphql").map(call => call.path);
+      },
+      agentOptions: { status: { comment: false, checkRun: false }, mainRepairBranchPrefix: prefix, mainRepair: { workflows: ["ci"], stuckJobMinutes: false } },
+      runtime: { inboxPath: join(root, "inbox.sqlite"), activityAuthors: [repairAuthor], event: events, error: errors, stallMs: undefined },
+    });
+    const reconcile = async () => {
+      const tracked: Promise<unknown>[] = [];
+      await runtime.reconcile("test", { track: (work: Promise<unknown>) => { tracked.push(work) } } as Parameters<typeof runtime.reconcile>[1]);
+      await Promise.all(tracked);
+    };
+    const writes = () => calls.filter(call => call.method === "POST" && call.path !== "/graphql").map(call => call.path);
 
-      await reconcile();
-      expect(writes()).toEqual([`/repos/${repository}/git/commits`, `/repos/${repository}/git/refs`, `/repos/${repository}/pulls`]);
-      expect(events).toHaveBeenCalledWith("babysitter.main_repair.opened", expect.objectContaining({ repository, pull_request: 77 }));
-      expect(errors.mock.calls.filter(([name]) => String(name).startsWith("babysitter.main_repair"))).toEqual([]);
+    await reconcile();
+    expect(writes()).toEqual([`/repos/${repository}/git/commits`, `/repos/${repository}/git/refs`, `/repos/${repository}/pulls`]);
+    expect(events).toHaveBeenCalledWith("babysitter.main_repair.opened", expect.objectContaining({ repository, pull_request: 77 }));
+    expect(errors.mock.calls.filter(([name]) => String(name).startsWith("babysitter.main_repair"))).toEqual([]);
 
-      const before = calls.length;
-      await reconcile();
-      expect(calls.slice(before).some(call => call.path === `/repos/${repository}/branches/main`)).toBe(false);
+    const before = calls.length;
+    await reconcile();
+    expect(calls.slice(before).some(call => call.path === `/repos/${repository}/branches/main`)).toBe(false);
 
-      const failedRun = { action: "completed", repository: { full_name: repository, default_branch: "main" }, workflow_run: { name: "ci", event: "push", head_branch: "main", conclusion: "failure" } };
-      expect(await runtime.observeMainRepair("workflow_run", { ...failedRun, repository: { full_name: "acme/other", default_branch: "main" } })).toBe(false);
-      expect(await runtime.observeMainRepair("workflow_run", failedRun)).toBe(true);
-      await reconcile();
-      expect(events).toHaveBeenCalledWith("babysitter.main_repair.repair_open", expect.objectContaining({ repository, pull_request: 77 }));
-      expect(writes()).toHaveLength(3);
+    const failedRun = { action: "completed", repository: { full_name: repository, default_branch: "main" }, workflow_run: { name: "ci", event: "push", head_branch: "main", conclusion: "failure" } };
+    expect(await runtime.observeMainRepair("workflow_run", { ...failedRun, repository: { full_name: "acme/other", default_branch: "main" } })).toBe(false);
+    expect(await runtime.observeMainRepair("workflow_run", failedRun)).toBe(true);
+    await reconcile();
+    expect(events).toHaveBeenCalledWith("babysitter.main_repair.repair_open", expect.objectContaining({ repository, pull_request: 77 }));
+    expect(writes()).toHaveLength(3);
 
-      conclusion = "success";
-      await runtime.inbox.setMeta(`main-repair-next:${repository}`, 0);
-      await reconcile();
-      expect(calls).toContainEqual(expect.objectContaining({ method: "PATCH", path: `/repos/${repository}/pulls/77`, body: { state: "closed" } }));
-      expect(events).toHaveBeenCalledWith("babysitter.main_repair.green", { repository, head: tip, closed: [77] });
-      await runtime.inbox.close();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    conclusion = "success";
+    await runtime.inbox.setMeta(`main-repair-next:${repository}`, 0);
+    await reconcile();
+    expect(calls).toContainEqual(expect.objectContaining({ method: "PATCH", path: `/repos/${repository}/pulls/77`, body: { state: "closed" } }));
+    expect(events).toHaveBeenCalledWith("babysitter.main_repair.green", { repository, head: tip, closed: [77] });
   });
 });

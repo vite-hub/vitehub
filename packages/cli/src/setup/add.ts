@@ -1,7 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
 
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -9,11 +7,11 @@ import { createTwoFilesPatch } from "diff"
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir, vitehubCommand } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -68,8 +66,9 @@ export interface SetupAddPlan {
 const usage = "vitehub add <feature...> [--name <definition>] [--option <key=value>]... [--dry-run] [--yes] [--no-install] [--json]"
 
 const optionChoices: Partial<Record<string, { values: readonly [string, ...string[]], requires?: FeatureId }>> = {
+  "analytics.driver": { values: ["database", "kv", "posthog"] },
   "cache.driver": { requires: "kv", values: ["kv"] },
-  "email.driver": { values: ["resend", "log"] },
+  "email.driver": { values: ["resend", "posthog", "log"] },
   "kv.driver": { values: ["upstash"] },
   "realtime.driver": { values: ["memory"] },
   "sandbox.tasks.driver": { values: ["vercel"] },
@@ -651,7 +650,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     nextSteps.push(`In the Default Database Definition (create \`${defaultFile}\` if none exists), import the table from \`${syncFile}\` and add it to the \`schema\` object in \`defineDatabase({ schema: { … } })\`.`)
   }
   for (const id of args.features) nextSteps.push(...((id === "content" || id === "cms") && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
-  nextSteps.push("Run `vitehub status` to check the result.")
+  nextSteps.push(`Run \`${vitehubCommand(project.packageManager, "status")}\` to check the result.`)
 
   const plan: SetupAddPlan = {
     changes,
@@ -723,13 +722,7 @@ function writeResult(plan: SetupAddPlan, context: ViteHubCliContext): void {
 
 /** Asks on the terminal whether to apply the changes. */
 export async function confirmSetupChange(): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question("Apply these changes? [y/N] ")).trim())
-  }
-  finally {
-    terminal.close()
-  }
+  return await confirmOnTerminal("Apply these changes? [y/N] ")
 }
 
 async function runAdd(args: string[], context: ViteHubCliContext): Promise<number> {
@@ -779,7 +772,7 @@ async function runAdd(args: string[], context: ViteHubCliContext): Promise<numbe
 }
 
 export const addCommand: ViteHubCliCommand = {
-  description: "Turn on features: edit vitehub() options, install packages, and create starter Definitions. Reads the config without running it.",
+  description: "Turn on features. It edits vitehub() options, installs packages, and creates starter Definitions. Reads the config without running it.",
   name: "add",
   run: runAdd,
   usage,

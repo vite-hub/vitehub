@@ -1,11 +1,11 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { defineDiagnostics } from "nostics"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { reportViteHubHint, startViteHubHints, viteHubHintsFile, viteHubHintsPlugin } from "../src/hints.ts"
+import { readJson, tempDir, tempProject } from "./support/temp.ts"
 
 const diagnostics = defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/demo/diagnostics",
@@ -15,18 +15,11 @@ const diagnostics = defineDiagnostics({
   },
 })
 
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function config(command: "build" | "serve" = "build") {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-hints-"))
-  roots.push(root)
-  return { root, command, logger: { warn: vi.fn() } }
+  return { root: await tempDir("vitehub-hints-"), command, logger: { warn: vi.fn() } }
 }
 
-const read = async (root: string) => JSON.parse(await readFile(join(root, viteHubHintsFile), "utf8"))
+const read = (root: string) => readJson(join(root, viteHubHintsFile))
 
 describe("ViteHub hints", () => {
   it("writes an empty report when the run starts, so an earlier run's hints do not stay", async () => {
@@ -37,11 +30,11 @@ describe("ViteHub hints", () => {
   })
 
   it("writes the report at the project root when the Vite root is the app/ folder of a Nuxt app", async () => {
-    const project = await mkdtemp(join(tmpdir(), "vitehub-hints-"))
-    roots.push(project)
+    const project = await tempProject("vitehub-hints-", {
+      "package.json": "{}",
+      "nuxt.config.ts": "export default {}\n",
+    })
     await mkdir(join(project, "app"))
-    await writeFile(join(project, "package.json"), "{}")
-    await writeFile(join(project, "nuxt.config.ts"), "export default {}\n")
     const resolved = { root: join(project, "app"), command: "build" as const, logger: { warn: vi.fn() } }
     startViteHubHints(resolved)
     reportViteHubHint(resolved, diagnostics.DEMO_B0001())

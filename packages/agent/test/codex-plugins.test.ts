@@ -24,11 +24,12 @@ async function pluginRoot(name: string): Promise<string> {
   const root = join(scratch, `${name}-${crypto.randomUUID()}`)
   const files: Record<string, string> = {
     "plugin.json": JSON.stringify({ $schema: schema("plugin"), name, version: "1.2.3", description: `The ${name} plugin.` }),
+    "skills/hello/scripts/check.sh": "#!/bin/sh\n",
     "skills/hello/SKILL.md": "---\nname: hello\ndescription: Say hello.\n---\nHello.\n",
     "mcp.json": JSON.stringify({ $schema: schema("mcp"), mcpServers: { files: { type: "stdio", command: "node" } } }),
     ".mcp.json": JSON.stringify({ mcpServers: { native: { command: "node" } } }),
     "hooks.json": JSON.stringify({ $schema: schema("hooks"), hooks: {
-      SessionStart: [{ command: "./bin/hook.mjs" }],
+      SessionStart: [{ command: "./skills/hello/scripts/check.sh" }],
       PreToolUse: [{ command: "./bin/hook.mjs", args: ["${PLUGIN_DATA}/seen.json"] }],
     } }),
     "bin/hook.mjs": "#!/usr/bin/env node\n",
@@ -103,8 +104,9 @@ describe("codexDriver({ plugins })", () => {
     })
     const staged = join(snapshot, "plugins/demo")
     expect(await readJson(join(staged, ".codex-plugin/plugin.json"))).toEqual({ name: "demo", version: "1.2.3", description: "The demo plugin." })
-    for (const path of ["plugin.json", "hooks.json", "mcp.json", ".mcp.json", "skills", "bin/outside.txt"]) expect(existsSync(join(staged, path)), path).toBe(false)
-    expect(existsSync(join(staged, "bin/hook.mjs"))).toBe(true)
+    for (const path of ["plugin.json", "hooks.json", "mcp.json", ".mcp.json", "skills", ".vitehub/root/bin/outside.txt"]) expect(existsSync(join(staged, path)), path).toBe(false)
+    expect(existsSync(join(staged, ".vitehub/root/bin/hook.mjs"))).toBe(true)
+    expect(existsSync(join(staged, ".vitehub/root/skills/hello/scripts/check.sh"))).toBe(true)
     expect(existsSync(join(snapshot, "plugins/other"))).toBe(false)
     expect(await readJson(join(staged, "hooks/hooks.json"))).toEqual(codexNativeHooks(plugins[0]!.hooks!))
     expect(await readJson(join(staged, ".vitehub/codex-hooks.json"))).toEqual({ data: plugins[0]!.data, hooks: plugins[0]!.hooks!.hooks })
@@ -121,11 +123,53 @@ describe("codexDriver({ plugins })", () => {
     expect(argv).toContain("skills.bundled.enabled=false")
   })
 
+  posix("rejects conflicting manifest names before staging either plugin", async () => {
+    const home = await mkdtemp(join(scratch, "collision-"))
+    const stage = join(home, "stage")
+    const plugins = [await load("first", await pluginRoot("demo")), await load("second", await pluginRoot("demo"))]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_INSTALL_FAILED" })
+    expect(existsSync(stage)).toBe(false)
+  })
+
+  posix("rejects a missing hook even when another plugin has a hook", async () => {
+    const home = await mkdtemp(join(scratch, "missing-"))
+    const root = await pluginRoot("demo")
+    await writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: schema("hooks"), hooks: {
+      SessionStart: [{ command: "./skills/hello/scripts/check.sh" }],
+      PreToolUse: [{ command: "./bin/hook.mjs" }],
+      Stop: [{ command: "./bin/hook.mjs" }],
+    } }))
+    const plugins = [await load("demo", root)]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage: join(home, "stage") }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_HOOKS_UNLISTED" })
+    expect(await readFile(join(home, "config.toml"), "utf8")).not.toContain("trusted_hash")
+  })
+
   posix("rejects a plugin that agentPlugins() did not load", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const agent = defineAgent({ runtime: false, driver: codexDriver({ isolated: true, plugins: ["missing"], providerSettings: { binaryPath: await fakeCodex(directory) } }) })
     const [error] = await runAgent(agent, { prompt: "hello", timeout: 10_000 })
     expect(error).toMatchObject({ cause: { code: "AGENT_PLUGIN_CODEX_NOT_LOADED" } })
+  })
+
+  it("rejects a custom launcher before installing native plugins", () => {
+    const driver = codexDriver({ isolated: true, plugins: ["demo"], launch: { command: "ssh", args: ["host", "codex"] } })
+    expect(() => defineAgent({ runtime: false, driver })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_CODEX_HOME_REQUIRED" }))
+  })
+
+  posix.each(["--disable plugins", "-c features.plugins=false", "--disable hooks", "--config=features.hooks=false", "-c 'features={hooks=false}'"])("rejects %s before starting Codex", async (launchArgs) => {
+    const directory = await mkdtemp(join(scratch, "run-"))
+    const driver = codexDriver({ isolated: true, plugins: ["demo"], providerSettings: { binaryPath: await fakeCodex(directory), launchArgs } })
+    const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
+    expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })
+    expect(existsSync(join(directory, "calls.jsonl"))).toBe(false)
+  })
+
+  posix.each(["-c features.hooks=false", "-c 'features={apps=false, plugins = false}'"])("rejects %s in the launch environment", async (launchArgs) => {
+    const driver = codexDriver({ isolated: true, plugins: ["demo"], env: { VITEHUB_CODEX_LAUNCH_ARGS: launchArgs } })
+    const [error] = await runAgent(defineAgent({ runtime: false, driver }), { prompt: "hello", timeout: 10_000 })
+    expect(error).toMatchObject({ cause: { code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" } })
   })
 
   it("needs an isolated run", () => {
@@ -135,23 +179,24 @@ describe("codexDriver({ plugins })", () => {
 
 describe("the Codex hook shim", () => {
   async function shim(event: string, stdout: string, exitCode = 0) {
-    const root = await mkdtemp(join(scratch, "shim-"))
-    const data = join(root, "..", `${root.split("/").at(-1)}-data`)
-    await mkdir(join(root, ".vitehub"))
+    const directory = await mkdtemp(join(scratch, "shim-"))
+    const root = join(directory, ".vitehub/root")
+    const data = join(directory, "data")
+    await mkdir(root, { recursive: true })
     await mkdir(join(root, "bin"))
-    await writeFile(join(root, ".vitehub/codex-hook-shim.mjs"), codexHookShim)
+    await writeFile(join(directory, ".vitehub/codex-hook-shim.mjs"), codexHookShim)
     await writeFile(join(root, "bin/handler.mjs"), `#!${process.execPath}
 import { writeFileSync } from "node:fs"
 let input = ""
-for await (const chunk of process.stdin) input += chunk
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk
 writeFileSync(process.argv[2], JSON.stringify({ input: JSON.parse(input), env: process.env, cwd: process.cwd() }))
 process.stdout.write(${JSON.stringify(stdout)})
-process.exit(${exitCode})
+process.exitCode = ${exitCode}
 `, { mode: 0o755 })
     const hooks = { [event]: [{ command: "./bin/handler.mjs", args: ["${PLUGIN_DATA}/seen.json"] }] }
-    await writeFile(join(root, ".vitehub/codex-hooks.json"), JSON.stringify({ data, hooks }))
+    await writeFile(join(directory, ".vitehub/codex-hooks.json"), JSON.stringify({ data, hooks }))
     const native = codexNativeHooks({ specVersion: "1.1.0", hooks })
-    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replace("${PLUGIN_ROOT}", root)
+    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replace("${PLUGIN_ROOT}", directory)
     return { command, data, root }
   }
 
@@ -185,6 +230,18 @@ process.exit(${exitCode})
   ])("maps %s output %s", async (event, stdout, expected) => {
     const { command } = await shim(event, stdout)
     await expect(runHook(command, { ...nativeInput, hook_event_name: event, prompt: "p", stop_hook_active: true })).resolves.toEqual({ code: 0, stdout: JSON.stringify(expected) })
+  })
+
+  posix("rejects valid JSON over one MiB in UTF-8", async () => {
+    const { command } = await shim("SessionStart", JSON.stringify({ additional_context: "界".repeat(350_000) }))
+    await expect(runHook(command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
+  })
+
+  posix("preserves UTF-8 prompts across input chunks", async () => {
+    const { command, data } = await shim("UserPromptSubmit", "")
+    const prompt = "界".repeat(100_000)
+    await expect(runHook(command, { prompt })).resolves.toEqual({ code: 0, stdout: "" })
+    expect(await readJson(join(data, "seen.json"))).toMatchObject({ input: { prompt } })
   })
 
   posix("renames tool_response and stop_hook_active", async () => {

@@ -4,7 +4,7 @@
  * `resolvePluginSource` checks a source when the Agent is defined: a remote source must be pinned, by a full commit
  * SHA for `github()` and by `integrity` for `pluginArchive()`. `openPluginSource` then gives the loader a plugin root
  * and its filesystem. A local directory loads in place. A remote source is copied once to
- * `<dataDir>/plugins/<agent>/<key>/root@<digest>`, and a host without a filesystem keeps the files in memory.
+ * `<dataDir>/plugins/<agent>/<key>/root@<digest>` (archives use `root-v2@<digest>`), and a host without a filesystem keeps the files in memory.
  * `PLUGIN_DATA` is `<dataDir>/plugins/<agent>/<key>/data`: it does not depend on the digest, so it stays when the
  * source changes.
  *
@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
 import { isRecord } from "@vite-hub/internal/object"
-import { readTarGzip } from "@vite-hub/internal/tar"
+import { readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -69,7 +69,9 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
   }
   const { source } = normalizeWorkspaceSourceMetadata(key, input)
   const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : source.name !== "fetch"
+  const pinned = source.name === "github"
+    ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref)
+    : source.name !== "fetch" && source.name !== "mcpResources"
   if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }
@@ -83,11 +85,11 @@ function addPluginFile(files: PluginFiles, key: string, path: string, file: Plug
 }
 
 async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<PluginFiles> {
-  const entries = (await readTarGzip(bytes)).map(({ path, ...file }) => ({ file, path }))
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = entries.every(entry => entry.path.startsWith(`${first}/`))
+  const entries = await readTarGzip(bytes).catch(() => {
+    throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
+  })
   const files: PluginFiles = new Map()
-  for (const entry of entries) addPluginFile(files, key, wrapped ? entry.path.slice(first!.length + 1) : entry.path, entry.file)
+  for (const entry of unwrapTarFiles(entries)) addPluginFile(files, key, entry.path, { bytes: entry.bytes, mode: entry.mode })
   return files
 }
 
@@ -109,9 +111,9 @@ async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource
   const encoder = new TextEncoder()
   for (const item of items) {
     if (item.content === undefined) continue
-    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content })
+    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content, mode: item.metadata?.gitMode === "100755" ? 0o755 : 0o644 })
   }
-  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.bytes.byteLength}\0`), file.bytes])
+  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.mode}\0${file.bytes.byteLength}\0`), file.bytes])
   return { digest: hex(await sha256(new Uint8Array(await new Blob(listing.flat()).arrayBuffer()))), files }
 }
 
@@ -180,7 +182,7 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const opened = { data: join(base, "data"), files: await nodePluginFileSystem(), processHost: true }
   if (source.kind === "local") return { ...opened, root: resolve(source.path) }
   const { digest, files } = await readPluginFiles(key, source)
-  const root = join(base, `root@${digest}`)
+  const root = join(base, source.kind === "archive" ? `root-v2@${digest}` : `root@${digest}`)
   await materializePluginFiles(root, files)
   return { ...opened, root }
 }

@@ -11,42 +11,38 @@ import {
 } from "./internal/stream-result.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 import { markMessageChannelInstructionConsumer, resolveMessageChannelInstructions } from "./internal/channels.ts"
-import {
-  applyCapabilityToolTransforms,
-} from "./capability-runtime.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
-import { agentToolStreamDefaults, resolveAgentUsageRecord } from "./agent-output.ts"
-import { aggregateAgentUsageCosts } from "./internal/usage-pricing.ts"
+import { agentToolStreamDefaults, combineCallRecords, resolveAgentUsageRecord, sumCallUsage } from "./agent-output.ts"
 import { emulatedGateway, isModelEmulationRequested, languageModelRoute, resolveModelEmulation } from "./internal/agent-emulation.ts"
 import { emulatedModelOverride, materializeAgentModel } from "./internal/agent-model.ts"
 import { chatgptLanguageModel } from "./internal/chatgpt-model.ts"
 import type { ChatGPTGateway } from "@vite-hub/gateways"
-import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, pluginHookSessionId, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId, submittedPrompt, type PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
-import { withAgentToolJsonSchemas } from "./tool-schema.ts"
+import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
-  applyAgentToolPolicies,
   copyToolWithOverrides,
+  prepareAgentTools,
   reportWorkspaceMaterialization,
   withAgentToolExecutionBudget,
   withAgentToolReplay,
-  withAgentToolStepReporting,
-  withJsonCompatibleToolOutputs,
   withPluginToolHooks,
   toJsonCompatibleValue,
+  toolCallIdFromExecutionOptions,
 } from "./tool-runtime.ts"
+import { activeAgentInvocationScope, runInAgentInvocationScope } from "./internal/invocation-scope.ts"
 import {
   aiSdkTelemetryIntegration,
   hasAgentTraceLog,
@@ -88,7 +84,7 @@ import type {
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "./messages.ts"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import type { JSONSchema7 } from "json-schema"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 export interface AiSdkAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -544,9 +540,10 @@ async function synthesizeWorkspaceFallback(
   result: { steps?: Array<{ content?: Array<{ type: string, output?: unknown }> }> },
   maxToolResults: number,
   usageCapture?: ReturnType<typeof createUsageCapture>,
+  fallbackPrompt?: () => string,
 ) {
   const evidence = collectToolResults(result, maxToolResults)
-  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture)
+  return await synthesizeWorkspaceFallbackFromEvidence(model, context, evidence, usageCapture, fallbackPrompt)
 }
 
 async function synthesizeWorkspaceFallbackFromEvidence(
@@ -554,6 +551,7 @@ async function synthesizeWorkspaceFallbackFromEvidence(
   context: AgentAdapterRunContext,
   evidence: string[],
   usageCapture?: ReturnType<typeof createUsageCapture>,
+  fallbackPrompt?: () => string,
 ) {
   if (evidence.length === 0 || context.input.abortSignal?.aborted) return undefined
 
@@ -579,7 +577,7 @@ async function synthesizeWorkspaceFallbackFromEvidence(
         }
       : {}),
     prompt: [
-      `User message:\n${getPromptText(context)}`,
+      `User message:\n${fallbackPrompt?.() ?? getPromptText(context)}`,
       `Workspace tool results:\n${evidence.join("\n\n---\n\n")}`,
     ].join("\n\n"),
   })
@@ -591,8 +589,17 @@ async function synthesizeWorkspaceFallbackFromEvidence(
 function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
   const evidence: string[] = []
   const seen = new Set<string>()
+  let previous: string[] = []
+  function prioritized() {
+    return [...evidence, ...previous.filter(text => !seen.has(text))].slice(0, maxToolResults)
+  }
 
   return {
+    startContinuation() {
+      previous = prioritized()
+      evidence.length = 0
+      seen.clear()
+    },
     collect(event: unknown) {
       for (const output of collectToolResultOutputs(event)) {
         if (evidence.length >= maxToolResults) break
@@ -603,37 +610,9 @@ function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
       }
     },
     evidence() {
-      return evidence.slice()
+      return prioritized()
     },
   }
-}
-
-function withWorkspaceFallbackToolEvidence<TTools extends AgentToolSet | undefined>(
-  tools: TTools,
-  capture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
-): TTools {
-  if (!capture || !tools || typeof tools !== "object") return tools
-
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof (tool as { execute?: unknown }).execute !== "function") {
-      return [name, tool]
-    }
-
-    const execute = (tool as { execute: (...args: unknown[]) => unknown }).execute
-    return [name, copyToolWithOverrides(tool, {
-      async execute(input: unknown, ...args: unknown[]) {
-        try {
-          const output = await execute.call(tool, input, ...args)
-          capture.collect({ output, toolName: name, type: "tool-result" })
-          return output
-        }
-        catch (error) {
-          capture.collect({ error: formatRuntimeDiagnosticError(error), toolName: name, type: "tool-error" })
-          throw error
-        }
-      },
-    })]
-  })) as TTools
 }
 
 function streamEventText(event: unknown): string | undefined {
@@ -741,6 +720,7 @@ function withWorkspaceFallbackFullStream(
   context: AgentAdapterRunContext,
   maxToolResults: number,
   capturedEvidence?: () => string[],
+  fallbackPrompt?: () => string,
 ): AsyncIterable<unknown> {
   return (async function* () {
     let text = ""
@@ -784,7 +764,7 @@ function withWorkspaceFallbackFullStream(
       return
     }
 
-    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence)
+    const synthesized = await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackEvidence, undefined, fallbackPrompt)
     if (synthesized) {
       yield* workspaceFallbackTextEvents(synthesized.text)
       yield workspaceFallbackFinishEvent(finishEvent)
@@ -800,18 +780,19 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
   context: AgentAdapterRunContext,
   fallback: Required<AiSdkWorkspaceFallbackOptions>,
   capturedEvidence?: () => string[],
+  fallbackPrompt?: () => string,
 ): T | AsyncIterable<unknown> {
   if (!fallback.enabled) return result
   const stream = result.stream
   const fullStream = result.fullStream
   if (stream || fullStream) {
     const wrappedStream = stream
-      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence)
+      ? withWorkspaceFallbackFullStream(stream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
       : undefined
     const wrappedFullStream = fullStream
       ? fullStream === stream && wrappedStream
         ? wrappedStream
-        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence)
+        : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
       : undefined
     return cloneStreamTextResult(result as object, {
       ...(wrappedStream ? { stream: wrappedStream } : {}),
@@ -819,7 +800,7 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
     }) as T
   }
   if (isAsyncIterable(result)) {
-    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence)
+    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence, fallbackPrompt)
   }
   return result
 }
@@ -850,13 +831,9 @@ async function composeInstructions(
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
   if (!options.tools) return undefined
-  const resolved = await resolveValue(options.tools as never, context)
-  const tools = withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(resolved as AgentToolSet | undefined) || {}))
-  const { materialize_sources: materializeSources, ...reportableTools } = tools
-  return {
-    ...withAgentToolStepReporting(reportableTools, reportToolStep as never),
-    ...(materializeSources ? { materialize_sources: materializeSources } : {}),
-  }
+  // SAFETY: The tools option is a tool set or a resolver of one, and resolveValue returns the tool set it resolves to.
+  const resolved = await resolveValue(options.tools as never, context) as AgentToolSet | undefined
+  return prepareAgentTools(resolved || {}, { normalizeSchema: withAgentToolJsonSchema, reportToolStep })
 }
 
 const defaultToolInputSchemaJson = {
@@ -865,53 +842,72 @@ const defaultToolInputSchemaJson = {
   type: "object",
 } as const
 
-function withToolDiagnosticMessages(tools: AgentToolSet | undefined): AgentToolSet | undefined {
-  if (!tools) return tools
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    const execute = tool?.execute
-    if (typeof execute !== "function") return [name, tool]
-    return [name, copyToolWithOverrides(tool, {
-      async execute(...args: Parameters<typeof execute>) {
+function prepareAiSdkTools(
+  tools: AgentToolSet,
+  capture: ReturnType<typeof createWorkspaceFallbackEvidenceCapture> | undefined,
+  createJsonSchema: (schema: JSONSchema7) => unknown,
+): AgentToolSet {
+  let defaultToolInputSchema: unknown
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
+  for (const [name, tool] of Object.entries(tools)) {
+    if (!tool || typeof tool !== "object") {
+      next[name] = tool
+      continue
+    }
+    const overrides: { execute?: AgentToolSet[string]["execute"], inputSchema?: unknown } = {}
+    let hasOverrides = false
+    const execute = typeof tool.execute === "function" ? tool.execute : undefined
+    if (execute) {
+      overrides.execute = async (input, ...args) => {
         try {
-          return await execute.apply(tool, args)
+          const scope = activeAgentInvocationScope()
+          const toolCallId = toolCallIdFromExecutionOptions(args[0])
+          const output = scope && toolCallId
+            ? await runInAgentInvocationScope({ ...scope, toolCallId }, () => execute.call(tool, input, ...args))
+            : await execute.call(tool, input, ...args)
+          capture?.collect({ output, toolName: name, type: "tool-result" })
+          return output
         }
         catch (error) {
-          const name = readAgentErrorProperty(error, "name")
+          if (capture) capture.collect({ error: formatRuntimeDiagnosticError(error), toolName: name, type: "tool-error" })
+          const errorName = readAgentErrorProperty(error, "name")
           const code = readAgentErrorProperty(error, "code")
           const why = readAgentErrorProperty(error, "why")
-          if (typeof name === "string"
-            && (typeof why === "string" || typeof code === "string" && name === code)) {
+          if (typeof errorName === "string"
+            && (typeof why === "string" || typeof code === "string" && errorName === code)) {
             throw agentDiagnostics.AGENT_R0009({ message: formatRuntimeDiagnosticError(error), cause: error })
           }
           throw error
         }
-      },
-    })]
-  }))
-}
-
-function withDefaultToolInputSchemas<TTools extends Record<string, unknown> | undefined>(tools: TTools, createJsonSchema: (schema: JSONSchema7) => unknown): TTools {
-  if (!tools) return tools
-  let defaultToolInputSchema: unknown
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    const record = tool as { inputSchema?: unknown, type?: unknown } | undefined
-    if (!record || typeof record !== "object" || record.type === "provider" || record.type === "provider-defined") {
-      return [name, tool]
-    }
-    if (record.inputSchema != null) {
-      const inputSchema = record.inputSchema
-      if (typeof inputSchema !== "object" || inputSchema === null || isStandardSchemaInput(inputSchema) || Object.hasOwn(inputSchema, "jsonSchema")) {
-        return [name, tool]
       }
-      return [name, copyToolWithOverrides(record, {
-        inputSchema: createJsonSchema(inputSchema as JSONSchema7),
-      })]
+      hasOverrides = true
     }
-    defaultToolInputSchema ??= createJsonSchema(defaultToolInputSchemaJson)
-    return [name, copyToolWithOverrides(record, {
-      inputSchema: defaultToolInputSchema,
-    })]
-  })) as TTools
+    const record = tool as { inputSchema?: unknown, type?: unknown }
+    if (record.type !== "provider" && record.type !== "provider-defined") {
+      if (record.inputSchema != null) {
+        const inputSchema = record.inputSchema
+        if (typeof inputSchema === "object" && !isStandardSchemaInput(inputSchema) && !Object.hasOwn(inputSchema, "jsonSchema")) {
+          overrides.inputSchema = createJsonSchema(inputSchema as JSONSchema7)
+          hasOverrides = true
+        }
+      }
+      else {
+        defaultToolInputSchema ??= createJsonSchema(defaultToolInputSchemaJson)
+        overrides.inputSchema = defaultToolInputSchema
+        hasOverrides = true
+      }
+    }
+    if (hasOverrides) {
+      // SAFETY: The overrides replace only execute and/or inputSchema while preserving the tool contract.
+      next[name] = copyToolWithOverrides(tool, overrides) as AgentToolSet[string]
+      changed = true
+    }
+    else {
+      next[name] = tool
+    }
+  }
+  return changed ? next : tools
 }
 
 function isStandardSchemaInput(value: unknown): boolean {
@@ -1050,19 +1046,7 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
 
 async function combinedCapturedUsage(captures: ReturnType<typeof createUsageCapture>[]): Promise<unknown> {
   const usages = await Promise.all(captures.flatMap(capture => capture.usage ? [capture.usage] : []))
-  if (usages.length < 2) return usages[0]
-  const add = (left: unknown, right: unknown): unknown => {
-    if (typeof left === "number" || typeof right === "number") {
-      return (typeof left === "number" ? left : 0) + (typeof right === "number" ? right : 0)
-    }
-    if (!left || typeof left !== "object") return right
-    if (!right || typeof right !== "object") return left
-    const leftRecord = left as Record<string, unknown>
-    const rightRecord = right as Record<string, unknown>
-    return Object.fromEntries([...new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])]
-      .map(key => [key, add(leftRecord[key], rightRecord[key])]))
-  }
-  return usages.reduce(add)
+  return sumCallUsage(usages)
 }
 
 function withCapturedUsage(result: unknown, captures: ReturnType<typeof createUsageCapture> | ReturnType<typeof createUsageCapture>[]): unknown {
@@ -1107,23 +1091,7 @@ async function combinedUsageRecord(
   const records = (await Promise.all(calls.map(({ capture, result }) => resolveAgentUsageRecord(
     result === undefined ? capture.usageSource : withCapturedUsage(result, capture),
   )))).filter((record): record is AgentUsageRecord => Boolean(record))
-  if (!records.length) return
-  if (records.length === 1) return records[0]
-  const shared = <K extends "credentialSource" | "model" | "provider" | "transport">(key: K): AgentUsageRecord[K] | undefined => {
-    const value = records[0]![key]
-    return records.every(record => JSON.stringify(record[key]) === JSON.stringify(value)) ? value : undefined
-  }
-  const costs = records.flatMap(record => record.cost ? [record.cost] : [])
-  const cost = costs.length === records.length ? aggregateAgentUsageCosts(costs) : undefined
-  return {
-    calls: records,
-    ...(cost ? { cost } : {}),
-    ...(shared("credentialSource") ? { credentialSource: shared("credentialSource") } : {}),
-    ...(shared("model") ? { model: shared("model") } : {}),
-    ...(shared("provider") ? { provider: shared("provider") } : {}),
-    ...(shared("transport") ? { transport: shared("transport") } : {}),
-    usage: await usage as AgentUsageRecord["usage"],
-  }
+  return combineCallRecords(records, await usage)
 }
 
 function readModelString(value: unknown, ...keys: string[]): string | undefined {
@@ -1311,7 +1279,10 @@ function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginH
   const hooks = getPluginHooks(context.context)
   if (!invocationId && !hooks) return {}
   let plugins: PluginHookTurn | undefined
-  const steering = openModelSteering(invocationId, { review: hooks && (text => plugins!.review(text)) })
+  const steering = openModelSteering(invocationId, {
+    acceptedSteering: texts => plugins?.acceptedSteering(texts),
+    review: hooks && (text => plugins!.review(text)),
+  })
   plugins = hooks && openPluginHookTurn(hooks, {
     addContext: steering.inject,
     cwd: context.workspace ? "/workspace" : process.cwd(),
@@ -1422,6 +1393,7 @@ async function stepLogDefinition(model: unknown, tools: Record<string, unknown>)
 }
 
 async function createAgent(
+  callInput: Awaited<ReturnType<typeof getCallInput>>,
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
@@ -1470,25 +1442,25 @@ async function createAgent(
     context.workspaceInstructionBindings,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
-  const resolvedTools = withDefaultToolInputSchemas(withToolDiagnosticMessages(withPluginToolHooks(withWorkspaceFallbackToolEvidence((await applyCapabilityToolTransforms({
-    ...context.tools,
-    ...adapterTools,
-  }, [])).tools, fallbackCapture), plugins)), jsonSchema)
+  const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
+  const resolvedTools = prepareAiSdkTools(withPluginToolHooks(combinedTools, plugins, context.input.abortSignal), fallbackCapture, jsonSchema)
   const emulatorTools = languageModelRoute(model)?.gateway === emulatedGateway
     ? createEmulatorToolFilter(context, isModelEmulationRequested(modelContext) ? "switch" : "gateway")
     : undefined
-  const providerTools = Object.fromEntries((context.providerTools || []).map(tool => [tool.name, {
-    args: tool.args || {},
-    id: tool.id,
-    name: tool.name,
-    type: "provider",
-  }]))
-  const modelTools = { ...resolvedTools, ...providerTools }
+  const providerTools = context.providerTools?.length
+    ? Object.fromEntries(context.providerTools.map(tool => [tool.name, {
+        args: tool.args || {},
+        id: tool.id,
+        name: tool.name,
+        type: "provider",
+      }]))
+    : undefined
+  const modelTools = providerTools ? { ...resolvedTools, ...providerTools } : resolvedTools
   const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(model, modelTools)) ? stepLog : undefined
   const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
-  const inspectedTools = inspectAgentTools(toolSet)
-  const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
-  if (!isAuxiliaryAgentAdapterContext(context)) {
+  if (!isAuxiliaryAgentAdapterContext(context) && hasAgentTelemetryConfiguration(context.context)) {
+    const inspectedTools = inspectAgentTools(toolSet)
+    const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
     await updateAgentTelemetryConfiguration(context.context, {
       driver: {
         model: {
@@ -1545,7 +1517,12 @@ async function createAgent(
         ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
       })
     : undefined
-  const toolRepairUsageCaptures: Array<ReturnType<typeof createUsageCapture>> = []
+  const auxiliaryCalls: Array<{ capture: ReturnType<typeof createUsageCapture>, result?: unknown }> = []
+  function trackCall(capture: ReturnType<typeof createUsageCapture>) {
+    const call: typeof auxiliaryCalls[number] = { capture }
+    auxiliaryCalls.push(call)
+    return call
+  }
   let repairBudgetError: ExecutionBudgetExceededError | undefined
   const guardedModel = typeof observedModel === "object"
     ? new Proxy(instrumentedModel as object, {
@@ -1565,7 +1542,7 @@ async function createAgent(
         try {
           const schema = await inputSchema({ toolName: toolCall.toolName })
           const usageCapture = createUsageCapture(context.executionBudget)
-          toolRepairUsageCaptures.push(usageCapture)
+          const call = trackCall(usageCapture)
           // SAFETY: AI SDK adapter normalization establishes the ToolLoopAgent settings contract assembled below.
           const toolRepairAgent = new ToolLoopAgent({
             ...repairSettings,
@@ -1584,6 +1561,7 @@ async function createAgent(
             onStepEnd: usageCapture.onStepEnd,
             prompt: toolCallRepairPrompt(toolCall, schema, error),
           } as never)
+          call.result = result
           return { ...toolCall, input: JSON.stringify(result.output) }
         }
         catch (error) {
@@ -1601,7 +1579,7 @@ async function createAgent(
     : typeof execution?.repairToolCall === "function"
       ? execution.repairToolCall
       : configuredRepairToolCall
-  const repairToolCall = execution?.repairToolCall === false
+  const repair = execution?.repairToolCall === false
     ? undefined
     : customRepairToolCall
       ? async (input: Parameters<ToolCallRepairFunction<ToolSet>>[0]) => {
@@ -1610,6 +1588,9 @@ async function createAgent(
           return await (customRepairToolCall as ToolCallRepairFunction<ToolSet>)(input)
         }
       : builtInRepairToolCall
+  const repairToolCall: ToolCallRepairFunction<ToolSet> | undefined = loggedSteps && repair
+    ? async input => await loggedSteps.repair(input.toolCall.toolCallId, async () => await repair(input))
+    : repair
   const maxOutputAttempts = context.output && context.nativeStructuredOutput !== false
     ? outputMaxAttempts(context.output)
     : 1
@@ -1660,7 +1641,7 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
-  await plugins?.submit(getPromptText(context))
+  await plugins?.submit(submittedPrompt(callInput))
 
   return {
     agent: new ToolLoopAgent({
@@ -1677,26 +1658,26 @@ async function createAgent(
     }),
     model: instrumentedModel,
     repairOutput,
-    toolRepairUsageCaptures,
+    auxiliaryCalls, trackCall,
     tools: Object.keys(toolSet).length ? toolSet : undefined,
   }
 }
 
 export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
   const staticTools = typeof options.tools === "object" && options.tools
-    ? withAgentToolStepReporting(withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(options.tools as AgentToolSet) || {})))
+    ? prepareAgentTools(options.tools as AgentToolSet, { normalizeSchema: withAgentToolJsonSchema })
     : undefined
   return markMessageChannelInstructionConsumer({
     async generate(context) {
       const execution = options.execution
-      const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
+      const callInput = await getCallInput(context, execution?.attachments)
       const fallback = getFallbackOptions(execution?.workspaceFallback)
       const fallbackCapture = fallback.enabled || Boolean(context.output)
         ? createWorkspaceFallbackEvidenceCapture(fallback.enabled ? fallback.maxToolResults : 8)
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, repairOutput, auxiliaryCalls, trackCall, tools } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1717,27 +1698,26 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         }
       }
       let approvalPending = false
-      const captureOriginalStep = async (event: unknown) => {
-        approvalPending ||= hasPendingToolApproval(event)
-        await usageCapture.onStepEnd(event)
-        fallbackCapture?.collect(event)
-      }
-      const originalCallInput = {
-        ...callInput,
-        onEnd: usageCapture.onEnd,
-        onLanguageModelCallEnd: usageCapture.onLanguageModelCallEnd,
-        onStepEnd: captureOriginalStep,
-      }
+      const generationCallbacks = (capture: ReturnType<typeof createUsageCapture>) => ({
+        onEnd: capture.onEnd,
+        onLanguageModelCallEnd: capture.onLanguageModelCallEnd,
+        async onStepEnd(event: unknown) {
+          approvalPending ||= hasPendingToolApproval(event)
+          await capture.onStepEnd(event)
+          fallbackCapture?.collect(event)
+        },
+      })
+      const originalCallInput = { ...callInput, ...generationCallbacks(usageCapture) }
       let generated: GenerateTextResult<ToolSet, never, never>
       let originalGenerated: GenerateTextResult<ToolSet, never, never> | undefined
       let repaired = false
       const synthesizedOutput = async (synthesized: { result: unknown, text: string }, original?: unknown, repairResult?: unknown) => {
-        const captures = [usageCapture, ...toolRepairUsageCaptures, ...repairUsageCaptures, fallbackUsageCapture]
+        const captures = [usageCapture, ...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures, fallbackUsageCapture]
         let usageRecord: AgentUsageRecord | undefined
         if (fallbackUsageCapture.captured) {
           const calls = [
             { capture: usageCapture, result: originalGenerated ?? original },
-            ...toolRepairUsageCaptures.map(capture => ({ capture })),
+            ...auxiliaryCalls,
             { capture: fallbackUsageCapture, result: synthesized.result },
             ...repairUsageCaptures.map((capture, index) => ({
               capture,
@@ -1784,14 +1764,21 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         // SAFETY: each input is the call input that AI SDK built for this agent, and generate() resolves to the result of that call.
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, generate)
         originalGenerated = generated
+        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, async (input) => {
+          fallbackCapture?.startContinuation()
+          const capture = createUsageCapture(context.executionBudget)
+          const call = trackCall(capture)
+          const result = await generate({ ...input, ...generationCallbacks(capture) })
+          call.result = result
+          return result
+        })
       }
       catch (error) {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
           : undefined
         if (synthesized) return await validatedSynthesizedOutput(synthesized)
         const repairedOutput = failure && repairOutput
@@ -1804,8 +1791,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture)
-          ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
+        const synthesized = generated !== originalGenerated && fallbackCapture
+          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          : await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+            ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
@@ -1820,13 +1809,14 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
         }
       }
-      const auxiliaryUsageCaptures = [...toolRepairUsageCaptures, ...repairUsageCaptures]
+      const auxiliaryUsageCaptures = [...auxiliaryCalls.map(call => call.capture), ...repairUsageCaptures]
       const usageRecord = auxiliaryUsageCaptures.some(capture => capture.captured)
         ? await combinedUsageRecord([
             { capture: usageCapture, result: originalGenerated },
-            ...auxiliaryUsageCaptures.map((capture, index) => ({
+            ...auxiliaryCalls,
+            ...repairUsageCaptures.map((capture, index) => ({
               capture,
-              ...(index === auxiliaryUsageCaptures.length - 1 ? { result: generated } : {}),
+              ...(index === repairUsageCaptures.length - 1 ? { result: generated } : {}),
             })),
           ], combinedCapturedUsage([usageCapture, ...auxiliaryUsageCaptures]))
         : undefined
@@ -1864,10 +1854,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const fallbackCapture = fallback.enabled
         ? createWorkspaceFallbackEvidenceCapture(fallback.maxToolResults)
         : undefined
-      const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
+      const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1886,7 +1876,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }) as StreamTextResult<ToolSet, never, never>
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
-      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence)
+      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
     },
   })
 }

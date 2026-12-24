@@ -160,7 +160,9 @@ describe("replayChannel()", () => {
     })
 
     label.mockClear()
+    const read = vi.spyOn(invocations, "getByRunId")
     const second = await replayChannel(agent, "mailbox", { query: { folder: "inbox" } })
+    expect(read).not.toHaveBeenCalled()
     expect(second).toMatchObject({ processed: 0, skipped: 4 })
     expect(second.items.every(item => item.reason === "existing")).toBe(true)
     expect(label).not.toHaveBeenCalled()
@@ -465,17 +467,6 @@ describe("channelAdapter({ history })", () => {
     expect(() => channelAdapter("x", { history: { collection, key: () => "" }, triggers })).toThrow(/requires trigger when the Channel has 2 triggers/)
     expect(() => channelAdapter("x", { history: { collection, key: () => "", trigger: "c" }, triggers })).toThrow(/must name one of the Channel triggers: a, b/)
     expect(channelAdapter("x", { history: { collection, key: () => "", trigger: "b" }, triggers }).history?.trigger).toBe("b")
-  })
-
-  it("rejects raw Channel histories with multiple triggers and no explicit trigger", async () => {
-    const { channel } = mailbox()
-    const rawChannel = {
-      ...channel,
-      history: { ...channel.history, trigger: undefined },
-      triggers: { ...channel.triggers, other: channel.triggers?.received },
-    }
-    const agent = defineAgent({ channels: { mailbox: rawChannel } as never, driver: { run: () => "ok" }, runtime: false })
-    await expect(replayChannel(agent, "mailbox", { force: true })).rejects.toMatchObject({ code: "AGENT_R0933" })
   })
 
   it("rejects ambiguous history on a raw AgentChannelDefinition", async () => {

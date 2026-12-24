@@ -52,6 +52,18 @@ function chunked(...chunks: string[]): ReadableStream<Uint8Array<ArrayBuffer>> {
   })
 }
 
+type Compressor = ReturnType<typeof createCompressorInternal>
+type ResponseBody = ConstructorParameters<typeof Response>[0]
+type ResponseHeaders = NonNullable<NonNullable<ConstructorParameters<typeof Response>[1]>["headers"]>
+
+function answer(compressor: Pick<Compressor, "respond">, accept: Record<string, string>, body: ResponseBody = text, headers: ResponseHeaders = html) {
+  return compressor.respond(request(accept), new Response(body, { headers }))
+}
+
+function decide(compressor: Pick<Compressor, "respondWithDecision">, accept: Record<string, string>, body: ResponseBody = text, headers: ResponseHeaders = html) {
+  return compressor.respondWithDecision(request(accept), new Response(body, { headers }))
+}
+
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
 
 describe.each([
@@ -60,6 +72,8 @@ describe.each([
 ])("$entry entry", ({ create, codecs, best, canFlush }) => {
   const respond = (req: Request, res: Response, options?: CompressorOptions) =>
     create(options).respond(req, res)
+  const serve = (accept: Record<string, string> | Request, body: ResponseBody = text, headers: ResponseHeaders = html, options?: CompressorOptions) =>
+    respond(accept instanceof Request ? accept : request(accept), new Response(body, { headers }), options)
 
   describe("rule 1: untouched responses", () => {
     it("returns the same response for bodiless statuses, ranges, encoded and used bodies", async () => {
@@ -94,10 +108,7 @@ describe.each([
         "image/svg+xml",
         "application/wasm",
       ]) {
-        const out = await respond(
-          request(gzip),
-          new Response(text, { headers: { "content-type": type } }),
-        )
+        const out = await serve(gzip, text, { "content-type": type })
         expect(out.headers.get("content-encoding"), type).toBe("gzip")
       }
     })
@@ -128,7 +139,7 @@ describe.each([
         { "content-type": "application/octet-stream" },
         {},
       ]) {
-        const out = await respond(request(all), new Response(bytes, { headers }))
+        const out = await serve(all, bytes, headers)
         expect(out.status).toBe(200)
         expect(out.headers.get("content-encoding")).toBeNull()
         expect(out.headers.get("vary")).toBeNull()
@@ -136,10 +147,7 @@ describe.each([
         expect(tag).toMatch(etagFormat)
         expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes)
 
-        const cached = await respond(
-          request({ ...all, "if-none-match": tag }),
-          new Response(bytes, { headers }),
-        )
+        const cached = await serve({ ...all, "if-none-match": tag }, bytes, headers)
         expect(cached.status).toBe(304)
         expect(cached.body).toBeNull()
         expect(cached.headers.get("etag")).toBe(tag)
@@ -147,10 +155,7 @@ describe.each([
         expect(cached.headers.get("vary")).toBeNull()
       }
 
-      const strongBinary = await respond(
-        request({ ...all, "if-none-match": '"png-v1"' }),
-        new Response(bytes, { headers: { "content-type": "image/png", etag: '"png-v1"' } }),
-      )
+      const strongBinary = await serve({ ...all, "if-none-match": '"png-v1"' }, bytes, { "content-type": "image/png", etag: '"png-v1"' })
       expect(strongBinary.status).toBe(304)
       expect(strongBinary.headers.get("etag")).toBe('"png-v1"')
       expect(strongBinary.headers.get("vary")).toBeNull()
@@ -160,7 +165,7 @@ describe.each([
   describe("rule 3: Vary", () => {
     const vary = async (value: string | undefined, accept: Record<string, string> = all) => {
       const headers = value === undefined ? html : { ...html, vary: value }
-      return (await respond(request(accept), new Response(text, { headers }))).headers.get("vary")
+      return (await serve(accept, text, headers)).headers.get("vary")
     }
 
     it("adds Accept-Encoding to an eligible response, encoded or not", async () => {
@@ -182,11 +187,7 @@ describe.each([
     it("picks the highest q, then the preferred encoding", async () => {
       const encoding = async (accept: string, options?: CompressorOptions) =>
         (
-          await respond(
-            request({ "accept-encoding": accept }),
-            new Response(text, { headers: html }),
-            options,
-          )
+          await serve({ "accept-encoding": accept }, text, html, options)
         ).headers.get("content-encoding")
       expect(await encoding("gzip;q=0.5, br;q=0.8")).toBe("br")
       expect(await encoding("gzip, br")).toBe("br")
@@ -197,29 +198,22 @@ describe.each([
     })
 
     it("prefers request.cf.clientAcceptEncoding over a rewritten Accept-Encoding header", async () => {
-      const cfRequest = Object.assign(
+      const cfRequest = (clientAcceptEncoding: string) => Object.assign(
         request({ "accept-encoding": "br, gzip" }),
-        { cf: { clientAcceptEncoding: "br;q=1, gzip;q=0, identity;q=0" } },
+        { cf: { clientAcceptEncoding } },
       )
-      const rejected = await respond(cfRequest, new Response(text, { headers: html }), { encodings: ["gzip"] })
+      const rejected = await serve(cfRequest("br;q=1, gzip;q=0, identity;q=0"), text, html, { encodings: ["gzip"] })
       expect(rejected.status).toBe(406)
       expect(rejected.headers.get("vary")).toBe("Accept-Encoding")
 
-      const cfIdentityRequest = Object.assign(
-        request({ "accept-encoding": "br, gzip" }),
-        { cf: { clientAcceptEncoding: "gzip;q=0.1, identity;q=1" } },
-      )
-      const identity = await respond(cfIdentityRequest, new Response(text, { headers: html }), { encodings: ["gzip"] })
+      const identity = await serve(cfRequest("gzip;q=0.1, identity;q=1"), text, html, { encodings: ["gzip"] })
       expect(identity.status).toBe(200)
       expect(identity.headers.get("content-encoding")).toBeNull()
       expect(await identity.text()).toBe(text)
     })
 
     it("never offers an encoding the runtime cannot write", async () => {
-      const out = await respond(
-        request({ "accept-encoding": "zstd" }),
-        new Response(text, { headers: html }),
-      )
+      const out = await serve({ "accept-encoding": "zstd" })
       expect(out.headers.get("content-encoding")).toBe(best === "zstd" ? "zstd" : null)
       expect(await decode(out)).toBe(text)
     })
@@ -228,10 +222,7 @@ describe.each([
   describe("rule 5: refused identity and 406", () => {
     it("answers 406 with an empty body when no encoding fits", async () => {
       for (const accept of ["identity;q=0", "*;q=0", "compress, identity;q=0"]) {
-        const out = await respond(
-          request({ "accept-encoding": accept }),
-          new Response(text, { headers: html }),
-        )
+        const out = await serve({ "accept-encoding": accept })
         expect(out.status, accept).toBe(406)
         expect(out.headers.get("vary")).toBe("Accept-Encoding")
         expect(await out.text()).toBe("")
@@ -240,7 +231,7 @@ describe.each([
 
     it("encodes below the threshold and without a saving when identity is refused", async () => {
       const accept = { "accept-encoding": "gzip, identity;q=0" }
-      const out = await respond(request(accept), new Response("tiny", { headers: html }))
+      const out = await serve(accept, "tiny")
       expect(out.headers.get("content-encoding")).toBe("gzip")
       expect(await decode(out)).toBe("tiny")
     })
@@ -253,10 +244,7 @@ describe.each([
         },
         cancel,
       })
-      const { response: out, decision, durationMs } = await create().respondWithDecision(
-        request({ "accept-encoding": "gzip, identity;q=0" }),
-        new Response(body, { headers: { ...html, vary: "Origin" } }),
-      )
+      const { response: out, decision, durationMs } = await decide(create(), { "accept-encoding": "gzip, identity;q=0" }, body, { ...html, vary: "Origin" })
       expect(decision).toBe(canFlush ? "gzip" : "not-acceptable")
       expect(durationMs).toBeGreaterThanOrEqual(0)
       expect(out.headers.has("server-timing")).toBe(false)
@@ -275,10 +263,7 @@ describe.each([
 
     it.each(['W/"v1"', "*"])("checks live encoding before accepting validator %s", async (condition) => {
       const cancel = vi.fn()
-      const { response, decision } = await create().respondWithDecision(
-        request({ "accept-encoding": "gzip, identity;q=0", "if-none-match": condition }),
-        new Response(new ReadableStream({ cancel }), { headers: { ...html, etag: 'W/"v1"', vary: "Origin" } }),
-      )
+      const { response, decision } = await decide(create(), { "accept-encoding": "gzip, identity;q=0", "if-none-match": condition }, new ReadableStream({ cancel }), { ...html, etag: 'W/"v1"', vary: "Origin" })
       expect(response.status).toBe(canFlush ? 304 : 406)
       expect(decision).toBe(canFlush ? "not-modified" : "not-acceptable")
       expect(response.headers.get("etag")).toBe(canFlush ? 'W/"v1"' : null)
@@ -290,13 +275,10 @@ describe.each([
     it("keeps conditional validation for an acceptable buffered encoding", async () => {
       const compressor = create()
       const accept = { "accept-encoding": "gzip, identity;q=0" }
-      const initial = await compressor.respond(request(accept), new Response("tiny", { headers: html }))
+      const initial = await answer(compressor, accept, "tiny")
       const tag = initial.headers.get("etag") ?? ""
       expect(tag).toMatch(etagFormat)
-      const { response, decision } = await compressor.respondWithDecision(
-        request({ ...accept, "if-none-match": tag }),
-        new Response("tiny", { headers: html }),
-      )
+      const { response, decision } = await decide(compressor, { ...accept, "if-none-match": tag }, "tiny")
       expect(response.status).toBe(304)
       expect(response.headers.get("etag")).toBe(tag)
       expect(decision).toBe("not-modified")
@@ -325,10 +307,7 @@ describe.each([
         },
         cancel,
       })
-      const out = await respond(
-        request({ "accept-encoding": "identity;q=0" }),
-        new Response(stream, { headers: html }),
-      )
+      const out = await serve({ "accept-encoding": "identity;q=0" }, stream)
       expect(out.status).toBe(406)
       await Promise.resolve()
       expect(cancel).toHaveBeenCalledTimes(1)
@@ -338,16 +317,13 @@ describe.each([
   describe("rule 6: Cache-Control: no-transform", () => {
     it("skips compression but keeps the ETag and the 304", async () => {
       const headers = { ...html, "cache-control": "public, no-transform" }
-      const out = await respond(request(all), new Response(text, { headers }))
+      const out = await serve(all, text, headers)
       expect(out.headers.get("content-encoding")).toBeNull()
       expect(out.headers.get("vary")).toBe("Accept-Encoding")
       const tag = out.headers.get("etag") ?? ""
       expect(tag).toMatch(etagFormat)
       expect(await out.text()).toBe(text)
-      const again = await respond(
-        request({ ...all, "if-none-match": tag }),
-        new Response(text, { headers }),
-      )
+      const again = await serve({ ...all, "if-none-match": tag }, text, headers)
       expect(again.status).toBe(304)
     })
   })
@@ -355,7 +331,7 @@ describe.each([
   describe("rule 7: settled body", () => {
     it("buffers a body that reads before setTimeout(0): Content-Length and ETag", async () => {
       for (const body of [text, chunked(text.slice(0, 100), text.slice(100))]) {
-        const out = await respond(request(gzip), new Response(body, { headers: html }))
+        const out = await serve(gzip, body)
         expect(out.headers.get("content-encoding")).toBe("gzip")
         expect(out.headers.get("etag")).toMatch(etagFormat)
         const bytes = await out.clone().arrayBuffer()
@@ -381,10 +357,7 @@ describe.each([
           controller.close()
         },
       })
-      const out = await respond(
-        request(gzip),
-        new Response(slowKnownLength, { headers: { ...html, "content-length": String(totalLength) } }),
-      )
+      const out = await serve(gzip, slowKnownLength, { ...html, "content-length": String(totalLength) })
       expect(out.headers.has("etag")).toBe(false)
       expect(out.headers.get("content-encoding")).toBe(canFlush ? "gzip" : null)
       if (canFlush) expect(out.headers.has("content-length")).toBe(false)
@@ -393,19 +366,13 @@ describe.each([
     })
 
     it("deletes Transfer-Encoding whenever setting Content-Length on a buffered response", async () => {
-      const encodedOut = await respond(
-        request(gzip),
-        new Response(text, { headers: { ...html, "transfer-encoding": "chunked" } }),
-      )
+      const encodedOut = await serve(gzip, text, { ...html, "transfer-encoding": "chunked" })
       expect(encodedOut.headers.get("content-encoding")).toBe("gzip")
       expect(encodedOut.headers.has("content-length")).toBe(true)
       expect(encodedOut.headers.has("transfer-encoding")).toBe(false)
       expect(await decode(encodedOut)).toBe(text)
 
-      const identityOut = await respond(
-        request(),
-        new Response("short", { headers: { ...html, "transfer-encoding": "chunked" } }),
-      )
+      const identityOut = await serve({}, "short", { ...html, "transfer-encoding": "chunked" })
       expect(identityOut.headers.get("content-encoding")).toBeNull()
       expect(identityOut.headers.get("content-length")).toBe("5")
       expect(identityOut.headers.has("transfer-encoding")).toBe(false)
@@ -413,7 +380,7 @@ describe.each([
     })
 
     it("serves identity below the threshold", async () => {
-      const out = await respond(request(all), new Response("short", { headers: html }))
+      const out = await serve(all, "short")
       expect(out.headers.get("content-encoding")).toBeNull()
       expect(out.headers.get("content-length")).toBe("5")
       expect(await out.text()).toBe("short")
@@ -421,10 +388,7 @@ describe.each([
 
     it("serves identity when compression saves nothing", async () => {
       const noise = crypto.getRandomValues(new Uint8Array(4096))
-      const out = await respond(
-        request(all),
-        new Response(noise, { headers: { "content-type": "text/plain" } }),
-      )
+      const out = await serve(all, noise, { "content-type": "text/plain" })
       expect(out.headers.get("content-encoding")).toBeNull()
       expect(new Uint8Array(await out.arrayBuffer())).toEqual(noise)
     })
@@ -432,10 +396,7 @@ describe.each([
 
   describe("rule 8: live or oversized body", () => {
     it("handles a live body according to codec flush support without Content-Length or generated ETag", async () => {
-      const out = await respond(
-        request(gzip),
-        new Response(live("one ", "two ", "three"), { headers: html }),
-      )
+      const out = await serve(gzip, live("one ", "two ", "three"))
       expect(out.headers.get("content-encoding")).toBe(canFlush ? "gzip" : null)
       expect(out.headers.has("content-length")).toBe(false)
       expect(out.headers.has("etag")).toBe(false)
@@ -445,7 +406,7 @@ describe.each([
     it("streams a body past maxBuffer, replaying the chunks it read", async () => {
       const parts = [text.slice(0, 1200), text.slice(1200, 2400), text.slice(2400)]
       const internal = createCompressorInternal(codecs(), { maxBuffer: 2000 })
-      const out = await internal.respond(request(gzip), new Response(chunked(...parts), { headers: html }))
+      const out = await answer(internal, gzip, chunked(...parts))
       expect(out.headers.get("content-encoding")).toBe("gzip")
       expect(out.headers.has("content-length")).toBe(false)
       expect(out.headers.has("etag")).toBe(false)
@@ -455,17 +416,14 @@ describe.each([
     it("streams a body whose Content-Length is past maxBuffer", async () => {
       const length = String(new TextEncoder().encode(text).byteLength)
       const internal = createCompressorInternal(codecs(), { maxBuffer: 100 })
-      const out = await internal.respond(
-        request(gzip),
-        new Response(text, { headers: { ...html, "content-length": length } }),
-      )
+      const out = await answer(internal, gzip, text, { ...html, "content-length": length })
       expect(out.headers.get("content-encoding")).toBe("gzip")
       expect(out.headers.has("content-length")).toBe(false)
       expect(await decode(out)).toBe(text)
     })
 
     it("passes a live body through when no encoding fits", async () => {
-      const out = await respond(request(), new Response(live("one ", "two"), { headers: html }))
+      const out = await serve({}, live("one ", "two"))
       expect(out.headers.get("content-encoding")).toBeNull()
       expect(out.headers.get("vary")).toBe("Accept-Encoding")
       expect(await out.text()).toBe("one two")
@@ -476,7 +434,7 @@ describe.each([
     it("generates a weak ETag of the identity bytes, the same for every encoding", async () => {
       const tags = new Set<string | null>()
       for (const accept of [{}, gzip, all]) {
-        const out = await respond(request(accept), new Response(text, { headers: html }))
+        const out = await serve(accept)
         tags.add(out.headers.get("etag"))
       }
       expect(tags.size).toBe(1)
@@ -488,11 +446,11 @@ describe.each([
 
     it("weakens a strong ETag when compression is applied and leaves it on identity", async () => {
       const headers = { ...html, etag: '"abc"' }
-      const coded = await respond(request(gzip), new Response(text, { headers }))
+      const coded = await serve(gzip, text, headers)
       expect(coded.headers.get("etag")).toBe('W/"abc"')
-      const identity = await respond(request(), new Response(text, { headers }))
+      const identity = await serve({}, text, headers)
       expect(identity.headers.get("etag")).toBe('"abc"')
-      const streamed = await respond(request(gzip), new Response(live(text), { headers }))
+      const streamed = await serve(gzip, live(text), headers)
       expect(streamed.headers.get("etag")).toBe(canFlush ? 'W/"abc"' : '"abc"')
       const oversized = await createCompressorInternal(codecs(), { maxBuffer: 100 }).respond(
         request(gzip),
@@ -502,15 +460,12 @@ describe.each([
     })
 
     it("keeps a weak ETag as it is", async () => {
-      const out = await respond(
-        request(gzip),
-        new Response(text, { headers: { ...html, etag: 'W/"abc"' } }),
-      )
+      const out = await serve(gzip, text, { ...html, etag: 'W/"abc"' })
       expect(out.headers.get("etag")).toBe('W/"abc"')
     })
 
     it("adds no ETag with etag: false or on a status other than 200", async () => {
-      const off = await respond(request(gzip), new Response(text, { headers: html }), {
+      const off = await serve(gzip, text, html, {
         etag: false,
       })
       expect(off.headers.has("etag")).toBe(false)
@@ -524,19 +479,13 @@ describe.each([
 
     it("only auto-generates ETags on GET and skips responses with Cache-Control: no-store", async () => {
       const json = JSON.stringify({ data: text })
-      const post = await respond(
-        request(gzip, "POST"),
-        new Response(json, { headers: { "content-type": "application/json" } }),
-      )
+      const post = await serve(request(gzip, "POST"), json, { "content-type": "application/json" })
       expect(post.status).toBe(200)
       expect(post.headers.has("etag")).toBe(false)
       expect(post.headers.get("content-encoding")).toBe("gzip")
       expect(await decode(post)).toBe(json)
 
-      const postBinary = await respond(
-        request(gzip, "POST"),
-        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }),
-      )
+      const postBinary = await serve(request(gzip, "POST"), new Uint8Array([1, 2, 3]), { "content-type": "image/png" })
       expect(postBinary.status).toBe(200)
       expect(postBinary.headers.has("etag")).toBe(false)
 
@@ -545,19 +494,13 @@ describe.each([
         "private, no-store",
         "private, NO-STORE, max-age=0",
       ]) {
-        const res = await respond(
-          request(gzip),
-          new Response(json, { headers: { "content-type": "application/json", "cache-control": cacheControl } }),
-        )
+        const res = await serve(gzip, json, { "content-type": "application/json", "cache-control": cacheControl })
         expect(res.status, cacheControl).toBe(200)
         expect(res.headers.has("etag"), cacheControl).toBe(false)
         expect(res.headers.get("content-encoding"), cacheControl).toBe("gzip")
         expect(await decode(res)).toBe(json)
 
-        const binaryRes = await respond(
-          request(gzip),
-          new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png", "cache-control": cacheControl } }),
-        )
+        const binaryRes = await serve(gzip, new Uint8Array([1, 2, 3]), { "content-type": "image/png", "cache-control": cacheControl })
         expect(binaryRes.status, cacheControl).toBe(200)
         expect(binaryRes.headers.has("etag"), cacheControl).toBe(false)
       }
@@ -603,14 +546,11 @@ describe.each([
       return headers
     }
     const tagOf = async () =>
-      (await respond(request(), new Response(text, { headers: html }))).headers.get("etag") ?? ""
+      (await serve({})).headers.get("etag") ?? ""
 
     it("answers a matching If-None-Match with a bodiless 304 keeping Set-Cookie, CORS, and security headers while dropping representation headers", async () => {
       const tag = await tagOf()
-      const out = await respond(
-        request({ ...gzip, "if-none-match": tag }),
-        new Response(text, { headers: buildHeaders() }),
-      )
+      const out = await serve({ ...gzip, "if-none-match": tag }, text, buildHeaders())
       expect(out.status).toBe(304)
       expect(out.body).toBeNull()
       for (const dropped of [
@@ -645,38 +585,23 @@ describe.each([
     it("matches *, tag lists and weak against strong", async () => {
       const tag = await tagOf()
       for (const condition of ["*", `"x", ${tag}`, `"a,b", ${tag.slice(2)}`]) {
-        const out = await respond(
-          request({ "if-none-match": condition }),
-          new Response(text, { headers: html }),
-        )
+        const out = await serve({ "if-none-match": condition })
         expect(out.status, condition).toBe(304)
       }
       const strong = { ...html, etag: '"abc"' }
-      const coded = await respond(
-        request({ ...gzip, "if-none-match": '"abc"' }),
-        new Response(text, { headers: strong }),
-      )
+      const coded = await serve({ ...gzip, "if-none-match": '"abc"' }, text, strong)
       expect(coded.status).toBe(304)
       expect(coded.headers.get("etag")).toBe('W/"abc"')
-      const plain = await respond(
-        request({ "if-none-match": 'W/"abc"' }),
-        new Response(text, { headers: strong }),
-      )
+      const plain = await serve({ "if-none-match": 'W/"abc"' }, text, strong)
       expect(plain.status).toBe(304)
       expect(plain.headers.get("etag")).toBe('"abc"')
     })
 
     it("answers 200 to a mismatch, a POST and a status other than 200", async () => {
       const tag = await tagOf()
-      const mismatch = await respond(
-        request({ "if-none-match": '"other"' }),
-        new Response(text, { headers: html }),
-      )
+      const mismatch = await serve({ "if-none-match": '"other"' })
       expect(mismatch.status).toBe(200)
-      const post = await respond(
-        request({ "if-none-match": "*" }, "POST"),
-        new Response(text, { headers: html }),
-      )
+      const post = await serve(request({ "if-none-match": "*" }, "POST"))
       expect(post.status).toBe(200)
       const created = await respond(
         request({ "if-none-match": "*" }),
@@ -686,29 +611,18 @@ describe.each([
     })
 
     it("skips If-None-Match 304 evaluation when etag is false, even with an existing ETag or wildcard", async () => {
-      const withExisting = await respond(
-        request({ ...gzip, "if-none-match": '"abc"' }),
-        new Response(text, { headers: { ...html, etag: '"abc"' } }),
-        { etag: false },
-      )
+      const withExisting = await serve({ ...gzip, "if-none-match": '"abc"' }, text, { ...html, etag: '"abc"' }, { etag: false })
       expect(withExisting.status).toBe(200)
       expect(withExisting.headers.get("content-encoding")).toBe("gzip")
       expect(await decode(withExisting)).toBe(text)
 
-      const withWildcard = await respond(
-        request({ "if-none-match": "*" }),
-        new Response(text, { headers: html }),
-        { etag: false },
-      )
+      const withWildcard = await serve({ "if-none-match": "*" }, text, html, { etag: false })
       expect(withWildcard.status).toBe(200)
       expect(await withWildcard.text()).toBe(text)
     })
 
     it("answers 304 for If-None-Match: * on untagged HEAD and live GET responses and cancels the upstream body", async () => {
-      const headOut = await respond(
-        request({ "if-none-match": "*" }, "HEAD"),
-        new Response(null, { headers: html }),
-      )
+      const headOut = await serve(request({ "if-none-match": "*" }, "HEAD"), null)
       expect(headOut.status).toBe(304)
 
       const liveCancel = vi.fn()
@@ -716,10 +630,7 @@ describe.each([
         start() {},
         cancel: liveCancel,
       })
-      const liveOut = await respond(
-        request({ "if-none-match": "*" }),
-        new Response(stalledStream, { headers: html }),
-      )
+      const liveOut = await serve({ "if-none-match": "*" }, stalledStream)
       expect(liveOut.status).toBe(304)
       await Promise.resolve()
       expect(liveCancel).toHaveBeenCalledTimes(1)
@@ -731,10 +642,7 @@ describe.each([
         },
         cancel: taggedCancel,
       })
-      const taggedOut = await respond(
-        request({ "if-none-match": '"abc"' }),
-        new Response(taggedStream, { headers: { ...html, etag: '"abc"' } }),
-      )
+      const taggedOut = await serve({ "if-none-match": '"abc"' }, taggedStream, { ...html, etag: '"abc"' })
       expect(taggedOut.status).toBe(304)
       await Promise.resolve()
       expect(taggedCancel).toHaveBeenCalledTimes(1)
@@ -751,28 +659,17 @@ describe.each([
         digest: "SHA-256=x",
         "content-md5": "x",
       }
-      const buffered = await respond(request(gzip), new Response(text, { headers }))
+      const buffered = await serve(gzip, text, headers)
       expect(buffered.headers.get("content-encoding")).toBe("gzip")
-      for (const name of [
-        "accept-ranges",
-        "content-digest",
-        "repr-digest",
-        "digest",
-        "content-md5",
-      ]) {
+      const dropped = ["accept-ranges", "content-digest", "repr-digest", "digest", "content-md5"]
+      for (const name of dropped) {
         expect(buffered.headers.has(name), name).toBe(false)
       }
       expect(await decode(buffered)).toBe(text)
 
-      const streamed = await respond(request(gzip), new Response(live(text), { headers }))
+      const streamed = await serve(gzip, live(text), headers)
       expect(streamed.headers.get("content-encoding")).toBe(canFlush ? "gzip" : null)
-      for (const name of [
-        "accept-ranges",
-        "content-digest",
-        "repr-digest",
-        "digest",
-        "content-md5",
-      ]) {
+      for (const name of dropped) {
         expect(streamed.headers.has(name), name).toBe(!canFlush)
       }
       expect(await decode(streamed)).toBe(text)
@@ -780,7 +677,7 @@ describe.each([
 
     it("keeps range and digest headers on identity", async () => {
       const headers = { ...html, "accept-ranges": "bytes", "content-digest": "sha-256=:x:" }
-      const out = await respond(request(), new Response(text, { headers }))
+      const out = await serve({}, text, headers)
       expect(out.headers.get("accept-ranges")).toBe("bytes")
       expect(out.headers.get("content-digest")).toBe("sha-256=:x:")
     })
@@ -788,25 +685,19 @@ describe.each([
 
   describe("rule 12: HEAD", () => {
     it("gets Vary only: no encoding and no generated ETag", async () => {
-      const out = await respond(request(all, "HEAD"), new Response(text, { headers: html }))
+      const out = await serve(request(all, "HEAD"))
       expect(out.headers.get("vary")).toBe("Accept-Encoding")
       expect(out.headers.has("content-encoding")).toBe(false)
       expect(out.headers.has("etag")).toBe(false)
     })
 
     it("answers 304 when an existing ETag matches", async () => {
-      const out = await respond(
-        request({ ...all, "if-none-match": '"abc"' }, "HEAD"),
-        new Response(text, { headers: { ...html, etag: '"abc"' } }),
-      )
+      const out = await serve(request({ ...all, "if-none-match": '"abc"' }, "HEAD"), text, { ...html, etag: '"abc"' })
       expect(out.status).toBe(304)
     })
 
     it("never answers 406", async () => {
-      const out = await respond(
-        request({ "accept-encoding": "identity;q=0" }, "HEAD"),
-        new Response(text, { headers: html }),
-      )
+      const out = await serve(request({ "accept-encoding": "identity;q=0" }, "HEAD"))
       expect(out.status).toBe(200)
     })
   })
@@ -832,11 +723,7 @@ describe.each([
 
   describe("empty encodings (host delegation)", () => {
     it("skips negotiation, Vary, 406 and compression while still running weak ETag and 304", async () => {
-      const first = await respond(
-        request({ "accept-encoding": "gzip, identity;q=0" }),
-        new Response(text, { headers: html }),
-        { encodings: [] },
-      )
+      const first = await serve({ "accept-encoding": "gzip, identity;q=0" }, text, html, { encodings: [] })
       expect(first.status).toBe(200)
       expect(first.headers.get("content-encoding")).toBeNull()
       expect(first.headers.get("vary")).toBeNull()
@@ -844,19 +731,11 @@ describe.each([
       expect(tag).toMatch(etagFormat)
       expect(await first.text()).toBe(text)
 
-      const refused = await respond(
-        request({ "accept-encoding": "identity;q=0" }),
-        new Response(text, { headers: html }),
-        { encodings: [] },
-      )
+      const refused = await serve({ "accept-encoding": "identity;q=0" }, text, html, { encodings: [] })
       expect(refused.status).toBe(200)
       expect(refused.headers.get("vary")).toBeNull()
 
-      const cached = await respond(
-        request({ "accept-encoding": "identity;q=0", "if-none-match": tag }),
-        new Response(text, { headers: html }),
-        { encodings: [] },
-      )
+      const cached = await serve({ "accept-encoding": "identity;q=0", "if-none-match": tag }, text, html, { encodings: [] })
       expect(cached.status).toBe(304)
       expect(cached.body).toBeNull()
       expect(cached.headers.get("etag")).toBe(tag)
@@ -876,11 +755,7 @@ describe.each([
     })
 
     it("passes live bodies through without Vary or generated ETag when encodings is []", async () => {
-      const out = await respond(
-        request(all),
-        new Response(live("a", "b"), { headers: html }),
-        { encodings: [] },
-      )
+      const out = await serve(all, live("a", "b"), html, { encodings: [] })
       expect(out.status).toBe(200)
       expect(out.headers.get("content-encoding")).toBeNull()
       expect(out.headers.get("vary")).toBeNull()
@@ -919,7 +794,7 @@ describe("resilience, live flush gating, and observability", () => {
     const accept = { "accept-encoding": "gzip, identity;q=0" }
     const cancel = vi.fn()
     const tagged = { ...html, etag: '"v1"' }
-    const plain = await failing.respond(request(), new Response(text, { headers: html }))
+    const plain = await answer(failing, {})
     const generated = plain.headers.get("etag") ?? ""
     expect(generated).toMatch(etagFormat)
     const cases = [
@@ -928,10 +803,7 @@ describe("resilience, live flush gating, and observability", () => {
       { body: new ReadableStream({ cancel }), headers: tagged, condition: tagged.etag },
     ]
     for (const { body, headers, condition } of cases) {
-      const { response, decision } = await failing.respondWithDecision(
-        request({ ...accept, "if-none-match": condition }),
-        new Response(body, { headers }),
-      )
+      const { response, decision } = await decide(failing, { ...accept, "if-none-match": condition }, body, headers)
       expect(response.status).toBe(406)
       expect(decision).toBe("not-acceptable")
       expect(response.body).toBeNull()
@@ -940,10 +812,7 @@ describe("resilience, live flush gating, and observability", () => {
   })
 
   it("falls back to identity bytes without throwing when codec.encode rejects", async () => {
-    const { response, decision } = await failing.respondWithDecision(
-      request(gzip),
-      new Response(text, { headers: { ...html, etag: '"strong"', "accept-ranges": "bytes" } }),
-    )
+    const { response, decision } = await decide(failing, gzip, text, { ...html, etag: '"strong"', "accept-ranges": "bytes" })
     expect(decision).toBe("identity:error")
     expect(response.status).toBe(200)
     expect(response.headers.get("content-encoding")).toBeNull()
@@ -954,10 +823,7 @@ describe("resilience, live flush gating, and observability", () => {
   })
 
   it("falls back to identity stream without throwing when codec.stream throws", async () => {
-    const { response, decision } = await failing.respondWithDecision(
-      request(gzip),
-      new Response(live("hello ", "world"), { headers: { ...html, etag: '"strong"', "accept-ranges": "bytes" } }),
-    )
+    const { response, decision } = await decide(failing, gzip, live("hello ", "world"), { ...html, etag: '"strong"', "accept-ranges": "bytes" })
     expect(decision).toBe("identity:error")
     expect(response.status).toBe(200)
     expect(response.headers.get("content-encoding")).toBeNull()
@@ -981,10 +847,7 @@ describe("resilience, live flush gating, and observability", () => {
         controller = c
       },
     })
-    const { response, decision } = await internal.respondWithDecision(
-      request(gzip),
-      new Response(body, { headers: html }),
-    )
+    const { response, decision } = await decide(internal, gzip, body)
     expect(decision).toBe("identity:live")
     expect(streamSpy).not.toHaveBeenCalled()
     expect(response.headers.get("content-encoding")).toBeNull()
@@ -1005,68 +868,50 @@ describe("resilience, live flush gating, and observability", () => {
     const webInternal = createCompressorInternal(createWebCodecs())
     const hostInternal = createCompressorInternal(createZlibCodecs(), { encodings: [] })
 
-    const encoded = await nodeInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    const encoded = await decide(nodeInternal, all)
     expect(encoded.decision).toBe("zstd")
     expect(encoded.durationMs).toBeGreaterThanOrEqual(0)
 
-    const small = await nodeInternal.respondWithDecision(request(all), new Response("hi", { headers: html }))
+    const small = await decide(nodeInternal, all, "hi")
     expect(small.decision).toBe("identity:threshold")
 
-    const image = await nodeInternal.respondWithDecision(
-      request(all),
-      new Response(new Uint8Array(2048), { headers: { "content-type": "image/png" } }),
-    )
+    const image = await decide(nodeInternal, all, new Uint8Array(2048), { "content-type": "image/png" })
     expect(image.decision).toBe("identity:type")
 
-    const noTransform = await nodeInternal.respondWithDecision(
-      request(all),
-      new Response(text, { headers: { ...html, "cache-control": "no-transform" } }),
-    )
+    const noTransform = await decide(nodeInternal, all, text, { ...html, "cache-control": "no-transform" })
     expect(noTransform.decision).toBe("identity:no-transform")
 
     const noise = crypto.getRandomValues(new Uint8Array(4096))
-    const incompressible = await nodeInternal.respondWithDecision(
-      request(all),
-      new Response(noise, { headers: { "content-type": "text/plain" } }),
-    )
+    const incompressible = await decide(nodeInternal, all, noise, { "content-type": "text/plain" })
     expect(incompressible.decision).toBe("identity:incompressible")
 
     const negotiated = await nodeInternal.respondWithDecision(request(), new Response(text, { headers: html }))
     expect(negotiated.decision).toBe("identity:negotiated")
 
-    const liveIdentity = await webInternal.respondWithDecision(
-      request(gzip),
-      new Response(live("chunk"), { headers: html }),
-    )
+    const liveIdentity = await decide(webInternal, gzip, live("chunk"))
     expect(liveIdentity.decision).toBe("identity:live")
 
-    const host = await hostInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    const host = await decide(hostInternal, all)
     expect(host.decision).toBe("identity:host")
 
     const devInternal = createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: true, encodings: [] })
-    const devBuffered = await devInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    const devBuffered = await decide(devInternal, all)
     expect(devBuffered.decision).toBe("identity:dev")
-    const devLive = await devInternal.respondWithDecision(request(all), new Response(live("a", "b"), { headers: html }))
+    const devLive = await decide(devInternal, all, live("a", "b"))
     expect(devLive.decision).toBe("identity:dev")
     const devUntagged = await createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: true, encodings: [], etag: false })
       .respondWithDecision(request(all), new Response(text, { headers: html }))
     expect(devUntagged.decision).toBe("identity:dev")
 
     const offInternal = createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: false, encodings: [] })
-    const offDecision = await offInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    const offDecision = await decide(offInternal, all)
     expect(offDecision.decision).toBe("identity:off")
 
     const tag = encoded.response.headers.get("etag") ?? ""
-    const notMod = await nodeInternal.respondWithDecision(
-      request({ ...all, "if-none-match": tag }),
-      new Response(text, { headers: html }),
-    )
+    const notMod = await decide(nodeInternal, { ...all, "if-none-match": tag })
     expect(notMod.decision).toBe("not-modified")
 
-    const notAcc = await nodeInternal.respondWithDecision(
-      request({ "accept-encoding": "identity;q=0" }),
-      new Response(text, { headers: html }),
-    )
+    const notAcc = await decide(nodeInternal, { "accept-encoding": "identity;q=0" })
     expect(notAcc.decision).toBe("not-acceptable")
 
     const passthrough = await nodeInternal.respondWithDecision(

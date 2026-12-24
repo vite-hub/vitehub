@@ -1,5 +1,4 @@
-import { createRenderer, defineComponent, nextTick } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { defineComponent, nextTick } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -12,14 +11,9 @@ import {
   useConsoleQuery,
   writeConsoleQuery,
 } from "../src/console/runtime/client/route-query"
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 import type { Ref } from "vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
 
 const params = {
   level: queryChoice(["all", "warn", "error"], "all"),
@@ -46,36 +40,32 @@ describe("Console query parameters", () => {
 })
 
 async function mount(path: string, options: { onRestore?: (names: string[]) => void } = {}, previous?: string) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ component: {}, name: "page", path: "/page" }, { component: {}, name: "other", path: "/other" }] })
-  if (previous) await router.push(previous)
+  const router = await memoryRouter([{ component: {}, name: "page", path: "/page" }, { component: {}, name: "other", path: "/other" }], previous)
   await router.push(path)
   const push = vi.spyOn(router, "push")
   const replace = vi.spyOn(router, "replace")
   let state!: { [K in keyof typeof params]: Ref<ReturnType<typeof readConsoleQuery<typeof params>>[K]> }
-  const app = renderer.createApp(defineComponent({
+  mountHeadless(defineComponent({
     setup() {
       state = useConsoleQuery(params, options)
       return () => null
     },
-  }))
-  app.use(router)
-  app.mount({})
-  return { app, push, replace, router, state }
+  }), undefined, { plugins: [router], render: false })
+  return { push, replace, router, state }
 }
 
 describe("useConsoleQuery", () => {
   it("restores the state of the URL", async () => {
-    const { app, state } = await mount("/page?q=boom&level=error&offset=50&open=1&row=r1&embed=1")
+    const { state } = await mount("/page?q=boom&level=error&offset=50&open=1&row=r1&embed=1")
     expect(state.q.value).toBe("boom")
     expect(state.level.value).toBe("error")
     expect(state.offset.value).toBe(50)
     expect(state.open.value).toBe(true)
     expect(state.row.value).toBe("r1")
-    app.unmount()
   })
 
   it("replaces the entry for search and filters, and pushes one for selections and pages", async () => {
-    const { app, push, replace, router, state } = await mount("/page?embed=1")
+    const { push, replace, router, state } = await mount("/page?embed=1")
     state.q.value = "b"
     state.q.value = "bo"
     state.q.value = "boo "
@@ -91,12 +81,11 @@ describe("useConsoleQuery", () => {
     await vi.waitFor(() => expect(router.currentRoute.value.query.offset).toBe("25"))
     expect(push).toHaveBeenCalledTimes(2)
     expect(state.q.value).toBe("boo  ")
-    app.unmount()
   })
 
   it("walks selections with Back and Forward and reports what changed", async () => {
     const restored: string[][] = []
-    const { app, router, state } = await mount("/page", { onRestore: names => restored.push(names) })
+    const { router, state } = await mount("/page", { onRestore: names => restored.push(names) })
     state.row.value = "r1"
     await vi.waitFor(() => expect(router.currentRoute.value.query.row).toBe("r1"))
     state.row.value = "r2"
@@ -108,44 +97,37 @@ describe("useConsoleQuery", () => {
     await vi.waitFor(() => expect(state.row.value).toBeUndefined())
     router.forward()
     await vi.waitFor(() => expect(state.row.value).toBe("r1"))
-    app.unmount()
   })
 
   it("does not navigate for a value that the URL already holds", async () => {
-    const { app, push, replace, state } = await mount("/page?level=warn")
+    const { push, replace, state } = await mount("/page?level=warn")
     state.level.value = "warn"
     state.open.value = false
     await nextTick()
     expect(push).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
-    app.unmount()
   })
 
   it("restores multiple fields with Back and Forward without writing intermediate queries", async () => {
     const onRestore = vi.fn()
-    const { app, push, replace, router, state } = await mount(
+    const { push, replace, router, state } = await mount(
       "/page?offset=50&q=bob&row=r2", { onRestore }, "/page?offset=25&q=alice&row=r1",
     )
-    try {
-      router.back()
-      await vi.waitFor(() => expect([state.offset.value, state.q.value, state.row.value]).toEqual([25, "alice", "r1"]))
-      expect(router.currentRoute.value.query).toEqual({ offset: "25", q: "alice", row: "r1" })
-      expect(onRestore).toHaveBeenLastCalledWith(["offset", "q", "row"])
-      expect(push).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
-      router.forward()
-      await vi.waitFor(() => expect([state.offset.value, state.q.value, state.row.value]).toEqual([50, "bob", "r2"]))
-      expect(router.currentRoute.value.query).toEqual({ offset: "50", q: "bob", row: "r2" })
-      expect(push).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
-    } finally {
-      app.unmount()
-    }
+    router.back()
+    await vi.waitFor(() => expect([state.offset.value, state.q.value, state.row.value]).toEqual([25, "alice", "r1"]))
+    expect(router.currentRoute.value.query).toEqual({ offset: "25", q: "alice", row: "r1" })
+    expect(onRestore).toHaveBeenLastCalledWith(["offset", "q", "row"])
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    router.forward()
+    await vi.waitFor(() => expect([state.offset.value, state.q.value, state.row.value]).toEqual([50, "bob", "r2"]))
+    expect(router.currentRoute.value.query).toEqual({ offset: "50", q: "bob", row: "r2" })
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it("keeps the changes of two parts of a page that write in the same tick", async () => {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ component: {}, name: "page", path: "/page" }] })
-    await router.push("/page")
+    const router = await memoryRouter([{ component: {}, name: "page", path: "/page" }], "/page")
     const states: Array<ReturnType<typeof useConsoleQuery<{ a: ReturnType<typeof querySelection> }>>> = []
     const part = (name: string) => defineComponent({
       setup() {
@@ -154,37 +136,30 @@ describe("useConsoleQuery", () => {
         return () => null
       },
     })
-    const first = renderer.createApp(part("first")).use(router)
-    const second = renderer.createApp(part("second")).use(router)
-    first.mount({})
-    second.mount({})
+    mountHeadless(part("first"), undefined, { plugins: [router], render: false })
+    mountHeadless(part("second"), undefined, { plugins: [router], render: false })
     states[0]!.a.value = "1"
     states[1]!.a.value = "2"
     await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ first: "1", second: "2" }))
-    first.unmount()
-    second.unmount()
   })
 
   it("stops following the URL on another route", async () => {
-    const { app, router, state } = await mount("/page?q=boom")
+    const { router, state } = await mount("/page?q=boom")
     await router.push("/other?q=elsewhere")
     await nextTick()
     expect(state.q.value).toBe("boom")
-    app.unmount()
   })
 
   it("keeps the state in the component without a router", () => {
     let state!: ReturnType<typeof useConsoleQuery<typeof params>>
-    const app = renderer.createApp(defineComponent({
+    mountHeadless(defineComponent({
       setup() {
         state = useConsoleQuery(params)
         return () => null
       },
-    }))
-    app.mount({})
+    }), undefined, { render: false })
     expect(state.level.value).toBe("all")
     state.level.value = "warn"
     expect(state.level.value).toBe("warn")
-    app.unmount()
   })
 })

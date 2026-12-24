@@ -21,8 +21,6 @@ The Logs section of the Console shows the events of either mode. Without `logs`,
 Enable ViteHub Logs in this app with `logs: true` and Evlog for local capture in development, or set `logs.source` to a `LogSource` module to read a backend the app already uses. Follow https://vitehub.dev/docs/logs/configure#evlog-options
 ::
 
-Use `logs: true` to [capture local events in development](/docs/logs/get-started) without a log backend. To read logs from a backend you already use, [set `logs.source`](#read-an-existing-backend) instead.
-
 Pass native Evlog options under `observability.evlog`:
 
 ```ts fragment
@@ -106,13 +104,7 @@ The server logs it with `browserError: { kind: 'handled', path, level: 'error', 
 Write a `LogSource` module that reads the existing log backend of this app with server credentials, and set `logs.source` to it. Follow https://vitehub.dev/docs/logs/configure#read-an-existing-backend
 ::
 
-Set `logs.source` to a server module that exports a `LogSource` as its default export:
-
-```ts fragment
-logs: { source: './server/logs.ts' }
-```
-
-The module implements the [Server API](/docs/logs/server-api) read contract. Query your backend with server credentials, normalize events, and return the newest first. List only filters the backend can apply. Pass the abort signal to backend requests.
+Set `logs: { source: './server/logs.ts' }` to a server module that default-exports a `LogSource` implementing the [Server API](/docs/logs/server-api) read contract. Query your backend with server credentials, normalize events, return the newest first, list only filters the backend can apply, and pass the abort signal to backend requests.
 
 Source mode starts no logger, drain, or local buffer, unless you also set `observability`, which registers Evlog. Your setup keeps sending events. The source only reads them.
 

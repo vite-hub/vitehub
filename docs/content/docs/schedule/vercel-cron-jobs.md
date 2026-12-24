@@ -13,8 +13,6 @@ Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, whi
 
 [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs), on all plans, calls a Vercel Function on a cron schedule. At the cron time, Vercel sends an HTTP `GET` to a path of the production deployment.
 
-You write the cron expression and `run` in one file. ViteHub writes the path, the cron entry, and the route.
-
 ## Set up Vercel Cron Jobs
 
 ### Enable Schedule with the Vercel host
@@ -45,19 +43,7 @@ The `vercel` host writes Vercel Build Output to `.vercel/output`. `vitehub()` in
 
 ### Define a schedule
 
-```ts [server/schedules/daily-report.ts]
-import { defineSchedule } from 'vite-hub/schedule'
-
-// Runs every day at 08:00 UTC
-export default defineSchedule({
-  cron: '0 8 * * *',
-  async run({ scheduledAt }) {
-    console.log('Daily report for', scheduledAt.toISOString())
-  },
-})
-```
-
-The file name is the schedule name, `daily-report`. The build reads `cron` and `manual` from the source, so write them as literal values. See [Schedule Definition options](/docs/schedule/configure#schedule-definition-options).
+Create a schedule file such as `server/schedules/daily-report.ts` (as in [Write the schedule](/docs/schedule/get-started#write-the-schedule)). The file name is the schedule name, and the build reads `cron` and `manual` from the source, so write them as literal values. See [Schedule Definition options](/docs/schedule/configure#schedule-definition-options).
 
 ### Set `CRON_SECRET`
 
@@ -97,20 +83,7 @@ These rules match the [Vercel cron expression limits](https://vercel.com/docs/cr
 
 ## How to run a Vercel cron job locally
 
-Vercel does not run cron jobs locally. To test `run`, start the dev server:
-
-```bash [Terminal]
-pnpm dev
-```
-
-Then run the schedule by hand from another terminal:
-
-```bash [Terminal]
-pnpm vitehub schedule run daily-report
-pnpm vitehub schedule runs list daily-report --limit 5
-```
-
-`schedule run` runs Static Schedule Definitions unless they set `manual: false`. It runs `run` in the dev server, records a Schedule Run, and prints its status. `schedule runs list` lists recorded runs. See [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
+Vercel does not run cron jobs locally. Start `pnpm dev` and run or inspect the schedule with `vitehub schedule run` and `vitehub schedule runs list`; see [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
 
 To check the Vercel output, build and read the config:
 
@@ -141,15 +114,8 @@ On Hobby, a cron that runs more than once per day fails the deployment.
 - Neither Vercel nor ViteHub retries a failed cron job. The error goes to the function log with `[vitehub:schedule]`, and the next cron time runs it again. See [Failed runs](/docs/schedule/hosts#failed-runs).
 - Delivery is best effort: a call can be missed or arrive twice. Make `run` safe to repeat, and catch up on work since the last success.
 - A run longer than the interval can overlap the next one. Vercel suggests a lock, such as a Redis lock.
-- Vercel cron calls create no Schedule Run records. Only manual runs and [Process Runtime](/docs/schedule/configure#configure-the-vite-integration) runs do. See [Storage](/docs/schedule/configure#storage).
+- Nitro cron routes record Schedule Runs in the `vitehub_schedule_kv` table when the app has a Default Database. Without a Default Database, or with `providerOutput: 'standalone'`, cron calls record no runs. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 ## Move the same schedule to another host
 
-The schedule file stays the same. Change the host, and the build writes the new host's cron config:
-
-| Host | What runs the schedule |
-| --- | --- |
-| `cloudflare` | A Cloudflare Cron Trigger in the generated `wrangler.json`. |
-| `node` | The Process Runtime, with `schedule: true`. Use one long-lived process, and enable `kv` to keep Schedule Runs after restarts. |
-
-Cloudflare also reads cron in UTC only, and ViteHub handles `timeZone` there the same way. Read [Schedule hosts](/docs/schedule/hosts#provider-output) for each output.
+The schedule file stays the same. Change `host` (for example to `cloudflare` or `node`) and the build writes that host's cron output or runs the Process Runtime. Cloudflare also reads cron in UTC only and handles `timeZone` the same way. Read [Schedule hosts](/docs/schedule/hosts#provider-output) for each host and output.

@@ -278,7 +278,7 @@ describe("content.sources.route()", () => {
     expect(denied.response.status).toBe(401)
     expect(denied.response.headers.get("cache-control")).toBe("private, no-store")
     expect(denied.seen).toEqual([])
-    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read", tenant: null })
     const ben = await content.sources.route(new Request(url), app(content), { user: () => ({ id: "ben" }) })
     expect(ben.status).toBe(403)
     const ana = await content.sources.route(new Request(url), app(content), { user: () => ({ id: "ana" }) })

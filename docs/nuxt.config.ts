@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
+import { iconSourceFiles, usedIconCollection } from "./modules/vitehub-docs/used-icons.ts";
 import { releases } from "./modules/vitehub-docs/release-data.ts";
 
 import type { ModuleOptions as IconOptions } from "@nuxt/icon";
@@ -42,8 +43,12 @@ export async function docsWorkerFirst(publicDir: string) {
 export default defineNuxtConfig({
   modules: [
     (_options, nuxt) => {
-      if (!nuxt.options.nitro.static) return;
       const options = nuxt.options as typeof nuxt.options & { icon?: IconOptions };
+      if (!nuxt.options.dev) {
+        const files = iconSourceFiles();
+        options.icon = { ...options.icon, serverBundle: { collections: ["lucide", usedIconCollection("simple-icons", files), usedIconCollection("vscode-icons", files)] } };
+      }
+      if (!nuxt.options.nitro.static) return;
       options.icon = {
         ...options.icon,
         clientBundle: {
@@ -135,6 +140,7 @@ export default defineNuxtConfig({
           "- Read the installed package exports and types before you write imports or options. When the installed packages, these docs, and remembered syntax disagree, follow the installed packages.",
           "- Prefer the `vite-hub` distribution: register `vitehub()` from `vite-hub` in the Vite config and import Runtime Helpers from feature subpaths such as `vite-hub/kv`. Some pages use owner packages such as `@vite-hub/kv`; follow the style that the project already uses.",
           "- Keep provider and host selection in the Vite config. Application code calls the same Runtime Helper on every host.",
+          "- On Cloudflare, do not write a `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml`. The build generates the Worker config. Set the custom domain with `publicUrl`, D1 ids in the Database Definition or with `vitehub provision run`, and other Wrangler keys in `nitro.cloudflare.wrangler`.",
           "- Give an Agent authority only through Capabilities, Workspaces, Sources, or Channels. Do not pass application secrets or broad access to an Agent implicitly.",
           "- Open the raw page for one feature, such as `https://vitehub.dev/raw/docs/kv.md`, before you write code. Raw pages contain agent-only details that the rendered site does not show. Do not load llms-full.txt for one task.",
           "- Prove the change: run the Runtime Helper, Agent Invocation, webhook, or schedule, and inspect the generated `.vitehub/` state or provider output.",

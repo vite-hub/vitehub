@@ -17,7 +17,7 @@ defineRealtimeConformance({
       idFromName: (name: string) => name,
       get: () => ({
         fetch: (request: Request) => {
-          const inside = new Request(request.url.replace("https://vitehub.internal", "https://example.com"), request) as Request & { runtime?: unknown }
+          const inside = new Request(request.url, request) as Request & { runtime?: unknown }
           inside.runtime = { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } }
           return server.handler.fetch(inside)
         },

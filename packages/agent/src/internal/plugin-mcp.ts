@@ -74,7 +74,7 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
       const exit = entry.transport?.exit
       entry.plugin.reports.push({
         code: "mcp.server-unavailable",
-        message: `MCP server "${entry.server}" could not connect: ${errorChain(error)}${exit ? ` (${exit})` : ""}`,
+        message: `MCP server "${entry.server}" could not connect: ${failureReason(error)}${exit ? ` (${exit})` : ""}`,
         path: ["mcpServers", entry.server],
       })
     },
@@ -123,7 +123,8 @@ async function stdioServer(
   if (!cwd) return report("mcp.server-invalid", `The cwd of MCP server "${server}" does not resolve to a directory in its base directory.`, "cwd")
   if (!command) return report("mcp.server-invalid", `The command of MCP server "${server}" does not resolve to a file in the plugin root.`, "command")
   entry.transport = createPluginStdioTransport(host.session, { args: expanded.args, command, cwd: host.path(cwd), directories, env: expanded.env })
-  return { connection: withMcpInitializationCompatibility({ transport: entry.transport }), skills: false }
+  const transport = entry.transport
+  return { connection: withMcpInitializationCompatibility({ transport }), cancelDiscovery: () => void transport.close(), skills: false }
 }
 
 /** Open the trusted-host Sandbox session that runs the processes of plugins. Paths in it are host paths. */
@@ -146,25 +147,33 @@ export async function openPluginHostSession(signal: AbortSignal | undefined): Pr
 
 async function remoteServer(context: AgentCapabilityRuntimeContext, name: string, config: PluginRemoteMcpServer, connection: string | undefined): Promise<ResolvedMcpToolServer> {
   const transport = { type: config.type === "sse" ? "sse" as const : "http" as const, url: config.url }
-  const bound = connection ? await withMcpConnection(context, name, { connection, transport }) : null
+  const bound = connection !== undefined ? await withMcpConnection(context, name, { connection, transport }) : null
   // SAFETY: withMcpConnection() returns an http or sse transport config with the URL of `transport`.
   const configured = (bound?.config.transport ?? transport) as Extract<McpClientConfig["transport"], { url: string }>
+  const controller = new AbortController()
+  const send = pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch, controller.signal)
   const mcp: McpClientConfig = {
     ...bound?.config,
-    transport: { ...configured, fetch: pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch) },
+    transport: {
+      ...configured,
+      fetch: send,
+    },
   }
-  return { connection: withMcpInitializationCompatibility(mcp), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
+  return { connection: withMcpInitializationCompatibility(mcp), cancelDiscovery: () => controller.abort(), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
 }
 
 /**
  * A fetch that adds the configured headers that a request does not already have, follows redirects on the origin of
  * `url`, and refuses a request or a redirect to another origin, so that configured headers never leave their origin.
  */
-export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch, discovery: AbortSignal): typeof globalThis.fetch {
   const origin = new URL(url).origin
   return async (input, init) => {
     const request = new Request(input, init)
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
+    const lifetime = request.method === "DELETE" ? AbortSignal.timeout(5000) : discovery
+    const signal = AbortSignal.any([request.signal, lifetime])
+    let method = request.method
+    let body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
     const outgoing = new Headers(request.headers)
     for (const [name, value] of Object.entries(headers)) {
       if (!outgoing.has(name)) outgoing.set(name, value)
@@ -172,22 +181,29 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
     let target = new URL(request.url)
     for (let redirects = 0; ; redirects++) {
       if (target.origin !== origin) throw pluginDiagnostics.AGENT_PLUGIN_MCP_ORIGIN_REFUSED({ from: origin, kind: redirects ? "redirect" : "request", to: target.origin })
-      const response = await fetch(target, { body, headers: outgoing, method: request.method, redirect: "manual", signal: request.signal })
-      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+      const response = await fetch(target, { body, headers: outgoing, method, redirect: "manual", signal })
+      const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null
       if (location === null) return response
       await response.body?.cancel()
       if (redirects === maxRedirects) throw pluginDiagnostics.AGENT_PLUGIN_MCP_REDIRECT_LIMIT({ max: maxRedirects, url })
+      if ((response.status === 303 && method !== "HEAD" && method !== "GET") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+        method = "GET"
+        body = undefined
+        for (const header of ["content-encoding", "content-language", "content-length", "content-location", "content-type"]) outgoing.delete(header)
+      }
       target = new URL(location, target)
     }
   }
 }
 
-function errorChain(error: unknown): string {
-  const messages: string[] = []
-  for (let current = error; current !== undefined && messages.length < 5; current = current instanceof Error ? current.cause : undefined) {
-    const message = current instanceof Error ? current.message : String(current)
-    if (!messages.includes(message)) messages.push(message)
-    if (!(current instanceof Error)) break
+function failureReason(error: unknown): string {
+  let current = error
+  for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+    if (current.message.includes("Refused a cross-origin redirect")) return "Refused a cross-origin redirect."
+    if (current.message.includes("Endpoint origin does not match connection origin")) return "Endpoint origin does not match connection origin."
+    if (current.name === "TimeoutError") return "Discovery timed out."
+    if (current.message.includes("Duplicate MCP tool name")) return "A normalized tool name is already in use."
+    current = current.cause
   }
-  return messages.join(": ")
+  return "Check the server configuration and availability."
 }

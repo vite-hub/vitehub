@@ -26,9 +26,3 @@ For update, archive, and leave, pass a team id or slug to target a specific team
 - `teams.leave` refuses for the last owner of a team. Make another member an owner first, or move the team to Trash.
 - A key that you made in the Console acts only on its own team, so it cannot create, change, archive, or leave a team. Use the key of `vitehub login`, or the MCP.
 - The new team does not become your default team. Pass `--team <slug>` to act on it.
-
-## Console actions without an operation
-
-| Console action | Why |
-| --- | --- |
-| Switch team | Pass `team` in MCP or `--team` in the CLI to target a different team. |

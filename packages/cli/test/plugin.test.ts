@@ -1,10 +1,12 @@
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { describe, expect, it } from "vitest"
 
 import { definePlugin, pluginArchive, servePlugin } from "../../vite-hub/src/agent-plugins.ts"
 import { defineSkills } from "../../vite-hub/src/skills.ts"
+import { emitPlugin } from "../src/setup/plugin.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
 
 import type { PluginValidation } from "../src/setup/plugin.ts"
@@ -60,6 +62,18 @@ describe("vitehub plugin emit", () => {
     expect(emit.json.error.code).toBe("CLI_PLUGIN_SOURCE_UNAVAILABLE")
   })
 
+  it("rejects unsafe paths before writing any file", async () => {
+    const cwd = await createProject()
+    const manifest = new TextEncoder().encode(JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }))
+    const result = await emitPlugin({ "plugin.json": manifest, "../outside": manifest }, join(cwd, "plugin"))
+    const conflict = await emitPlugin({ "plugin.json": manifest, "bin": manifest, "bin/check": manifest }, join(cwd, "plugin"))
+    expect(conflict.reports).toContainEqual(expect.objectContaining({ code: "package.path-conflict" }))
+
+    expect(result.reports).toContainEqual(expect.objectContaining({ code: "package.path-escapes-root" }))
+    await expect(stat(join(cwd, "plugin"))).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(stat(join(cwd, "outside"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("does not write into a directory that has files", async () => {
     const cwd = await createProject({ "plugin/keep.txt": "" })
     const emit = await runSetup<{ error: { code: string } }>(["plugin", "emit", "--from", "https://app.example.com", "--out", "plugin", "--json"], cwd, {}, { fetch: serve() })
@@ -69,6 +83,24 @@ describe("vitehub plugin emit", () => {
 })
 
 describe("vitehub plugin validate", () => {
+  it("normalizes relative hook commands before looking up executables", async () => {
+    const cwd = await createProject()
+    const files = {
+      "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }),
+      "hooks.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", hooks: { Stop: [{ command: "./bin/./stop" }] } }),
+      "bin/stop": "#!/bin/sh",
+    }
+    await writePackage(cwd, files)
+    const archive = await tarGzip(Object.entries(files).map(([path, text]) => tarEntry(path, new TextEncoder().encode(text))!))
+    await writeFile(join(cwd, "tools.tar.gz"), archive)
+    for (const source of [".", "tools.tar.gz"]) {
+      const run = await runSetup<PluginValidation>(["plugin", "validate", source, "--json"], cwd)
+      expect(run.json.executables).toEqual(["bin/stop"])
+      expect(run.exitCode).toBe(1)
+      expect(run.json.reports).toContainEqual(expect.objectContaining({ code: "hooks.command-not-executable" }))
+    }
+  })
+
   it("reads a .tar.gz", async () => {
     const cwd = await createProject()
     await writeFile(join(cwd, "release-tools.tar.gz"), await pluginArchive(plugin, { origin: "https://app.example.com" }))
@@ -82,12 +114,13 @@ describe("vitehub plugin validate", () => {
     const cwd = await createProject()
     await writePackage(join(cwd, "pkg"), {
       "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools", hooks: "./hooks.json" }),
-      "skills/deploy/SKILL.md": "---\nname: ship\ndescription: Deploy.\n---\n",
-      "mcp.json/servers.json": "{}",
+      "content/deploy/SKILL.md": "---\nname: ship\ndescription: Deploy.\n---\n",
       "hooks.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", hooks: { Stop: [{ command: "./bin/stop" }] } }),
       "assets/icon.png": "not a png",
       "assets/banner.png": "",
     })
+    await mkdir(join(cwd, "pkg/mcp.json"))
+    await symlink("content", join(cwd, "pkg/skills"))
     await symlink("/etc", join(cwd, "pkg/outside"))
     const run = await runSetup<PluginValidation>(["plugin", "validate", "pkg", "--json"], cwd)
 

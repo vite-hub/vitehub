@@ -1,26 +1,20 @@
+import { ingestOtlpTraces } from "@vite-hub/agent";
+import { createMemoryAgentInvocationStore } from "@vite-hub/agent/server";
+import subagents from "../../../playground/console/otlp-subagents.json" with { type: "json" };
 import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@vite-hub/ui", () => ({ CopyButton: { render: () => null } }));
+vi.mock("@vite-hub/ui", () => ({ CopyButton: { render: () => null }, RollNumber: { render: () => null } }));
 
-import type { ResizableStorage } from "@ui-sdk/vue/resizable";
 import { rekaLayoutStorage } from "../src/console/runtime/components/console-session-trace-layout";
 import Trace from "../src/console/runtime/components/console-session-trace.vue";
 import type { AgentInvocationView } from "../src/console/runtime/components/invocation/types";
-
-function memoryStorage(entries: Record<string, string> = {}) {
-  const values = new Map(Object.entries(entries));
-  const storage: ResizableStorage = {
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, value),
-  };
-  return { storage, values };
-}
+import { memoryStorage } from "./support/console-harness.ts";
 
 describe("Console session trace layout", () => {
   it("reads the layout that Nuxt UI saved, in panel order", () => {
-    const { storage } = memoryStorage({
+    const storage = memoryStorage({
       "reka:vitehub-session-trace-layout": JSON.stringify({
         "detail,waterfall": { expandToSizes: {}, layout: [58.2, 41.8] },
         waterfall: { expandToSizes: {}, layout: [100] },
@@ -36,15 +30,15 @@ describe("Console session trace layout", () => {
   });
 
   it("writes the Nuxt UI key and format, and keeps other entries", () => {
-    const { storage, values } = memoryStorage({
+    const storage = memoryStorage({
       "reka:vitehub-session-trace-layout": JSON.stringify({ waterfall: { expandToSizes: {}, layout: [100] } }),
     });
     const layouts = rekaLayoutStorage("vitehub-session-trace-layout", ["waterfall", "detail"], () => storage);
 
     layouts.setItem("ui-sdk-resizable:vitehub-session-trace-layout", JSON.stringify({ "waterfall,detail": [70, 30] }));
 
-    expect([...values.keys()]).toEqual(["reka:vitehub-session-trace-layout"]);
-    expect(JSON.parse(values.get("reka:vitehub-session-trace-layout") ?? "")).toEqual({
+    expect([...storage.values.keys()]).toEqual(["reka:vitehub-session-trace-layout"]);
+    expect(JSON.parse(storage.values.get("reka:vitehub-session-trace-layout") ?? "")).toEqual({
       waterfall: { expandToSizes: {}, layout: [100] },
       "detail,waterfall": { expandToSizes: {}, layout: [70, 30] },
     });
@@ -52,12 +46,45 @@ describe("Console session trace layout", () => {
   });
 
   it("ignores saved values that are not layouts", () => {
-    const { storage } = memoryStorage({ "reka:trace": "not json" });
+    const storage = memoryStorage({ "reka:trace": "not json" });
     const layouts = rekaLayoutStorage("trace", ["waterfall", "detail"], () => storage);
 
     expect(layouts.getItem("")).toBe("{}");
     layouts.setItem("", JSON.stringify({ waterfall: ["wide"] }));
     expect(layouts.getItem("")).toBe("{}");
+  });
+
+  it("keeps nested agent lifecycles independent of the completed run", async () => {
+    const store = createMemoryAgentInvocationStore();
+    const result = await ingestOtlpTraces(store, subagents);
+    if (!result.ok) throw new Error("Invalid subagent fixture");
+    const run = await store.get(result.runIds[0]!);
+    if (!run) throw new Error("Missing subagent run");
+    const render = (invocation: AgentInvocationView) =>
+      renderToString(createSSRApp({ render: () => h(Trace, { invocation }) }));
+    const html = await render(run);
+    const rows = html.split("</button>");
+    expect(rows.find(row => row.includes("invoke_agent source-checker"))).toContain("7.6s");
+    expect(rows.find(row => row.includes("invoke_agent citation-checker"))).toContain("5s");
+
+    const failed = await render({
+      ...run,
+      observations: run.observations.map(event =>
+        event.name === "agent.subagent.finish" && event.attributes?.["gen_ai.agent.name"] === "citation-checker"
+          ? { ...event, name: "agent.subagent.error" }
+          : event,
+      ),
+    });
+    expect(failed.split("</button>").find(row => row.includes("invoke_agent citation-checker"))).toContain('data-status="failed"');
+    expect(failed.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain(
+      'data-status="completed"',
+    );
+
+    const partial = await render({
+      ...run,
+      observations: run.observations.filter(event => event.name.startsWith("agent.subagent.")),
+    });
+    expect(partial.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain("14.2s");
   });
 
   it("renders the waterfall and detail panels with a vertical handle", async () => {
