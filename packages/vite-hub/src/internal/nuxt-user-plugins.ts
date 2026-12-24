@@ -36,15 +36,15 @@ export default defineNuxtPlugin({
 
 /**
  * The flags of the visitor in Vue. The server renders the visitor's values, except on a route that a cache can share
- * (`cache`, `swr`, `isr`, or `prerender`): there it renders the values of a visitor who is not signed in, and the
- * browser reads its own values after hydration. The browser reads them again when the signed-in user changes.
+ * (`cache`, `swr`, `isr`, or `prerender`), or when Nitro gave no route rules for the request: there it renders the values
+ * of a visitor who is not signed in, and the browser reads its own values after hydration. The browser reads them again
+ * when the signed-in user changes.
  */
 export async function addFlagsPlugins(nuxt: NuxtPluginsLike, projectRoot: string, options: { auth: boolean }): Promise<void> {
   const server = join(projectRoot, ".vitehub/flags/nuxt-plugin.server.mjs")
   const client = join(projectRoot, ".vitehub/flags/nuxt-plugin.client.mjs")
   const url = "const url = `${useRuntimeConfig().app.baseURL.replace(/\\/$/, \"\")}/_vitehub/flags`"
   await writeFileIfChanged(server, `import { defineNuxtPlugin, useRequestEvent, useRuntimeConfig, useState } from "#imports"
-import { getRouteRules } from "nitro/app"
 import { readPublicFlags } from "vite-hub/flags/runtime"
 import { createFlagsState, flagsStateKey } from "vite-hub/flags/vue"
 
@@ -53,8 +53,8 @@ export default defineNuxtPlugin({
   async setup(nuxtApp) {
     ${url}
     const event = useRequestEvent()
-    const { matchedRules: rules } = getRouteRules(event.req.method, event.url.pathname)
-    const personal = !import.meta.prerender && !rules.cache && !rules.swr && !rules.isr && !rules.prerender
+    const rules = event.context.routeRules
+    const personal = !import.meta.prerender && rules !== undefined && !rules.cache && !rules.swr && !rules.isr && !rules.prerender
     const { flags } = await readPublicFlags(personal ? event : { user: null })
     const payload = useState("vitehub:flags", () => ({ values: flags, personal }))
     nuxtApp.vueApp.provide(flagsStateKey, createFlagsState({ url, initial: payload.value }))
