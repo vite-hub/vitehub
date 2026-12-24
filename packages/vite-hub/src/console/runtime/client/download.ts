@@ -42,7 +42,11 @@ function copyElement(source: Element, copy: Document): Element {
     }
   }
   if (element.matches("button, input, textarea, select")) element.setAttribute("inert", "")
-  if (element instanceof HTMLTextAreaElement) return element
+  if (source instanceof HTMLTextAreaElement || (source instanceof HTMLElement && source.isContentEditable)) return element
+  if (element instanceof HTMLElement && source.hasAttribute("data-virtual-list")) {
+    element.style.removeProperty("margin-top")
+    element.style.removeProperty("height")
+  }
   for (const child of source.childNodes) {
     if (child instanceof Text) element.append(child.data)
     if (!(child instanceof Element)) continue
