@@ -39,6 +39,7 @@ jobs:
   ci:
     name: ci
     needs:
+      - select
       - checks
       - workflow-lint
       - doctor
@@ -56,6 +57,7 @@ jobs:
       - consumer-contracts
       - consumer-contracts-success
       - consumer-nuxt-4-7
+      - package-exports
       - node-floor
       - codemods-node-22
       - dev-start
@@ -68,10 +70,8 @@ jobs:
       - console
       - console-pixels
       - console-deploy
-      - schedule-os-select
       - schedule-os
       - schedule-os-success
-      - formal-select
       - formal
       - verify-providers
     if: ${{ always() }}
@@ -118,7 +118,6 @@ jobs:
             "node-floor",
             "prepublish-contracts",
             "verify-providers",
-            "service-tests",
             "agent-codex-emulator",
             "consumer-contracts",
             "consumer-nuxt-4-7",
@@ -132,30 +131,17 @@ jobs:
           const docsDeployHeld = results["docs-release-gate"]?.outputs?.deploy === "false"
           // Doctor checks the lines that a pull request changes, so it runs only on pull requests.
           const pullRequestOnlyJobs = new Set(["doctor"])
-          // OS timer checks run only when schedule-os-select says the change can affect them.
-          const scheduleOsJobs = new Set(["schedule-os", "schedule-os-success"])
-          const scheduleOsSelected = results["schedule-os-select"]?.outputs?.run === "true"
-          // TLC runs only when formal-select finds a TLA+ spec whose .tla, .cfg, or sources changed.
-          const formalSelected = results["formal-select"]?.outputs?.run === "true"
+          // .github/scripts/select-ci-jobs.mjs prints "false" for each job that this change does not need.
+          const selection = results.select?.outputs ?? {}
           // A pull request into another pull request's branch skips these. Its parent runs them.
           const stacked = process.env.STACKED === "true" && process.env.GITHUB_EVENT_NAME === "pull_request"
-          const stackedSkippedJobs = new Set([
-            "ui-sdk",
-            "registry",
-            "dev-start",
-            "docs",
-            "docs-snippets",
-            "console-pixels",
-            "schedule-os-select",
-            "formal-select",
-          ])
+          const stackedSkippedJobs = new Set(["dev-start", "docs", "docs-snippets"])
           const failures = Object.entries(results).filter(([name, job]) => {
             const maySkip = (process.env.FULL_SUITE !== "true" && skippedPullRequestJobs.has(name))
               || (process.env.GITHUB_EVENT_NAME !== "push" && deployJobs.has(name))
               || (docsDeployHeld && name === "docs-deploy")
               || (process.env.GITHUB_EVENT_NAME !== "pull_request" && pullRequestOnlyJobs.has(name))
-              || (!scheduleOsSelected && scheduleOsJobs.has(name))
-              || (!formalSelected && name === "formal")
+              || selection[name] === "false"
               || (process.env.GITHUB_EVENT_NAME === "pull_request" && markerJobs.has(name))
               || (stacked && stackedSkippedJobs.has(name))
             return job.result !== "success" && !(maySkip && job.result === "skipped")
@@ -199,11 +185,41 @@ jobs:
       - name: Check transient package executors and Docker actions
         run: node .github/scripts/check-ci-inputs.mjs
 
+  # One job decides for every job below that runs only when a change can affect it, so a job with nothing to check
+  # takes no runner. A push selects all of them.
+  select:
+    name: select jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      console-pixels: ${{ steps.jobs.outputs.console-pixels }}
+      formal: ${{ steps.jobs.outputs.formal }}
+      package-exports: ${{ steps.jobs.outputs.package-exports }}
+      registry: ${{ steps.jobs.outputs.registry }}
+      schedule-os: ${{ steps.jobs.outputs.schedule-os }}
+      service-tests: ${{ steps.jobs.outputs.service-tests }}
+      ui-sdk: ${{ steps.jobs.outputs.ui-sdk }}
+      workflow-lint: ${{ steps.jobs.outputs.workflow-lint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the jobs
+        id: jobs
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          STACKED: ${{ inputs.stacked }}
+        run: node .github/scripts/select-ci-jobs.mjs
+
   # zizmor audits workflow security: template injection, unpinned actions and
   # images, persisted credentials, and token permissions. actionlint checks
   # workflow syntax and expressions, and runs shellcheck on every run: block.
   workflow-lint:
     name: workflow lint
+    needs:
+      - select
+    if: ${{ needs.select.outputs.workflow-lint == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -468,7 +484,9 @@ jobs:
   # request that changes the installed ui-sdk (its version or a patch), the kit's styles, or the checks themselves.
   ui-sdk:
     name: ui-sdk parity and styles
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.ui-sdk == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -476,43 +494,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the checks
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(patches/@ui-sdk__|packages/kit/(src/styles/|test/browser/|vite\.config\.ts)|packages/ui/test/browser/(parity|ui-sdk-keyboard)|\.github/scripts/check-ui-sdk\.mjs)' <<<"$files" \
-            || git diff "$BASE_REF"...HEAD -- pnpm-lock.yaml pnpm-workspace.yaml | grep -E '^[-+].*@ui-sdk/' > /dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch ui-sdk, the kit styles or the browser checks."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       - name: Check the ui-sdk versions and patches
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: node .github/scripts/check-ui-sdk.mjs ${BASE_REF:+"$BASE_REF"}
       - name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter @vite-hub/ui test:parity
+      - run: vp run --filter @vite-hub/ui test:parity
       - name: Check iframe keyboard focus
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/ui
         run: node --test --test-name-pattern='iframe exit' test/browser/ui-sdk-keyboard.browser.mjs
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter @vite-hub/kit test:styles
+      - run: vp run --filter @vite-hub/kit test:styles
 
   # The Agent hooks for Vue, React and Svelte share one client. This job runs one behavior list against the three, in
   # a DOM with React StrictMode and on the server, and typechecks the React and Svelte entries. React and Svelte have
@@ -547,9 +542,13 @@ jobs:
         with:
           prepare-docs: "false"
       - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: |
-          vp run --cache -t @vite-hub/agent#build
-          vp run --cache -t @vite-hub/auth#build
+        run: vp run --cache -t @vite-hub/internal#build
+      - name: Build the Agent and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/agent#build
+      - name: Build Auth and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/auth#build
       - name: Install React and Svelte
         if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent/frameworks
@@ -567,7 +566,9 @@ jobs:
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
   registry:
     name: registry install
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.registry != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -575,35 +576,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the checks
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "paths=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(packages/ui/registry/|packages/internal/src/payload-text\.ts$|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
-            echo "paths=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
-            echo "paths=compare" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch the @vitehub registry."
-            echo "paths=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.paths != 'false' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       - name: Check whether the published registry changes
         id: registry
-        if: ${{ steps.changed.outputs.paths != 'false' }}
         shell: bash
         env:
           BASE_REF: origin/${{ github.base_ref }}
-          PATHS: ${{ steps.changed.outputs.paths }}
+          PATHS: ${{ needs.select.outputs.registry }}
         run: |
           vp run --cache -t @vite-hub/internal#build
           if [ "$PATHS" = "true" ]; then
@@ -631,7 +612,9 @@ jobs:
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
-    if: *full-suite
+    needs:
+      - select
+    if: ${{ needs.select.outputs.service-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -689,9 +672,21 @@ jobs:
           done
           docker logs minio
           exit 1
+      - name: Start Azurite
+        if: ${{ steps.find.outputs.found == 'true' }}
+        run: |
+          docker run -d --name azurite -p 127.0.0.1:10000:10000 mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          for _ in $(seq 1 30); do
+            curl -sS -o /dev/null http://127.0.0.1:10000/ && exit 0
+            sleep 2
+          done
+          docker logs azurite
+          exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
         run: vp run test:services
         env:
+          # The account and key that Azurite publishes for local use.
+          BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
           BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
@@ -802,6 +797,23 @@ jobs:
       - run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
+
+  # The full suite runs this file as one of the consumer contracts. A pull request that changes a public entry or a
+  # package.json runs it alone: its declarations can start to need an optional peer that an app does not have.
+  package-exports:
+    name: package exports
+    needs:
+      - select
+    if: ${{ needs.select.outputs.package-exports == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *consumer-setup
+      - run: vp run test:consumer test/consumer/public-package-exports.test.ts
+        timeout-minutes: 20
 
   # The codemods run before an app moves to ViteHub, often on Node.js 22, so
   # @vite-hub/codemods requires Node.js 22.12. This job runs its built CLI on
@@ -1294,7 +1306,9 @@ jobs:
   # gets the console-pixels:expected label: the job then passes and still uploads the shots and the diff images.
   console-pixels:
     name: console pixels
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.console-pixels == 'true' }}
     permissions:
       contents: read
       pull-requests: read
@@ -1305,53 +1319,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "Only a pull request has a base to compare with."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base_sha="$(git rev-parse HEAD^1)"
-          echo "base-sha=$base_sha" >> "$GITHUB_OUTPUT"
-          files="$(git diff --name-only "$base_sha" HEAD)"
-          if grep -qE '^(packages/vite-hub/src/console/|packages/kit/src/styles/|packages/vite-hub/test/console-pixels\.browser\.mjs$|playground/console/)' <<<"$files"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch the Console, its styles, or the oracle."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
           node-version: "24"
           cache: false
           run-install: false
       - name: Install pull request dependencies
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           VITEHUB_SKIP_DOCS_PREPARE: "1"
         run: vp install --frozen-lockfile
       - name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/vite-hub/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       # The playground loads the Console from source, and the packages it imports, such as Auth and the kit styles,
       # from dist. One `vp run` takes one task.
       - name: Capture the pull request
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           for task in vite-hub#build @vite-hub/kit#build @vite-hub/ui#build; do vp run --cache -t "$task"; done
           node packages/vite-hub/test/console-pixels.browser.mjs capture "$RUNNER_TEMP/console-pixels/head"
       # The base runs the oracle of the pull request, so a change to the oracle applies to both sides.
       - name: Capture the base
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
-          BASE_SHA: ${{ steps.changed.outputs.base-sha }}
           VITEHUB_SKIP_DOCS_PREPARE: "1"
         run: |
+          BASE_SHA="$(git rev-parse HEAD^1)"
           oracle=packages/vite-hub/test/console-pixels.browser.mjs
           cp "$oracle" "$RUNNER_TEMP/console-pixels.browser.mjs"
           install=false
@@ -1366,7 +1356,6 @@ jobs:
           node "$oracle" capture "$RUNNER_TEMP/console-pixels/base"
       - name: Compare
         id: compare
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -1384,7 +1373,7 @@ jobs:
           echo "::error::Console pixels changed. Download the console-pixels artifact. If the change is on purpose, add the console-pixels:expected label and run the job again."
           exit 1
       - name: Upload the shots
-        if: ${{ always() && (steps.compare.outputs.changed == 'true' || (steps.changed.outputs.run == 'true' && failure())) }}
+        if: ${{ failure() || steps.compare.outputs.changed == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-pixels
@@ -1395,41 +1384,12 @@ jobs:
   # @vite-hub/schedule/os installs real OS timers: systemd on Linux, launchd on macOS, Task Scheduler on Windows. Only a
   # real scheduler proves the translation, so each OS and scope installs a timer, waits until the OS runs it, and
   # removes it (packages/schedule/test/os-e2e.mjs). A pull request runs it only when it changes Schedule, the shared
-  # systemd escaping, or CI. This job decides on Linux, so a pull request without such a change starts no macOS or
-  # Windows runner.
-  schedule-os-select:
-    name: schedule os timers (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/schedule packages/internal/src/systemd.ts .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch Schedule, the systemd escaping, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
+  # systemd escaping, or CI.
   schedule-os:
     name: schedule os timers (${{ matrix.os }}, ${{ matrix.scope }})
     needs:
-      - schedule-os-select
-    if: ${{ needs.schedule-os-select.outputs.run == 'true' }}
+      - select
+    if: ${{ needs.select.outputs.schedule-os == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -1505,44 +1465,13 @@ jobs:
     steps:
       - run: echo 'All OS timer checks passed'
 
-  # A .cfg file names the sources that its TLA+ spec models. scripts/formal/tlc.mjs selects the specs whose .tla, .cfg,
-  # or sources changed, and every spec when the runner or CI changed.
-  formal-select:
-    name: formal (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the specs
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          specs=$(node scripts/formal/tlc.mjs --list --since "$BASE_REF")
-          if [ -z "$specs" ]; then
-            echo "This change does not touch a TLA+ spec, the sources it models, the runner, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
+  # A .cfg file names the sources that its TLA+ spec models. A pull request runs this job only when it changes a .tla,
+  # .cfg, or source file of a spec, the runner, or CI.
   formal:
     name: formal (TLC)
     needs:
-      - formal-select
-    if: ${{ needs.formal-select.outputs.run == 'true' }}
+      - select
+    if: ${{ needs.select.outputs.formal == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

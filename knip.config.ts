@@ -243,6 +243,9 @@ const config: KnipConfiguration = {
     ...packageWorkspaces,
     "packages/agent/frameworks": {
       entry: ["vitest.config.ts", "*.spec.{ts,tsx}", "auth-types.ts"],
+      ignoreDependencies: ["@ai-sdk/react", "@ai-sdk/svelte", "@ai-sdk/vue"],
+      vite: false,
+      vitest: false,
     },
     docs: {
       entry: [
