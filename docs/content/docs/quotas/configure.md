@@ -60,12 +60,13 @@ import { defineQuotas } from 'vite-hub/quotas'
 
 export default defineQuotas({
   meters: {
+    runs: { per: 'day' },
     publishes: { per: 'month' },
     bytes: { current: userId => sql`SELECT coalesce(sum(size), 0) FROM pages WHERE owner = ${userId}` },
   },
   plans: {
-    free: { publishes: 10, bytes: 50_000_000 },
-    pro: { publishes: null, bytes: 5_000_000_000 },
+    free: { runs: 2, publishes: 10, bytes: 50_000_000 },
+    pro: { runs: null, publishes: null, bytes: 5_000_000_000 },
   },
   async plan(userId) {
     const { db, schema } = useDatabase()
