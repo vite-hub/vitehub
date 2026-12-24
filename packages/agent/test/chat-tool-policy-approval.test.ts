@@ -135,6 +135,72 @@ describe("web chat approval for a require-approval tool policy", () => {
   })
 })
 
+describe("two approvals in one model step", () => {
+  async function askForTwo(handler: ReturnType<typeof createChannelChatRouteHandler>) {
+    const requests = (await send(handler, [user])).filter(chunk => chunk.type === "tool-approval-request")
+    return new Map(requests.map(chunk => [String(chunk.toolCallId), String(chunk.approvalId)]))
+  }
+
+  function answer(approvals: Map<string, string>, toolCallId: string, approved?: boolean) {
+    return {
+      approval: { id: approvals.get(toolCallId), ...(approved === undefined ? {} : { approved }) },
+      input: { amount: 100 },
+      state: approved === undefined ? "approval-requested" : "approval-responded",
+      toolCallId,
+      type: "tool-refund",
+    }
+  }
+
+  it("runs both tools when the person accepts both", async () => {
+    const { handler, prompts, refund } = harness({}, 2)
+    const approvals = await askForTwo(handler)
+
+    const chunks = await send(handler, [user, {
+      id: "assistant-1",
+      parts: [{ type: "step-start" }, answer(approvals, "call-1", true), { text: "And the second one.", type: "text" }, answer(approvals, "call-2", true)],
+      role: "assistant",
+    }])
+
+    expect(chunks.filter(chunk => chunk.type === "error")).toEqual([])
+    expect(refund).toHaveBeenCalledTimes(2)
+    expect(prompts.at(-1)?.filter(message => message.role === "tool")).toHaveLength(1)
+  })
+
+  it("runs the accepted tool and refuses the other", async () => {
+    const { handler, refund } = harness({}, 2)
+    const approvals = await askForTwo(handler)
+
+    const chunks = await send(handler, [user, {
+      id: "assistant-1",
+      parts: [answer(approvals, "call-1", false), answer(approvals, "call-2", true)],
+      role: "assistant",
+    }])
+
+    expect(chunks.filter(chunk => chunk.type === "error")).toEqual([])
+    expect(chunks).toContainEqual(expect.objectContaining({ toolCallId: "call-1", type: "tool-output-denied" }))
+    expect(refund).toHaveBeenCalledOnce()
+  })
+
+  it("rejects a message with one open approval and still accepts the full answer", async () => {
+    const { handler, refund } = harness({}, 2)
+    const approvals = await askForTwo(handler)
+
+    const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
+      body: JSON.stringify({
+        id: "thread-1",
+        messages: [user, { id: "assistant-1", parts: [answer(approvals, "call-1", true), answer(approvals, "call-2")], role: "assistant" }],
+      }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }), { agentName: "support" })
+    expect(response.status).toBe(400)
+    expect(refund).not.toHaveBeenCalled()
+
+    await send(handler, [user, { id: "assistant-1", parts: [answer(approvals, "call-1", true), answer(approvals, "call-2", true)], role: "assistant" }])
+    expect(refund).toHaveBeenCalledTimes(2)
+  })
+})
+
 function pending(approvalId: string, toolCallId = "call-1") {
   return {
     id: "assistant-1",

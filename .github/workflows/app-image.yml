@@ -68,7 +68,7 @@ jobs:
       packages: write
     env:
       IMAGE: ${{ inputs.image }}
-      PUBLISH: ${{ contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) }}
+      PUBLISH: ${{ contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,7 +145,7 @@ jobs:
 
   # Joins both platforms under the tags.
   publish:
-    if: github.repository == inputs.repository && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
+    if: github.repository == inputs.repository && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

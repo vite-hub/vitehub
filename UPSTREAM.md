@@ -118,6 +118,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/preview.ts` | `defineContentPreviewPlugin` (the H3 fetch wrapper) | Nitro can capture its fetch handler before asynchronous plugins finish in development. | Nitro dispatches preview requests through the final fetch handler installed by plugins on all hosts. |
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/internal/shared-runtime.ts` | `sharedRuntimePlugin` (the `__VITE_ENVIRONMENT_RUNNER_IMPORT__` call in the dev proxy) | Not reported. | Nitro has a public option that makes its service environments import chosen modules from the `nitro` environment in dev. |
+| `packages/vite-hub/src/internal/framework-entry.ts` | `frameworkEntries` (the `react-router` entry) | Not reported. | Nitro serves the server build of React Router with no entry file from the app, or React Router has a Nitro adapter. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
 | `packages/vite-hub/src/cloudflare-resources.ts` | `writeEachCronOnce` | Not reported. `writeWranglerConfig` merges the Nitro config and the project Wrangler config with `defu`, which joins the two `triggers.crons` arrays. | Nitro writes each cron of `triggers.crons` once when the Nitro config and the project Wrangler config list the same cron, in the default and named environments. |
@@ -189,7 +190,7 @@ The upstream work is finished or replaced. Check the lowest supported version of
 
 ### nitrojs/nitro
 
-`v3.0.261211-rc` includes these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
+`v3.0.261211-rc` and later include these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |

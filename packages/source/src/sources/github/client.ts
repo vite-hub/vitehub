@@ -72,23 +72,30 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0
 }
 
+function formatCommit(repo: string, description: string, fields: { sha: unknown, date: unknown, login: unknown, name: unknown, message: unknown, url: unknown }): GitHubFileCommit {
+  if (!isNonEmptyString(fields.sha) || !isNonEmptyString(fields.url) || !isNonEmptyString(fields.date) || typeof fields.message !== "string") {
+    throw malformed(repo, description)
+  }
+  return {
+    sha: fields.sha,
+    date: new Date(fields.date).toISOString(),
+    author: isNonEmptyString(fields.login) ? fields.login : isNonEmptyString(fields.name) ? fields.name : null,
+    message: fields.message.split("\n", 1)[0]!.trim(),
+    url: fields.url,
+  }
+}
+
 function fileCommit(repo: string, item: unknown): GitHubFileCommit {
   const commit: unknown = isRecord(item) ? item.commit : undefined
   const author: unknown = isRecord(commit) ? commit.author : undefined
-  const login: unknown = isRecord(item) && isRecord(item.author) ? item.author.login : undefined
-  const name: unknown = isRecord(author) ? author.name : undefined
-  const date: unknown = isRecord(author) ? author.date : undefined
-  const message: unknown = isRecord(commit) ? commit.message : undefined
-  if (!isRecord(item) || !isNonEmptyString(item.sha) || !isNonEmptyString(item.html_url) || !isNonEmptyString(date) || typeof message !== "string") {
-    throw malformed(repo, "commits")
-  }
-  return {
-    sha: item.sha,
-    date: new Date(date).toISOString(),
-    author: isNonEmptyString(login) ? login : isNonEmptyString(name) ? name : null,
-    message: message.split("\n", 1)[0]!.trim(),
-    url: item.html_url,
-  }
+  return formatCommit(repo, "commits", {
+    sha: isRecord(item) ? item.sha : undefined,
+    date: isRecord(author) ? author.date : undefined,
+    login: isRecord(item) && isRecord(item.author) ? item.author.login : undefined,
+    name: isRecord(author) ? author.name : undefined,
+    message: isRecord(commit) ? commit.message : undefined,
+    url: isRecord(item) ? item.html_url : undefined,
+  })
 }
 
 async function missingAsUndefined<T>(load: () => Promise<T>): Promise<T | undefined> {
@@ -136,8 +143,20 @@ export function createGitHubClient(repo: string): GitHubClient {
     }
   }
 
-  function repoPath(repoRef: { owner: string, name: string }): string {
-    return `/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.name)}`
+  function repoPath(repoRef: { owner: string, name: string }, suffix: string): string {
+    return `/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.name)}${suffix}`
+  }
+
+  function repoGet(ref: string, description: string, suffix: string, token: string | undefined, options: { query?: Record<string, string | number | undefined>, signal?: AbortSignal } = {}) {
+    return request(ref, description, token, options.signal, async (client, repoRef) => (await client.request<unknown>(
+      "GET",
+      repoPath(repoRef, suffix),
+      options,
+    )).data)
+  }
+
+  function optionalRepoGet(ref: string, description: string, suffix: string, token: string | undefined, options?: { query?: Record<string, string | number | undefined>, signal?: AbortSignal }) {
+    return missingAsUndefined(() => repoGet(ref, description, suffix, token, options))
   }
 
   function repoName(value: unknown): string | null {
@@ -166,64 +185,41 @@ export function createGitHubClient(repo: string): GitHubClient {
     }
   }
 
+  function pullRequestList(data: unknown, description: string): Array<{ sha: string, pull: GitHubPullRequest }> {
+    if (!Array.isArray(data)) throw malformed(repo, description)
+    return data.map(item => pullRequest(item, isRecord(item) && typeof item.number === "number" ? item.number : Number.NaN))
+  }
+
   return {
     async branch(branch, token, signal) {
-      const data = await missingAsUndefined(() => request(branch, "branch", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
-        { signal },
-      )).data))
+      const data = await optionalRepoGet(branch, "branch", `/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`, token, { signal })
       if (data === undefined) return
       if (!isRecord(data) || !isRecord(data.object) || !isNonEmptyString(data.object.sha)) throw malformed(repo, "branch")
       return data.object.sha
     },
     async commit(sha, token, signal) {
-      const data = await missingAsUndefined(() => request(sha, "commit", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/commits/${encodeURIComponent(sha)}`,
-        { signal },
-      )).data))
+      const data = await optionalRepoGet(sha, "commit", `/commits/${encodeURIComponent(sha)}`, token, { signal })
       if (data === undefined) return
       if (!isRecord(data) || !isNonEmptyString(data.sha)) throw malformed(repo, "commit")
       return data.sha
     },
     async pull(number, token, signal) {
-      const data = await missingAsUndefined(() => request(`pull/${number}`, "pull request", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/pulls/${number}`,
-        { signal },
-      )).data))
-      if (data === undefined) return
-      return pullRequest(data, number)
+      const data = await optionalRepoGet(`pull/${number}`, "pull request", `/pulls/${number}`, token, { signal })
+      return data === undefined ? undefined : pullRequest(data, number)
     },
     async compare(base, head, token, signal) {
-      const data = await missingAsUndefined(() => request(`${base}...${head}`, "compare", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
-        { signal },
-      )).data))
+      const data = await optionalRepoGet(`${base}...${head}`, "compare", `/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, token, { signal })
       if (data === undefined) return
       if (!isRecord(data) || (data.status !== "identical" && data.status !== "behind" && data.status !== "ahead" && data.status !== "diverged")) throw malformed(repo, "compare")
       return data.status
     },
     async commitPulls(sha, token, signal) {
-      const data = await missingAsUndefined(() => request(sha, "commit pull requests", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/commits/${encodeURIComponent(sha)}/pulls?per_page=100`,
-        { signal },
-      )).data))
-      if (data === undefined) return []
-      if (!Array.isArray(data)) throw malformed(repo, "commit pull requests")
-      return data.map(item => pullRequest(item, isRecord(item) && typeof item.number === "number" ? item.number : Number.NaN))
+      const data = await optionalRepoGet(sha, "commit pull requests", `/commits/${encodeURIComponent(sha)}/pulls?per_page=100`, token, { signal })
+      return data === undefined ? [] : pullRequestList(data, "commit pull requests")
     },
     async openPulls(token, signal) {
-      const data = await request("open", "pull requests", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/pulls?state=open&sort=updated&direction=desc&per_page=100`,
-        { signal },
-      )).data)
-      if (!Array.isArray(data)) throw malformed(repo, "pull requests")
-      return data.map(item => pullRequest(item, isRecord(item) && typeof item.number === "number" ? item.number : Number.NaN))
+      const data = await repoGet("open", "pull requests", "/pulls?state=open&sort=updated&direction=desc&per_page=100", token, { signal })
+      return pullRequestList(data, "pull requests")
     },
     async archive(ref, token, signal) {
       const download = (archiveToken: string | undefined) => request(ref, "archive", archiveToken, signal, async (client, repoRef) => {
@@ -257,11 +253,7 @@ export function createGitHubClient(repo: string): GitHubClient {
       }
     },
     async metadata(path, ref, token, signal) {
-      const entry = await request(ref, "content", token, signal, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.name)}/contents/${path.split("/").map(encodeURIComponent).join("/")}`,
-        { query: { ref }, signal },
-      )).data)
+      const entry = await repoGet(ref, "content", `/contents/${path.split("/").map(encodeURIComponent).join("/")}`, token, { query: { ref }, signal })
       if (Array.isArray(entry)) return
       if (!isRecord(entry) || !isNonEmptyString(entry.type) || !isNonEmptyString(entry.sha)) throw malformed(repo, "content")
       return entry.type === "file" ? { sha: entry.sha } : undefined
@@ -269,7 +261,7 @@ export function createGitHubClient(repo: string): GitHubClient {
     async commits(path, { sha, page, perPage }, token) {
       const response = await request(sha, "commits", token, undefined, async (client, repoRef) => await client.request<unknown>(
         "GET",
-        `/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.name)}/commits`,
+        repoPath(repoRef, "/commits"),
         { query: { path, sha, page, per_page: perPage } },
       ))
       if (!Array.isArray(response.data)) throw malformed(repo, "commits")
@@ -303,26 +295,18 @@ export function createGitHubClient(repo: string): GitHubClient {
         if (!isRecord(history) || !Array.isArray(history.nodes)) throw malformed(repo, "file history")
         if (node === undefined) return null
         const author: unknown = isRecord(node) ? node.author : undefined
-        const login: unknown = isRecord(author) && isRecord(author.user) ? author.user.login : undefined
-        const name: unknown = isRecord(author) ? author.name : undefined
-        if (!isRecord(node) || !isNonEmptyString(node.oid) || !isNonEmptyString(node.authoredDate) || !isNonEmptyString(node.url) || typeof node.message !== "string") {
-          throw malformed(repo, "file history")
-        }
-        return {
-          sha: node.oid,
-          date: new Date(node.authoredDate).toISOString(),
-          author: isNonEmptyString(login) ? login : isNonEmptyString(name) ? name : null,
-          message: node.message.split("\n", 1)[0]!.trim(),
-          url: node.url,
-        }
+        return formatCommit(repo, "file history", {
+          sha: isRecord(node) ? node.oid : undefined,
+          date: isRecord(node) ? node.authoredDate : undefined,
+          login: isRecord(author) && isRecord(author.user) ? author.user.login : undefined,
+          name: isRecord(author) ? author.name : undefined,
+          message: isRecord(node) ? node.message : undefined,
+          url: isRecord(node) ? node.url : undefined,
+        })
       })
     },
     async changedPaths(base, head, token) {
-      const data = await missingAsUndefined(() => request(`${base}...${head}`, "compare", token, undefined, async (client, repoRef) => (await client.request<unknown>(
-        "GET",
-        `${repoPath(repoRef)}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
-        { query: { per_page: compareCommitLimit } },
-      )).data))
+      const data = await optionalRepoGet(`${base}...${head}`, "compare", `/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, token, { query: { per_page: compareCommitLimit } })
       if (data === undefined) return
       if (!isRecord(data) || typeof data.status !== "string") throw malformed(repo, "compare")
       if (data.status !== "ahead" && data.status !== "identical") return
@@ -345,12 +329,7 @@ export function createGitHubClient(repo: string): GitHubClient {
       for (let start = 0; start < commits.length; start += compareCommitConcurrency) {
         const lists = await Promise.all(commits.slice(start, start + compareCommitConcurrency).map(async (commit: unknown) => {
           if (!isRecord(commit) || !isNonEmptyString(commit.sha)) throw malformed(repo, "compare")
-          const sha = commit.sha
-          const detail = await request(sha, "commit", token, undefined, async (client, repoRef) => (await client.request<unknown>(
-            "GET",
-            `${repoPath(repoRef)}/commits/${encodeURIComponent(sha)}`,
-            { query: { per_page: compareFileLimit } },
-          )).data)
+          const detail = await repoGet(commit.sha, "commit", `/commits/${encodeURIComponent(commit.sha)}`, token, { query: { per_page: compareFileLimit } })
           if (!isRecord(detail)) throw malformed(repo, "commit")
           return paths(detail.files ?? [], "commit")
         }))
@@ -364,11 +343,7 @@ export function createGitHubClient(repo: string): GitHubClient {
     async pullPaths(number, token) {
       const paths: string[] = []
       for (let page = 1; page <= pullFilePages; page++) {
-        const data = await missingAsUndefined(() => request(`pull/${number}`, "pull request files", token, undefined, async (client, repoRef) => (await client.request<unknown>(
-          "GET",
-          `${repoPath(repoRef)}/pulls/${number}/files`,
-          { query: { per_page: 100, page } },
-        )).data))
+        const data = await optionalRepoGet(`pull/${number}`, "pull request files", `/pulls/${number}/files`, token, { query: { per_page: 100, page } })
         if (data === undefined) return
         if (!Array.isArray(data)) throw malformed(repo, "pull request files")
         for (const file of data) {
@@ -381,7 +356,7 @@ export function createGitHubClient(repo: string): GitHubClient {
     },
     async resolveCommit(ref, token, signal) {
       const sha: unknown = await request(ref, "commit", token, signal, async (client, repoRef) => await client.contents.resolveRef(repoRef, ref, { signal }))
-      if (typeof sha !== "string" || !sha) throw malformed(repo, "commit")
+      if (!isNonEmptyString(sha)) throw malformed(repo, "commit")
       return sha
     },
   }
