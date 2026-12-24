@@ -202,8 +202,7 @@ usageEvents AS MATERIALIZED (
       (SELECT json_object('name', 'otlp.usage', 'attributes', json_object(
         'usage.partial', json(CASE WHEN MAX(json_extract(j.value, '$.name') = 'agent.invocation.error') THEN 'true' ELSE 'false' END),
         'usage.record', json_object('calls', json_group_array(j.value -> '$.attributes."usage.record"')
-          FILTER (WHERE json_extract(j.value, '$.name') IN ('agent.model.call.finish', 'agent.model.call.error')
-            AND json_type(j.value, '$.attributes."usage.record"') = 'object'))))
+          FILTER (WHERE json_extract(j.value, '$.name') IN ('agent.model.call.finish', 'agent.model.call.error')))))
        FROM ${events})
     ELSE (SELECT ${event(["usage.record", "vitehub.observation.truncated", "usage.partial"])}
       FROM ${events} AND (json_extract(j.value, '$.name') = 'agent.invocation.finish'

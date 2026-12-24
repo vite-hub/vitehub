@@ -1842,8 +1842,12 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (incoming?.name === "agent.invocation.error") {
       updated.status = "failed"
       updated.failedAt = incoming.timestamp
-      updated.completedAt = incoming.timestamp
     }
+    if (input.timestamp < updated.createdAt) {
+      updated.createdAt = input.timestamp
+      updated.startedAt = input.timestamp
+    }
+    updated.completedAt = updated.updatedAt
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending

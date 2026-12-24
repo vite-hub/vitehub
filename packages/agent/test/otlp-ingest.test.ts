@@ -86,6 +86,24 @@ describe("ingestOtlpTraces", () => {
     }
   })
 
+  it.each([true, false])("uses the full trace interval and keeps partial calls with root first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })])
+    const calls = payload([
+      span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } }),
+      span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b3", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 7 } }),
+    ])
+    for (const batch of rootFirst ? [root, calls] : [calls, root]) await ingestOtlpTraces(store, batch)
+    const record = await readRun(store, `otlp_${traceId}`)
+    expect(record.startedAt).toBe(new Date(1_700_000_000_000).toISOString())
+    expect(record.completedAt).toBe(new Date(1_700_000_005_000).toISOString())
+    const row = agentUsageRow(record)
+    expect(row.incomplete).toBe(true)
+    expect(row.usage?.inputTokens).toBe(19)
+    expect(row.usage?.totalTokens).toBeUndefined()
+    expect(row.usage?.calls?.some(call => call.model === "small")).toBe(true)
+  })
+
   it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
     const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", status: { code: 2 } })])

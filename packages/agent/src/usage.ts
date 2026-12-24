@@ -501,17 +501,18 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
   if (source.origin === "otlp") {
     const calls = observations.flatMap(({ name, attributes }) => {
       if (name !== "agent.model.call.finish" && name !== "agent.model.call.error") return []
-      const call = object(attributes?.["usage.record"])
-      return call ? [call] : []
+      return [object(attributes?.["usage.record"]) ?? {}]
     })
-    const incomplete = observations.some(event => event.name === "agent.invocation.error")
-    return { incomplete, usage: usageNode({ calls }) }
+    const usage = usageNode({ calls })
+    const incomplete = observations.some(event => event.name === "agent.invocation.error") || (calls.length > 0 && usage?.totalTokens === undefined)
+    return { incomplete, usage }
   }
   for (let index = observations.length - 1; index >= 0; index--) {
     const observation = observations[index]
     if (!observation) continue
     if (observation.name === "otlp.usage") {
-      return { incomplete: observation.attributes?.["usage.partial"] === true, usage: usageNode(observation.attributes?.["usage.record"]) }
+      const usage = usageNode(observation.attributes?.["usage.record"])
+      return { incomplete: observation.attributes?.["usage.partial"] === true || Boolean(usage?.calls?.length && usage.totalTokens === undefined), usage }
     }
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
