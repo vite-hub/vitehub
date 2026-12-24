@@ -7,12 +7,24 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, shallowRef, 
 import type { Component } from "vue";
 import { createWorkbench } from "./core.ts";
 import type { WorkbenchEmits, WorkbenchExposed, WorkbenchProps, WorkbenchSlots } from "./types.ts";
+import { WORKBENCH_MAIN_MIN_WIDTH, WORKBENCH_MIN_WIDTH } from "./layout.ts";
 import WorkbenchMenu from "./WorkbenchMenu.vue";
 import WorkbenchTabs from "./WorkbenchTabs.vue";
 
 defineOptions({ name: "Workbench", inheritAttrs: false });
 
-const props = withDefaults(defineProps<WorkbenchProps<Component>>(), { panelOpen: undefined });
+const props = withDefaults(defineProps<WorkbenchProps<Component>>(), {
+  surfaces: () => [],
+  defaultSurface: null,
+  panelOpen: undefined,
+  defaultPanelOpen: false,
+  defaultWidth: 560,
+  minWidth: WORKBENCH_MIN_WIDTH,
+  mainMinWidth: WORKBENCH_MAIN_MIN_WIDTH,
+  floatingToggle: false,
+  floatable: false,
+  panelLabel: "Right panel",
+});
 const emit = defineEmits<WorkbenchEmits>();
 const slots = defineSlots<WorkbenchSlots<Component>>();
 
@@ -253,7 +265,7 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSu
             <div v-if="v.resizing" data-slot="workbench-resize-shield" />
           </div>
         </template>
-        <Teleport v-if="!v.hosted.length" :to="`#${v.windowBodyId(id)}`" :disabled="!v.floating.includes(id)">
+        <Teleport v-if="!v.hosted.length" :to="v.floating.includes(id) ? `#${v.windowBodyId(id)}` : 'body'" :disabled="!v.floating.includes(id)">
           <slot :name="`surface-${id}`" :surface="v.surfaceById.get(id)!">
             <slot name="surface" :surface="v.surfaceById.get(id)!" />
           </slot>
