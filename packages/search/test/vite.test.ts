@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -69,6 +69,22 @@ describe("hubSearch", () => {
     const root = await project({ "app/server/search/posts.ts": definition })
     const contributions = await hubSearch({ database: true }).vitehub.databases({ projectRoot: root, rootDir: root, serverDirs: ["app/server"] })
     expect(contributions).toEqual([{ migrations: searchMigrations, name: "search", reason: expect.any(String) }])
+  })
+
+  it("does not write the generated files again when their text is the same", async () => {
+    const root = await project({ "server/search/posts.ts": definition })
+    const plugin = hubSearch({ database: true })
+    const run = (plugin.config as { handler: (config: UserConfig, env: { command: "serve", mode: string }) => Promise<void> }).handler
+    const generate = async () => {
+      await run({ root }, { command: "serve", mode: "development" })
+      await plugin.vitehub.databases({ projectRoot: root, rootDir: root })
+    }
+    await generate()
+    const files = [".vitehub/search.d.ts", ".vitehub/nitro/search/install.mjs", ".vitehub/nitro/search/plugin.mjs"].map(file => join(root, file))
+    const past = new Date("2026-01-01T00:00:00Z")
+    await Promise.all(files.map(file => utimes(file, past, past)))
+    await generate()
+    expect(await Promise.all(files.map(async file => (await stat(file)).mtimeMs))).toEqual(files.map(() => past.getTime()))
   })
 
   it("stops the build when the app has an index and no Database", async () => {

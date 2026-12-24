@@ -1,9 +1,9 @@
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { listFlatDefinitions } from "@vite-hub/internal/definition-catalog"
+import { listFlatDefinitions, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -114,16 +114,6 @@ interface SearchDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: SearchDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: (context.serverDirs ?? serverDirs)?.slice() })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Search in a ViteHub app: each `server/search/<name>.ts` default-exports `defineSearch()`. The plugin installs the
  * indexes at server start, adds the migrations of the search tables to the default Database, and writes
@@ -146,8 +136,7 @@ export function hubSearch(options: HubSearchOptions = {}): Plugin & { vitehub: {
         const indexes = options.database ? discoverSearchIndexes(root, context.serverDirs ?? serverDirs) : []
         if (!indexes.length) return []
         const typesFile = resolve(root, ".vitehub/search.d.ts")
-        await mkdir(dirname(typesFile), { recursive: true })
-        await writeFile(typesFile, renderSearchTypes(typesFile, indexes, await readDefaultDialect(context, root, context.serverDirs ?? serverDirs), imports.types))
+        await writeFileIfChanged(typesFile, renderSearchTypes(typesFile, indexes, await (await import("@vite-hub/database/vite")).resolveDefaultDialect(context, root, context.serverDirs ?? serverDirs), imports.types))
         return [{ migrations: searchMigrations, name: "search", reason: "Stores the text of the indexes of `server/search/`." }]
       },
     },
@@ -166,10 +155,9 @@ export function hubSearch(options: HubSearchOptions = {}): Plugin & { vitehub: {
           return
         }
         if (!options.database) throw searchErrors.SEARCH_DATABASE_OFF()
-        await mkdir(directory, { recursive: true })
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(join(directory, "install.mjs"), renderSearchInstall(indexes, imports))
-        await writeFile(plugin, "import \"./install.mjs\"\nexport default () => {}\n")
+        await writeFileIfChanged(join(directory, "install.mjs"), renderSearchInstall(indexes, imports))
+        await writeFileIfChanged(plugin, "import \"./install.mjs\"\nexport default () => {}\n")
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
