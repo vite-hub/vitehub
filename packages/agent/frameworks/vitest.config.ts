@@ -14,16 +14,32 @@ const shared = {
   },
 }
 
+const registered = "auth-default.dom.spec.ts"
+const dom = {
+  ...shared,
+  resolve: { ...shared.resolve, conditions: ["browser"] },
+}
+
 export default defineConfig({
   test: {
     projects: [
       {
-        ...shared,
-        resolve: { ...shared.resolve, conditions: ["browser"] },
+        ...dom,
         test: {
           environment: "happy-dom",
+          exclude: [registered, "node_modules/**"],
           include: ["*.dom.spec.ts", "*.dom.spec.tsx"],
           name: "dom",
+          server: { deps: { inline: [/svelte/, /better-auth/, /nanostores/] } },
+        },
+      },
+      {
+        ...dom,
+        resolve: { ...dom.resolve, alias: { ...shared.resolve.alias, "#vitehub/auth/client": fileURLToPath(new URL("./auth-client-registered.ts", import.meta.url)) } },
+        test: {
+          environment: "happy-dom",
+          include: [registered],
+          name: "dom-registered-client",
           server: { deps: { inline: [/svelte/, /better-auth/, /nanostores/] } },
         },
       },

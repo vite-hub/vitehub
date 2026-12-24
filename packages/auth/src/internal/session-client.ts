@@ -21,9 +21,9 @@ export type AuthClientLike = Pick<AuthClient<{}>, "$fetch" | "$store" | "getSess
   signUp: unknown
 }
 
-/** A store with the contract of a Svelte store, and `listen()` for React's `useSyncExternalStore()`. */
 type Listener<State> = (value: State, previous: State | undefined) => void
 
+/** A store with the contract of a Svelte store, and `listen()` for React's `useSyncExternalStore()`. */
 export interface ReadableState<State> {
   readonly value: State
   get: () => State

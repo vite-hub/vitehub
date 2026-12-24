@@ -5,11 +5,6 @@ import { authClient as react, createAuthClient, loadAuthClient } from "../../aut
 import { authClient as svelte } from "../../auth/src/svelte.svelte.ts"
 import { ada, backend } from "./auth-framework.ts"
 
-vi.mock("#vitehub/auth/client", () => ({
-  default: { sessionOptions: { refetchInterval: 43, refetchOnWindowFocus: false } },
-  extensions: [],
-}))
-
 it("uses the registered polling and focus settings for seeded default clients", () => {
   const timer = vi.spyOn(globalThis, "setTimeout")
   const events = vi.spyOn(document, "addEventListener")
