@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
+import { createChannel, defineChannel } from "../../src/index.ts"
 
 import type { ChannelCapabilities } from "../../src/capabilities.ts"
-import type { ChannelFirehoseOptions } from "../../src/types.ts"
+import type { ChannelAdapter, ChannelFirehoseOptions } from "../../src/types.ts"
 
 export type ChannelOutcome = Promise<readonly [error: unknown, data: unknown]>
 
@@ -284,5 +285,36 @@ export function defineChannelInboundConformanceSuite(host: ChannelInboundConform
       expect(field(retry, "status")).toBe("handled")
       expect(host.handled()).toBe(before + 1)
     })
+  })
+}
+
+export function defineInboundOnlyConformance<TAdapter extends ChannelAdapter>(options: {
+  adapter: TAdapter
+  capabilities: ChannelCapabilities
+  channelName?: string
+  eventName: string
+  invalid?: unknown
+  name: string
+  skipped?: unknown
+}): void {
+  const tracked = trackedHandler()
+  const channel = withoutOptions(createChannel(
+    options.channelName ?? options.name,
+    defineChannel({ adapter: options.adapter, on: { [options.eventName]: tracked.handler } }),
+  ) as unknown as OptionlessChannel)
+  defineChannelConformanceSuite({
+    calls: () => 0,
+    capabilities: options.capabilities,
+    channel,
+    name: options.name,
+  })
+  defineChannelInboundConformanceSuite({
+    channel,
+    event: id => ({ data: { id }, id, name: options.eventName }),
+    failure: tracked.failure,
+    handled: tracked.handled,
+    invalid: options.invalid ?? { data: {}, id: "", name: options.eventName },
+    name: options.name,
+    ...(options.skipped !== undefined ? { skipped: options.skipped } : {}),
   })
 }

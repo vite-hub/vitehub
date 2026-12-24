@@ -1,25 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
 
 import { flatAgentSourceSnapshotDir, snapshotFlatAgentSources } from "../src/build/colocated-agent-files.ts"
+import { tempProjectSync } from "./support/temp.ts"
 
-const roots: string[] = []
-
-function project(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), "vitehub-flat-agent-sources-"))
-  roots.push(root)
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    writeFileSync(join(root, path), content)
-  }
-  return root
-}
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true })
-})
+const project = (files: Record<string, string>) => tempProjectSync("vitehub-flat-agent-sources-", files)
 
 describe("flat Agent Source snapshots", () => {
   it("copies only the files that literal file() and glob() Sources name", async () => {

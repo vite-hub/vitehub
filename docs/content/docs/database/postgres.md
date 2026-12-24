@@ -91,16 +91,7 @@ export default defineDatabase({
 
 ### Use Drizzle's Postgres driver
 
-Set `driver: 'drizzle-postgres'` to use the driver that ships in `drizzle-orm/postgres`. The app needs no other driver package:
-
-```ts [server/databases/default.ts] fragment
-export default defineDatabase({
-  dialect: 'postgresql',
-  driver: 'drizzle-postgres',
-  connection: { url: process.env.DATABASE_URL },
-  schema,
-})
-```
+Set `driver: 'drizzle-postgres'` in `defineDatabase()` (as in [Use node-postgres](#use-node-postgres)) to use the driver that ships in `drizzle-orm/postgres`. The app needs no other driver package.
 
 The driver is opt-in while it has open issues upstream. postgres.js stays the default ([#5885](https://github.com/vite-hub/vitehub/issues/5885)).
 
@@ -202,22 +193,7 @@ export default defineEventHandler(() => {
 
 ### Run SQL with positional parameters
 
-`db.$query(text, params)` runs one SQL statement on the primary database, outside a transaction, and returns its rows as objects. `tx.$query(text, params)` does the same on the transaction of `db.transaction()`. Write the parameters as `$1`, `$2`, and pass them in the array. Use it for SQL that the Drizzle builder cannot express, or for code that already holds the SQL text. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and it rolls back with the transaction.
-
-```ts [server/api/notes.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { useDatabase } from 'vite-hub/database'
-
-export default defineEventHandler(async (event) => {
-  const { db } = useDatabase('replicas')
-  const body = await readBody<{ title?: unknown }>(event)
-  const title = body?.title
-  if (typeof title !== 'string') throw new HTTPError({ status: 400, statusText: 'A title is required.' })
-  return await db.transaction(async tx => tx.$query<{ id: number, title: string }>('insert into notes (title) values ($1) returning id, title', [title]))
-})
-```
-
-`$query<Row>()` types the rows as `Row[]`. ViteHub does not check that the SQL returns these columns. Without `Row`, each row is a `Record<string, unknown>`.
+See [Run SQL with positional parameters](/docs/database/server-api#run-sql-with-positional-parameters) for `db.$query()` and `tx.$query()` (with `$1`, `$2` parameters on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite).
 
 Name the type of `tx` with `DatabaseTransaction<'name'>` from `vite-hub/database`, or `DatabaseTransaction` for the default Database. A function that takes it can run in `db.transaction()` and in a nested `tx.transaction()`:
 
@@ -231,10 +207,7 @@ export async function addNote(tx: DatabaseTransaction<'replicas'>, title: string
 ```
 
 - `db.$query()` takes a connection from the pool of the driver for each call. It ignores `connection.replicas`.
-- SQLite, libSQL, and D1 have `$query()` too, with `?` parameters. See [Run SQL with positional parameters](/docs/database/server-api#run-sql-with-positional-parameters).
 - The name is `$query`, not `query`: Drizzle keeps `tx.query` for its relational API, such as `tx.query.notes.findMany()`.
-- A nested `tx.transaction()` has `$query` too.
-- Await it inside the callback. After the callback ends, `$query` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
 - The [Queue](/docs/queue/server-api) postgres provider uses it to save a job in your transaction. It checks the `tx` with `isDatabaseTransaction(tx, 'postgresql')`, so the root `db` and a SQLite `tx` reject.
 
 ### Retry a transaction after a serialization failure
@@ -267,17 +240,7 @@ Leave `driver`, `DATABASE_URL` and `PG*` unset on your computer. Development the
 > [!NOTE]
 > PGlite opens its folder in one process only. Stop the dev server before you migrate.
 
-To use PGlite also when a URL is set, set `driver: 'pglite'`:
-
-```ts [server/databases/default.ts] fragment
-export default defineDatabase({
-  dialect: 'postgresql',
-  driver: 'pglite',
-  schema,
-})
-```
-
-A production build with `driver: 'pglite'` fails with [`DATABASE_PGLITE_IN_BUILD`](/docs/database/limits-and-errors#database_pglite_in_build). Without a connection, production fails with `DATABASE_MISSING_CONNECTION`.
+To use PGlite also when a URL is set, set `driver: 'pglite'` in `defineDatabase()`. A production build with `driver: 'pglite'` fails with [`DATABASE_PGLITE_IN_BUILD`](/docs/database/limits-and-errors#database_pglite_in_build). Without a connection, production fails with `DATABASE_MISSING_CONNECTION`.
 
 ::card-group
 :::card{title="Configure" icon="i-lucide-settings" to="/docs/database/configure"}

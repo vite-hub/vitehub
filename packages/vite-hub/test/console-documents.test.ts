@@ -228,7 +228,7 @@ describe("Console document editor route", () => {
   it("limits the Content operations of a draft editor to reads and draft changes", () => {
     const access = { mode: "token", sections: ["content:read", "content:edit"] } as const
     const changes = contentOperations.filter(operation => operation.kind !== "read" && operationAccessAllows(access, operationSection(operation, {}), operation))
-    expect(changes.map(operation => operation.name).sort()).toEqual(["content.remove", "content.rename", "content.restore", "content.save"])
+    expect(changes.map(operation => operation.name).sort()).toEqual(["content.rebase", "content.remove", "content.rename", "content.restore", "content.revert", "content.save"])
   })
 
   it("passes a null user when the access mode has none", async () => {

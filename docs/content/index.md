@@ -33,7 +33,7 @@ The route stays the same on each host. Some hosts pick a default provider. Other
 - **KV:** Cloudflare defaults to Workers KV, Vercel to Upstash (with credentials), and Deno to Deno KV. Node and Netlify use an existing Postgres Database or fall back to fs-lite. To use Redis or Upstash on Node or Netlify, configure the store or set Upstash credentials.
 - **Database:** Cloudflare defaults to D1 and Node to SQLite. On Node you can configure libSQL or Postgres. On Vercel, Netlify, and Deno, configure hosted libSQL, D1, or Postgres.
 - **Blob:** Cloudflare defaults to R2, Vercel to Vercel Blob, Node to fs, and Netlify to Netlify Blobs. To use S3 on Node or Deno, configure an S3 store. Deno has no built-in Blob provider.
-- **Queue:** Cloudflare defaults to Queues and Vercel to Vercel Queues. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Netlify or Deno.
+- **Queue:** Cloudflare defaults to Queues, Vercel to Vercel Queues, and Netlify to Async Workloads. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Deno.
 
 Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/support-matrix).
 
@@ -41,7 +41,8 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/suppor
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
 - Background work: [Queue](/docs/queue), [Workflow](/docs/workflow), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
-- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress), [Forms](/docs/forms)
+- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress)
+- Product: [Forms](/docs/forms), [Flags](/docs/flags), [Analytics](/docs/analytics)
 - Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
 - Content: [Content](/docs/content), [Source](/docs/source), [CMS](/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
 - Operate: [Env](/docs/env), [Logs](/docs/logs), [Sandbox](/docs/sandbox), [Browser](/docs/browser), [Shell](/docs/shell), [Forge](/docs/forge)

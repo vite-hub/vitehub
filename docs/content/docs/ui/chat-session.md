@@ -36,6 +36,8 @@ const session: ViteHubUISession = {
 <ChatSession :session :status />
 ```
 
+`ChatSession` does not fetch, change, or save the session. Load it in your app, add metadata as needed, and check tenancy and authorization there.
+
 ## Composition
 
 `ChatSession` wraps a [Chat](/docs/ui/chat). Slots other than `header` and `footer` go to it.
@@ -48,16 +50,6 @@ ChatSession (section)
 │       └── MessageParts
 └── footer slot
 ```
-
-## Features
-
-- Renders a `ViteHubUISession` with its title and messages.
-- Leaves loading, saving, and authorization to your app.
-- Takes your own metadata on the session.
-
-## Session Ownership
-
-The component does not fetch, change, or save the session. Load it in your app, add metadata as needed, and check tenancy and authorization there.
 
 ## Header and Footer
 
@@ -114,5 +106,4 @@ interface ViteHubUISession<Message extends UIMessage = UIMessage> {
 
 ## Related
 
-- [Chat](/docs/ui/chat) renders the messages.
-- [Chat app block](/docs/ui/blocks/chat-app) switches between sessions.
+See [Chat](/docs/ui/chat) and [Chat app block](/docs/ui/blocks/chat-app).

@@ -1,18 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createOptionalPackagesPlugin } from "../src/internal/vite-build.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 async function writePackage(rootDir: string, name: string, source: string, metadata: Record<string, unknown> = {}): Promise<void> {
   const directory = join(rootDir, "node_modules", name)
@@ -45,8 +40,7 @@ async function bundleAgentLikeEntry(rootDir: string): Promise<{ loadKV: () => Pr
 
 describe("optional packages in Workflow bundles", () => {
   it("bundles a lazy @vite-hub/kv import that the app did not install, and fails only when it runs", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-optional-kv-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-optional-kv-", tmpdir())
 
     const { loadKV } = await bundleAgentLikeEntry(rootDir)
 
@@ -54,8 +48,7 @@ describe("optional packages in Workflow bundles", () => {
   })
 
   it("bundles a lazy optional peer import that the app did not install, and fails only when it runs", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-optional-peer-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-optional-peer-", tmpdir())
     await writeOptionalPeerLoader(rootDir)
 
     const outfile = await bundleEntry(rootDir, `export { loadClient } from "source-like"\n`)
@@ -65,8 +58,7 @@ describe("optional packages in Workflow bundles", () => {
   })
 
   it("bundles a lazy optional peer import when the app installed the peer", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-installed-peer-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-installed-peer-", tmpdir())
     await writeOptionalPeerLoader(rootDir)
     const peerDirectory = join(rootDir, "node_modules", "mcp-sdk-like")
     await mkdir(join(peerDirectory, "client"), { recursive: true })
@@ -80,8 +72,7 @@ describe("optional packages in Workflow bundles", () => {
   })
 
   it("keeps the build error of an installed optional peer that does not export the subpath", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-peer-without-subpath-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-peer-without-subpath-", tmpdir())
     await writeOptionalPeerLoader(rootDir)
     await writePackage(rootDir, "mcp-sdk-like", `export const root = true\n`)
 
@@ -89,15 +80,13 @@ describe("optional packages in Workflow bundles", () => {
   })
 
   it("still fails the build for a missing package that is not an optional peer", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-missing-package-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-missing-package-", tmpdir())
 
     await expect(bundleEntry(rootDir, `export const load = () => import("not-installed")\n`)).rejects.toThrow(/Could not resolve 'not-installed'/)
   })
 
   it("bundles @vite-hub/kv when the app installed it", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-installed-kv-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-installed-kv-", tmpdir())
     await writePackage(rootDir, "@vite-hub/kv", `export const kv = "installed"\n`)
 
     const { loadKV } = await bundleAgentLikeEntry(rootDir)

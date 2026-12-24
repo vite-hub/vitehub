@@ -1,13 +1,15 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { delimiter, dirname, join } from "node:path"
 import process from "node:process"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { fakeHosts } from "./setup-deploy-helpers.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { hostApi } from "./support/host.ts"
 
+import type { HostApiRoute } from "./support/host.ts"
 import type { SetupDeploymentsOutput, SetupError, SetupLiveStatus, SetupMissing } from "../src/setup/index.ts"
 
 const TOKEN = "test-token-5d1e8b"
@@ -16,38 +18,8 @@ const SITE = "3970e0fe-8564-4903-9a55-c5f8de49fb8b"
 const PROJECT = "prj_12HKQaOmR5t5Uy6vdcQsNIiZgHGB"
 const LIVE_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-interface Route {
-  fixture: string
-  status?: number
-  edit?: (text: string) => string
-}
-
-interface RecordedRequest {
-  method: string
-  url: string
-  authorization: string | undefined
-}
-
-async function fixture(name: string): Promise<string> {
-  return await readFile(join(import.meta.dirname, "fixtures/host-api", name), "utf8")
-}
-
-function hostApi(routes: Record<string, Route>): { fetch: typeof fetch, requests: RecordedRequest[] } {
-  const requests: RecordedRequest[] = []
-  const fakeFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input))
-    const method = init?.method ?? "GET"
-    requests.push({ authorization: new Headers(init?.headers).get("authorization") ?? undefined, method, url: url.href })
-    const route = routes[`${method} ${url.origin}${url.pathname}`]
-    if (!route) throw new Error(`unexpected request ${method} ${url.href}`)
-    const text = await fixture(route.fixture)
-    return new Response(route.edit ? route.edit(text) : text, { headers: { "content-type": "application/json" }, status: route.status ?? 200 })
-  }
-  return { fetch: fakeFetch, requests }
-}
-
 const cloudflareScript = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/my-app`
-function cloudflareRoutes(edit?: (text: string) => string): Record<string, Route> {
+function cloudflareRoutes(edit?: (text: string) => string): Record<string, HostApiRoute> {
   return {
     [`GET ${cloudflareScript}/deployments`]: { fixture: "cloudflare-deployments.json" },
     [`GET ${cloudflareScript}/versions`]: { fixture: "cloudflare-versions.json", ...(edit ? { edit } : {}) },
@@ -57,12 +29,12 @@ function cloudflareRoutes(edit?: (text: string) => string): Record<string, Route
   }
 }
 
-const vercelRoutes: Record<string, Route> = {
+const vercelRoutes: Record<string, HostApiRoute> = {
   "GET https://api.vercel.com/v6/deployments": { fixture: "vercel-deployments.json" },
   [`GET https://api.vercel.com/v9/projects/${PROJECT}`]: { fixture: "vercel-project-targets.json" },
 }
 
-const netlifyRoutes: Record<string, Route> = {
+const netlifyRoutes: Record<string, HostApiRoute> = {
   [`GET https://api.netlify.com/api/v1/sites/${SITE}`]: { fixture: "netlify-site.json" },
   [`GET https://api.netlify.com/api/v1/sites/${SITE}/deploys`]: { fixture: "netlify-deploys.json" },
 }
@@ -92,11 +64,6 @@ function projectFiles(host: Host, linked = true): Record<string, string> {
   }
 }
 
-const gitDirs: string[] = []
-afterEach(async () => {
-  await Promise.all(gitDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 const gitEnv = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C", PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter) }
 
 function git(root: string, args: string[]): string {
@@ -104,12 +71,8 @@ function git(root: string, args: string[]): string {
 }
 
 async function gitProject(host: Host, commits: number): Promise<{ root: string, shas: string[] }> {
-  const root = await mkdtemp(join(process.platform === "linux" ? "/dev/shm" : (process.env.TMPDIR ?? "/tmp"), "vitehub-deployments-"))
-  gitDirs.push(root)
-  for (const [file, content] of Object.entries(projectFiles(host))) {
-    await mkdir(dirname(join(root, file)), { recursive: true })
-    await writeFile(join(root, file), content)
-  }
+  const baseDir = process.platform === "linux" ? "/dev/shm" : (process.env.TMPDIR ?? "/tmp")
+  const root = await createProject(projectFiles(host), "vitehub-deployments-", baseDir)
   git(root, ["init", "-q", "-b", "main"])
   const shas: string[] = []
   for (let index = 0; index < commits; index++) {
@@ -422,7 +385,7 @@ describe("vitehub status live", () => {
       const recent = Array.from({ length: 10 }, (_, index) => ({ ...items[0], id: `preview-${index}`, uid: `preview-${index}` }))
       return JSON.stringify(host === "vercel" ? { ...value, deployments: recent } : recent)
     }
-    const routes: Record<string, Route> = host === "cloudflare" ? {
+    const routes: Record<string, HostApiRoute> = host === "cloudflare" ? {
       ...cloudflareRoutes(previews),
       [`GET ${cloudflareScript}/versions/bcf48806-b317-4351-9ee7-36e7d557d4de`]: { edit: text => JSON.stringify({ result: JSON.parse(text).result.items[1], success: true }), fixture: "cloudflare-versions.json" },
     } : host === "vercel" ? {
@@ -466,7 +429,7 @@ describe("vitehub status live", () => {
 
   it.each(["cloudflare", "vercel", "netlify"] as const)("reports no live deployment only when %s has no production pointer", async (host) => {
     const root = await createProject(projectFiles(host))
-    const routes: Record<string, Route> = host === "cloudflare" ? {
+    const routes: Record<string, HostApiRoute> = host === "cloudflare" ? {
       ...cloudflareRoutes(),
       [`GET ${cloudflareScript}/deployments`]: { edit: () => JSON.stringify({ result: { deployments: [] }, success: true }), fixture: "cloudflare-deployments.json" },
     } : host === "vercel" ? {
@@ -493,19 +456,17 @@ describe("vitehub status live", () => {
     const root = await createProject(projectFiles("cloudflare"))
     let release!: (result: { exitCode: number, stdout: string }) => void
     const pending = new Promise<{ exitCode: number, stdout: string }>((resolve) => { release = resolve })
-    const started = Date.now()
-    try {
-      const result = await Promise.race([
-        runSetup<SetupLiveStatus>(["status", "--json"], root, {}, { runHostCli: async () => await pending }),
-        new Promise<never>((_resolve, reject) => { setTimeout(() => reject(new Error("status exceeded its host budget")), 7_000).unref() }),
-      ])
-      expect(result.exitCode).toBe(0)
-      expect(result.json).toMatchObject({ live: null, liveReason: "timeout" })
-      expect(Date.now() - started).toBeLessThan(6_000)
-    }
-    finally {
+    onTestFinished(() => {
       release({ exitCode: 1, stdout: "" })
-    }
+    })
+    const started = Date.now()
+    const result = await Promise.race([
+      runSetup<SetupLiveStatus>(["status", "--json"], root, {}, { runHostCli: async () => await pending }),
+      new Promise<never>((_resolve, reject) => { setTimeout(() => reject(new Error("status exceeded its host budget")), 7_000).unref() }),
+    ])
+    expect(result.exitCode).toBe(0)
+    expect(result.json).toMatchObject({ live: null, liveReason: "timeout" })
+    expect(Date.now() - started).toBeLessThan(6_000)
   }, 10_000)
 
   it("shares the host budget between credential discovery and deployment requests", async () => {

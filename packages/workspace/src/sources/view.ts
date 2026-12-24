@@ -212,14 +212,14 @@ async function waitForMaterialization<T>(pending: Promise<T>, signal?: AbortSign
   }
 }
 
-export function createWorkspaceSourceView(definition: WorkspaceDefinition, store: WorkspaceStore, options: { reuseStartupSnapshots?: boolean } = {}): WorkspaceSourceView {
+export function createWorkspaceSourceView(definition: WorkspaceDefinition, store: WorkspaceStore, options: { reuseStartupSnapshots?: boolean, partition?: string } = {}): WorkspaceSourceView {
   const sourceContext = createSourceContext(definition, undefined, store)
   const allSources = normalizeWorkspaceSources(definition.sources)
   const mountSources = allSources.filter(source => source.materialize === "lazy" || source.materialize === "startup")
   const sources = mountSources.filter(source => !source.requestOnly)
   const syncSources = allSources.filter(source => source.sync)
   const descriptorSources = allSources.filter(source => source.requestDescriptor)
-  const writePolicy = createWorkspaceWritePolicy(definition)
+  const writePolicy = createWorkspaceWritePolicy(definition, options.partition)
   const prepareBySource = new Map<string, Promise<void>>()
   const priorPathsBySource = new Map<string, Promise<string[]>>()
   let removedSourceReconciliation: Promise<void> | undefined

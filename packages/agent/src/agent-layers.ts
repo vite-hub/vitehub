@@ -1,6 +1,6 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { discoveredAgentName, discoveredAgentWorkspace } from "./internal/discovered-agent-name.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { declaredAgentWorkspace, registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
@@ -238,6 +238,7 @@ function mergeRecord(parent: Record<string, unknown>, child: Record<string, unkn
     if (key === "__proto__" || key === "constructor" || key === "prototype") continue
     merged[key] = merge(parent[key], value, path ? `${path}.${key}` : key)
   }
+  for (const key of Object.getOwnPropertySymbols(child)) Reflect.set(merged, key, Reflect.get(child, key))
   return merged
 }
 

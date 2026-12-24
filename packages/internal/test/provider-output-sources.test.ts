@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, realpathSync, rmSync } from "node:fs"
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { tmpdir } from "node:os"
 import { dirname, join, relative, sep } from "node:path"
 
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 
+import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
 
@@ -15,11 +15,13 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, existsSync: vi.fn(actual.existsSync) }
 })
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
+async function retainSources(rootDir: string, paths: string[], kind = "workflow") {
+  return await retainProviderOutputSources({
+    artifactDir: join(rootDir, ".vitehub", `${kind}-generations`, "one", "sources"),
+    paths,
+    roots: [rootDir],
+  })
+}
 
 it("rewrites JSON-escaped paths when publishing retained Provider Output sources", () => {
   const retainedSourcesDir = String.raw`C:\project\.vitehub\agent-generations\test\sources`
@@ -58,8 +60,7 @@ it("rewrites relative imports when publishing retained Provider Output sources",
 })
 
 it("copies published sources into deployment artifacts and rewrites their runtime path", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-deployed-provider-sources-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-deployed-provider-sources-")
   const publishedSourcesDir = join(rootDir, ".vitehub", "workflow", "sources")
   const deployedSourcesDir = join(rootDir, ".vercel", "output", "functions", "__server.func", ".vitehub", "workflow", "sources")
   const bundleFile = join(rootDir, ".vercel", "output", "functions", "__server.func", "index.mjs")
@@ -84,8 +85,7 @@ it("copies published sources into deployment artifacts and rewrites their runtim
 })
 
 it.each(["json", "single", "template", "file-url"] as const)("publishes Workspace paths containing spaces (%s)", async (form) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-spaced-provider-sources-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-spaced-provider-sources-")
   const publishedSourcesDir = join(rootDir, "sources")
   const workspaceDir = join(publishedSourcesDir, "0", "My App", "My Workspace")
   const deployedSourcesDir = join(rootDir, "deployed")
@@ -112,24 +112,23 @@ it.each(["json", "single", "template", "file-url"] as const)("publishes Workspac
 })
 
 it("copies only the published sources that deployment files name, without dotenv files", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-deployed-provider-source-files-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-deployed-provider-source-files-")
   const publishedSourcesDir = join(rootDir, ".vitehub", "workflow", "sources")
   const appDir = join(publishedSourcesDir, "0", "app")
   const workspaceDir = join(appDir, "server", "agents", "review", "workspace")
   const deployedSourcesDir = join(rootDir, "deployment", ".vitehub", "workflow", "sources")
   const bundleFile = join(rootDir, "deployment", "index.mjs")
   const fileUrlBundleFile = join(rootDir, "deployment", "worker.mjs")
-  await Promise.all([mkdir(workspaceDir, { recursive: true }), mkdir(join(appDir, "notes"), { recursive: true }), mkdir(dirname(bundleFile), { recursive: true })])
-  await Promise.all([
-    writeFile(join(appDir, ".env"), "APP_SECRET=fake-test-value\n"),
-    writeFile(join(appDir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n"),
-    writeFile(join(appDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n"),
-    writeFile(join(appDir, "notes", "private.txt"), "not part of the app\n"),
-    writeFile(join(appDir, "server", "agents", "review", "agent.ts"), "export default {}\n"),
-    writeFile(join(workspaceDir, "context.md"), "deployed\n"),
-    writeFile(join(workspaceDir, ".env"), "WORKSPACE_SECRET=fake-test-value\n"),
-    writeFile(join(appDir, "template.md"), "template\n"),
+  await Promise.all([mkdir(join(appDir, "notes"), { recursive: true }), mkdir(dirname(bundleFile), { recursive: true })])
+  await writeFiles([
+    [join(appDir, ".env"), "APP_SECRET=fake-test-value\n"],
+    [join(appDir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n"],
+    [join(appDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n"],
+    [join(appDir, "notes", "private.txt"), "not part of the app\n"],
+    [join(appDir, "server", "agents", "review", "agent.ts"), "export default {}\n"],
+    [join(workspaceDir, "context.md"), "deployed\n"],
+    [join(workspaceDir, ".env"), "WORKSPACE_SECRET=fake-test-value\n"],
+    [join(appDir, "template.md"), "template\n"],
   ])
   await writeFile(bundleFile, [
     `const sourceRootDir = ${JSON.stringify(workspaceDir)}`,
@@ -176,18 +175,16 @@ it("copies only the published sources that deployment files name, without dotenv
 })
 
 it("leaves local secret files out of the retained source snapshot", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-retained-provider-dotenv-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-retained-provider-dotenv-")
   const entry = join(rootDir, "server", "entry.mjs")
-  await mkdir(dirname(entry), { recursive: true })
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export const value = "retained"\n'),
-    writeFile(join(rootDir, ".env"), "APP_SECRET=fake-test-value\n"),
-    writeFile(join(rootDir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n"),
-    writeFile(join(rootDir, ".dev.vars"), "WRANGLER_SECRET=fake-test-value\n"),
-    writeFile(join(rootDir, "server", ".env.production"), "SERVER_SECRET=fake-test-value\n"),
-    writeFile(join(rootDir, ".npmrc"), "//registry.example.test/:_authToken=fake-test-value\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export const value = "retained"\n'],
+    [join(rootDir, ".env"), "APP_SECRET=fake-test-value\n"],
+    [join(rootDir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n"],
+    [join(rootDir, ".dev.vars"), "WRANGLER_SECRET=fake-test-value\n"],
+    [join(rootDir, "server", ".env.production"), "SERVER_SECRET=fake-test-value\n"],
+    [join(rootDir, ".npmrc"), "//registry.example.test/:_authToken=fake-test-value\n"],
   ])
   const artifactDir = join(rootDir, ".vitehub", "workflow", "sources")
 
@@ -200,8 +197,7 @@ it("leaves local secret files out of the retained source snapshot", async () => 
 })
 
 it("rebases published dependency links before retained generation cleanup", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-published-provider-links-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-published-provider-links-")
   const retainedSourcesDir = join(rootDir, "agent-generations", "one", "sources")
   const retainedPackageDir = join(retainedSourcesDir, "0", "packages", "fixture")
   const retainedLink = join(retainedSourcesDir, "0", "node_modules", "fixture")
@@ -226,8 +222,7 @@ it("rebases published dependency links before retained generation cleanup", asyn
 })
 
 it("leaves unrelated dangling links unchanged while publishing retained sources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-published-provider-dangling-links-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-published-provider-dangling-links-")
   const retainedSourcesDir = join(rootDir, "agent-generations", "one", "sources")
   const retainedLink = join(retainedSourcesDir, "0", "workspace", "optional")
   const stagedSourcesDir = join(rootDir, "agent.next", "sources")
@@ -241,8 +236,7 @@ it("leaves unrelated dangling links unchanged while publishing retained sources"
 })
 
 it("publishes absolute links into captured source trees without live checkout references", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-absolute-source-link-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-absolute-source-link-")
   const workspaceDir = join(rootDir, "server", "agents", "support", "workspace")
   const target = join(workspaceDir, "context.md")
   const link = join(workspaceDir, "linked.md")
@@ -309,20 +303,18 @@ it("preserves the first alias when absolute keys share a retained path", () => {
 })
 
 it.each([false, true])("retains project alias targets and reads dependency alias targets in place (nested manifests: %s)", async (nestedManifests) => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-dependency-alias-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-dependency-alias-")
   const rootDir = join(workspace, "app")
   const generated = join(rootDir, ".vitehub", "agent", "registry.mjs")
   const installed = join(rootDir, "node_modules", ".pnpm", "@vite-hub+agent@1.0.0", "node_modules", "@vite-hub", "agent", "dist", "index.js")
   const linked = join(workspace, "packages", "vite-hub", "dist", "runtime.js")
-  await Promise.all([dirname(generated), dirname(installed), dirname(linked)].map(directory => mkdir(directory, { recursive: true })))
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"name":"app"}\n'),
-    writeFile(generated, 'export const registry = "generated"\n'),
-    writeFile(join(installed, "../../package.json"), '{"name":"@vite-hub/agent"}\n'),
-    writeFile(installed, 'export const agent = "installed"\n'),
-    writeFile(join(linked, "../../package.json"), '{"name":"vite-hub"}\n'),
-    writeFile(linked, 'export const runtime = "linked"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"name":"app"}\n'],
+    [generated, 'export const registry = "generated"\n'],
+    [join(installed, "../../package.json"), '{"name":"@vite-hub/agent"}\n'],
+    [installed, 'export const agent = "installed"\n'],
+    [join(linked, "../../package.json"), '{"name":"vite-hub"}\n'],
+    [linked, 'export const runtime = "linked"\n'],
   ])
   if (nestedManifests) {
     await Promise.all([generated, installed, linked].map(path => writeFile(join(dirname(path), "package.json"), '{"type":"module"}\n')))
@@ -349,75 +341,61 @@ it.each([false, true])("retains project alias targets and reads dependency alias
 })
 
 it("retains a generation's source-root layout and generated dependencies", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-sources-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-sources-")
   const handler = join(rootDir, "server", "agents", "support.ts")
   const shared = join(rootDir, "server", "shared.ts")
   const schema = join(rootDir, ".vitehub", "database", "schema.ts")
   await Promise.all([mkdir(join(rootDir, "server", "agents"), { recursive: true }), mkdir(join(rootDir, ".vitehub", "database"), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(handler, 'export { value } from "../shared"\n'),
-    writeFile(shared, 'export const value = "old"\n'),
-    writeFile(schema, 'export const schema = "old"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [handler, 'export { value } from "../shared"\n'],
+    [shared, 'export const value = "old"\n'],
+    [schema, 'export const schema = "old"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler, schema],
-    roots: [rootDir],
-  })
-  await Promise.all([writeFile(shared, 'export const value = "new"\n'), writeFile(schema, 'export const schema = "new"\n')])
+  const retained = await retainSources(rootDir, [handler, schema], "agent")
+  await writeFiles([
+    [shared, 'export const value = "new"\n'],
+    [schema, 'export const schema = "new"\n'],
+  ])
 
   await expect(readFile(join(dirname(dirname(retained.resolve(handler))), "shared.ts"), "utf8")).resolves.toContain("old")
   await expect(readFile(retained.resolve(schema), "utf8")).resolves.toContain("old")
 })
 
 it("excludes transient Drizzle generation directories from retained workspaces", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-transient-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-transient-")
   const rootDir = join(workspace, "app")
   const handler = join(rootDir, "server.ts")
   const transientFile = join(workspace, "packages", "database", "test", ".drizzle-generate-one", "migration.sql")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(transientFile), { recursive: true })])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(handler, "export default {}\n"),
-    writeFile(transientFile, "select 1;\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{}\n"],
+    [handler, "export default {}\n"],
+    [transientFile, "select 1;\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
 
   await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("export default")
   await expect(readFile(join(dirname(dirname(retained.resolve(handler))), "packages", "database", "test", ".drizzle-generate-one", "migration.sql"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("excludes nested generated output directories from retained workspaces", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-output-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-nested-output-")
   const rootDir = join(workspace, "app")
   const handler = join(rootDir, "server.ts")
   const generatedTest = join(workspace, "packages", "workflow", "examples", "vite", ".vitehub", "workflow", "sources", "test.ts")
   const temporaryTest = join(workspace, "playground", "vite", ".vitest-tmp", "project", "test.ts")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(generatedTest), { recursive: true }), mkdir(dirname(temporaryTest), { recursive: true })])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(handler, "export default {}\n"),
-    writeFile(generatedTest, "throw new Error('generated test must not be retained')\n"),
-    writeFile(temporaryTest, "throw new Error('temporary test must not be retained')\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{}\n"],
+    [handler, "export default {}\n"],
+    [generatedTest, "throw new Error('generated test must not be retained')\n"],
+    [temporaryTest, "throw new Error('temporary test must not be retained')\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   const retainedWorkspace = dirname(dirname(retained.resolve(handler)))
 
   await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("export default")
@@ -426,8 +404,7 @@ it("excludes nested generated output directories from retained workspaces", asyn
 })
 
 it("retains only the monorepo packages that an app references, without generated folders at any depth", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-monorepo-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-monorepo-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "workflow.mjs")
   const appOutput = join(rootDir, "server", "assets", "dist", "stale.mjs")
@@ -455,11 +432,7 @@ it("retains only the monorepo packages that an app references, without generated
     writeFile(unrelated, "throw new Error('unreferenced package must not be retained')\n"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   const retainedWorkspace = join(retained.resolve(rootDir), "..", "..")
   const retainedPath = (file: string) => join(retainedWorkspace, relative(workspace, file))
 
@@ -473,8 +446,7 @@ it("retains only the monorepo packages that an app references, without generated
 })
 
 it("retains only the published files of a referenced monorepo package with a files list", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-published-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-published-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "workflow.mjs")
   const kitDir = join(workspace, "packages", "kit")
@@ -482,24 +454,19 @@ it("retains only the published files of a referenced monorepo package with a fil
   const kitChunk = join(kitDir, "dist", "chunks", "greeting.mjs")
   const kitSource = join(kitDir, "src", "index.ts")
   const kitFixture = join(kitDir, "test", ".content-cms-1", "server", "content.ts")
-  await Promise.all([handler, kitChunk, kitSource, kitFixture].map(file => mkdir(dirname(file), { recursive: true })))
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{\"name\":\"web\",\"type\":\"module\"}\n"),
-    writeFile(join(kitDir, "package.json"), "{\"name\":\"kit\",\"type\":\"module\",\"files\":[\"dist\"]}\n"),
-    writeFile(join(kitDir, "README.md"), "# kit\n"),
-    writeFile(handler, 'export { greeting } from "../../../packages/kit/dist/index.mjs"\n'),
-    writeFile(kitBuild, 'export { greeting } from "./chunks/greeting.mjs"\n'),
-    writeFile(kitChunk, 'export const greeting = "hello"\n'),
-    writeFile(kitSource, "throw new Error('package source must not be retained')\n"),
-    writeFile(kitFixture, "throw new Error('package test fixture must not be retained')\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{\"name\":\"web\",\"type\":\"module\"}\n"],
+    [join(kitDir, "package.json"), "{\"name\":\"kit\",\"type\":\"module\",\"files\":[\"dist\"]}\n"],
+    [join(kitDir, "README.md"), "# kit\n"],
+    [handler, 'export { greeting } from "../../../packages/kit/dist/index.mjs"\n'],
+    [kitBuild, 'export { greeting } from "./chunks/greeting.mjs"\n'],
+    [kitChunk, 'export const greeting = "hello"\n'],
+    [kitSource, "throw new Error('package source must not be retained')\n"],
+    [kitFixture, "throw new Error('package test fixture must not be retained')\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   const retainedWorkspace = join(retained.resolve(rootDir), "..", "..")
   const retainedPath = (file: string) => join(retainedWorkspace, relative(workspace, file))
 
@@ -512,8 +479,7 @@ it("retains only the published files of a referenced monorepo package with a fil
 })
 
 it("keeps sibling sources when an enumerated directory vanishes before copying", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-vanished-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-vanished-")
   const vanished = join(rootDir, "vanished")
   const handler = join(rootDir, "handler.mjs")
   await mkdir(vanished)
@@ -544,35 +510,24 @@ it("keeps sibling sources when an enumerated directory vanishes before copying",
 })
 
 it("retains configured roots beneath nested generated output directories", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-root-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-nested-root-")
   const rootDir = join(workspace, ".vitest-tmp", "project")
   const handler = join(rootDir, "server", "workflows", "support.ts")
   const shared = join(rootDir, "server", "shared.ts")
   const nestedGenerated = join(rootDir, ".vitehub", "workflow", "sources", "stale.ts")
   const nestedTemporary = join(rootDir, ".vitest-tmp", "stale.ts")
   const unrelated = join(workspace, "packages", "workflow", ".vitehub", "workflow", "sources", "test.ts")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(dirname(nestedGenerated), { recursive: true }),
-    mkdir(dirname(nestedTemporary), { recursive: true }),
-    mkdir(dirname(unrelated), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(handler, 'export { value } from "../../shared"\n'),
-    writeFile(shared, 'export const value = "retained"\n'),
-    writeFile(nestedGenerated, "throw new Error('generated descendant must not be retained')\n"),
-    writeFile(nestedTemporary, "throw new Error('temporary descendant must not be retained')\n"),
-    writeFile(unrelated, "throw new Error('generated test must not be retained')\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{}\n"],
+    [handler, 'export { value } from "../../shared"\n'],
+    [shared, 'export const value = "retained"\n'],
+    [nestedGenerated, "throw new Error('generated descendant must not be retained')\n"],
+    [nestedTemporary, "throw new Error('temporary descendant must not be retained')\n"],
+    [unrelated, "throw new Error('generated test must not be retained')\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   const retainedWorkspace = join(retained.resolve(rootDir), "..", "..")
 
   await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("../../shared")
@@ -583,8 +538,7 @@ it("retains configured roots beneath nested generated output directories", async
 })
 
 it("retains sibling dependencies for configured roots beneath ignored directories", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-ignored-root-sibling-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-ignored-root-sibling-")
   const rootDir = join(workspace, ".vitest-tmp", "project", "vite")
   const handler = join(rootDir, "server", "workflows", "support.ts")
   const shared = join(workspace, ".vitest-tmp", "project", "_shared", "support.ts")
@@ -606,11 +560,7 @@ it("retains sibling dependencies for configured roots beneath ignored directorie
     writeFile(nestedGenerated, "throw new Error('generated descendant must not be retained')\n"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(readFile(retained.resolve(shared), "utf8")).resolves.toContain("retained")
   await expect(readFile(retained.resolve(siblingGenerated), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -619,8 +569,7 @@ it("retains sibling dependencies for configured roots beneath ignored directorie
 })
 
 it("excludes ignored output directories beneath a configured closure root", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-standalone-root-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-standalone-root-")
   const handler = join(rootDir, "server", "workflow.ts")
   const ignoredFiles = [
     join(rootDir, ".git", "config"),
@@ -639,36 +588,26 @@ it("excludes ignored output directories beneath a configured closure root", asyn
     ...ignoredFiles.map(file => writeFile(file, "stale\n")),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("export default")
   await Promise.all(ignoredFiles.map(file => expect(readFile(retained.resolve(file), "utf8")).rejects.toMatchObject({ code: "ENOENT" })))
 })
 
 it("retains Nuxt build tsconfigs without retaining other generated output", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-nuxt-tsconfig-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-nuxt-tsconfig-")
   const handler = join(rootDir, "server", "workflow.ts")
   const tsconfig = join(rootDir, ".nuxt", "tsconfig.app.json")
   const manifest = join(rootDir, ".nuxt", "manifest.json")
   const requestedAliasTarget = join(rootDir, ".nuxt", "dist", "server.mjs")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(requestedAliasTarget), { recursive: true })])
-  await Promise.all([
-    writeFile(handler, "export default {}\n"),
-    writeFile(tsconfig, "{}\n"),
-    writeFile(manifest, "{}\n"),
-    writeFile(requestedAliasTarget, "export const generated = true\n"),
+  await writeFiles([
+    [handler, "export default {}\n"],
+    [tsconfig, "{}\n"],
+    [manifest, "{}\n"],
+    [requestedAliasTarget, "export const generated = true\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [rootDir, handler, requestedAliasTarget],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [rootDir, handler, requestedAliasTarget])
 
   await expect(readFile(retained.resolve(tsconfig), "utf8")).resolves.toBe("{}\n")
   await expect(readFile(retained.resolve(manifest), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -676,23 +615,21 @@ it("retains Nuxt build tsconfigs without retaining other generated output", asyn
 })
 
 it("does not copy earlier generations when a requested directory contains the app output", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-requested-app-dir-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-requested-app-dir-")
   const appDir = join(workspace, "apps", "web")
   const srcDir = join(appDir, "app")
   const handler = join(appDir, "server", "workflow.ts")
   const published = join(appDir, ".vitehub", "schedule", "sources", "0", "server", "workflow.ts")
   const earlier = join(appDir, ".vitehub", "schedule-generations", "earlier", "sources", "0", "server", "workflow.ts")
   const output = join(appDir, ".output", "server", "index.mjs")
-  await Promise.all([srcDir, dirname(handler), dirname(published), dirname(earlier), dirname(output)].map(directory => mkdir(directory, { recursive: true })))
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"),
-    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
-    writeFile(handler, "export const value = \"retained\"\n"),
-    writeFile(published, "export const value = \"published\"\n"),
-    writeFile(earlier, "export const value = \"earlier\"\n"),
-    writeFile(output, "export default {}\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"],
+    [join(appDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [join(srcDir, "app.vue"), "<template><div /></template>\n"],
+    [handler, "export const value = \"retained\"\n"],
+    [published, "export const value = \"published\"\n"],
+    [earlier, "export const value = \"earlier\"\n"],
+    [output, "export default {}\n"],
   ])
 
   const artifactDir = join(appDir, ".vitehub", "schedule-generations", "next", "sources")
@@ -704,20 +641,18 @@ it("does not copy earlier generations when a requested directory contains the ap
 })
 
 it("retains the tsconfig project references of a Nuxt app outside its source root", async () => {
-  const appDir = await mkdtemp(join(tmpdir(), "vitehub-provider-tsconfig-references-"))
-  tempDirs.push(appDir)
+  const appDir = await createTempDir("vitehub-provider-tsconfig-references-")
   const srcDir = join(appDir, "app")
   const handler = join(appDir, "server", "workflow.ts")
   const appTsconfig = join(appDir, ".nuxt", "tsconfig.app.json")
   const serverTsconfig = join(appDir, ".nuxt", "tsconfig.server.json")
-  await Promise.all([mkdir(srcDir, { recursive: true }), mkdir(dirname(handler), { recursive: true }), mkdir(dirname(appTsconfig), { recursive: true })])
-  await Promise.all([
-    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] })),
-    writeFile(appTsconfig, "{}\n"),
-    writeFile(serverTsconfig, "{}\n"),
-    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
-    writeFile(handler, "export const value: string = \"retained\"\n"),
+  await writeFiles([
+    [join(appDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] })],
+    [appTsconfig, "{}\n"],
+    [serverTsconfig, "{}\n"],
+    [join(srcDir, "app.vue"), "<template><div /></template>\n"],
+    [handler, "export const value: string = \"retained\"\n"],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -734,8 +669,7 @@ it("retains the tsconfig project references of a Nuxt app outside its source roo
 })
 
 it("resolves tsconfig project references relative to the config and reads a directory as its tsconfig.json", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-tsconfig-project-paths-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-tsconfig-project-paths-")
   const appDir = join(workspace, "app")
   const srcDir = join(appDir, "app")
   const handler = join(appDir, "server", "workflow.ts")
@@ -743,16 +677,15 @@ it("resolves tsconfig project references relative to the config and reads a dire
   const sharedConfig = join(workspace, "shared", "tsconfig.json")
   const sharedFile = join(workspace, "shared", "unrelated.txt")
   const base = join(workspace, "config", "base.json")
-  await Promise.all([srcDir, dirname(handler), dirname(custom), dirname(sharedConfig), dirname(base)].map(directory => mkdir(directory, { recursive: true })))
-  await Promise.all([
-    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "shared/custom.json" }, { path: "../shared" }] })),
-    writeFile(custom, "{}\n"),
-    writeFile(sharedConfig, JSON.stringify({ extends: "../config/base.json" })),
-    writeFile(sharedFile, "not a config\n"),
-    writeFile(base, "{}\n"),
-    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
-    writeFile(handler, "export const value: string = \"retained\"\n"),
+  await writeFiles([
+    [join(appDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "shared/custom.json" }, { path: "../shared" }] })],
+    [custom, "{}\n"],
+    [sharedConfig, JSON.stringify({ extends: "../config/base.json" })],
+    [sharedFile, "not a config\n"],
+    [base, "{}\n"],
+    [join(srcDir, "app.vue"), "<template><div /></template>\n"],
+    [handler, "export const value: string = \"retained\"\n"],
   ])
 
   const artifactDir = join(appDir, ".vitehub", "workflow-generations", "one", "sources")
@@ -769,84 +702,62 @@ it("resolves tsconfig project references relative to the config and reads a dire
 })
 
 it.each([{}, { files: ["dist"] }])("relinks nested workspace dependency trees (publish options: %j)", async (publishOptions) => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-dependencies-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-nested-dependencies-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "workflow.mjs")
   const nestedPackage = join(workspace, "packages", "docs")
   const nestedEntry = join(nestedPackage, "src", "index.mjs")
   const nestedDependencyRoot = join(nestedPackage, "node_modules", "fixture-dependency")
   const nestedDependency = join(nestedDependencyRoot, "index.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(dirname(nestedDependency), { recursive: true }),
-    mkdir(dirname(nestedEntry), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(join(nestedPackage, "package.json"), JSON.stringify({ type: "module", ...publishOptions })),
-    writeFile(join(nestedDependencyRoot, "package.json"), "{\"exports\":\"./index.mjs\",\"type\":\"module\"}\n"),
-    writeFile(handler, 'export { value } from "../../../packages/docs/src/index.mjs"\n'),
-    writeFile(nestedEntry, 'export { value } from "fixture-dependency"\n'),
-    writeFile(nestedDependency, 'export const value = "nested dependency"\n'),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [join(nestedPackage, "package.json"), JSON.stringify({ type: "module", ...publishOptions })],
+    [join(nestedDependencyRoot, "package.json"), "{\"exports\":\"./index.mjs\",\"type\":\"module\"}\n"],
+    [handler, 'export { value } from "../../../packages/docs/src/index.mjs"\n'],
+    [nestedEntry, 'export { value } from "fixture-dependency"\n'],
+    [nestedDependency, 'export const value = "nested dependency"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ value: "nested dependency" })
   expect((await lstat(retained.resolve(nestedDependencyRoot))).isSymbolicLink()).toBe(true)
 })
 
 it("retains relative dependencies beside a requested output entry", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-requested-output-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-requested-output-")
   const entry = join(rootDir, "dist", "index.js")
   const chunk = join(rootDir, "dist", "chunk.js")
   const unrelatedOutput = join(rootDir, ".output", "server", "index.mjs")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dirname(unrelatedOutput), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "./chunk.js"\n'),
-    writeFile(chunk, 'export const value = "retained"\n'),
-    writeFile(unrelatedOutput, "export default {}\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "./chunk.js"\n'],
+    [chunk, 'export const value = "retained"\n'],
+    [unrelatedOutput, "export default {}\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
   await expect(readFile(retained.resolve(unrelatedOutput), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("scopes markerless generated inputs to their provider output", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-markerless-output-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-markerless-output-")
   const entry = join(rootDir, ".vitehub", "database", "schema", "default.ts")
   const chunk = join(rootDir, ".vitehub", "database", "schema", "chunk.ts")
   const unrelatedWorkflow = join(rootDir, ".vitehub", "workflow", "sources", "stale.ts")
   const unrelatedData = join(rootDir, ".vitehub", "data", "database", "sqlite.db")
-  await Promise.all([entry, chunk, unrelatedWorkflow, unrelatedData].map(file => mkdir(dirname(file), { recursive: true })))
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(entry, 'export { value } from "./chunk"\n'),
-    writeFile(chunk, 'export const value = "retained"\n'),
-    writeFile(unrelatedWorkflow, "throw new Error('unrelated output must not be retained')\n"),
-    writeFile(unrelatedData, "local data must not be retained\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [entry, 'export { value } from "./chunk"\n'],
+    [chunk, 'export const value = "retained"\n'],
+    [unrelatedWorkflow, "throw new Error('unrelated output must not be retained')\n"],
+    [unrelatedData, "local data must not be retained\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "database-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry], "database")
 
   await expect(readFile(retained.resolve(entry), "utf8")).resolves.toContain("./chunk")
   await expect(readFile(retained.resolve(chunk), "utf8")).resolves.toContain("retained")
@@ -855,68 +766,50 @@ it("scopes markerless generated inputs to their provider output", async () => {
 })
 
 it("preserves aliases that import above a directory named sources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-custom-alias-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-custom-alias-")
   const entry = join(rootDir, ".vitehub", "custom", "sources", "entry.mjs")
   const shared = join(rootDir, ".vitehub", "custom", "shared.mjs")
   const unrelated = join(rootDir, ".vitehub", "workflow", "sources", "stale.mjs")
-  await Promise.all([entry, shared, unrelated].map(file => mkdir(dirname(file), { recursive: true })))
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "../shared.mjs"\n'),
-    writeFile(shared, 'export const value = "retained"\n'),
-    writeFile(unrelated, "throw new Error('unrelated output must not be retained')\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "../shared.mjs"\n'],
+    [shared, 'export const value = "retained"\n'],
+    [unrelated, "throw new Error('unrelated output must not be retained')\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
   await expect(readFile(retained.resolve(unrelated), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("retains explicitly requested sources in transient Drizzle generation directories", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-requested-transient-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-requested-transient-")
   const requestedFile = join(rootDir, ".drizzle-generate-one", "runtime.mjs")
-  await mkdir(dirname(requestedFile), { recursive: true })
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(requestedFile, 'export const generation = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [requestedFile, 'export const generation = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "database-generations", "one", "sources"),
-    paths: [requestedFile],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [requestedFile], "database")
 
   await expect(readFile(retained.resolve(requestedFile), "utf8")).resolves.toContain("retained")
 })
 
 it("retains an aliased package with its relative import base", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-alias-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-alias-")
   const rootDir = join(workspace, "app")
   const packageDir = join(workspace, "email")
   const alias = join(packageDir, "src", "definition.ts")
   const config = join(packageDir, "src", "config.ts")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(alias), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), "{}\n"),
-    writeFile(alias, 'export { value } from "./config"\n'),
-    writeFile(config, 'export const value = "old"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), "{}\n"],
+    [alias, 'export { value } from "./config"\n'],
+    [config, 'export const value = "old"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "schedule-generations", "one", "sources"),
-    paths: [alias],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [alias], "schedule")
   await writeFile(config, 'export const value = "new"\n')
 
   await expect(readFile(join(dirname(retained.resolve(alias)), "config.ts"), "utf8")).resolves.toContain("old")
@@ -928,8 +821,7 @@ it("bounds provider staging while retaining temporary-root package metadata", as
     TMP: process.env.TMP,
     TMPDIR: process.env.TMPDIR,
   }
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-staging-boundary-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-staging-boundary-")
   try {
     process.env.TEMP = workspace
     process.env.TMP = workspace
@@ -938,19 +830,14 @@ it("bounds provider staging while retaining temporary-root package metadata", as
     const handler = join(rootDir, "server", "agent.ts")
     const policy = join(workspace, "shared", "policy.js")
     const unrelated = join(workspace, "unrelated.txt")
-    await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(policy), { recursive: true })])
-    await Promise.all([
-      writeFile(join(workspace, "package.json"), '{"private":true,"type":"commonjs"}\n'),
-      writeFile(handler, "export default {}\n"),
-      writeFile(policy, 'module.exports = "retained policy"\n'),
-      writeFile(unrelated, "not retained\n"),
+    await writeFiles([
+      [join(workspace, "package.json"), '{"private":true,"type":"commonjs"}\n'],
+      [handler, "export default {}\n"],
+      [policy, 'module.exports = "retained policy"\n'],
+      [unrelated, "not retained\n"],
     ])
 
-    const retained = await retainProviderOutputSources({
-      artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-      paths: [handler, policy],
-      roots: [rootDir],
-    })
+    const retained = await retainSources(rootDir, [handler, policy], "agent")
     await writeFile(join(workspace, "package.json"), '{"private":true,"type":"module"}\n')
 
     await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("export default")
@@ -970,70 +857,56 @@ it("bounds provider staging while retaining temporary-root package metadata", as
 })
 
 it("retains package siblings imported by an aliased output entry", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-package-output-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-package-output-")
   const rootDir = join(workspace, "app")
   const packageDir = join(workspace, "package")
   const entry = join(packageDir, "dist", "index.js")
   const asset = join(packageDir, "assets", "value.js")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(entry), { recursive: true }), mkdir(dirname(asset), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "../assets/value.js"\n'),
-    writeFile(asset, 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "../assets/value.js"\n'],
+    [asset, 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("retains sibling chunks behind an installed package alias", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-package-chunk-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-package-chunk-")
   const rootDir = join(workspace, "app")
   const packageDir = join(rootDir, "node_modules", "fixture-package")
   const entry = join(packageDir, "dist", "index.js")
   const chunk = join(packageDir, "dist", "chunk.js")
-  await mkdir(dirname(entry), { recursive: true })
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "./chunk.js"\n'),
-    writeFile(chunk, 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "./chunk.js"\n'],
+    [chunk, 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry], "agent")
   await writeFile(chunk, 'export const value = "changed"\n')
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("retains package closures behind an earlier retained source", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-retained-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-nested-retained-")
   const rootDir = join(workspace, "app")
   const packageDir = join(rootDir, ".vitehub", "queue-generations", "one", "sources", "2")
   const dependencyDir = join(rootDir, "node_modules", "fixture-dependency")
   const entry = join(packageDir, "dist", "index.js")
   const chunk = join(packageDir, "dist", "chunk.js")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dependencyDir, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "./chunk.js"\nexport { dependency } from "fixture-dependency"\n'),
-    writeFile(chunk, 'export const value = "retained"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const dependency = "linked"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "./chunk.js"\nexport { dependency } from "fixture-dependency"\n'],
+    [chunk, 'export const value = "retained"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const dependency = "linked"\n'],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -1049,19 +922,17 @@ it("retains package closures behind an earlier retained source", async () => {
 })
 
 it("preserves workspace-relative imports from generated sources without their own package", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-generated-workspace-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-generated-workspace-")
   const rootDir = join(workspace, "app")
   const entry = join(rootDir, ".vitehub", "blob-generations", "one", "sources", "runtime.mjs")
   const dependency = join(workspace, "packages", "blob", "dist", "runtime.js")
   const unrelatedOutput = join(rootDir, ".vitehub", "workflow", "sources", "stale.ts")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dirname(dependency), { recursive: true }), mkdir(dirname(unrelatedOutput), { recursive: true })])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "../../../../../packages/blob/dist/runtime.js"\n'),
-    writeFile(dependency, 'export const value = "retained"\n'),
-    writeFile(unrelatedOutput, "throw new Error('unrelated output must not be retained')\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n"],
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "../../../../../packages/blob/dist/runtime.js"\n'],
+    [dependency, 'export const value = "retained"\n'],
+    [unrelatedOutput, "throw new Error('unrelated output must not be retained')\n"],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -1075,26 +946,20 @@ it("preserves workspace-relative imports from generated sources without their ow
 })
 
 it("retains pnpm package roots referenced by generated Provider Output", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-pnpm-output-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-pnpm-output-")
   const rootDir = join(workspace, "app")
   const packageRoot = join(rootDir, "node_modules", "parent", "node_modules", ".pnpm", "@vite-hub+database@fixture", "node_modules", "@vite-hub", "database")
   const runtime = join(packageRoot, "dist", "runtime", "agent.js")
   const entry = join(rootDir, ".vitehub", "database-generations", "one", "output", "cloudflare-runtime.mjs")
   const outfile = join(workspace, "bundle.mjs")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dirname(runtime), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(join(packageRoot, "package.json"), '{"name":"@vite-hub/database","type":"module"}\n'),
-    writeFile(runtime, 'export const runtime = "retained"\n'),
-    writeFile(entry, `export { runtime } from ${JSON.stringify(relative(dirname(entry), runtime))}\n`),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [join(packageRoot, "package.json"), '{"name":"@vite-hub/database","type":"module"}\n'],
+    [runtime, 'export const runtime = "retained"\n'],
+    [entry, `export { runtime } from ${JSON.stringify(relative(dirname(entry), runtime))}\n`],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
   const retainedEntry = retained.resolve(entry)
   const retainedPackageRoot = join(dirname(retainedEntry), "../../../../node_modules/parent/node_modules/.pnpm/@vite-hub+database@fixture")
 
@@ -1104,20 +969,19 @@ it("retains pnpm package roots referenced by generated Provider Output", async (
 })
 
 it.each([false, true])("publishes external pnpm runtime imports without the workspace (symlink: %s)", async (linked) => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-external-pnpm-"))
-  const deployment = await mkdtemp(join(tmpdir(), "vitehub-provider-pnpm-deployment-"))
-  tempDirs.push(workspace, deployment)
+  const workspace = await createTempDir("vitehub-provider-external-pnpm-")
+  const deployment = await createTempDir("vitehub-provider-pnpm-deployment-")
   const rootDir = join(workspace, "app")
   const packageRoot = join(workspace, "node_modules", ".pnpm", "database@fixture", "node_modules", "database")
   const runtime = join(packageRoot, "dist", "runtime.mjs")
   const entry = join(rootDir, ".vitehub", "database-generations", "one", "output", "runtime.mjs")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dirname(runtime), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/app.git\n"),
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(join(packageRoot, "package.json"), '{"name":"database","type":"module"}\n'),
-    writeFile(runtime, 'export { value } from "./value.mjs"\n'),
-    writeFile(join(dirname(runtime), "value.mjs"), 'export const value = "retained"\n'),
+  await mkdir(dirname(entry), { recursive: true })
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/app.git\n"],
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [join(packageRoot, "package.json"), '{"name":"database","type":"module"}\n'],
+    [runtime, 'export { value } from "./value.mjs"\n'],
+    [join(dirname(runtime), "value.mjs"), 'export const value = "retained"\n'],
   ])
   const dependency = linked ? join(rootDir, "node_modules", "database", "dist", "runtime.mjs") : runtime
   if (linked) {
@@ -1128,8 +992,7 @@ it.each([false, true])("publishes external pnpm runtime imports without the work
   const artifactDir = join(rootDir, ".vitehub", "workflow-generations", "one", "sources")
   const retained = await retainProviderOutputSources({ artifactDir, paths: [entry], roots: [rootDir] })
   const deployedEntry = join(deployment, relative(artifactDir, retained.resolve(entry)))
-  const bundleFile = join(await mkdtemp(join(tmpdir(), "vitehub-provider-pnpm-bundle-")), "index.mjs")
-  tempDirs.push(dirname(bundleFile))
+  const bundleFile = join(await createTempDir("vitehub-provider-pnpm-bundle-"), "index.mjs")
   await writeFile(bundleFile, `const sources = ${JSON.stringify(join(artifactDir, "0"))}\n`)
   await publishProviderSourcesToDeploymentOutputs({
     publishedSourcesDir: artifactDir,
@@ -1140,17 +1003,15 @@ it.each([false, true])("publishes external pnpm runtime imports without the work
 })
 
 it("retains only the requested UUID generation for a generated runtime alias", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-generation-alias-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-generation-alias-")
   const entry = join(rootDir, ".vitehub", "blob-generations", "requested", "vercel-runtime.mjs")
   const dependency = join(dirname(entry), "runtime-chunk.mjs")
   const stale = join(rootDir, ".vitehub", "blob-generations", "stale", "vercel-runtime.mjs")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dirname(stale), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "./runtime-chunk.mjs"\n'),
-    writeFile(dependency, 'export const value = "retained"\n'),
-    writeFile(stale, "throw new Error('stale generation must not be retained')\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "./runtime-chunk.mjs"\n'],
+    [dependency, 'export const value = "retained"\n'],
+    [stale, "throw new Error('stale generation must not be retained')\n"],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -1164,17 +1025,15 @@ it("retains only the requested UUID generation for a generated runtime alias", a
 })
 
 it("preserves the import base for nested generation-like aliases", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-generation-alias-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-nested-generation-alias-")
   const entry = join(rootDir, ".vitehub", "custom", "tool-generations", "one", "runtime.mjs")
   const shared = join(rootDir, ".vitehub", "custom", "shared.mjs")
   const stale = join(rootDir, ".vitehub", "blob-generations", "stale", "vercel-runtime.mjs")
-  await Promise.all([entry, shared, stale].map(file => mkdir(dirname(file), { recursive: true })))
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "../../shared.mjs"\n'),
-    writeFile(shared, 'export const value = "retained"\n'),
-    writeFile(stale, "throw new Error('stale generation must not be retained')\n"),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "../../shared.mjs"\n'],
+    [shared, 'export const value = "retained"\n'],
+    [stale, "throw new Error('stale generation must not be retained')\n"],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -1188,24 +1047,18 @@ it("preserves the import base for nested generation-like aliases", async () => {
 })
 
 it("retains relative imports that escape a package-scoped Vite root", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-workspace-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-workspace-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "queues", "sync.ts")
   const shared = join(workspace, "packages", "shared", "src", "index.ts")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(shared), { recursive: true })])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"),
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(handler, 'export { value } from "../../../../packages/shared/src/index"\n'),
-    writeFile(shared, 'export const value = "old"\n'),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n"],
+    [join(rootDir, "package.json"), "{}\n"],
+    [handler, 'export { value } from "../../../../packages/shared/src/index"\n'],
+    [shared, 'export const value = "old"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "queue-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "queue")
   await writeFile(shared, 'export const value = "new"\n')
 
   const retainedHandler = retained.resolve(handler)
@@ -1214,24 +1067,18 @@ it("retains relative imports that escape a package-scoped Vite root", async () =
 })
 
 it("retains static imports outside the nearest source closure", async () => {
-  const container = await mkdtemp(join(tmpdir(), "vitehub-provider-escaped-source-"))
-  tempDirs.push(container)
+  const container = await createTempDir("vitehub-provider-escaped-source-")
   const rootDir = join(container, "app")
   const handler = join(rootDir, "server", "handler.mjs")
   const shared = join(container, "shared", "value.mjs")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(shared), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/app.git\n"),
-    writeFile(join(rootDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(handler, 'export { value } from "../../shared/value.mjs"\n'),
-    writeFile(shared, 'export const value = "captured"\n'),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/app.git\n"],
+    [join(rootDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [handler, 'export { value } from "../../shared/value.mjs"\n'],
+    [shared, 'export const value = "captured"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   await writeFile(shared, 'export const value = "changed"\n')
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ value: "captured" })
@@ -1239,38 +1086,27 @@ it("retains static imports outside the nearest source closure", async () => {
 })
 
 it("preserves dependencies for imports outside the nearest source closure", async () => {
-  const container = await mkdtemp(join(tmpdir(), "vitehub-provider-escaped-dependency-"))
-  tempDirs.push(container)
+  const container = await createTempDir("vitehub-provider-escaped-dependency-")
   const rootDir = join(container, "app")
   const handler = join(rootDir, "server", "handler.mjs")
   const shared = join(container, "shared", "value.mjs")
   const dependency = join(container, "node_modules", "fixture-dependency")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(dirname(shared), { recursive: true }),
-    mkdir(dependency, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/app.git\n"),
-    writeFile(join(rootDir, "package.json"), "{\"type\":\"module\"}\n"),
-    writeFile(handler, 'export { value } from "../../shared/value.mjs"\n'),
-    writeFile(shared, 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependency, "package.json"), '{"exports":"./index.mjs","type":"module"}\n'),
-    writeFile(join(dependency, "index.mjs"), 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/app.git\n"],
+    [join(rootDir, "package.json"), "{\"type\":\"module\"}\n"],
+    [handler, 'export { value } from "../../shared/value.mjs"\n'],
+    [shared, 'export { value } from "fixture-dependency"\n'],
+    [join(dependency, "package.json"), '{"exports":"./index.mjs","type":"module"}\n'],
+    [join(dependency, "index.mjs"), 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it.each(["installed", "pnpm", "linked"])("snapshots descendants of explicitly requested dependency directories (%s)", async (layout) => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-dependency-directory-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-dependency-directory-")
   const rootDir = join(workspace, "app")
   const packageDir = layout === "linked"
     ? join(workspace, "packages", "fixture-package")
@@ -1278,18 +1114,13 @@ it.each(["installed", "pnpm", "linked"])("snapshots descendants of explicitly re
       ? join(rootDir, "node_modules", ".pnpm", "fixture-package@1.0.0", "node_modules", "fixture-package")
       : join(rootDir, "node_modules", "fixture-package")
   const entry = join(packageDir, "dist", "index.js")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(entry), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"name":"app"}\n'),
-    writeFile(join(packageDir, "package.json"), '{"name":"fixture-package","type":"module"}\n'),
-    writeFile(entry, 'export const value = "captured"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"name":"app"}\n'],
+    [join(packageDir, "package.json"), '{"name":"fixture-package","type":"module"}\n'],
+    [entry, 'export const value = "captured"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [packageDir],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [packageDir])
   await writeFile(entry, 'export const value = "changed"\n')
 
   await expect(readFile(retained.resolve(entry), "utf8")).resolves.toContain('"captured"')
@@ -1299,19 +1130,17 @@ it.each(["installed", "pnpm", "linked"])("snapshots descendants of explicitly re
 })
 
 it.each(["installed", "pnpm"])("reads installed dependencies in place when the project root is requested (%s)", async (layout) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-requested-root-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-requested-root-")
   const packageDir = layout === "pnpm"
     ? join(rootDir, "node_modules", ".pnpm", "vite-hub@1.0.0", "node_modules", "vite-hub")
     : join(rootDir, "node_modules", "vite-hub")
   const runtime = join(packageDir, "dist", "runtime.js")
   const handler = join(rootDir, "server", "workflows", "welcome.ts")
-  await Promise.all([dirname(runtime), dirname(handler)].map(directory => mkdir(directory, { recursive: true })))
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), '{"name":"app"}\n'),
-    writeFile(join(packageDir, "package.json"), '{"name":"vite-hub","type":"module"}\n'),
-    writeFile(runtime, 'export const runtime = "installed"\n'),
-    writeFile(handler, 'export default () => "welcome"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), '{"name":"app"}\n'],
+    [join(packageDir, "package.json"), '{"name":"vite-hub","type":"module"}\n'],
+    [runtime, 'export const runtime = "installed"\n'],
+    [handler, 'export default () => "welcome"\n'],
   ])
   const aliases = { "vite-hub/runtime": runtime }
 
@@ -1327,8 +1156,7 @@ it.each(["installed", "pnpm"])("reads installed dependencies in place when the p
 })
 
 it.each([false, true])("prefers explicitly retained dependency directories over importing roots (directory first: %s)", async (directoryFirst) => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-competing-roots-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-competing-roots-")
   const roots = [join(workspace, "app-one"), join(workspace, "app-two")]
   const packageDir = join(workspace, "packages", "fixture-package")
   const entry = join(packageDir, "dist", "index.js")
@@ -1353,34 +1181,27 @@ it.each([false, true])("prefers explicitly retained dependency directories over 
 })
 
 it("preserves installed package dependency resolution", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-package-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-package-")
   const rootDir = join(workspace, "app")
   const packageDir = join(rootDir, "node_modules", "fixture-package")
   const dependencyDir = join(rootDir, "node_modules", "fixture-dependency")
   const entry = join(packageDir, "dist", "index.js")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dependencyDir, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(rootDir, "node_modules", ".package-lock.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(rootDir, "node_modules", ".package-lock.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "fixture-dependency"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("bounds installed package dependencies to the package's containing node_modules", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-package-boundary-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-package-boundary-")
   const rootDir = join(workspace, "app")
   const packageNodeModules = join(rootDir, "node_modules", ".pnpm", "fixture-package@1.0.0", "node_modules")
   const packageDir = join(packageNodeModules, "fixture-package")
@@ -1388,27 +1209,18 @@ it("bounds installed package dependencies to the package's containing node_modul
   const unrelatedDependencyDir = join(rootDir, "node_modules", "fixture-unrelated")
   const installedPackageDir = join(rootDir, "node_modules", "fixture-package")
   const entry = join(installedPackageDir, "dist", "index.js")
-  await Promise.all([
-    mkdir(join(packageDir, "dist"), { recursive: true }),
-    mkdir(dependencyDir, { recursive: true }),
-    mkdir(unrelatedDependencyDir, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(join(packageDir, "dist", "index.js"), 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const value = "retained"\n'),
-    writeFile(join(unrelatedDependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(unrelatedDependencyDir, "index.js"), 'export const unrelated = true\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [join(packageDir, "dist", "index.js"), 'export { value } from "fixture-dependency"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const value = "retained"\n'],
+    [join(unrelatedDependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(unrelatedDependencyDir, "index.js"), 'export const unrelated = true\n'],
   ])
   await symlink(packageDir, installedPackageDir, process.platform === "win32" ? "junction" : "dir")
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
   const retainedPackageDir = dirname(dirname(retained.resolve(entry)))
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
@@ -1417,24 +1229,18 @@ it("bounds installed package dependencies to the package's containing node_modul
 })
 
 it("snapshots requested symlinked directories inside the retained generation", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-symlink-source-"))
-  const skillSource = await mkdtemp(join(tmpdir(), "vitehub-provider-symlink-target-"))
-  tempDirs.push(rootDir, skillSource)
+  const rootDir = await createTempDir("vitehub-provider-symlink-source-")
+  const skillSource = await createTempDir("vitehub-provider-symlink-target-")
   const handler = join(rootDir, "server", "agents", "review", "agent.ts")
   const skills = join(dirname(handler), "skills")
   const skill = join(skillSource, "review", "SKILL.md")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(skill), { recursive: true })])
-  await Promise.all([
-    writeFile(handler, "export default {}\n"),
-    writeFile(skill, "# Captured\n"),
+  await writeFiles([
+    [handler, "export default {}\n"],
+    [skill, "# Captured\n"],
   ])
   await symlink(skillSource, skills)
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler, skills],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler, skills], "agent")
   await writeFile(skill, "# Changed\n")
 
   expect((await lstat(retained.resolve(skills))).isSymbolicLink()).toBe(false)
@@ -1442,19 +1248,14 @@ it("snapshots requested symlinked directories inside the retained generation", a
 })
 
 it("snapshots requested symlinked files inside the retained generation", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-symlinked-file-source-"))
-  const fileSource = await mkdtemp(join(tmpdir(), "vitehub-provider-symlinked-file-target-"))
-  tempDirs.push(rootDir, fileSource)
+  const rootDir = await createTempDir("vitehub-provider-symlinked-file-source-")
+  const fileSource = await createTempDir("vitehub-provider-symlinked-file-target-")
   const target = join(fileSource, "agent.ts")
   const handler = join(rootDir, "server", "agents", "review.ts")
   await Promise.all([mkdir(dirname(handler), { recursive: true }), writeFile(target, 'export const value = "captured"\n')])
   await symlink(target, handler)
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
   await writeFile(target, 'export const value = "changed"\n')
 
   expect((await lstat(retained.resolve(handler))).isSymbolicLink()).toBe(false)
@@ -1462,19 +1263,18 @@ it("snapshots requested symlinked files inside the retained generation", async (
 })
 
 it("retains modules that a generated registry imports through its symlinked generation directory", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-generated-registry-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-generated-registry-")
   const generationDir = join(rootDir, ".vitehub", "sandbox-task", ".runtime-generations", "runtime-one")
   const runtimeDir = join(rootDir, ".vitehub", "sandbox-task", "runtime")
   await mkdir(join(generationDir, "sandbox-task-definitions"), { recursive: true })
-  await Promise.all([
-    writeFile(join(generationDir, "sandbox-task-registry.mjs"), [
+  await writeFiles([
+    [join(generationDir, "sandbox-task-registry.mjs"), [
       "export default {",
       "  analyze: { load: async () => import(\"./sandbox-task-definitions/analyze.mjs\") },",
       "}",
       "",
-    ].join("\n")),
-    writeFile(join(generationDir, "sandbox-task-definitions", "analyze.mjs"), "export default { name: \"analyze\" }\n"),
+    ].join("\n")],
+    [join(generationDir, "sandbox-task-definitions", "analyze.mjs"), "export default { name: \"analyze\" }\n"],
   ])
   await symlink(generationDir, runtimeDir, process.platform === "win32" ? "junction" : "dir")
   const appDir = join(rootDir, "app")
@@ -1496,9 +1296,8 @@ it("retains modules that a generated registry imports through its symlinked gene
 })
 
 it("snapshots requested files beneath symlinked directories", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-symlinked-parent-source-"))
-  const handlerSource = await mkdtemp(join(tmpdir(), "vitehub-provider-symlinked-parent-target-"))
-  tempDirs.push(rootDir, handlerSource)
+  const rootDir = await createTempDir("vitehub-provider-symlinked-parent-source-")
+  const handlerSource = await createTempDir("vitehub-provider-symlinked-parent-target-")
   const handlers = join(rootDir, "server", "agents")
   const handler = join(handlers, "review.ts")
   await Promise.all([
@@ -1507,20 +1306,16 @@ it("snapshots requested files beneath symlinked directories", async () => {
     mkdir(join(handlerSource, "node_modules", "ignored"), { recursive: true }),
     mkdir(join(handlerSource, ".vitehub"), { recursive: true }),
   ])
-  await Promise.all([
-    writeFile(join(handlerSource, "review.ts"), 'export const value = "captured"\n'),
-    writeFile(join(handlerSource, "unrelated.ts"), "export const unrelated = true\n"),
-    writeFile(join(handlerSource, ".git", "config"), "ignored\n"),
-    writeFile(join(handlerSource, "node_modules", "ignored", "index.js"), "ignored\n"),
-    writeFile(join(handlerSource, ".vitehub", "generated.ts"), "ignored\n"),
+  await writeFiles([
+    [join(handlerSource, "review.ts"), 'export const value = "captured"\n'],
+    [join(handlerSource, "unrelated.ts"), "export const unrelated = true\n"],
+    [join(handlerSource, ".git", "config"), "ignored\n"],
+    [join(handlerSource, "node_modules", "ignored", "index.js"), "ignored\n"],
+    [join(handlerSource, ".vitehub", "generated.ts"), "ignored\n"],
   ])
   await symlink(handlerSource, handlers)
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
   await writeFile(join(handlerSource, "review.ts"), 'export const value = "changed"\n')
 
   expect((await lstat(dirname(retained.resolve(handler)))).isSymbolicLink()).toBe(false)
@@ -1532,18 +1327,16 @@ it("snapshots requested files beneath symlinked directories", async () => {
 })
 
 it("snapshots a symlinked configured root", async () => {
-  const projectSource = await mkdtemp(join(tmpdir(), "vitehub-provider-linked-root-target-"))
-  const rootContainer = await mkdtemp(join(tmpdir(), "vitehub-provider-linked-root-source-"))
-  tempDirs.push(projectSource, rootContainer)
+  const projectSource = await createTempDir("vitehub-provider-linked-root-target-")
+  const rootContainer = await createTempDir("vitehub-provider-linked-root-source-")
   const rootDir = join(rootContainer, "project")
   const sourceHandler = join(projectSource, "server", "agent.ts")
   const handler = join(rootDir, "server", "agent.ts")
   const sourceValue = join(projectSource, "value.mjs")
-  await mkdir(dirname(sourceHandler), { recursive: true })
-  await Promise.all([
-    writeFile(join(projectSource, "package.json"), '{"imports":{"#value":"./value.mjs"},"type":"module"}\n'),
-    writeFile(sourceHandler, 'export { value } from "#value"\n'),
-    writeFile(sourceValue, 'export const value = "captured"\n'),
+  await writeFiles([
+    [join(projectSource, "package.json"), '{"imports":{"#value":"./value.mjs"},"type":"module"}\n'],
+    [sourceHandler, 'export { value } from "#value"\n'],
+    [sourceValue, 'export const value = "captured"\n'],
   ])
   await symlink(projectSource, rootDir, process.platform === "win32" ? "junction" : "dir")
 
@@ -1552,9 +1345,9 @@ it("snapshots a symlinked configured root", async () => {
     paths: [handler],
     roots: [rootDir],
   })
-  await Promise.all([
-    writeFile(join(projectSource, "package.json"), '{}\n'),
-    writeFile(sourceValue, 'export const value = "changed"\n'),
+  await writeFiles([
+    [join(projectSource, "package.json"), '{}\n'],
+    [sourceValue, 'export const value = "changed"\n'],
   ])
 
   expect((await lstat(retained.resolve(rootDir))).isSymbolicLink()).toBe(false)
@@ -1570,8 +1363,7 @@ it("snapshots a symlinked configured root", async () => {
 })
 
 it("resolves conditional package imports with their calling semantics", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-conditional-imports-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-conditional-imports-")
   const esmHandler = join(rootDir, "server", "workflow.mjs")
   const commonjsHandler = join(rootDir, "server", "required.cjs")
   const importTarget = join(rootDir, "import-worktree", "index.mjs")
@@ -1580,44 +1372,31 @@ it("resolves conditional package imports with their calling semantics", async ()
   const nodeTarget = join(rootDir, "node-worktree", "index.mjs")
   const browserTarget = join(rootDir, "browser-worktree", "index.mjs")
   const defaultTarget = join(rootDir, "default-worktree", "index.mjs")
-  await Promise.all([
-    mkdir(dirname(esmHandler), { recursive: true }),
-    mkdir(dirname(importTarget), { recursive: true }),
-    mkdir(dirname(requireTarget), { recursive: true }),
-    mkdir(dirname(workerdTarget), { recursive: true }),
-    mkdir(dirname(nodeTarget), { recursive: true }),
-    mkdir(dirname(browserTarget), { recursive: true }),
-    mkdir(dirname(defaultTarget), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), JSON.stringify({
+  await writeFiles([
+    [join(rootDir, "package.json"), JSON.stringify({
       imports: {
         "#conditional": { workerd: "./workerd-worktree/index.mjs", import: "./import-worktree/index.mjs", require: "./require-worktree/index.cjs" },
         "#platform": { node: "./node-worktree/index.mjs", browser: "./browser-worktree/index.mjs", default: "./default-worktree/index.mjs" },
       },
       type: "module",
-    })),
-    writeFile(esmHandler, 'export { value } from "#conditional"\nexport { platform } from "#platform"\n'),
-    writeFile(commonjsHandler, 'exports.value = require("#conditional").value\n'),
-    writeFile(join(dirname(importTarget), ".git"), "gitdir: /tmp/import-worktree.git\n"),
-    writeFile(importTarget, 'export const value = "imported"\n'),
-    writeFile(join(dirname(requireTarget), ".git"), "gitdir: /tmp/require-worktree.git\n"),
-    writeFile(requireTarget, 'exports.value = "required"\n'),
-    writeFile(join(dirname(workerdTarget), ".git"), "gitdir: /tmp/workerd-worktree.git\n"),
-    writeFile(workerdTarget, 'export const value = "workerd"\n'),
-    writeFile(join(dirname(nodeTarget), ".git"), "gitdir: /tmp/node-worktree.git\n"),
-    writeFile(nodeTarget, 'export const platform = "node"\n'),
-    writeFile(join(dirname(browserTarget), ".git"), "gitdir: /tmp/browser-worktree.git\n"),
-    writeFile(browserTarget, 'export const platform = "browser"\n'),
-    writeFile(join(dirname(defaultTarget), ".git"), "gitdir: /tmp/default-worktree.git\n"),
-    writeFile(defaultTarget, 'export const platform = "default"\n'),
+    })],
+    [esmHandler, 'export { value } from "#conditional"\nexport { platform } from "#platform"\n'],
+    [commonjsHandler, 'exports.value = require("#conditional").value\n'],
+    [join(dirname(importTarget), ".git"), "gitdir: /tmp/import-worktree.git\n"],
+    [importTarget, 'export const value = "imported"\n'],
+    [join(dirname(requireTarget), ".git"), "gitdir: /tmp/require-worktree.git\n"],
+    [requireTarget, 'exports.value = "required"\n'],
+    [join(dirname(workerdTarget), ".git"), "gitdir: /tmp/workerd-worktree.git\n"],
+    [workerdTarget, 'export const value = "workerd"\n'],
+    [join(dirname(nodeTarget), ".git"), "gitdir: /tmp/node-worktree.git\n"],
+    [nodeTarget, 'export const platform = "node"\n'],
+    [join(dirname(browserTarget), ".git"), "gitdir: /tmp/browser-worktree.git\n"],
+    [browserTarget, 'export const platform = "browser"\n'],
+    [join(dirname(defaultTarget), ".git"), "gitdir: /tmp/default-worktree.git\n"],
+    [defaultTarget, 'export const platform = "default"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [esmHandler, commonjsHandler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [esmHandler, commonjsHandler])
 
   expect(spawnSync(process.execPath, [
     "--input-type=module",
@@ -1646,52 +1425,40 @@ it("resolves conditional package imports with their calling semantics", async ()
 })
 
 it("preserves successful provider-condition traces when another condition rejects", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-partial-condition-trace-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-partial-condition-trace-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const nodeTarget = join(rootDir, "dist", "node.mjs")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(nodeTarget), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), JSON.stringify({
+  await writeFiles([
+    [join(rootDir, "package.json"), JSON.stringify({
       imports: { "#provider": { workerd: null, node: "./dist/node.mjs" } },
       type: "module",
-    })),
-    writeFile(handler, 'export { value } from "#provider"\n'),
-    writeFile(nodeTarget, 'export const value = "node"\n'),
+    })],
+    [handler, 'export { value } from "#provider"\n'],
+    [nodeTarget, 'export const value = "node"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ value: "node" })
 })
 
 it("traces local package exports with every provider condition", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-conditional-exports-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-conditional-exports-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const workerdTarget = join(rootDir, "dist", "workerd.mjs")
   const defaultTarget = join(rootDir, "dist", "default.mjs")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(dirname(workerdTarget), { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), JSON.stringify({
+  await writeFiles([
+    [join(rootDir, "package.json"), JSON.stringify({
       exports: { ".": { workerd: "./dist/workerd.mjs", default: "./dist/default.mjs" } },
       name: "fixture-provider-package",
       type: "module",
-    })),
-    writeFile(handler, 'export { value } from "fixture-provider-package"\n'),
-    writeFile(workerdTarget, 'export const value = "workerd"\n'),
-    writeFile(defaultTarget, 'export const value = "default"\n'),
+    })],
+    [handler, 'export { value } from "fixture-provider-package"\n'],
+    [workerdTarget, 'export const value = "workerd"\n'],
+    [defaultTarget, 'export const value = "default"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   const workerdBundle = join(rootDir, ".vitehub", "conditional-export-workerd.mjs")
   await bundleEsmEntry(retained.resolve(handler), workerdBundle, {
     conditions: ["workerd", "worker", "browser", "default"],
@@ -1703,20 +1470,18 @@ it("traces local package exports with every provider condition", async () => {
 })
 
 it("retains the tsconfig chain for a symlinked configured root", async () => {
-  const projectSource = await mkdtemp(join(tmpdir(), "vitehub-provider-linked-tsconfig-target-"))
-  const rootContainer = await mkdtemp(join(tmpdir(), "vitehub-provider-linked-tsconfig-source-"))
-  tempDirs.push(projectSource, rootContainer)
+  const projectSource = await createTempDir("vitehub-provider-linked-tsconfig-target-")
+  const rootContainer = await createTempDir("vitehub-provider-linked-tsconfig-source-")
   const rootDir = join(rootContainer, "project")
   const handler = join(rootDir, "server", "agent.ts")
   const sourceHandler = join(projectSource, "server", "agent.ts")
   const shared = join(projectSource, "shared", "value.ts")
   const baseConfig = join(projectSource, "config", "tsconfig.base.json")
-  await Promise.all([mkdir(dirname(sourceHandler), { recursive: true }), mkdir(dirname(shared), { recursive: true }), mkdir(dirname(baseConfig), { recursive: true })])
-  await Promise.all([
-    writeFile(join(projectSource, "tsconfig.json"), '{"extends":"./config/tsconfig.base.json"}\n'),
-    writeFile(baseConfig, '{"compilerOptions":{"baseUrl":"..","paths":{"@shared":["shared/value.ts"]}}}\n'),
-    writeFile(sourceHandler, 'export { value } from "@shared"\n'),
-    writeFile(shared, 'export const value = "captured"\n'),
+  await writeFiles([
+    [join(projectSource, "tsconfig.json"), '{"extends":"./config/tsconfig.base.json"}\n'],
+    [baseConfig, '{"compilerOptions":{"baseUrl":"..","paths":{"@shared":["shared/value.ts"]}}}\n'],
+    [sourceHandler, 'export { value } from "@shared"\n'],
+    [shared, 'export const value = "captured"\n'],
   ])
   await symlink(projectSource, rootDir, process.platform === "win32" ? "junction" : "dir")
 
@@ -1725,9 +1490,9 @@ it("retains the tsconfig chain for a symlinked configured root", async () => {
     paths: [handler],
     roots: [rootDir],
   })
-  await Promise.all([
-    writeFile(baseConfig, "{}\n"),
-    writeFile(shared, 'export const value = "changed"\n'),
+  await writeFiles([
+    [baseConfig, "{}\n"],
+    [shared, 'export const value = "changed"\n'],
   ])
 
   const bundleFile = join(rootContainer, "bundle.mjs")
@@ -1739,24 +1504,18 @@ it("retains the tsconfig chain for a symlinked configured root", async () => {
 })
 
 it("snapshots symlinks discovered through imported sources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-imported-symlink-source-"))
-  const linkedSource = await mkdtemp(join(tmpdir(), "vitehub-provider-imported-symlink-target-"))
-  tempDirs.push(rootDir, linkedSource)
+  const rootDir = await createTempDir("vitehub-provider-imported-symlink-source-")
+  const linkedSource = await createTempDir("vitehub-provider-imported-symlink-target-")
   const handler = join(rootDir, "server", "agent.mjs")
   const config = join(rootDir, "server", "config.mjs")
   const configTarget = join(linkedSource, "config.mjs")
-  await mkdir(dirname(handler), { recursive: true })
-  await Promise.all([
-    writeFile(handler, 'export { value } from "./config.mjs"\n'),
-    writeFile(configTarget, 'export const value = "captured"\n'),
+  await writeFiles([
+    [handler, 'export { value } from "./config.mjs"\n'],
+    [configTarget, 'export const value = "captured"\n'],
   ])
   await symlink(configTarget, config)
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
   await writeFile(configTarget, 'export const value = "changed"\n')
 
   expect((await lstat(retained.resolve(config))).isSymbolicLink()).toBe(false)
@@ -1764,38 +1523,26 @@ it("snapshots symlinks discovered through imported sources", async () => {
 })
 
 it("retains queried resources and their imports inside nested repositories", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-vite-import-trace-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-vite-import-trace-")
   const handler = join(rootDir, "server", "agent.ts")
   const resourceRepository = join(rootDir, "prompt-worktree")
   const workerRepository = join(rootDir, "worker-worktree")
   const importedRepository = join(rootDir, "imported-worktree")
   const unrelatedRepository = join(rootDir, "unrelated-worktree")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(resourceRepository, { recursive: true }),
-    mkdir(workerRepository, { recursive: true }),
-    mkdir(importedRepository, { recursive: true }),
-    mkdir(unrelatedRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, 'import prompt from "../prompt-worktree/prompt.md?raw"\nimport Worker from "../worker-worktree/worker.ts?worker"\nexport { prompt, Worker }\n'),
-    writeFile(join(resourceRepository, ".git"), "gitdir: /tmp/resource.git\n"),
-    writeFile(join(resourceRepository, "prompt.md"), "Retained prompt\n"),
-    writeFile(join(workerRepository, ".git"), "gitdir: /tmp/worker.git\n"),
-    writeFile(join(workerRepository, "worker.ts"), 'export { value } from "../imported-worktree/value.mjs"\n'),
-    writeFile(join(importedRepository, ".git"), "gitdir: /tmp/imported.git\n"),
-    writeFile(join(importedRepository, "value.mjs"), 'export const value = "retained"\n'),
-    writeFile(join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"),
-    writeFile(join(unrelatedRepository, "large-cache.bin"), "unrelated\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, 'import prompt from "../prompt-worktree/prompt.md?raw"\nimport Worker from "../worker-worktree/worker.ts?worker"\nexport { prompt, Worker }\n'],
+    [join(resourceRepository, ".git"), "gitdir: /tmp/resource.git\n"],
+    [join(resourceRepository, "prompt.md"), "Retained prompt\n"],
+    [join(workerRepository, ".git"), "gitdir: /tmp/worker.git\n"],
+    [join(workerRepository, "worker.ts"), 'export { value } from "../imported-worktree/value.mjs"\n'],
+    [join(importedRepository, ".git"), "gitdir: /tmp/imported.git\n"],
+    [join(importedRepository, "value.mjs"), 'export const value = "retained"\n'],
+    [join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"],
+    [join(unrelatedRepository, "large-cache.bin"), "unrelated\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
 
   await expect(readFile(retained.resolve(join(resourceRepository, "prompt.md")), "utf8")).resolves.toBe("Retained prompt\n")
   await expect(readFile(retained.resolve(join(workerRepository, "worker.ts")), "utf8")).resolves.toContain("../imported-worktree/value.mjs")
@@ -1804,26 +1551,20 @@ it("retains queried resources and their imports inside nested repositories", asy
 })
 
 it("resolves queried package imports before retaining resources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-package-import-query-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-package-import-query-")
   const handler = join(rootDir, "server", "agent.ts")
   const resourceRepository = join(rootDir, "prompt-worktree")
   const prompt = join(resourceRepository, "prompt.md")
   const bundleFile = join(rootDir, ".vitehub", "provider-output.mjs")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(resourceRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(join(rootDir, "package.json"), JSON.stringify({ imports: { "#prompt": "./prompt-worktree/prompt.md" }, type: "module" })),
-    writeFile(handler, 'import prompt from "#prompt?raw"\nexport default prompt\n'),
-    writeFile(join(resourceRepository, ".git"), "gitdir: /tmp/prompt.git\n"),
-    writeFile(prompt, "Retained package prompt\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [join(rootDir, "package.json"), JSON.stringify({ imports: { "#prompt": "./prompt-worktree/prompt.md" }, type: "module" })],
+    [handler, 'import prompt from "#prompt?raw"\nexport default prompt\n'],
+    [join(resourceRepository, ".git"), "gitdir: /tmp/prompt.git\n"],
+    [prompt, "Retained package prompt\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
   await writeFile(prompt, "Changed package prompt\n")
   await bundleEsmEntry(retained.resolve(handler), bundleFile, { rootDir: retained.resolve(rootDir) })
 
@@ -1832,8 +1573,7 @@ it("resolves queried package imports before retaining resources", async () => {
 })
 
 it("resolves queried bare package resources before retaining them", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-bare-package-query-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-bare-package-query-")
   const handler = join(rootDir, "server", "agent.ts")
   const packageDir = join(rootDir, "prompt-worktree")
   const prompt = join(packageDir, "dist", "prompt.md")
@@ -1849,11 +1589,7 @@ it("resolves queried bare package resources before retaining them", async () => 
     symlink(packageDir, packageLink, process.platform === "win32" ? "junction" : "dir"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
   await writeFile(prompt, "Changed bare package prompt\n")
   await bundleEsmEntry(retained.resolve(handler), bundleFile, { rootDir: retained.resolve(rootDir) })
 
@@ -1862,32 +1598,25 @@ it("resolves queried bare package resources before retaining them", async () => 
 })
 
 it("resolves hash-suffixed package imports before retaining resources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-package-import-hash-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-package-import-hash-")
   const handler = join(rootDir, "server", "agent.ts")
   const resourceRepository = join(rootDir, "prompt-worktree")
   const prompt = join(resourceRepository, "prompt.md")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(resourceRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(join(rootDir, "package.json"), JSON.stringify({ imports: { "#prompt": "./prompt-worktree/prompt.md" }, type: "module" })),
-    writeFile(handler, 'import prompt from "#prompt#raw"\nexport default prompt\n'),
-    writeFile(join(resourceRepository, ".git"), "gitdir: /tmp/prompt.git\n"),
-    writeFile(prompt, "Retained hash prompt\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [join(rootDir, "package.json"), JSON.stringify({ imports: { "#prompt": "./prompt-worktree/prompt.md" }, type: "module" })],
+    [handler, 'import prompt from "#prompt#raw"\nexport default prompt\n'],
+    [join(resourceRepository, ".git"), "gitdir: /tmp/prompt.git\n"],
+    [prompt, "Retained hash prompt\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
 
   await expect(readFile(retained.resolve(prompt), "utf8")).resolves.toBe("Retained hash prompt\n")
 })
 
 it("resolves Vite-root queried resources from the configured project root", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-vite-root-import-trace-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-vite-root-import-trace-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "agent.ts")
   const resourceRepository = join(rootDir, "prompt-worktree")
@@ -1895,33 +1624,23 @@ it("resolves Vite-root queried resources from the configured project root", asyn
   const distPrompt = join(rootDir, "dist", "prompt.md")
   const staleDistFile = join(rootDir, "dist", "stale.txt")
   const bundleFile = join(workspace, "provider-output.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(resourceRepository, { recursive: true }),
-    mkdir(publicRepository, { recursive: true }),
-    mkdir(dirname(distPrompt), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"),
-    writeFile(handler, 'import distPrompt from "/dist/prompt.md?raw"\nimport prompt from "/prompt-worktree/prompt.md?raw"\nimport publicPrompt from "/public-prompt.md?raw"\nexport { distPrompt, prompt, publicPrompt }\n'),
-    writeFile(join(resourceRepository, ".git"), "gitdir: /tmp/resource.git\n"),
-    writeFile(join(resourceRepository, "prompt.md"), "Project prompt\n"),
-    writeFile(join(publicRepository, ".git"), "gitdir: /tmp/public.git\n"),
-    writeFile(join(publicRepository, "public-prompt.md"), "Public prompt\n"),
-    writeFile(distPrompt, "Dist prompt\n"),
-    writeFile(staleDistFile, "Stale output\n"),
+  await writeFiles([
+    [join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"],
+    [handler, 'import distPrompt from "/dist/prompt.md?raw"\nimport prompt from "/prompt-worktree/prompt.md?raw"\nimport publicPrompt from "/public-prompt.md?raw"\nexport { distPrompt, prompt, publicPrompt }\n'],
+    [join(resourceRepository, ".git"), "gitdir: /tmp/resource.git\n"],
+    [join(resourceRepository, "prompt.md"), "Project prompt\n"],
+    [join(publicRepository, ".git"), "gitdir: /tmp/public.git\n"],
+    [join(publicRepository, "public-prompt.md"), "Public prompt\n"],
+    [distPrompt, "Dist prompt\n"],
+    [staleDistFile, "Stale output\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "agent-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler], "agent")
 
-  await Promise.all([
-    writeFile(join(resourceRepository, "prompt.md"), "Changed project prompt\n"),
-    writeFile(join(publicRepository, "public-prompt.md"), "Changed public prompt\n"),
-    writeFile(distPrompt, "Changed dist prompt\n"),
+  await writeFiles([
+    [join(resourceRepository, "prompt.md"), "Changed project prompt\n"],
+    [join(publicRepository, "public-prompt.md"), "Changed public prompt\n"],
+    [distPrompt, "Changed dist prompt\n"],
   ])
   await bundleEsmEntry(retained.resolve(handler), bundleFile, {
     format: "esm",
@@ -1941,36 +1660,25 @@ it("resolves Vite-root queried resources from the configured project root", asyn
 })
 
 it("skips unrelated nested repositories while retaining requested and imported ones", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-repositories-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-nested-repositories-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const unrelatedRepository = join(rootDir, "unrelated-worktree")
   const requestedRepository = join(rootDir, "requested-worktree")
   const requested = join(requestedRepository, "workflow.ts")
   const importedRepository = join(rootDir, "imported-worktree")
   const imported = join(importedRepository, "workflow.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(unrelatedRepository, { recursive: true }),
-    mkdir(requestedRepository, { recursive: true }),
-    mkdir(importedRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, 'export { imported } from "../imported-worktree/workflow.mjs"\n'),
-    writeFile(join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"),
-    writeFile(join(unrelatedRepository, "runtime-source.mjs"), "export const runtime = true\n"),
-    writeFile(join(requestedRepository, ".git"), "gitdir: /tmp/requested.git\n"),
-    writeFile(requested, "export const requested = true\n"),
-    writeFile(join(importedRepository, ".git"), "gitdir: /tmp/imported.git\n"),
-    writeFile(imported, "export const imported = true\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, 'export { imported } from "../imported-worktree/workflow.mjs"\n'],
+    [join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"],
+    [join(unrelatedRepository, "runtime-source.mjs"), "export const runtime = true\n"],
+    [join(requestedRepository, ".git"), "gitdir: /tmp/requested.git\n"],
+    [requested, "export const requested = true\n"],
+    [join(importedRepository, ".git"), "gitdir: /tmp/imported.git\n"],
+    [imported, "export const imported = true\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [rootDir, handler, requested],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [rootDir, handler, requested])
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ imported: true })
   await expect(readFile(retained.resolve(requested), "utf8")).resolves.toContain("requested = true")
@@ -1978,37 +1686,27 @@ it("skips unrelated nested repositories while retaining requested and imported o
 })
 
 it("retains nested repositories when a requested handler has a computed import", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-computed-repository-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-computed-repository-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const importedRepository = join(rootDir, "computed-worktree")
   const imported = join(importedRepository, "workflow.mjs")
   const templateRepository = join(rootDir, "template-worktree")
   const templateImported = join(templateRepository, "workflow.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(importedRepository, { recursive: true }),
-    mkdir(templateRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'const module = "../computed-worktree/workflow.mjs"',
       "const templateModule = `../template-worktree/workflow.mjs`",
       "export const load = async () => ({ computed: await import /* retained target */ (module), template: await import(templateModule) })",
       "",
-    ].join("\n")),
-    writeFile(join(importedRepository, ".git"), "gitdir: /tmp/computed.git\n"),
-    writeFile(imported, "export const computed = true\n"),
-    writeFile(join(templateRepository, ".git"), "gitdir: /tmp/template.git\n"),
-    writeFile(templateImported, "export const templated = true\n"),
+    ].join("\n")],
+    [join(importedRepository, ".git"), "gitdir: /tmp/computed.git\n"],
+    [imported, "export const computed = true\n"],
+    [join(templateRepository, ".git"), "gitdir: /tmp/template.git\n"],
+    [templateImported, "export const templated = true\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as {
     load: () => Promise<{ computed: { computed: boolean }, template: { templated: boolean } }>
@@ -2030,23 +1728,17 @@ it.each([
   ["Email child=<><Button value={import(target)} /></>", "import(fake)", true],
   ["Email", "< /* comment */>raw import(fake) {import(target)}</>", true],
 ])("traces computed imports in JSX expressions: %s %s", async (tag, body, executable) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-jsx-computed-repository-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-jsx-computed-repository-")
   const handler = join(rootDir, "server", "view.tsx")
   const imported = join(rootDir, "computed-worktree", "workflow.mjs")
   const fake = join(rootDir, "fake-worktree", "workflow.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(dirname(imported), { recursive: true }),
-    mkdir(dirname(fake), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(join(dirname(imported), ".git"), "gitdir: /tmp/computed.git\n"),
-    writeFile(imported, "export const computed = true\n"),
-    writeFile(join(dirname(fake), ".git"), "gitdir: /tmp/fake.git\n"),
-    writeFile(fake, "export const fake = true\n"),
-    writeFile(handler, `const target = "../computed-worktree/workflow.mjs"; const fake = "../fake-worktree/workflow.mjs"; export const view = () => <${tag}>${body}</Email>;`),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [join(dirname(imported), ".git"), "gitdir: /tmp/computed.git\n"],
+    [imported, "export const computed = true\n"],
+    [join(dirname(fake), ".git"), "gitdir: /tmp/fake.git\n"],
+    [fake, "export const fake = true\n"],
+    [handler, `const target = "../computed-worktree/workflow.mjs"; const fake = "../fake-worktree/workflow.mjs"; export const view = () => <${tag}>${body}</Email>;`],
   ])
   await bundleEsmEntry(handler, join(rootDir, "proof.mjs"), {
     format: "esm",
@@ -2054,11 +1746,7 @@ it.each([
     packages: "external",
   })
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   if (executable) {
     await expect(readFile(retained.resolve(imported), "utf8")).resolves.toContain("computed = true")
@@ -2070,102 +1758,74 @@ it.each([
 })
 
 it("retains transitive nested repositories for explicitly requested computed imports", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-unresolved-computed-repository-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-unresolved-computed-repository-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const computedRepository = join(rootDir, "computed-worktree")
   const computed = join(computedRepository, "workflow.mjs")
   const dependencyRepository = join(rootDir, "dependency-worktree")
   const dependency = join(dependencyRepository, "value.mjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(computedRepository, { recursive: true }),
-    mkdir(dependencyRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, "export const load = async module => await import(module)\n"),
-    writeFile(join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"),
-    writeFile(computed, 'export { value } from "../dependency-worktree/value.mjs"\n'),
-    writeFile(join(dependencyRepository, ".git"), "gitdir: /tmp/dependency.git\n"),
-    writeFile(dependency, 'export const value = "transitive"\n'),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, "export const load = async module => await import(module)\n"],
+    [join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"],
+    [computed, 'export { value } from "../dependency-worktree/value.mjs"\n'],
+    [join(dependencyRepository, ".git"), "gitdir: /tmp/dependency.git\n"],
+    [dependency, 'export const value = "transitive"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler, computed],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler, computed])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as { load: (module: string) => Promise<{ value: string }> }
   await expect(retainedHandler.load("../computed-worktree/workflow.mjs")).resolves.toMatchObject({ value: "transitive" })
 })
 
 it("does not cross repository boundaries for unresolved computed imports", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-unresolved-computed-boundary-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-unresolved-computed-boundary-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const unrelatedRepository = join(rootDir, "unrelated-worktree")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(unrelatedRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, "export const load = async module => await import(module)\n"),
-    writeFile(join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"),
-    writeFile(join(unrelatedRepository, "runtime-source.mjs"), "export const runtime = true\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, "export const load = async module => await import(module)\n"],
+    [join(unrelatedRepository, ".git"), "gitdir: /tmp/unrelated.git\n"],
+    [join(unrelatedRepository, "runtime-source.mjs"), "export const runtime = true\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(readFile(retained.resolve(join(unrelatedRepository, "runtime-source.mjs")), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("retains nested repositories for computed CommonJS requires", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-computed-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-computed-require-")
   const handler = join(rootDir, "server", "workflow.cjs")
   const requiredRepository = join(rootDir, "required-worktree")
   const required = join(requiredRepository, "workflow.js")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(requiredRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, 'const module = "../required-worktree/workflow"\nexports.load = () => require(module)\n'),
-    writeFile(join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"),
-    writeFile(required, "module.exports = { required: true }\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, 'const module = "../required-worktree/workflow"\nexports.load = () => require(module)\n'],
+    [join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"],
+    [required, "module.exports = { required: true }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as { default: { load: () => { required: boolean } } }
   await expect(retainedHandler.default.load()).toMatchObject({ required: true })
 })
 
 it("retains nested repositories for computed module.require calls", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-computed-module-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-computed-module-require-")
   const handler = join(rootDir, "server", "workflow.cjs")
   const requiredRepository = join(rootDir, "required-worktree")
   const required = join(requiredRepository, "index.js")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(requiredRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, 'const target = "../required-worktree"\nexports.load = () => module.require(target)\n'),
-    writeFile(join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"),
-    writeFile(required, "module.exports = { required: true }\n"),
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, 'const target = "../required-worktree"\nexports.load = () => module.require(target)\n'],
+    [join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"],
+    [required, "module.exports = { required: true }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   expect(spawnSync(process.execPath, [
     "-e",
@@ -2175,38 +1835,28 @@ it("retains nested repositories for computed module.require calls", async () => 
 })
 
 it("retains nested repositories for bound createRequire calls", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-create-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-create-require-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const requiredRepository = join(rootDir, "required-worktree")
   const required = join(requiredRepository, "workflow.cjs")
   const literalRepository = join(rootDir, "literal-worktree")
   const literal = join(literalRepository, "workflow.cjs")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(requiredRepository, { recursive: true }),
-    mkdir(literalRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'import { createRequire as makeRequire } from "module"',
       "const projectRequire = makeRequire(import.meta.url)",
       'const module = "../required-worktree/workflow.cjs"',
       'export const load = () => ({ computed: projectRequire(module), literal: projectRequire("../literal-worktree/workflow.cjs") })',
       "",
-    ].join("\n")),
-    writeFile(join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"),
-    writeFile(required, "module.exports = { required: 'computed' }\n"),
-    writeFile(join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"),
-    writeFile(literal, "module.exports = { required: 'literal' }\n"),
+    ].join("\n")],
+    [join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"],
+    [required, "module.exports = { required: 'computed' }\n"],
+    [join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"],
+    [literal, "module.exports = { required: 'literal' }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as {
     load: () => { computed: { required: string }, literal: { required: string } }
@@ -2215,38 +1865,27 @@ it("retains nested repositories for bound createRequire calls", async () => {
 })
 
 it("retains literal member-based require targets", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-literal-member-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-literal-member-require-")
   const handler = join(rootDir, "server", "workflow.cjs")
   const moduleRepository = join(rootDir, "module-worktree")
   const createdRepository = join(rootDir, "created-worktree")
   const dependencyRepository = join(rootDir, "dependency-worktree")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(moduleRepository, { recursive: true }),
-    mkdir(createdRepository, { recursive: true }),
-    mkdir(dependencyRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'const { createRequire } = require("node:module")',
       'exports.load = () => ({ created: createRequire(__filename)("../created-worktree"), member: module.require(`../module-worktree`) })',
       "",
-    ].join("\n")),
-    writeFile(join(moduleRepository, ".git"), "gitdir: /tmp/module.git\n"),
-    writeFile(join(moduleRepository, "index.js"), "module.exports = { nested: require('../dependency-worktree'), required: 'member' }\n"),
-    writeFile(join(createdRepository, ".git"), "gitdir: /tmp/created.git\n"),
-    writeFile(join(createdRepository, "index.js"), "module.exports = { required: 'created' }\n"),
-    writeFile(join(dependencyRepository, ".git"), "gitdir: /tmp/dependency.git\n"),
-    writeFile(join(dependencyRepository, "index.js"), "module.exports = { required: 'nested' }\n"),
+    ].join("\n")],
+    [join(moduleRepository, ".git"), "gitdir: /tmp/module.git\n"],
+    [join(moduleRepository, "index.js"), "module.exports = { nested: require('../dependency-worktree'), required: 'member' }\n"],
+    [join(createdRepository, ".git"), "gitdir: /tmp/created.git\n"],
+    [join(createdRepository, "index.js"), "module.exports = { required: 'created' }\n"],
+    [join(dependencyRepository, ".git"), "gitdir: /tmp/dependency.git\n"],
+    [join(dependencyRepository, "index.js"), "module.exports = { required: 'nested' }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   expect(spawnSync(process.execPath, [
     "-e",
@@ -2256,29 +1895,23 @@ it("retains literal member-based require targets", async () => {
 })
 
 it("retains nested repositories for namespace-required createRequire calls", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-namespace-create-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-namespace-create-require-")
   const handler = join(rootDir, "server", "workflow.cjs")
   const requiredRepository = join(rootDir, "required-worktree")
-  await Promise.all([mkdir(dirname(handler), { recursive: true }), mkdir(requiredRepository, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'const Module = require("module")',
       "const projectRequire = Module.createRequire(__filename)",
       'const target = "../required-worktree"',
       "exports.load = () => projectRequire(target)",
       "",
-    ].join("\n")),
-    writeFile(join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"),
-    writeFile(join(requiredRepository, "index.js"), "module.exports = { required: true }\n"),
+    ].join("\n")],
+    [join(requiredRepository, ".git"), "gitdir: /tmp/required.git\n"],
+    [join(requiredRepository, "index.js"), "module.exports = { required: true }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   expect(spawnSync(process.execPath, [
     "-e",
@@ -2288,21 +1921,14 @@ it("retains nested repositories for namespace-required createRequire calls", asy
 })
 
 it("retains nested repositories for default-imported createRequire calls", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-default-create-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-default-create-require-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const nodeRepository = join(rootDir, "node-worktree")
   const legacyRepository = join(rootDir, "legacy-worktree")
   const namedRepository = join(rootDir, "named-worktree")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(nodeRepository, { recursive: true }),
-    mkdir(legacyRepository, { recursive: true }),
-    mkdir(namedRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'import NodeModule, { createRequire as makeRequire } from "node:module"',
       'import LegacyModule from "module"',
       "const nodeRequire = NodeModule.createRequire(import.meta.url)",
@@ -2310,20 +1936,16 @@ it("retains nested repositories for default-imported createRequire calls", async
       "const namedRequire = makeRequire(import.meta.url)",
       'export const load = () => ({ legacy: legacyRequire("../legacy-worktree"), named: namedRequire("../named-worktree"), node: nodeRequire("../node-worktree") })',
       "",
-    ].join("\n")),
-    writeFile(join(nodeRepository, ".git"), "gitdir: /tmp/node.git\n"),
-    writeFile(join(nodeRepository, "index.js"), "module.exports = { required: 'node' }\n"),
-    writeFile(join(legacyRepository, ".git"), "gitdir: /tmp/legacy.git\n"),
-    writeFile(join(legacyRepository, "index.js"), "module.exports = { required: 'legacy' }\n"),
-    writeFile(join(namedRepository, ".git"), "gitdir: /tmp/named.git\n"),
-    writeFile(join(namedRepository, "index.js"), "module.exports = { required: 'named' }\n"),
+    ].join("\n")],
+    [join(nodeRepository, ".git"), "gitdir: /tmp/node.git\n"],
+    [join(nodeRepository, "index.js"), "module.exports = { required: 'node' }\n"],
+    [join(legacyRepository, ".git"), "gitdir: /tmp/legacy.git\n"],
+    [join(legacyRepository, "index.js"), "module.exports = { required: 'legacy' }\n"],
+    [join(namedRepository, ".git"), "gitdir: /tmp/named.git\n"],
+    [join(namedRepository, "index.js"), "module.exports = { required: 'named' }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as {
     load: () => { legacy: { required: string }, named: { required: string }, node: { required: string } }
@@ -2332,19 +1954,13 @@ it("retains nested repositories for default-imported createRequire calls", async
 })
 
 it("retains direct createRequire targets with nested resolver bases", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-direct-create-require-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-direct-create-require-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const computedRepository = join(rootDir, "computed-worktree")
   const literalRepository = join(rootDir, "literal-worktree")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(computedRepository, { recursive: true }),
-    mkdir(literalRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'import { createRequire } from "node:module"',
       'const target = "../../../computed-worktree"',
       'export const load = () => ({',
@@ -2352,18 +1968,14 @@ it("retains direct createRequire targets with nested resolver bases", async () =
       '  literal: createRequire(new URL("./resolver-base/nested/entry.mjs", import.meta.url))("../../../literal-worktree"),',
       '})',
       "",
-    ].join("\n")),
-    writeFile(join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"),
-    writeFile(join(computedRepository, "index.js"), "module.exports = { required: 'computed' }\n"),
-    writeFile(join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"),
-    writeFile(join(literalRepository, "index.js"), "module.exports = { required: 'literal' }\n"),
+    ].join("\n")],
+    [join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"],
+    [join(computedRepository, "index.js"), "module.exports = { required: 'computed' }\n"],
+    [join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"],
+    [join(literalRepository, "index.js"), "module.exports = { required: 'literal' }\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as {
     load: () => { computed: { required: string }, literal: { required: string } }
@@ -2372,34 +1984,24 @@ it("retains direct createRequire targets with nested resolver bases", async () =
 })
 
 it("retains nested repositories referenced through require.resolve", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-require-resolve-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-require-resolve-")
   const handler = join(rootDir, "server", "workflow.cjs")
   const computedRepository = join(rootDir, "computed-worktree")
   const literalRepository = join(rootDir, "literal-worktree")
-  await Promise.all([
-    mkdir(dirname(handler), { recursive: true }),
-    mkdir(computedRepository, { recursive: true }),
-    mkdir(literalRepository, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, ".git"), "gitdir: /tmp/root.git\n"),
-    writeFile(handler, [
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
       'const target = "../computed-worktree/plugin.cjs"',
       'exports.resolve = () => ({ computed: require.resolve(target), literal: require.resolve("../literal-worktree/plugin.cjs") })',
       "",
-    ].join("\n")),
-    writeFile(join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"),
-    writeFile(join(computedRepository, "plugin.cjs"), "module.exports = 'computed'\n"),
-    writeFile(join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"),
-    writeFile(join(literalRepository, "plugin.cjs"), "module.exports = 'literal'\n"),
+    ].join("\n")],
+    [join(computedRepository, ".git"), "gitdir: /tmp/computed.git\n"],
+    [join(computedRepository, "plugin.cjs"), "module.exports = 'computed'\n"],
+    [join(literalRepository, ".git"), "gitdir: /tmp/literal.git\n"],
+    [join(literalRepository, "plugin.cjs"), "module.exports = 'literal'\n"],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   expect(spawnSync(process.execPath, [
     "-e",
@@ -2409,8 +2011,7 @@ it("retains nested repositories referenced through require.resolve", async () =>
 })
 
 it("retains nested repositories referenced through ESM runtime resolution", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-esm-resolve-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-esm-resolve-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const targets = {
     boundComputed: join(rootDir, "bound-computed-worktree", "plugin.mjs"),
@@ -2458,11 +2059,7 @@ it("retains nested repositories referenced through ESM runtime resolution", asyn
     ]),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as { resolveTargets: () => Record<keyof typeof targets, string> }
   const resolved = retainedHandler.resolveTargets()
@@ -2479,8 +2076,7 @@ it("retains nested repositories referenced through ESM runtime resolution", asyn
 })
 
 it("retains package targets referenced only through runtime resolution", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-runtime-package-resolve-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-runtime-package-resolve-")
   const handler = join(rootDir, "server", "workflow.mjs")
   const importTarget = join(rootDir, "import-worktree", "plugin.mjs")
   const requireTarget = join(rootDir, "require-worktree", "plugin.cjs")
@@ -2527,11 +2123,7 @@ it("retains package targets referenced only through runtime resolution", async (
     symlink(packageDir, packageLink, process.platform === "win32" ? "junction" : "dir"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   const retainedHandler = await import(pathToFileURL(retained.resolve(handler)).href) as {
     resolveTargets: () => { imported: string, packageImported: string, packageRequired: string, required: string }
@@ -2544,33 +2136,26 @@ it("retains package targets referenced only through runtime resolution", async (
 })
 
 it("preserves dependency resolution for a workspace-linked package", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-workspace-package-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-workspace-package-")
   const rootDir = join(workspace, "apps", "web")
   const packageDir = join(workspace, "packages", "fixture-package")
   const dependencyDir = join(workspace, "node_modules", "fixture-dependency")
   const entry = join(packageDir, "dist", "index.js")
-  await Promise.all([mkdir(rootDir, { recursive: true }), mkdir(dirname(entry), { recursive: true }), mkdir(dependencyDir, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "fixture-dependency"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("snapshots workspace packages imported by bare name", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-bare-workspace-package-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-bare-workspace-package-")
   const rootDir = join(workspace, "apps", "web")
   const handler = join(rootDir, "server", "workflow.mjs")
   const packageDir = join(workspace, "packages", "fixture-package")
@@ -2598,11 +2183,7 @@ it("snapshots workspace packages imported by bare name", async () => {
     symlink(packageDir, dependencyLink, process.platform === "win32" ? "junction" : "dir"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
   await writeFile(nestedPackageEntry, 'export const value = "changed"\n')
 
   await expect(import(pathToFileURL(retained.resolve(handler)).href)).resolves.toMatchObject({ value: "captured" })
@@ -2611,25 +2192,19 @@ it("snapshots workspace packages imported by bare name", async () => {
 })
 
 it("preserves workspace dependencies beyond a package-local dependency tree", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-workspace-dependencies-"))
-  const artifactRoot = await mkdtemp(join(tmpdir(), "vitehub-provider-workspace-artifact-"))
-  tempDirs.push(workspace, artifactRoot)
+  const workspace = await createTempDir("vitehub-provider-workspace-dependencies-")
+  const artifactRoot = await createTempDir("vitehub-provider-workspace-artifact-")
   const rootDir = join(workspace, "apps", "web")
   const packageDir = join(workspace, "packages", "fixture-package")
   const dependencyDir = join(workspace, "node_modules", "fixture-dependency")
   const entry = join(packageDir, "dist", "index.js")
-  await Promise.all([
-    mkdir(rootDir, { recursive: true }),
-    mkdir(dirname(entry), { recursive: true }),
-    mkdir(join(packageDir, "node_modules", "package-local-dependency"), { recursive: true }),
-    mkdir(dependencyDir, { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const value = "retained"\n'),
+  await mkdir(join(packageDir, "node_modules", "package-local-dependency"), { recursive: true })
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "fixture-dependency"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const value = "retained"\n'],
   ])
 
   const retained = await retainProviderOutputSources({
@@ -2642,34 +2217,27 @@ it("preserves workspace dependencies beyond a package-local dependency tree", as
 })
 
 it("preserves dependency resolution for packages installed in a pnpm store", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-pnpm-package-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-pnpm-package-")
   const rootDir = join(workspace, "app")
   const dependencyRoot = join(rootDir, "node_modules", ".pnpm", "fixture-package@1.0.0", "node_modules")
   const packageDir = join(dependencyRoot, "@fixture", "package")
   const dependencyDir = join(dependencyRoot, "fixture-dependency")
   const entry = join(packageDir, "dist", "index.js")
-  await Promise.all([mkdir(dirname(entry), { recursive: true }), mkdir(dependencyDir, { recursive: true })])
-  await Promise.all([
-    writeFile(join(rootDir, "package.json"), "{}\n"),
-    writeFile(join(packageDir, "package.json"), '{"type":"module"}\n'),
-    writeFile(entry, 'export { value } from "fixture-dependency"\n'),
-    writeFile(join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'),
-    writeFile(join(dependencyDir, "index.js"), 'export const value = "retained"\n'),
+  await writeFiles([
+    [join(rootDir, "package.json"), "{}\n"],
+    [join(packageDir, "package.json"), '{"type":"module"}\n'],
+    [entry, 'export { value } from "fixture-dependency"\n'],
+    [join(dependencyDir, "package.json"), '{"exports":"./index.js","type":"module"}\n'],
+    [join(dependencyDir, "index.js"), 'export const value = "retained"\n'],
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("ignores dangling optional dependency links while retaining provider sources", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-optional-dependency-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-provider-optional-dependency-")
   const handler = join(rootDir, "server", "workflow.ts")
   const dependencyScope = join(rootDir, "node_modules", "@fixture")
   const danglingDependency = join(dependencyScope, "optional-platform-package")
@@ -2683,19 +2251,14 @@ it("ignores dangling optional dependency links while retaining provider sources"
     symlink(join(rootDir, "missing-optional-platform-package"), danglingDependency, process.platform === "win32" ? "junction" : "dir"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [handler],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [handler])
 
   await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("export default")
   await expect(readFile(retained.resolve(danglingDependency), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("preserves pnpm dependencies when the package entry uses its top-level symlink", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-pnpm-symlink-"))
-  tempDirs.push(workspace)
+  const workspace = await createTempDir("vitehub-provider-pnpm-symlink-")
   const rootDir = join(workspace, "app")
   const dependencyRoot = join(rootDir, "node_modules", ".pnpm", "fixture-package@1.0.0", "node_modules")
   const packageDir = join(dependencyRoot, "fixture-package")
@@ -2715,18 +2278,13 @@ it("preserves pnpm dependencies when the package entry uses its top-level symlin
     symlink(packageDir, join(rootDir, "node_modules", "fixture-package"), process.platform === "win32" ? "junction" : "dir"),
   ])
 
-  const retained = await retainProviderOutputSources({
-    artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
-    paths: [entry],
-    roots: [rootDir],
-  })
+  const retained = await retainSources(rootDir, [entry])
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
 })
 
 it("replaces a generated directory and leaves the old tree on failure, abort, or rollback", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-replace-output-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-replace-output-")
   const generatedDir = join(rootDir, "generated")
   const sourceDir = join(rootDir, "source")
   await mkdir(join(generatedDir, "sub"), { recursive: true })
@@ -2757,8 +2315,7 @@ it("replaces a generated directory and leaves the old tree on failure, abort, or
 })
 
 it("leaves no generated directory when the first publication fails, aborts, or rolls back", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-replace-output-"))
-  tempDirs.push(rootDir)
+  const rootDir = await createTempDir("vitehub-replace-output-")
   const generatedDir = join(rootDir, "generated")
   const sourceDir = join(rootDir, "source")
   await mkdir(sourceDir)

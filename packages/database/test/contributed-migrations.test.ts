@@ -1,30 +1,21 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { collectDatabaseContributions } from "../src/contributions.ts"
 import { orderGeneratedMigrations, planContributedMigrations, toMigrationSql, writeContributedMigrations } from "../src/internal/contributed-migrations.ts"
-
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 import type { ResolvedDatabaseMigrations } from "../src/contributions.ts"
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 async function createDirs() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-contributed-migrations-"))
-  tempDirs.push(root)
+  const root = await tempDir("vitehub-contributed-migrations-")
   const source = join(root, "module/migrations")
   const migrationsDir = join(root, "server/databases/default/migrations")
   await mkdir(source, { recursive: true })
-  await mkdir(join(migrationsDir, "20990101000000_init"), { recursive: true })
-  await writeFile(join(migrationsDir, "20990101000000_init/migration.sql"), "CREATE TABLE `users` (`id` integer);\n")
+  await writeProjectFile(join(migrationsDir, "20990101000000_init/migration.sql"), "CREATE TABLE `users` (`id` integer);\n")
   const contribution: ResolvedDatabaseMigrations = { database: "default", migrations: source, name: "feedback", plugin: "feedback/vite" }
   return { contribution, migrationsDir, source }
 }

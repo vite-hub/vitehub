@@ -319,9 +319,9 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
     catch (closeError) {
       reportError(closeError)
     }
-    setScheduleRuntimeRegistry(previousRegistry)
-    setScheduleRunStore(previousScheduleRunStore)
-    setScheduleOccurrenceClaims(previousClaims)
+    if (getScheduleRuntimeRegistry() === options.registry) setScheduleRuntimeRegistry(previousRegistry)
+    if (getScheduleRunStore() === options.scheduleRunStore) setScheduleRunStore(previousScheduleRunStore)
+    if (getScheduleOccurrenceClaims() === claims) setScheduleOccurrenceClaims(previousClaims)
     throw error
   }
 

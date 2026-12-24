@@ -2,7 +2,7 @@
  * Built-in driver option types, driver types, ask driver types, and the custom driver types.
  * Every type here is type-only. This module does not import `../types.ts`, and it adds no runtime code.
  */
-import type { providerAgentRuntime, ProviderAgentRuntimeLoader } from "../internal/provider-driver-runtime.ts"
+import type { providerAgentRuntime, ProviderAgentRuntimeLoader, providerDriverFallbacks, ProviderDriverFallbacks } from "../internal/provider-driver-runtime.ts"
 import type { ProviderHarness } from "../internal/provider-profiles.ts"
 import type { AgentInvocationsSetting } from "../invocations/app.ts"
 import type { AiGateway, ChatGPTGateway, AskQuestion, AskAnswerType } from "@vite-hub/gateways"
@@ -19,6 +19,8 @@ export type { AiGateway } from "@vite-hub/gateways"
 type KnownCodexReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 /** A non-empty reasoning effort advertised by the selected Codex model. */
 export type CodexReasoningEffort = KnownCodexReasoningEffort | (string & Record<never, never>)
+/** An effort level of the Claude Code `--effort` flag. */
+export type ClaudeCodeReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max"
 export type CodexReasoningSummary = "auto" | "concise" | "detailed" | "none"
 
 /**
@@ -66,6 +68,8 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
 export interface ClaudeCodeDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
   /** A gateway with a `claude-code` URL, such as `cliproxy()` or `anthropic()`. */
   gateway?: AiGateway<{ routes: "claude-code" }>
+  /** How much Claude thinks before it answers. Without it, Claude Code uses its own setting or the default of the model. */
+  reasoningEffort?: ClaudeCodeReasoningEffort
 }
 
 /** Options of a Driver whose harness takes no gateway, because it signs in to its own service. */
@@ -111,6 +115,7 @@ type AgentDriverCallOptions<CALL_OPTIONS> = {
 
 type ProviderAgentRuntimeCarrier = {
   readonly [providerAgentRuntime]: ProviderAgentRuntimeLoader
+  readonly [providerDriverFallbacks]?: ProviderDriverFallbacks
 }
 
 /** A Codex Driver. Create it with `codexDriver()`. */

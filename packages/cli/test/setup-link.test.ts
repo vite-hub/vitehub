@@ -1,47 +1,18 @@
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { denoOrganization } from "../src/setup/deploy/deno.ts"
 import { readSetupLinks } from "../src/setup/link.ts"
-import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { createProject, runSetup, viteConfig } from "./setup-helpers.ts"
+import { hostApi, readHostFixture, wranglerLogin } from "./support/host.ts"
+import { readLink, readText, viteProject } from "./support/temp.ts"
 
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
-import type { SetupError, SetupLinkFile, SetupLinkResult, SetupLinkStatus, SetupMissing, SetupStatus } from "../src/setup/index.ts"
+import type { SetupError, SetupLinkResult, SetupLinkStatus, SetupMissing, SetupStatus } from "../src/setup/index.ts"
 
 const TOKEN = "test-token-7f3a9c"
-
-interface Route {
-  status?: number
-  fixture: string
-}
-
-interface RecordedRequest {
-  method: string
-  url: string
-  authorization: string | undefined
-  body: unknown
-}
-
-async function fixture(name: string): Promise<string> {
-  return await readFile(join(import.meta.dirname, "fixtures/host-api", name), "utf8")
-}
-
-function hostApi(routes: Record<string, Route>): { fetch: typeof fetch, requests: RecordedRequest[] } {
-  const requests: RecordedRequest[] = []
-  const fakeFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input))
-    const method = init?.method ?? "GET"
-    const headers = new Headers(init?.headers)
-    requests.push({ authorization: headers.get("authorization") ?? undefined, body: init?.body ? JSON.parse(String(init.body)) : undefined, method, url: url.href })
-    const route = routes[`${method} ${url.origin}${url.pathname}`]
-    if (!route) throw new Error(`unexpected request ${method} ${url.href}`)
-    return new Response(await fixture(route.fixture), { headers: { "content-type": "application/json" }, status: route.status ?? 200 })
-  }
-  return { fetch: fakeFetch, requests }
-}
 
 const cloudflareAccount = "023e105f4ecef8ad9ca31a8372d0c353"
 const cloudflare = {
@@ -54,22 +25,7 @@ async function cloudflareProject(files: Record<string, string> = {}): Promise<st
   return await createProject({ ".gitignore": "node_modules\n", "package.json": JSON.stringify({ name: "@acme/My App", type: "module" }), "vite.config.ts": viteConfig(`{ host: "cloudflare" }`), ...files })
 }
 
-async function readLink(root: string): Promise<SetupLinkFile> {
-  return JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8")) as SetupLinkFile
-}
-
-function wranglerLogin(accounts: readonly { id: string, name: string }[]): { run: HostCliRun, calls: string[] } {
-  const calls: string[] = []
-  const run: HostCliRun = async (command, args) => {
-    if (command === process.execPath) expect(args[0]).toMatch(/[/\\]wrangler[/\\]/u)
-    else expect(command).toBe("wrangler")
-    const cliArgs = command === process.execPath ? args.slice(1) : args
-    calls.push(["wrangler", ...cliArgs].join(" "))
-    if (cliArgs[0] === "auth") return { exitCode: 0, stdout: JSON.stringify({ token: TOKEN, type: "oauth" }) }
-    return { exitCode: 0, stdout: JSON.stringify({ accounts, loggedIn: true }) }
-  }
-  return { calls, run }
-}
+const wranglerLoginWithToken = (accounts: readonly { id: string, name: string }[]) => wranglerLogin(accounts, { checkCommand: true, token: TOKEN })
 
 describe("vitehub link", () => {
   it("links an existing Cloudflare Worker and writes no secret", async () => {
@@ -92,19 +48,19 @@ describe("vitehub link", () => {
       schemaVersion: 1,
     })
     expect(api.requests).toEqual([{ authorization: `Bearer ${TOKEN}`, body: undefined, method: "GET", url: `https://api.cloudflare.com/client/v4/accounts/${cloudflareAccount}/workers/workers/my-app` }])
-    const file = await readFile(join(root, ".vitehub/link.json"), "utf8")
+    const file = await readText(root, ".vitehub/link.json")
     const { host: _host, ...target } = json.link
     expect(JSON.parse(file)).toEqual({ default: "cloudflare", schemaVersion: 2, targets: { cloudflare: target } })
     expect(new Date(json.link.linkedAt).toString()).not.toBe("Invalid Date")
     expect(file).not.toContain(TOKEN)
     expect(stdout).not.toContain(TOKEN)
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe("node_modules\n.vitehub\n.wrangler\n")
+    expect(await readText(root, ".gitignore")).toBe("node_modules\n.vitehub\n.wrangler\n")
   })
 
   it("uses the wrangler login and its one account when no env var is set", async () => {
     const root = await cloudflareProject()
     const api = hostApi({ [cloudflare.worker.replace("my-app", "acme-my-app")]: { fixture: "cloudflare-worker.json" } })
-    const wrangler = wranglerLogin([{ id: cloudflareAccount, name: "Demo Account" }])
+    const wrangler = wranglerLoginWithToken([{ id: cloudflareAccount, name: "Demo Account" }])
 
     const { exitCode, json, stdout } = await runSetup<SetupLinkResult>(["link", "--json"], root, {}, { fetch: api.fetch, runHostCli: wrangler.run })
 
@@ -150,7 +106,7 @@ describe("vitehub link", () => {
       [cloudflare.create]: { fixture: "cloudflare-worker-created.json" },
       [cloudflare.worker]: { fixture: "cloudflare-not-found.json", status: 404 },
     })
-    const wrangler = wranglerLogin([{ id: "unrelated-account", name: "Wrangler Account" }])
+    const wrangler = wranglerLoginWithToken([{ id: "unrelated-account", name: "Wrangler Account" }])
 
     const { exitCode, json } = await runSetup<SetupLinkResult>(["link", "--create", "--json"], root, { CLOUDFLARE_API_TOKEN: TOKEN }, { fetch: api.fetch, runHostCli: wrangler.run })
 
@@ -180,7 +136,7 @@ describe("vitehub link", () => {
   })
 
   it("links and creates a Vercel project in the team", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const env = { VERCEL_TEAM_ID: "team_a1b2c3d4e5f6g7h8i9j0", VERCEL_TOKEN: TOKEN }
     const found = hostApi({ "GET https://api.vercel.com/v9/projects/my-app": { fixture: "vercel-project.json" } })
 
@@ -203,7 +159,7 @@ describe("vitehub link", () => {
   })
 
   it("links a Netlify site by its exact name", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "netlify", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "netlify", name: "my-app" }`)
     const api = hostApi({ "GET https://api.netlify.com/api/v1/sites": { fixture: "netlify-sites.json" } })
 
     const { exitCode, json } = await runSetup<SetupLinkResult>(["link", "--json"], root, { NETLIFY_AUTH_TOKEN: TOKEN }, { fetch: api.fetch })
@@ -223,7 +179,7 @@ describe("vitehub link", () => {
   })
 
   it.each([undefined, "demo-team"])("finds an exact Netlify match on a later page (account: %s)", async (account) => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "netlify", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "netlify", name: "my-app" }`)
     const requests: URL[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = new URL(String(input))
@@ -244,13 +200,13 @@ describe("vitehub link", () => {
   })
 
   it("exhausts Netlify pages before creating a missing site", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "netlify", name: "my-new-app" }`) })
+    const root = await viteProject(`{ host: "netlify", name: "my-new-app" }`)
     const requests: string[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = new URL(String(input))
       const method = init?.method ?? "GET"
       requests.push(`${method} ${url.searchParams.get("page") ?? ""}`)
-      if (method === "POST") return new Response(await fixture("netlify-site-created.json"))
+      if (method === "POST") return new Response(await readHostFixture("netlify-site-created.json"))
       return Response.json(url.searchParams.get("page") === "2" ? [] : Array.from({ length: 100 }, (_, index) => ({ id: `site-${index}`, name: `my-new-app-${index}` })))
     }
 
@@ -262,7 +218,7 @@ describe("vitehub link", () => {
   })
 
   it.each([{}, { DENO_DEPLOY_TOKEN: TOKEN }, { DENO_DEPLOY_ORG: "acme" }])("stores an unverified Deno link without calling an API with env %j", async (env) => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "deno", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "deno", name: "my-app" }`)
 
     const { exitCode, json } = await runSetup<SetupLinkResult>(["link", "--json"], root, env)
 
@@ -272,11 +228,7 @@ describe("vitehub link", () => {
   })
 
   it.each([false, true])("verifies and saves the effective Deno organization with --account=%s", async (explicitAccount) => {
-    const root = await createProject({
-      "node_modules/.bin/deno": "#!/usr/bin/env node\n",
-      "package.json": pnpmManifest,
-      "vite.config.ts": viteConfig(`{ host: "deno", name: "my-app" }`),
-    })
+    const root = await viteProject(`{ host: "deno", name: "my-app" }`, { "node_modules/.bin/deno": "#!/usr/bin/env node\n" })
     const calls: string[][] = []
     const runHostCli: HostCliRun = async (_command, args) => {
       calls.push(args.slice(args.indexOf("deploy")))
@@ -294,7 +246,7 @@ describe("vitehub link", () => {
   })
 
   it.each([false, true])("reports a missing Deno app as a conflict with --create=%s", async (create) => {
-    const root = await createProject({ "node_modules/.bin/deno": "#!/usr/bin/env node\n", "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "deno", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "deno", name: "my-app" }`, { "node_modules/.bin/deno": "#!/usr/bin/env node\n" })
     const runHostCli: HostCliRun = async () => ({ exitCode: 4, stderr: '{"error":{"code":"NOT_FOUND","message":"Application not found"}}', stdout: "" })
 
     const { exitCode, json } = await runSetup<{ error: SetupError, rerun?: string }>(["link", "--json", ...(create ? ["--create"] : [])], root, { DENO_DEPLOY_ORG: "acme", DENO_DEPLOY_TOKEN: TOKEN }, { runHostCli })
@@ -306,11 +258,7 @@ describe("vitehub link", () => {
   })
 
   it("reports the Deno CLI error without revealing its token", async () => {
-    const root = await createProject({
-      "node_modules/.bin/deno": "#!/usr/bin/env node\n",
-      "package.json": pnpmManifest,
-      "vite.config.ts": viteConfig(`{ host: "deno", name: "my-app" }`),
-    })
+    const root = await viteProject(`{ host: "deno", name: "my-app" }`, { "node_modules/.bin/deno": "#!/usr/bin/env node\n" })
     const runHostCli: HostCliRun = async () => ({ exitCode: 3, stderr: JSON.stringify({ error: { code: "AUTH", message: `Authentication failed: ${TOKEN}` } }), stdout: "" })
 
     const { exitCode, json, stdout, stderr } = await runSetup<{ error: SetupError }>(["link", "--json"], root, { DENO_DEPLOY_ORG: "acme", DENO_DEPLOY_TOKEN: TOKEN }, { runHostCli })
@@ -323,7 +271,7 @@ describe("vitehub link", () => {
   })
 
   it("links a Vercel project by name with a saved vercel login and no VERCEL_TOKEN", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const probes: string[][] = []
     const runHostCli: HostCliRun = async (command, args) => {
       probes.push([command, ...args])
@@ -345,7 +293,7 @@ describe("vitehub link", () => {
   })
 
   it("requires VERCEL_TOKEN for --create even with a saved Vercel login", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const runHostCli: HostCliRun = async () => ({ exitCode: 0, stdout: "saved-user\n" })
 
     const { exitCode, json } = await runSetup<{ error: SetupError }>(["link", "--create", "--json"], root, {}, { runHostCli })
@@ -356,7 +304,7 @@ describe("vitehub link", () => {
   })
 
   it("preserves a verified Vercel target when relinking with only a saved login", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const api = hostApi({ "GET https://api.vercel.com/v9/projects/my-app": { fixture: "vercel-project.json" } })
     const linked = await runSetup<SetupLinkResult>(["link", "--json"], root, { VERCEL_TOKEN: TOKEN }, { fetch: api.fetch })
     expect(linked.exitCode).toBe(0)
@@ -382,12 +330,12 @@ describe("vitehub link", () => {
   })
 
   it("exits 3 on the Node host and 2 when the name is an expression", async () => {
-    const node = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ kv: true }") })
+    const node = await viteProject("{ kv: true }")
     const nodeRun = await runSetup<{ error: SetupError }>(["link", "--json"], node)
     expect(nodeRun.exitCode).toBe(3)
     expect(nodeRun.json.error.code).toBe("SETUP_LINK_HOST_UNSUPPORTED")
 
-    const dynamic = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "cloudflare", name: process.env.APP }`) })
+    const dynamic = await viteProject(`{ host: "cloudflare", name: process.env.APP }`)
     const dynamicRun = await runSetup<{ error: SetupError, rerun: string }>(["link", "--json"], dynamic, { CLOUDFLARE_API_TOKEN: TOKEN })
     expect(dynamicRun.exitCode).toBe(2)
     expect(dynamicRun.json).toMatchObject({ error: { code: "SETUP_LINK_NAME_REQUIRED" }, rerun: "vitehub link --project <name>" })
@@ -417,7 +365,7 @@ describe("vitehub link", () => {
     const { json } = await runSetup<SetupLinkResult>(["link", "--json"], root, { CLOUDFLARE_ACCOUNT_ID: cloudflareAccount, CLOUDFLARE_API_TOKEN: TOKEN }, { fetch: api.fetch })
 
     expect(json.gitignore).toBe("present")
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe("dist\n/.vitehub/\n**/.wrangler\n")
+    expect(await readText(root, ".gitignore")).toBe("dist\n/.vitehub/\n**/.wrangler\n")
   })
 })
 
@@ -516,14 +464,14 @@ describe("vitehub status with a link", () => {
     expect(human.stdout).toContain("cloudflare (env)")
     expect(human.stdout).not.toContain(TOKEN)
 
-    const wrangler = wranglerLogin([{ id: cloudflareAccount, name: "Demo Account" }])
+    const wrangler = wranglerLoginWithToken([{ id: cloudflareAccount, name: "Demo Account" }])
     const fromCli = await runSetup<SetupStatus & SetupLinkStatus>(["status", "--json"], root, {}, { runHostCli: wrangler.run })
     expect(fromCli.json.credentials).toEqual({ accountId: cloudflareAccount, host: "cloudflare", ok: true, source: "host-cli" })
     expect(fromCli.stdout).not.toContain(TOKEN)
   })
 
   it("reports a saved vercel login as host-cli credentials", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const runHostCli: HostCliRun = async (_command, args) => ({ exitCode: args.at(-1) === "whoami" ? 0 : 1, stdout: "saved-user\n" })
 
     const json = await runSetup<SetupStatus & SetupLinkStatus>(["status", "--json"], root, {}, { runHostCli })
@@ -538,7 +486,7 @@ describe("vitehub status with a link", () => {
   })
 
   it("reports the login as unknown, not missing, when the vercel login check times out", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const root = await viteProject(`{ host: "vercel", name: "my-app" }`)
     const signals: (AbortSignal | undefined)[] = []
     const runHostCli: HostCliRun = async (_command, _args, options) => {
       signals.push(options.signal)
@@ -555,10 +503,10 @@ describe("vitehub status with a link", () => {
   }, 20_000)
 
   it("reports null credentials on the Node host and the fix when they are missing", async () => {
-    const node = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ kv: true }") })
+    const node = await viteProject("{ kv: true }")
     expect((await runSetup<SetupLinkStatus>(["status", "--json"], node)).json).toMatchObject({ credentials: null, link: null })
 
-    const vercel = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel" }`) })
+    const vercel = await viteProject(`{ host: "vercel" }`)
     expect((await runSetup<SetupLinkStatus>(["status", "--json"], vercel)).json.credentials).toMatchObject({ host: "vercel", missing: ["VERCEL_TOKEN"], ok: false })
   })
 })

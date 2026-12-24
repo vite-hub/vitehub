@@ -28,6 +28,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
       fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
     },
+    AGENT_PLUGIN_COMMAND_INVALID: {
+      why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
+      fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",
+    },
     AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",
@@ -35,6 +39,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
+    },
+    AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE: {
+      why: "[vitehub] A plugin MCP server wrote more than 16 Mi UTF-16 code units on one line.",
+      fix: "Send one JSON-RPC message per line and reduce the size of each response.",
     },
     AGENT_PLUGIN_MCP_ORIGIN_REFUSED: {
       why: ({ from, kind, to }: { from: string, kind: string, to: string }) => `[vitehub] Refused a cross-origin ${kind} from ${from} to ${to}: configured headers stay on the origin of the server URL.`,

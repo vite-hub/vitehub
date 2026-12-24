@@ -1,27 +1,24 @@
-import { describe, expect, it, type TestContext } from "vitest";
+import { describe, expect, it } from "vitest";
 import { defineAgent } from "@vite-hub/agent";
 import { babysitter } from "../src/babysitter.ts";
-import { PullRequestInbox, looksMergeReady, type Snapshot } from "../src/babysitter/inbox/store.ts";
+import { looksMergeReady, type Snapshot } from "../src/babysitter/inbox/store.ts";
 import { readSnapshot } from "../src/babysitter/inbox/snapshot-sync.ts";
 import { checksStillRunning, failureKeys } from "../src/babysitter/wait.ts";
 import { directMergeReadiness, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
 import { babysitterCheckRunBody, createBabysitterCheckRuns } from "../src/babysitter/check-run.ts";
 import type { StatusDelivery } from "../src/babysitter/inbox/status-delivery.ts";
+import { checkRunEvent, openInbox, samplePullRequest } from "./support/inbox.ts";
 
 const repository = "acme/app";
 const head = "a".repeat(40);
-const pr = { number: 7, state: "open", draft: false, user: { login: "dev" }, head: { sha: head, ref: "fix" }, base: { sha: "b".repeat(40), ref: "main" }, updated_at: "2026-11-12T00:00:00Z" };
+const pr = samplePullRequest(7, { draft: false, user: { login: "dev" }, head: { sha: head, ref: "fix" }, base: { sha: "b".repeat(40), ref: "main" }, updated_at: "2026-11-12T00:00:00Z" });
 const own = (status: string, conclusion: string | null = null) => ({ id: 90, name: "babysitter", head_sha: head, status, conclusion, app: { id: 3 }, started_at: new Date().toISOString() });
 const lint = { id: 1, name: "lint", head_sha: head, status: "completed", conclusion: "success", app: { id: 5 } };
 
-function memory(t: TestContext) {
-  const inbox = new PullRequestInbox({ path: ":memory:", repositories: [repository], activityAuthors: ["worker[bot]"], activityAppId: 3 });
-  t.onTestFinished(() => inbox.close());
-  return inbox;
-}
+const memory = () => openInbox({ repositories: [repository], activityAuthors: ["worker[bot]"], activityAppId: 3 });
 
-async function snapshot(t: TestContext, ownCheck: ReturnType<typeof own>): Promise<Snapshot> {
-  const inbox = memory(t);
+async function snapshot(ownCheck: ReturnType<typeof own>): Promise<Snapshot> {
+  const inbox = memory();
   await inbox.seed(repository, pr);
   const value = structuredClone((await inbox.claim(1))[0]!.snapshot);
   value.threadsHydrated = true;
@@ -30,21 +27,21 @@ async function snapshot(t: TestContext, ownCheck: ReturnType<typeof own>): Promi
 }
 
 describe("the Babysitter's own check run", () => {
-  it("is not a running check, a failure or merge evidence", async t => {
-    const running = await snapshot(t, own("in_progress"));
+  it("is not a running check, a failure or merge evidence", async () => {
+    const running = await snapshot(own("in_progress"));
     expect(checksStillRunning(running)).toBe(false);
     expect(looksMergeReady(running)).toBe(true);
-    const failed = await snapshot(t, own("completed", "failure"));
+    const failed = await snapshot(own("completed", "failure"));
     expect(failureKeys(failed)).toEqual([]);
     expect(snapshotCheckEvidence(failed).checkRuns.map(check => check.name)).toEqual(["lint"]);
     expect(directMergeReadiness(failed, "passed")).toEqual({ ready: true, head });
   });
 
-  it("does not wake the PR or enter its snapshot through webhooks", async t => {
-    const inbox = memory(t);
+  it("does not wake the PR or enter its snapshot through webhooks", async () => {
+    const inbox = memory();
     await inbox.seed(repository, pr);
     const before = (await inbox.get(repository, 7))!.generation;
-    const result = await inbox.ingest("own", "check_run", { action: "completed", repository: { full_name: repository }, check_run: { ...own("completed", "success"), pull_requests: [{ number: 7 }] } });
+    const result = await inbox.ingest("own", "check_run", checkRunEvent(repository, { ...own("completed", "success"), pull_requests: [{ number: 7 }] }));
     expect(result).toMatchObject({ ignored: true, reason: "own check run", queued: [], updated: [] });
     const suite = await inbox.ingest("suite", "check_suite", { action: "completed", repository: { full_name: repository }, check_suite: { id: 4, head_sha: head, app: { id: 3 }, conclusion: "success", pull_requests: [{ number: 7 }] } });
     expect(suite).toMatchObject({ ignored: true, reason: "own check suite" });

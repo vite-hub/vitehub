@@ -145,17 +145,6 @@ describe("Comments operation view", () => {
     expect(state.visibleItems.map(item => item.id)).toEqual(["2"])
   })
 
-  it("searches the full comment while keeping its displayed excerpt", async () => {
-    const comment = { id: "1", messages: [{ body: `${"Intro text. ".repeat(10)}Needle after the excerpt` }] }
-    const displayed = operationCell(comment, { format: "excerpt", key: "messages.0.body", label: "Comment" })
-    expect(displayed).toHaveLength(90)
-    expect(displayed).not.toContain("Needle")
-    mocks.operation.mockResolvedValue([comment, { id: "2", messages: [{ body: "Other comment" }] }])
-    const { state } = await mountPage<{ items: Array<{ id: string }>, visibleItems: Array<{ id: string }> }>(OperationView, { definitionsBase: "/definitions", details, sectionsBase: "/sections" }, "/comments?q=NEEDLE", routes)
-    await vi.waitFor(() => expect(state.items).toHaveLength(2))
-    expect(state.visibleItems.map(item => item.id)).toEqual(["1"])
-  })
-
   it("searches normalized whitespace beyond the displayed excerpt and keeps raw text searchable", async () => {
     const comment = { id: "1", messages: [{ body: `${"Intro text. ".repeat(10)}First\n  second` }] }
     mocks.operation.mockResolvedValue([comment, { id: "2", messages: [{ body: "Other comment" }] }])

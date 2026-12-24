@@ -23,7 +23,7 @@ Install the Schedule and KV packages:
 pnpm add @vite-hub/schedule @vite-hub/kv
 ```
 
-Add `kv: true` to your ViteHub options, keeping your other app options. Without KV, the server keeps the runs in memory, and they are gone after a restart. With KV, the runs that you read in the last step stay.
+Add `kv: true` to your ViteHub options, keeping your other app options. On Node, ViteHub stores runs in KV, then in the Default Database when KV is off, and in memory when neither is configured. History survives a restart only when the chosen store is persistent. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
@@ -139,7 +139,7 @@ srun_manual_daily-report_2026-11-07T12:33:04.174Z_manual_mw6dwazy_ug9q6smg  dail
 srun_manual_daily-report_2026-01-31T08:00:00.000Z_manual_mw6dwbtr_3xkimura  daily-report  completed  2026-01-31T08:00:00.000Z  1         -
 ```
 
-A saved run that throws shows `failed` and its error. Provider cron executions do not create saved runs.
+A saved run that throws shows `failed` and its error. On Cloudflare and Vercel, Nitro cron wakes also save runs when the app has a Default Database. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 You can also see the same runs and start the schedule from the [Console](/docs/console).
 
@@ -150,33 +150,10 @@ You can also see the same runs and start the schedule from the [Console](/docs/c
 Keep the schedule file when you change hosts. You do not need to change the `schedule` option:
 
 - **Node or Docker**: the server process runs the schedule at 08:00 UTC. With multiple server processes, add a Postgres or remote libSQL Database so one process runs each occurrence. Without a Database, keep one process running. A stopped process runs nothing.
-- **Cloudflare, Vercel, or Netlify**: the build writes the host's cron settings, and the host starts the schedule.
+- **Cloudflare, Vercel, or Netlify**: set `host` (for example `host: 'vercel'`, as in [Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs)); the build writes the host's cron settings and the host starts the schedule.
+- **Deno**: the same file registers each Schedule with `Deno.cron`.
 
-For example, on Vercel:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [vercel/nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel' },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vercel/vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel' })],
-})
-```
-:::
-::
-
-On the `deno` host, the same file registers each Schedule with `Deno.cron`. [Hosts](/docs/schedule/hosts) shows the output for each host.
+[Hosts](/docs/schedule/hosts) shows the output for each host.
 
 ## Next steps
 

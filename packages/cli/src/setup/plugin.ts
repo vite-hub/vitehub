@@ -10,7 +10,7 @@ import { parseArgs } from "node:util"
 
 import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { isSafeRelativePath, readTarGzip } from "@vite-hub/internal/tar"
+import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -95,6 +95,15 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
   Object.assign(result, { name: manifest.manifest.name, specVersion, ...manifest.manifest.version === undefined ? {} : { version: manifest.manifest.version } })
 
   const paths = [...files.keys()]
+  for (const path of paths) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (files.has(path.slice(0, slash))) {
+        report(path, "package.path-conflict", "A parent directory is also a file.")
+        break
+      }
+    }
+    if (!isSafeRelativePath(path)) report(path, "package.path-escapes-root", "The package needs a safe relative path.")
+  }
   for (const [location, component, directory] of [["skills", "skills", true], ["mcp.json", "mcp", false], ["hooks.json", "hooks", false]] as const) {
     const isDirectory = paths.some(path => path.startsWith(`${location}/`))
     if (directory ? files.has(location) : isDirectory) report(location, `${component}.location-invalid`, `Expected ${JSON.stringify(location)} to be a ${directory ? "directory" : "file"}. Clients do not load the component type.`)
@@ -144,8 +153,13 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
       const stats = await stat(resolved)
       if (stats.isFile()) files.set(path, await readFile(resolved))
       else if (stats.isDirectory() && !visited.has(resolved)) {
+        if (path === "mcp.json" || path === "hooks.json") {
+          reports.push({ code: path === "mcp.json" ? "mcp.location-invalid" : "hooks.location-invalid", file: path, message: `Expected ${JSON.stringify(path)} to be a file. Clients do not load the component type.`, path: [] })
+          continue
+        }
         visited.add(resolved)
         await walk(path)
+        visited.delete(resolved)
       }
     }
   }
@@ -154,15 +168,12 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
 }
 
 async function readPluginArchive(archive: Uint8Array<ArrayBuffer>): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
-  const entries = (await readTarGzip(archive)).map(entry => ({ ...entry, path: entry.path.replace(/^(?:\.\/)+/, "") }))
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = entries.length > 0 && entries.every(entry => entry.path.startsWith(`${first}/`))
+  const entries = unwrapTarFiles(await readTarGzip(archive))
   const files = new Map<string, Uint8Array>()
   const reports: PluginPackageReport[] = []
-  for (const entry of entries) {
-    const path = wrapped ? entry.path.slice(first!.length + 1) : entry.path
-    if (isSafeRelativePath(path)) files.set(path, entry.bytes)
-    else reports.push({ code: "package.path-escapes-root", file: entry.path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
+  for (const { path, bytes } of entries) {
+    if (isSafeRelativePath(path)) files.set(path, bytes)
+    else reports.push({ code: "package.path-escapes-root", file: path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
   }
   return { files, reports }
 }
@@ -214,14 +225,18 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
  * ```
  */
 export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = []): Promise<PluginValidation> {
-  const validation = validatePluginPackage(files, extra)
+  const entries = new Map<string, Uint8Array>(files instanceof Map ? files : Object.entries(files))
+  const validation = validatePluginPackage(entries, extra)
   if (!validation.valid) return validation
-  const existing = await readdir(directory).catch(() => [])
+  const existing = await readdir(directory).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
+    throw error
+  })
   if (existing.length > 0) throw cliErrorDiagnostics.CLI_PLUGIN_OUT_NOT_EMPTY({ directory })
   const executables = new Set(validation.executables)
-  for (const [path, bytes] of files instanceof Map ? files : Object.entries(files)) {
+  for (const [path, bytes] of entries) {
     await mkdir(dirname(join(directory, path)), { recursive: true })
-    await writeFile(join(directory, path), bytes, { mode: executables.has(path) ? 0o755 : 0o644 })
+    await writeFile(join(directory, path), bytes, { flag: "wx", mode: executables.has(path) ? 0o755 : 0o644 })
   }
   return validation
 }

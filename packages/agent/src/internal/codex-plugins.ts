@@ -209,4 +209,3 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
   const config = join(home, "config.toml")
   await writeFile(config, `${await readFile(config, "utf8")}${trusted.join("")}`)
 }
-

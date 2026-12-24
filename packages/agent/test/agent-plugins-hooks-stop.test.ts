@@ -59,5 +59,6 @@ it("limits consecutive continuations", async () => {
   expect(error).toBeUndefined()
   expect(result?.text).toBe("It is 20 C.")
   expect(await ai.calls()).toHaveLength(5)
+  expect(result?.usageRecord?.calls).toHaveLength(5)
   expect(await plugin.inputs("Stop")).toHaveLength(5)
 })

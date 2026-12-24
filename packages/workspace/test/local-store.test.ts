@@ -3,7 +3,7 @@ import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, re
 import { tmpdir } from "node:os"
 import { basename, dirname, join, normalize } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createWorkspaceStoreFromProvider } from "../src/storage/provider.ts"
@@ -34,12 +34,52 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   }
 })
 
+const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+
 const tempDirs: string[] = []
 
-async function createStore() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+async function tempRoot(prefix = "vitehub-workspace-store-") {
+  const root = await mkdtemp(join(tmpdir(), prefix))
   tempDirs.push(root)
-  return createLocalWorkspaceStore(root)
+  return root
+}
+
+async function createStoreAt() {
+  const root = await tempRoot()
+  return { root, store: createLocalWorkspaceStore(root) }
+}
+
+async function createStore() {
+  return (await createStoreAt()).store
+}
+
+async function blockNextWrite() {
+  const { promise: writingStarted, resolve: signalWriting } = signal()
+  const { promise: blocked, resolve: release } = signal()
+  vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
+    signalWriting()
+    await blocked
+    return await actual.writeFile(...args)
+  })
+  return { release, writingStarted }
+}
+
+function signal() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function writeAfter(store: ReturnType<typeof createLocalWorkspaceStore>, streamed: boolean, file: { path: string, metadata?: Record<string, unknown> } = { path: "file.txt" }) {
+  return streamed
+    ? store.writeFileStream!(file.path, { ...file, content: new Blob(["after"]).stream() })
+    : store.writeFile(file.path, { ...file, content: "after" })
+}
+
+async function* blockedContent(entered: () => void, blocked: Promise<void>, text: string) {
+  entered()
+  await blocked
+  yield new TextEncoder().encode(text)
 }
 
 function metadataRoot(root: string) {
@@ -52,8 +92,7 @@ function privateGateFor(path: unknown, gate: string) {
 
 describe("reserved Source metadata validation", () => {
   it.each(["bytes", "conditional", "stream"] as const)("rejects invalid Source metadata before %s publication", async (kind) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const original = { path: "file.txt", content: "original", metadata: { source: "docs" } }
     await store.writeFile(original.path, original)
     const before = await store.stat(original.path)
@@ -81,14 +120,14 @@ describe("reserved Source metadata validation", () => {
 
 afterEach(async () => {
   permissionsFixture.root = ""
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  vi.useRealTimers()
   await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
 describe("local workspace store", () => {
   it.each(["filesystem", "process"] as const)("reads each listed path once with %s locks", async (locks) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     const store = createLocalWorkspaceStore(root, { locks })
     await mkdir(join(root, "docs"))
     await writeFile(join(root, "docs", "a.txt"), "hello")
@@ -102,8 +141,7 @@ describe("local workspace store", () => {
   })
 
   it("retains ancestor read leases while listing a directory batch", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const prefix = "packages/demo/src"
     await mkdir(`${root}/${prefix}`, { recursive: true })
     const paths = Array.from({ length: 16 }, (_, index) => `${prefix}/file-${index}.txt`)
@@ -122,15 +160,13 @@ describe("local workspace store", () => {
   })
 
   it("keeps listing leaf reads protected while sibling writes proceed", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs`)
     await writeFile(`${root}/docs/a.txt`, "old-a")
     await writeFile(`${root}/docs/b.txt`, "old-b")
     const actualStat = vi.mocked(stat).getMockImplementation()!
-    let release!: () => void, observed!: () => void
-    const paused = new Promise<void>(resolve => { release = resolve })
-    const reached = new Promise<void>(resolve => { observed = resolve })
+    const { promise: paused, resolve: release } = signal()
+    const { promise: reached, resolve: observed } = signal()
     vi.mocked(stat).mockImplementation(async (...args) => {
       if (String(args[0]) === `${root}/docs/a.txt` && args[1]?.bigint) {
         observed()
@@ -139,27 +175,23 @@ describe("local workspace store", () => {
       return await actualStat(...args)
     })
     const listing = store.list("docs")
-    try {
-      await reached
-      let written = false
-      const sameLeaf = store.writeFile("docs/a.txt", { path: "docs/a.txt", content: "new-a" }).then(() => { written = true })
-      await store.writeFile("docs/b.txt", { path: "docs/b.txt", content: "new-b" })
-      expect(written).toBe(false)
+    onTestFinished(async () => {
       release()
-      await Promise.all([listing, sameLeaf])
-      expect(await readFile(`${root}/docs/a.txt`, "utf8")).toBe("new-a")
-      expect(await readFile(`${root}/docs/b.txt`, "utf8")).toBe("new-b")
-    }
-    finally {
-      release()
-      vi.mocked(stat).mockImplementation(actualStat)
       await listing.catch(() => {})
-    }
+    })
+    await reached
+    let written = false
+    const sameLeaf = store.writeFile("docs/a.txt", { path: "docs/a.txt", content: "new-a" }).then(() => { written = true })
+    await store.writeFile("docs/b.txt", { path: "docs/b.txt", content: "new-b" })
+    expect(written).toBe(false)
+    release()
+    await Promise.all([listing, sameLeaf])
+    expect(await readFile(`${root}/docs/a.txt`, "utf8")).toBe("new-a")
+    expect(await readFile(`${root}/docs/b.txt`, "utf8")).toBe("new-b")
   })
 
   it("releases listing batch leases when a leaf stat fails", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs`)
     await writeFile(`${root}/docs/file.txt`, "fixture")
     const actualStat = vi.mocked(stat).getMockImplementation()!
@@ -167,21 +199,17 @@ describe("local workspace store", () => {
       if (String(args[0]) === `${root}/docs/file.txt` && args[1]?.bigint) throw new Error("stat failed")
       return await actualStat(...args)
     })
-    try {
-      await expect(store.list("docs")).rejects.toThrow("stat failed")
-    }
-    finally { vi.mocked(stat).mockImplementation(actualStat) }
+    await expect(store.list("docs")).rejects.toThrow("stat failed")
+    vi.mocked(stat).mockImplementation(actualStat)
     await expect(store.rm("docs", { recursive: true })).resolves.toBeUndefined()
   })
 
   it("waits for other listing groups before rejecting a leaf stat failure", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await writeFile(`${root}/failed.txt`, "fixture")
     await writeFile(`${root}/pending.txt`, "fixture")
-    let markEntered!: () => void, releasePending!: () => void
-    const entered = new Promise<void>(resolve => { markEntered = resolve })
-    const released = new Promise<void>(resolve => { releasePending = resolve })
+    const { promise: entered, resolve: markEntered } = signal()
+    const { promise: released, resolve: releasePending } = signal()
     const actualStat = vi.mocked(stat).getMockImplementation()!
     let pendingFinished = false
     vi.mocked(stat).mockImplementation(async (...args) => {
@@ -201,19 +229,13 @@ describe("local workspace store", () => {
       await new Promise(resolve => setTimeout(resolve, 150))
       releasePending()
     })
-    try {
-      await expect(listing).rejects.toThrow("stat failed")
-      expect(pendingFinished).toBe(true)
-    }
-    finally {
-      await release
-      vi.mocked(stat).mockImplementation(actualStat)
-    }
+    onTestFinished(() => release)
+    await expect(listing).rejects.toThrow("stat failed")
+    expect(pendingFinished).toBe(true)
   })
 
   it("yields a slow listing batch before a queued parent writer times out", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs`)
     await writeFile(`${root}/docs/a.txt`, "a")
     await writeFile(`${root}/docs/b.txt`, "b")
@@ -222,10 +244,9 @@ describe("local workspace store", () => {
     const startedAt = Date.now()
     let now = startedAt
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
-    let release!: () => void, observed!: () => void, queued!: () => void
-    const paused = new Promise<void>(resolve => { release = resolve })
-    const reached = new Promise<void>(resolve => { observed = resolve })
-    const parentQueued = new Promise<void>(resolve => { queued = resolve })
+    const { promise: paused, resolve: release } = signal()
+    const { promise: reached, resolve: observed } = signal()
+    const { promise: parentQueued, resolve: queued } = signal()
     const readers = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.readers`
     let removed = false
     let removing: Promise<{ error?: unknown }> | undefined
@@ -246,41 +267,35 @@ describe("local workspace store", () => {
       return entries
     })
     const listing = store.list("docs", { recursive: true })
-    try {
-      await reached
-      removing = store.rm("docs", { recursive: true }).then(() => {
-        removed = true
-        return {}
-      }, error => ({ error }))
-      await parentQueued
-      now = startedAt + 9_500
-      release()
-      await listing
-      expect((await removing).error).toBeUndefined()
-      expect(removed).toBe(true)
-    }
-    finally {
+    onTestFinished(async () => {
       release()
       await Promise.allSettled([listing, removing])
       clock.mockRestore()
-      vi.mocked(stat).mockImplementation(actualStat)
-      vi.mocked(readdir).mockImplementation(actualReaddir)
-    }
+    })
+    await reached
+    removing = store.rm("docs", { recursive: true }).then(() => {
+      removed = true
+      return {}
+    }, error => ({ error }))
+    await parentQueued
+    now = startedAt + 9_500
+    release()
+    await listing
+    expect((await removing).error).toBeUndefined()
+    expect(removed).toBe(true)
   })
 
   it("gives a queued writer priority before reacquiring a listing batch", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs`)
     const paths = Array.from({ length: 12 }, (_, index) => `${root}/docs/${String(index).padStart(2, "0")}.txt`)
     await Promise.all(paths.map(path => writeFile(path, "entry")))
     const actualStat = vi.mocked(stat).getMockImplementation()!
     const actualLstat = vi.mocked(lstat).getMockImplementation()!
     const parentGate = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.gate`
-    let release!: () => void, observed!: () => void, queued!: () => void
-    const paused = new Promise<void>(resolve => { release = resolve })
-    const reached = new Promise<void>(resolve => { observed = resolve })
-    const parentQueued = new Promise<void>(resolve => { queued = resolve })
+    const { promise: paused, resolve: release } = signal()
+    const { promise: reached, resolve: observed } = signal()
+    const { promise: parentQueued, resolve: queued } = signal()
     let now = Date.now()
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
     let removed = false, externalGateHeld = false
@@ -298,45 +313,39 @@ describe("local workspace store", () => {
     })
     const listing = store.list("docs", { recursive: true })
     let removing: Promise<void> | undefined
-    try {
-      await reached
-      await mkdir(parentGate)
-      externalGateHeld = true
-      vi.mocked(lstat).mockImplementation(async (...args) => {
-        const info = await actualLstat(...args)
-        if (String(args[0]) === parentGate) queued()
-        return info
-      })
-      removing = store.rm("docs", { recursive: true }).then(() => { removed = true })
-      await parentQueued
-      await rm(parentGate, { recursive: true, force: true })
-      externalGateHeld = false
-      release()
-      await Promise.all([listing, removing])
-      expect(removed).toBe(true)
-    }
-    finally {
+    onTestFinished(async () => {
       release()
       if (externalGateHeld) await rm(parentGate, { recursive: true, force: true })
       await Promise.allSettled([listing, removing])
       clock.mockRestore()
-      vi.mocked(stat).mockImplementation(actualStat)
-      vi.mocked(lstat).mockImplementation(actualLstat)
-    }
+    })
+    await reached
+    await mkdir(parentGate)
+    externalGateHeld = true
+    vi.mocked(lstat).mockImplementation(async (...args) => {
+      const info = await actualLstat(...args)
+      if (String(args[0]) === parentGate) queued()
+      return info
+    })
+    removing = store.rm("docs", { recursive: true }).then(() => { removed = true })
+    await parentQueued
+    await rm(parentGate, { recursive: true, force: true })
+    externalGateHeld = false
+    release()
+    await Promise.all([listing, removing])
+    expect(removed).toBe(true)
   })
 
   it.each(["", "docs"])("finishes listing %j while a parent removal waits", async (prefix) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs`)
     await writeFile(`${root}/docs/a.txt`, "a")
     await writeFile(`${root}/docs/b.txt`, "b")
     const actualStat = vi.mocked(stat).getMockImplementation()!
     const actualReaddir = vi.mocked(readdir).getMockImplementation()!
-    let release!: () => void, observed!: () => void, queued!: () => void
-    const paused = new Promise<void>(resolve => { release = resolve })
-    const reached = new Promise<void>(resolve => { observed = resolve })
-    const parentQueued = new Promise<void>(resolve => { queued = resolve })
+    const { promise: paused, resolve: release } = signal()
+    const { promise: reached, resolve: observed } = signal()
+    const { promise: parentQueued, resolve: queued } = signal()
     const readers = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.readers`
     vi.mocked(stat).mockImplementation(async (...args) => {
       if (String(args[0]) === `${root}/docs/a.txt` && args[1]?.bigint) {
@@ -353,28 +362,23 @@ describe("local workspace store", () => {
     const listing = store.list(prefix, { recursive: true })
     let removing: Promise<void> | undefined
     let removed = false
-    try {
-      await reached
-      removing = store.rm("docs", { recursive: true }).then(() => { removed = true })
-      await parentQueued
-      expect(removed).toBe(false)
-      release()
-      const entries = await listing
-      expect(entries.filter(entry => entry.type === "file").map(entry => entry.path)).toEqual(["docs/a.txt", "docs/b.txt"])
-      await removing
-      await expect(actualStat(`${root}/docs`)).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
+    onTestFinished(async () => {
       release()
       await Promise.allSettled([listing, removing])
-      vi.mocked(stat).mockImplementation(actualStat)
-      vi.mocked(readdir).mockImplementation(actualReaddir)
-    }
+    })
+    await reached
+    removing = store.rm("docs", { recursive: true }).then(() => { removed = true })
+    await parentQueued
+    expect(removed).toBe(false)
+    release()
+    const entries = await listing
+    expect(entries.filter(entry => entry.type === "file").map(entry => entry.path)).toEqual(["docs/a.txt", "docs/b.txt"])
+    await removing
+    await expect(actualStat(`${root}/docs`)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it.each([false, true])("allows recreating a missing removal target, recursive: %s", async (recursive) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("missing", { path: "missing", content: "existing", mediaType: "text/custom", metadata: { source: "docs" } })
     await rm(`${root}/missing`)
     await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
@@ -391,21 +395,15 @@ describe("local workspace store", () => {
   })
 
   it("rolls back an interrupted removal and keeps a restored file without its old metadata", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("missing", { path: "missing", content: "old", metadata: { source: "docs" } })
     await rm(`${root}/missing`)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     vi.mocked(rm).mockImplementation(async (target, options) => {
       if (String(target) === `${metadataRoot(root)}/missing`) throw new Error("cleanup interrupted")
       return await actual.rm(target, options)
     })
-    try {
-      await expect(store.rm("missing")).rejects.toThrow("cleanup interrupted")
-    }
-    finally {
-      vi.mocked(rm).mockImplementation(actual.rm)
-    }
+    await expect(store.rm("missing")).rejects.toThrow("cleanup interrupted")
+    vi.mocked(rm).mockImplementation(actual.rm)
     await writeFile(`${root}/missing`, "new")
     const file = await createLocalWorkspaceStore(root).readFile("missing")
     expect(new TextDecoder().decode(file?.content as Uint8Array)).toBe("new")
@@ -414,8 +412,7 @@ describe("local workspace store", () => {
   })
 
   it.each(["filesystem", "process"] as const)("rolls back a removal that a stopped process left before %s-locked listing", async (locks) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("docs/limits.md", { path: "docs/limits.md", content: "limits", metadata: { source: "docs" } })
     await mkdir(`${root}/.vitehub/file-removals`, { mode: 0o700 })
     await writeFile(`${root}/.vitehub/file-removals/${createHash("sha256").update("docs/limits.md").digest("hex")}`, "")
@@ -427,23 +424,17 @@ describe("local workspace store", () => {
   })
 
   it.each(["file", "directory"])("keeps metadata readable after rejected non-recursive %s removal", async (kind) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "docs/file.txt"
     await store.writeFile(path, { path, content: "original", metadata: { source: "docs" } })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     if (kind === "file") {
       vi.mocked(rm).mockImplementation(async (target, options) => {
         if (String(target) === `${root}/${path}`) throw Object.assign(new Error("access denied"), { code: "EACCES" })
         return await actual.rm(target, options)
       })
     }
-    try {
-      await expect(store.rm(kind === "file" ? path : "docs")).rejects.toThrow()
-    }
-    finally {
-      vi.mocked(rm).mockImplementation(actual.rm)
-    }
+    await expect(store.rm(kind === "file" ? path : "docs")).rejects.toThrow()
+    vi.mocked(rm).mockImplementation(actual.rm)
     for (const reader of [store, createLocalWorkspaceStore(root)]) {
       await expect(reader.readFile(path)).resolves.toMatchObject({ metadata: { source: "docs" } })
       await expect(reader.stat(path)).resolves.toMatchObject({ metadata: { source: "docs" } })
@@ -454,36 +445,26 @@ describe("local workspace store", () => {
   })
 
   it.each([false, true])("drops restored ownership after interrupted removal, recursive: %s", async (recursive) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = recursive ? "docs/file.txt" : "file.txt"
     const removedPath = recursive ? "docs" : path
     await store.writeFile(path, { path, content: "original", metadata: { source: "docs" } })
     await store.readFile(path)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const sidecars = `${metadataRoot(root)}/${removedPath}`
     vi.mocked(rm).mockImplementation(async (target, options) => {
       if (String(target) === sidecars) throw Object.assign(new Error("cleanup interrupted"), { code: "EIO" })
       return await actual.rm(target, options)
     })
-    try {
-      await expect(store.rm(removedPath, { recursive })).rejects.toThrow("cleanup interrupted")
-    }
-    finally {
-      vi.mocked(rm).mockImplementation(actual.rm)
-    }
+    await expect(store.rm(removedPath, { recursive })).rejects.toThrow("cleanup interrupted")
+    vi.mocked(rm).mockImplementation(actual.rm)
     if (recursive) await mkdir(`${root}/docs`)
     await writeFile(`${root}/${path}`, "restored externally")
     vi.mocked(rm).mockImplementation(async (target, options) => {
       if (String(target) === `${root}/${removedPath}`) throw Object.assign(new Error("recovery denied"), { code: "EACCES" })
       return await actual.rm(target, options)
     })
-    try {
-      await expect(store.rm(removedPath)).rejects.toThrow("recovery denied")
-    }
-    finally {
-      vi.mocked(rm).mockImplementation(actual.rm)
-    }
+    await expect(store.rm(removedPath)).rejects.toThrow("recovery denied")
+    vi.mocked(rm).mockImplementation(actual.rm)
     for (const reader of [store, createLocalWorkspaceStore(root)]) {
       await expect(reader.readFile(path)).resolves.toMatchObject({ metadata: undefined })
       await expect(reader.stat(path)).resolves.toMatchObject({ metadata: undefined })
@@ -509,8 +490,7 @@ describe("local workspace store", () => {
     JSON.stringify({ path: "file.txt", metadata: null }),
     JSON.stringify({ path: "file.txt", metadata: [] }),
   ])("rejects corrupt ownership metadata across reads: %j", async (content) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "protected", metadata: { source: "docs" } })
     await expect(store.readFile("file.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
     await writeFile(`${metadataRoot(root)}/file.txt/metadata.json`, content)
@@ -525,55 +505,44 @@ describe("local workspace store", () => {
   })
 
   it.each(["list", "snapshot"] as const)("avoids sibling reader-gate contention during %s", async (operation) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(`${root}/docs/nested`, { recursive: true })
     for (let index = 0; index < 70; index++) await writeFile(`${root}/docs/nested/${index}.txt`, "hello")
-    const { rename: actualRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     let collisions = 0
     vi.mocked(rename).mockImplementation(async (from, to) => {
-      try { return await actualRename(from, to) }
+      try { return await actual.rename(from, to) }
       catch (error) {
         if (String(to).endsWith(".gate") && ["EEXIST", "ENOTEMPTY"].includes(Reflect.get(Object(error), "code"))) collisions++
         throw error
       }
     })
-    try {
-      const entries = operation === "list"
-        ? await store.list("", { recursive: true })
-        : Object.values((await store.snapshot()).entries)
-      expect(entries.filter(entry => entry.type === "file")).toHaveLength(70)
-      expect(collisions).toBe(0)
-    }
-    finally { vi.mocked(rename).mockImplementation(actualRename) }
+    const entries = operation === "list"
+      ? await store.list("", { recursive: true })
+      : Object.values((await store.snapshot()).entries)
+    expect(entries.filter(entry => entry.type === "file")).toHaveLength(70)
+    expect(collisions).toBe(0)
   })
 
   it("persists file attributes when only the configured root is writable", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
-    const { mkdir: actualMkdir } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    const { root, store } = await createStoreAt()
     vi.mocked(mkdir).mockImplementation(async (path, options) => {
       if (String(path) !== root && !String(path).startsWith(`${root}/`)) {
         throw Object.assign(new Error("Parent is read-only"), { code: "EACCES" })
       }
-      return await actualMkdir(path, options as Parameters<typeof actualMkdir>[1])
+      return await actual.mkdir(path, options as Parameters<typeof actual.mkdir>[1])
     })
-    try {
-      await store.writeFile("file.txt", { path: "file.txt", content: "hello", mediaType: "text/plain", metadata: { source: "docs" } })
-      const restarted = createLocalWorkspaceStore(root)
-      await expect(restarted.readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("hello"), mediaType: "text/plain", metadata: { source: "docs" },
-      })
-      expect(Object.keys((await restarted.snapshot()).entries)).toEqual(["file.txt"])
-      await restarted.rm("file.txt")
-      await expect(readdir(metadataRoot(root))).resolves.toEqual([])
-    }
-    finally { vi.mocked(mkdir).mockImplementation(actualMkdir) }
+    await store.writeFile("file.txt", { path: "file.txt", content: "hello", mediaType: "text/plain", metadata: { source: "docs" } })
+    const restarted = createLocalWorkspaceStore(root)
+    await expect(restarted.readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("hello"), mediaType: "text/plain", metadata: { source: "docs" },
+    })
+    expect(Object.keys((await restarted.snapshot()).entries)).toEqual(["file.txt"])
+    await restarted.rm("file.txt")
+    await expect(readdir(metadataRoot(root))).resolves.toEqual([])
   })
 
   it.each(["file", "directory"].flatMap(type => [false, true].map(trailingSlash => ({ type, trailingSlash }))))("preserves existing .vitehub-locks user content: %j", async ({ type, trailingSlash }) => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(directory)
+    const directory = await tempRoot()
     const root = trailingSlash ? `${directory}/` : directory
     const path = type === "file" ? ".vitehub-locks" : ".vitehub-locks/notes.txt"
     if (type === "directory") await mkdir(`${root}/.vitehub-locks`)
@@ -610,8 +579,7 @@ describe("local workspace store", () => {
   })
 
   it.each([".VITEHUB", ".ViteHub"])("hides the private metadata tree named %s", async (directory) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await mkdir(join(root, directory, "file-metadata", "file.txt"), { recursive: true })
     await writeFile(join(root, directory, "file-metadata", "file.txt", "metadata.json"), "{}")
     await store.writeFile("file.txt", { path: "file.txt", content: "hello" })
@@ -622,8 +590,7 @@ describe("local workspace store", () => {
   })
 
   it("ignores a directory in place of a metadata sidecar", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "original", metadata: { source: "original" } })
     const sidecar = `${metadataRoot(root)}/file.txt/metadata.json`
     await rm(sidecar)
@@ -636,8 +603,7 @@ describe("local workspace store", () => {
   it.each(["sidecar", "root", "ancestor", "leaf"].flatMap(component =>
     ["write", "stream", "clear", "remove"].map(operation => ({ component, operation })),
   ))("recovers malformed metadata paths: %j", async ({ component, operation }) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "nested/file.txt"
     await store.writeFile(path, { path, content: "original", metadata: { source: "original" } })
     const malformed = component === "root" ? metadataRoot(root)
@@ -669,8 +635,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each(["root", "directory", "file"])("rejects symlinked metadata %s before reading or repairing it", async (component) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "original", metadata: { source: "original" } })
     const target = component === "root" ? metadataRoot(root)
       : component === "directory" ? `${metadataRoot(root)}/nested` : `${metadataRoot(root)}/nested/file.txt/metadata.json`
@@ -685,8 +650,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32")("rejects a symlinked removal directory before reading its markers", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "original", metadata: { source: "original" } })
     const outside = `${root}/outside`
     const marker = createHash("sha256").update("nested").digest("hex")
@@ -700,12 +664,10 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each(["owner", "public-write", "group-write"])("rejects forged sidecars with untrusted %s", async (condition) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o700)
     await store.writeFile("file.txt", { path: "file.txt", content: "original", metadata: { source: "original" } })
     const sidecars = metadataRoot(root)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     vi.mocked(lstat).mockImplementation(async (...args: Parameters<typeof actual.lstat>) => {
       const info = await actual.lstat(...args)
       if (String(args[0]) === sidecars) {
@@ -714,17 +676,13 @@ describe("local workspace store", () => {
       }
       return info
     })
-    try {
-      await expect(store.readFile("file.txt")).rejects.toThrow("Untrusted Workspace metadata path")
-      await expect(store.writeFile("file.txt", { path: "file.txt", content: "replacement" })).rejects.toThrow("Untrusted Workspace metadata path")
-      expect(await readFile(`${root}/file.txt`, "utf8")).toBe("original")
-    }
-    finally { vi.mocked(lstat).mockImplementation(actual.lstat) }
+    await expect(store.readFile("file.txt")).rejects.toThrow("Untrusted Workspace metadata path")
+    await expect(store.writeFile("file.txt", { path: "file.txt", content: "replacement" })).rejects.toThrow("Untrusted Workspace metadata path")
+    expect(await readFile(`${root}/file.txt`, "utf8")).toBe("original")
   })
 
   it.each([false, true])("replaces files without hard-link support, streamed: %s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
     for (const code of ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]) {
       vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("hard links unavailable"), { code }))
@@ -740,12 +698,10 @@ describe("local workspace store", () => {
   })
 
   it.each([false, true])("keeps the live path readable before replacement without hard links, streamed: %s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = join(root, "file.txt")
     await store.writeFile("file.txt", { path: "file.txt", content: "before" })
     const before = await stat(path)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }))
     let observed = false
     vi.mocked(rename).mockImplementation(async (from, to) => {
@@ -757,14 +713,9 @@ describe("local workspace store", () => {
       }
       await actual.rename(from, to)
     })
-    try {
-      if (streamed) await store.writeFileStream!("file.txt", { path: "file.txt", content: new Blob(["after"]).stream() })
-      else await store.writeFile("file.txt", { path: "file.txt", content: "after" })
-      expect(observed).toBe(true)
-      expect(await readFile(path, "utf8")).toBe("after")
-    } finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    await writeAfter(store, streamed)
+    expect(observed).toBe(true)
+    expect(await readFile(path, "utf8")).toBe("after")
   })
 
   it.skipIf(process.platform === "win32").each([
@@ -773,15 +724,13 @@ describe("local workspace store", () => {
     { streamed: false, rollback: true },
     { streamed: true, rollback: true },
   ])("rejects foreign-owner rollback while allowing shared replacement: %j", async ({ streamed, rollback }) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = join(root, "file.txt")
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
     await chmod(path, 0o660)
     await utimes(path, 1_000, 2_000)
     const before = await stat(path)
     const foreignUid = before.uid + 1
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const originalStat = vi.mocked(stat).getMockImplementation()!
     const failure = new Error("sidecar publication failed")
     vi.mocked(stat).mockImplementation(async (...args) => {
@@ -798,97 +747,74 @@ describe("local workspace store", () => {
       if (rollback && String(to).endsWith("/metadata.json")) throw failure
       await actual.rename(from, to)
     })
-    try {
-      const file = { path: "file.txt", metadata: { source: "replacement" } }
-      const writing = streamed
-        ? store.writeFileStream!("file.txt", { ...file, content: new Blob(["after"]).stream() })
-        : store.writeFile("file.txt", { ...file, content: "after" })
-      if (rollback) {
-        await expect(writing).rejects.toMatchObject({
-          message: expect.stringContaining(`without changing owner UID ${foreignUid}`),
-          errors: [failure],
-        })
-        const backups = await readdir(join(root, ".vitehub/tmp"))
-        expect(backups).toHaveLength(1)
-        const backup = join(root, ".vitehub/tmp", backups[0]!)
-        expect(await readFile(backup, "utf8")).toBe("before")
-        expect((await actual.stat(backup)).uid).toBe(before.uid)
-        expect(rename).not.toHaveBeenCalledWith(backup, path)
-        expect((await actual.stat(path)).uid).toBe(before.uid)
-        expect((await actual.stat(path)).uid).not.toBe(foreignUid)
-      }
-      else {
-        await writing
-        expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
-        await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-          content: new TextEncoder().encode("after"),
-          metadata: { source: "replacement" },
-        })
-      }
-      expect(await readFile(path, "utf8")).toBe("after")
-      expect(chown).not.toHaveBeenCalledWith(expect.anything(), foreignUid, expect.anything())
-    } finally {
-      vi.mocked(stat).mockImplementation(originalStat)
-      vi.mocked(chown).mockImplementation(actual.chown)
-      vi.mocked(rename).mockImplementation(actual.rename)
+    const file = { path: "file.txt", metadata: { source: "replacement" } }
+    const writing = writeAfter(store, streamed, file)
+    if (rollback) {
+      await expect(writing).rejects.toMatchObject({
+        message: expect.stringContaining(`without changing owner UID ${foreignUid}`),
+        errors: [failure],
+      })
+      const backups = await readdir(join(root, ".vitehub/tmp"))
+      expect(backups).toHaveLength(1)
+      const backup = join(root, ".vitehub/tmp", backups[0]!)
+      expect(await readFile(backup, "utf8")).toBe("before")
+      expect((await actual.stat(backup)).uid).toBe(before.uid)
+      expect(rename).not.toHaveBeenCalledWith(backup, path)
+      expect((await actual.stat(path)).uid).toBe(before.uid)
+      expect((await actual.stat(path)).uid).not.toBe(foreignUid)
     }
+    else {
+      await writing
+      expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
+      await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+        content: new TextEncoder().encode("after"),
+        metadata: { source: "replacement" },
+      })
+    }
+    expect(await readFile(path, "utf8")).toBe("after")
+    expect(chown).not.toHaveBeenCalledWith(expect.anything(), foreignUid, expect.anything())
   })
 
   it.each([false, true])("preserves original file state without hard links after sidecar failure, streamed: %s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
     await chmod(join(root, "file.txt"), 0o640)
     await utimes(join(root, "file.txt"), 1_000, 2_000)
     const before = await stat(join(root, "file.txt"))
     vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("hard links unavailable"), { code: "ENOTSUP" }))
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const failure = new Error("sidecar publication failed")
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(to).endsWith("/metadata.json")) throw failure
       await actual.rename(from, to)
     })
-    try {
-      const file = { path: "file.txt", metadata: { source: "replacement" } }
-      await expect(streamed
-        ? store.writeFileStream!("file.txt", { ...file, content: new Blob(["after"]).stream() })
-        : store.writeFile("file.txt", { ...file, content: "after" })).rejects.toThrow(failure)
-      const after = await stat(join(root, "file.txt"))
-      for (const key of ["mode", "uid", "gid", "mtimeMs"] as const) expect(after[key]).toBe(before[key])
-      await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("before"), metadata: { source: "original" },
-      })
-      expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
-    } finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    const file = { path: "file.txt", metadata: { source: "replacement" } }
+    await expect(writeAfter(store, streamed, file)).rejects.toThrow(failure)
+    const after = await stat(join(root, "file.txt"))
+    for (const key of ["mode", "uid", "gid", "mtimeMs"] as const) expect(after[key]).toBe(before[key])
+    await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("before"), metadata: { source: "original" },
+    })
+    expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
   })
 
   it.each([false, true])("retries failed backup cleanup after successful publication, streamed: %s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const failure = Object.assign(new Error("backup cleanup failed"), { code: "EIO" })
     vi.mocked(rm).mockImplementation(async (target, options) => {
       if (String(target).endsWith(".bak")) throw failure
       await actual.rm(target, options)
     })
-    try {
-      const file = { path: "file.txt", metadata: { source: "replacement" } }
-      await (streamed
-        ? store.writeFileStream!("file.txt", { ...file, content: new Blob(["after"]).stream() })
-        : store.writeFile("file.txt", { ...file, content: "after" }))
-      await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("after"), metadata: { source: "replacement" },
-      })
-      const backups = await readdir(join(root, ".vitehub/tmp"))
-      expect(backups).toHaveLength(1)
-      expect(await readFile(join(root, ".vitehub/tmp", backups[0]!), "utf8")).toBe("before")
-      await expect(store.list()).resolves.toHaveLength(1)
-    } finally {
-      vi.mocked(rm).mockImplementation(actual.rm)
-    }
+    const file = { path: "file.txt", metadata: { source: "replacement" } }
+    await writeAfter(store, streamed, file)
+    await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("after"), metadata: { source: "replacement" },
+    })
+    const backups = await readdir(join(root, ".vitehub/tmp"))
+    expect(backups).toHaveLength(1)
+    expect(await readFile(join(root, ".vitehub/tmp", backups[0]!), "utf8")).toBe("before")
+    await expect(store.list()).resolves.toHaveLength(1)
+    vi.mocked(rm).mockImplementation(actual.rm)
     await vi.waitFor(async () => {
       expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
     }, { timeout: 2500 })
@@ -898,10 +824,8 @@ describe("local workspace store", () => {
   })
 
   it.each([false, true])("reclaims committed backups after restart without touching recovery files, streamed: %s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const retryCallbacks: (() => void)[] = []
     const timeout = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void) => {
       retryCallbacks.push(callback)
@@ -923,9 +847,7 @@ describe("local workspace store", () => {
     const recovery = join(temp, "00000000-0000-0000-0000-000000000000.bak")
     await writeFile(recovery, "rollback content")
     const restarted = createLocalWorkspaceStore(root)
-    await (streamed
-      ? restarted.writeFileStream!("file.txt", { path: "file.txt", content: new Blob(["after"]).stream() })
-      : restarted.writeFile("file.txt", { path: "file.txt", content: "after" }))
+    await writeAfter(restarted, streamed)
     expect(await readdir(temp)).toEqual(["00000000-0000-0000-0000-000000000000.bak"])
     expect(await readFile(recovery, "utf8")).toBe("rollback content")
     expect(await readFile(join(root, "file.txt"), "utf8")).toBe("after")
@@ -937,23 +859,19 @@ describe("local workspace store", () => {
     { copied: true, streamed: false },
     { copied: true, streamed: true },
   ])("preserves live files on backup failure: %j", async ({ copied, streamed }) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before" })
     const failure = Object.assign(new Error("backup failed"), { code: "EIO" })
     vi.mocked(link).mockRejectedValueOnce(copied ? Object.assign(new Error("unsupported"), { code: "ENOTSUP" }) : failure)
     if (copied) vi.mocked(copyFile).mockRejectedValueOnce(failure)
-    await expect(streamed
-      ? store.writeFileStream!("file.txt", { path: "file.txt", content: new Blob(["after"]).stream() })
-      : store.writeFile("file.txt", { path: "file.txt", content: "after" })).rejects.toThrow(failure)
+    await expect(writeAfter(store, streamed)).rejects.toThrow(failure)
     expect(await readFile(join(root, "file.txt"), "utf8")).toBe("before")
     expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
     expect(copyFile).toHaveBeenCalledTimes(copied ? 1 : 0)
   })
 
   it.skipIf(process.platform === "win32").each([false, true])("keeps sidecars private with an existing metadata tree: %s", async (existing) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o700)
     const sidecars = metadataRoot(root)
     if (existing) {
@@ -975,8 +893,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each(["write", "clear", "remove"])("repairs existing nested permissions on %s", async (operation) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const sidecars = metadataRoot(root)
     await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "same", metadata: { source: "private" } })
     for (const path of [sidecars, `${sidecars}/nested`, `${sidecars}/nested/file.txt`]) await chmod(path, 0o755)
@@ -989,14 +906,11 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32")("preserves Workspace group permissions despite the process umask", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o770)
     const previous = process.umask(0o077)
-    try {
-      await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "shared", metadata: { source: "shared" } })
-    }
-    finally { process.umask(previous) }
+    onTestFinished(() => { process.umask(previous) })
+    await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "shared", metadata: { source: "shared" } })
     const sidecars = metadataRoot(root)
     for (const path of [sidecars, `${sidecars}/nested`, `${sidecars}/nested/file.txt`]) {
       const info = await stat(path)
@@ -1008,10 +922,8 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each([".vitehub", ".vitehub/locks", "gate", "readers"])("rejects symlinked lock directory %s without mutating its target", async (level) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
-    const external = await mkdtemp(join(tmpdir(), "vitehub-lock-target-"))
-    tempDirs.push(external)
+    const { root, store } = await createStoreAt()
+    const external = await tempRoot("vitehub-lock-target-")
     await chmod(root, 0o770)
     await chmod(external, 0o700)
     await writeFile(`${external}/sentinel`, "untouched")
@@ -1029,22 +941,15 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32")("shares active lock directories with the Workspace group", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o770)
     await mkdir(`${root}/.vitehub/locks`, { recursive: true, mode: 0o700 })
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    let entered!: () => void
-    const started = new Promise<void>((resolve) => { entered = resolve })
+    const { promise: blocked, resolve: release } = signal()
+    const { promise: started, resolve: entered } = signal()
     const previous = process.umask(0o077)
     const active = store.writeFileStream!("nested/file.txt", {
       path: "nested/file.txt",
-      content: (async function* () {
-        entered()
-        await blocked
-        yield new TextEncoder().encode("shared")
-      })(),
+      content: blockedContent(entered, blocked, "shared"),
     })
     try {
       await started
@@ -1072,8 +977,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each([0o755, 0o777])("excludes public access for Workspace mode %i", async (mode) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, mode)
     await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "private", metadata: { source: "private" } })
     const sidecars = metadataRoot(root)
@@ -1084,66 +988,51 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32").each(["EPERM", "EACCES"])("continues writes and removals when group repair fails with %s", async (code) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o777)
     permissionsFixture.root = root
     vi.mocked(chown).mockRejectedValue(Object.assign(new Error("group assignment denied"), { code }))
-    try {
-      for (const streamed of [false, true]) {
-        const file = { path: "nested/file.txt", metadata: { source: String(streamed) } }
-        if (streamed) await store.writeFileStream!(file.path, { ...file, content: new Blob(["after"]).stream() })
-        else await store.writeFile(file.path, { ...file, content: "before" })
-        await expect(createLocalWorkspaceStore(root).readFile(file.path)).resolves.toMatchObject({ metadata: file.metadata })
-        const sidecars = metadataRoot(root)
-        for (const path of [sidecars, `${sidecars}/nested`, `${sidecars}/nested/file.txt`]) {
-          expect((await stat(path)).mode & 0o777).toBe(0o700)
-        }
-        expect((await stat(`${sidecars}/nested/file.txt/metadata.json`)).mode & 0o777).toBe(0o600)
+    for (const streamed of [false, true]) {
+      const file = { path: "nested/file.txt", metadata: { source: String(streamed) } }
+      if (streamed) await store.writeFileStream!(file.path, { ...file, content: new Blob(["after"]).stream() })
+      else await store.writeFile(file.path, { ...file, content: "before" })
+      await expect(createLocalWorkspaceStore(root).readFile(file.path)).resolves.toMatchObject({ metadata: file.metadata })
+      const sidecars = metadataRoot(root)
+      for (const path of [sidecars, `${sidecars}/nested`, `${sidecars}/nested/file.txt`]) {
+        expect((await stat(path)).mode & 0o777).toBe(0o700)
       }
-      await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "cleared" })
-      await expect(createLocalWorkspaceStore(root).readFile("nested/file.txt")).resolves.toMatchObject({ metadata: undefined })
-      await store.rm("nested/file.txt")
-      await expect(store.stat("nested/file.txt")).resolves.toBeUndefined()
-      expect(chown).toHaveBeenCalled()
+      expect((await stat(`${sidecars}/nested/file.txt/metadata.json`)).mode & 0o777).toBe(0o600)
     }
-    finally {
-      const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-      vi.mocked(chown).mockImplementation(actual.chown)
-    }
+    await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "cleared" })
+    await expect(createLocalWorkspaceStore(root).readFile("nested/file.txt")).resolves.toMatchObject({ metadata: undefined })
+    await store.rm("nested/file.txt")
+    await expect(store.stat("nested/file.txt")).resolves.toBeUndefined()
+    expect(chown).toHaveBeenCalled()
   })
 
   it.skipIf(process.platform === "win32").each(["EPERM", "EACCES"])("uses safely restricted shared sidecars when mode repair fails with %s", async (code) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await chmod(root, 0o770)
     const path = "nested/file.txt"
     await store.writeFile(path, { path, content: "before", metadata: { source: "before" } })
     const directories = [metadataRoot(root), `${metadataRoot(root)}/nested`, `${metadataRoot(root)}/${path}`]
     for (const directory of directories) await chmod(directory, 0o370)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const failure = Object.assign(new Error("permission repair denied"), { code })
     vi.mocked(chown).mockRejectedValue(failure)
     vi.mocked(chmod).mockImplementation(async (target, mode) => {
       if (directories.includes(String(target))) throw failure
       return actual.chmod(target, mode)
     })
-    try {
-      await store.writeFile(path, { path, content: "after", metadata: { source: "after" } })
-      await store.writeFileStream!(path, { path, content: new Blob(["streamed"]).stream(), metadata: { source: "streamed" } })
-      await expect(createLocalWorkspaceStore(root).readFile(path)).resolves.toMatchObject({ metadata: { source: "streamed" } })
-      for (const directory of directories) expect((await stat(directory)).mode & 0o777).toBe(0o370)
-      await store.writeFile(path, { path, content: "cleared" })
-      await expect(store.readFile(path)).resolves.toMatchObject({ metadata: undefined })
-      await store.rm(path)
-      await expect(store.stat(path)).resolves.toBeUndefined()
-      await actual.chmod(directories[0]!, 0o775)
-      await expect(store.writeFile(path, { path, content: "unsafe", metadata: { source: "private" } })).rejects.toThrow(failure)
-    }
-    finally {
-      vi.mocked(chmod).mockImplementation(actual.chmod)
-      vi.mocked(chown).mockImplementation(actual.chown)
-    }
+    await store.writeFile(path, { path, content: "after", metadata: { source: "after" } })
+    await store.writeFileStream!(path, { path, content: new Blob(["streamed"]).stream(), metadata: { source: "streamed" } })
+    await expect(createLocalWorkspaceStore(root).readFile(path)).resolves.toMatchObject({ metadata: { source: "streamed" } })
+    for (const directory of directories) expect((await stat(directory)).mode & 0o777).toBe(0o370)
+    await store.writeFile(path, { path, content: "cleared" })
+    await expect(store.readFile(path)).resolves.toMatchObject({ metadata: undefined })
+    await store.rm(path)
+    await expect(store.stat(path)).resolves.toBeUndefined()
+    await actual.chmod(directories[0]!, 0o775)
+    await expect(store.writeFile(path, { path, content: "unsafe", metadata: { source: "private" } })).rejects.toThrow(failure)
   })
 
   it.each([
@@ -1152,64 +1041,48 @@ describe("local workspace store", () => {
     { streamed: true, hasExisting: false },
     { streamed: true, hasExisting: true },
   ])("restores content after sidecar failure: %j", async ({ streamed, hasExisting }) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     if (hasExisting) {
       await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
     }
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const original = hasExisting ? await stat(join(root, "file.txt")) : undefined
     const failure = new Error("sidecar publication failed")
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(to).endsWith("/metadata.json")) throw failure
       await actual.rename(from, to)
     })
-    try {
-      const file = { path: "file.txt", metadata: { source: "replacement" } }
-      await expect(streamed
-        ? store.writeFileStream!("file.txt", { ...file, content: new Blob(["after"]).stream() })
-        : store.writeFile("file.txt", { ...file, content: "after" })).rejects.toThrow(failure)
-      const restarted = createLocalWorkspaceStore(root)
-      if (hasExisting) {
-        expect((await stat(join(root, "file.txt"))).ino).toBe(original!.ino)
-        await expect(restarted.readFile("file.txt")).resolves.toMatchObject({
-          content: new TextEncoder().encode("before"),
-          metadata: { source: "original" },
-        })
-      }
-      else await expect(restarted.readFile("file.txt")).resolves.toBeUndefined()
-      expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
+    const file = { path: "file.txt", metadata: { source: "replacement" } }
+    await expect(writeAfter(store, streamed, file)).rejects.toThrow(failure)
+    const restarted = createLocalWorkspaceStore(root)
+    if (hasExisting) {
+      expect((await stat(join(root, "file.txt"))).ino).toBe(original!.ino)
+      await expect(restarted.readFile("file.txt")).resolves.toMatchObject({
+        content: new TextEncoder().encode("before"),
+        metadata: { source: "original" },
+      })
     }
-    finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    else await expect(restarted.readFile("file.txt")).resolves.toBeUndefined()
+    expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
   })
 
   it("preserves the original inode when a streamed content rename fails", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const absolute = join(root, "file.txt")
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
     const original = await stat(absolute)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const failure = new Error("content rename failed")
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(to) === absolute) throw failure
       await actual.rename(from, to)
     })
-    try {
-      await expect(store.writeFileStream!("file.txt", {
-        path: "file.txt", content: new Blob(["after"]).stream(), metadata: { source: "replacement" },
-      })).rejects.toThrow(failure)
-      expect((await stat(absolute)).ino).toBe(original.ino)
-      await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("before"), metadata: { source: "original" },
-      })
-      expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
-    }
-    finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    await expect(store.writeFileStream!("file.txt", {
+      path: "file.txt", content: new Blob(["after"]).stream(), metadata: { source: "replacement" },
+    })).rejects.toThrow(failure)
+    expect((await stat(absolute)).ino).toBe(original.ino)
+    await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("before"), metadata: { source: "original" },
+    })
+    expect(await readdir(join(root, ".vitehub/tmp"))).toEqual([])
   })
 
   it("rejects file replacement of a directory without removing its children", async () => {
@@ -1222,12 +1095,10 @@ describe("local workspace store", () => {
   })
 
   it("keeps a gate private until its owner is written", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "file.txt"
     const key = createHash("sha256").update(path).digest("hex")
     const gate = `${root}/.vitehub/locks/${key}.gate`
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     let visibleBeforeWrite = false
     let ownerOpened = false
     vi.mocked(open).mockImplementation(async (...args) => {
@@ -1238,20 +1109,15 @@ describe("local workspace store", () => {
       }
       return file
     })
-    try {
-      await store.writeFile(path, { path, content: "published" })
-      expect(ownerOpened).toBe(true)
-      expect(visibleBeforeWrite).toBe(false)
-    }
-    finally { vi.mocked(open).mockImplementation(actual.open) }
+    await store.writeFile(path, { path, content: "published" })
+    expect(ownerOpened).toBe(true)
+    expect(visibleBeforeWrite).toBe(false)
   })
 
   it.each(["open", "write", "cleanup"])("removes an unacquired gate after owner %s fails", async (failure) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "file.txt"
     await store.writeFile(path, { path, content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const key = createHash("sha256").update(path).digest("hex")
     const gate = `${root}/.vitehub/locks/${key}.gate`
     const error = Object.assign(new Error("owner acquisition failed"), { code: "EIO" })
@@ -1283,34 +1149,25 @@ describe("local workspace store", () => {
   })
 
   it.each(["EIO", "EMFILE"])("releases owned gates without rereading owner markers on %s", async (code) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "file.txt"
     await store.writeFile(path, { path, content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     vi.mocked(readFile).mockImplementation(async (...args) => {
       if (String(args[0]).endsWith(".gate/owner")) throw Object.assign(new Error("owner reread failed"), { code })
       return actual.readFile(...args)
     })
-    try {
-      await store.writeFile(path, { path, content: "after" })
-      expect((await readdir(join(root, ".vitehub/locks"))).filter(entry => entry.endsWith(".gate"))).toEqual([])
-      const restarted = createLocalWorkspaceStore(root)
-      await expect(restarted.readFile(path)).resolves.toMatchObject({ content: new TextEncoder().encode("after") })
-      await restarted.writeFile(path, { path, content: "restarted" })
-      await expect(restarted.readFile(path)).resolves.toMatchObject({ content: new TextEncoder().encode("restarted") })
-    }
-    finally {
-      vi.mocked(readFile).mockImplementation(actual.readFile)
-    }
+    await store.writeFile(path, { path, content: "after" })
+    expect((await readdir(join(root, ".vitehub/locks"))).filter(entry => entry.endsWith(".gate"))).toEqual([])
+    const restarted = createLocalWorkspaceStore(root)
+    await expect(restarted.readFile(path)).resolves.toMatchObject({ content: new TextEncoder().encode("after") })
+    await restarted.writeFile(path, { path, content: "restarted" })
+    await expect(restarted.readFile(path)).resolves.toMatchObject({ content: new TextEncoder().encode("restarted") })
   })
 
   it.each(["reader", "writer"])("retains a %s lease beyond expiry after heartbeat failure until its operation settles", async (kind) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "file.txt"
     await store.writeFile(path, { path, content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const key = createHash("sha256").update(path).digest("hex")
     const gate = `${root}/.vitehub/locks/${key}.gate`
     const heartbeatError = new Error("heartbeat failed")
@@ -1321,10 +1178,8 @@ describe("local workspace store", () => {
       }
       return file
     })
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    let entered!: () => void
-    const started = new Promise<void>((resolve) => { entered = resolve })
+    const { promise: blocked, resolve: release } = signal()
+    const { promise: started, resolve: entered } = signal()
     if (kind === "reader") {
       vi.mocked(readFile).mockImplementation(async (...args) => {
         const content = await actual.readFile(...args)
@@ -1339,54 +1194,41 @@ describe("local workspace store", () => {
     let settled = false
     const active = (kind === "reader" ? store.readFile(path) : store.writeFileStream!(path, {
       path,
-      content: (async function* () {
-        entered()
-        await blocked
-        yield new TextEncoder().encode("after")
-      })(),
+      content: blockedContent(entered, blocked, "after"),
     })).catch(error => error).finally(() => { settled = true })
     let contender: Promise<unknown> | undefined
-    try {
-      await started
-      await vi.advanceTimersByTimeAsync(30_000)
-      expect(settled).toBe(false)
-      vi.setSystemTime(Date.now() + 360_000)
-      if (kind === "writer") await expect(stat(`${gate}/owner`)).resolves.toBeDefined()
-      let completed = false
-      contender = (kind === "writer"
-        ? createLocalWorkspaceStore(root).readFile(path)
-        : createLocalWorkspaceStore(root).writeFile(path, { path, content: "replacement" }))
-        .then(result => { completed = true; return result })
-      await new Promise(resolve => setTimeout(resolve, 100))
-      expect(completed).toBe(false)
-      release()
-      expect(await active).toBe(heartbeatError)
-      await contender
-      await expect(store.readFile(path)).resolves.toMatchObject({
-        content: new TextEncoder().encode(kind === "writer" ? "after" : "replacement"),
-      })
-      await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
-      expect(vi.getTimerCount()).toBe(0)
-    }
-    finally {
+    onTestFinished(async () => {
       release()
       await Promise.allSettled([active, contender])
-      vi.useRealTimers()
-      vi.mocked(open).mockImplementation(actual.open)
-      vi.mocked(readFile).mockImplementation(actual.readFile)
-    }
+    })
+    await started
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(settled).toBe(false)
+    vi.setSystemTime(Date.now() + 360_000)
+    if (kind === "writer") await expect(stat(`${gate}/owner`)).resolves.toBeDefined()
+    let completed = false
+    contender = (kind === "writer"
+      ? createLocalWorkspaceStore(root).readFile(path)
+      : createLocalWorkspaceStore(root).writeFile(path, { path, content: "replacement" }))
+      .then(result => { completed = true; return result })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(completed).toBe(false)
+    release()
+    expect(await active).toBe(heartbeatError)
+    await contender
+    await expect(store.readFile(path)).resolves.toMatchObject({
+      content: new TextEncoder().encode(kind === "writer" ? "after" : "replacement"),
+    })
+    await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it.each(["reader", "writer"])("renews a live %s lease beyond five minutes", async (kind) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const path = "file.txt"
     await store.writeFile(path, { path, content: "before", metadata: { source: "original" } })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    let entered!: () => void
-    const started = new Promise<void>((resolve) => { entered = resolve })
+    const { promise: blocked, resolve: release } = signal()
+    const { promise: started, resolve: entered } = signal()
     if (kind === "reader") {
       vi.mocked(readFile).mockImplementation(async (...args) => {
         const content = await actual.readFile(...args)
@@ -1403,69 +1245,53 @@ describe("local workspace store", () => {
       : store.writeFileStream!(path, {
           path,
           metadata: { source: "replacement" },
-          content: (async function* () {
-            entered()
-            await blocked
-            yield new TextEncoder().encode("after")
-          })(),
+          content: blockedContent(entered, blocked, "after"),
         })
     let contender: Promise<unknown> | undefined
-    try {
-      await started
-      await vi.advanceTimersByTimeAsync(360_000)
-      const key = createHash("sha256").update(path).digest("hex")
-      const lock = `${root}/.vitehub/locks/${key}`
-      const marker = kind === "reader"
-        ? `${lock}.readers/${(await readdir(`${lock}.readers`))[0]}`
-        : `${lock}.gate/owner`
-      await vi.waitFor(async () => {
-        expect(Date.now() - (await stat(marker)).mtimeMs).toBeLessThan(30_000)
-      })
-      let completed = false
-      contender = (kind === "reader"
-        ? createLocalWorkspaceStore(root).writeFile(path, { path, content: "after", metadata: { source: "replacement" } })
-        : createLocalWorkspaceStore(root).readFile(path))
-        .then((result) => { completed = true; return result })
-      await new Promise(resolve => setTimeout(resolve, 100))
-      expect(completed).toBe(false)
-      release()
-      const result = await active
-      const next = await contender
-      expect(kind === "reader" ? result : next).toMatchObject({
-        content: new TextEncoder().encode(kind === "reader" ? "before" : "after"),
-        metadata: { source: kind === "reader" ? "original" : "replacement" },
-      })
-      await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
-      expect(vi.getTimerCount()).toBe(0)
-    }
-    finally {
+    onTestFinished(async () => {
       release()
       await Promise.allSettled([active, contender])
-      vi.useRealTimers()
-      vi.mocked(readFile).mockImplementation(actual.readFile)
-    }
+    })
+    await started
+    await vi.advanceTimersByTimeAsync(360_000)
+    const key = createHash("sha256").update(path).digest("hex")
+    const lock = `${root}/.vitehub/locks/${key}`
+    const marker = kind === "reader"
+      ? `${lock}.readers/${(await readdir(`${lock}.readers`))[0]}`
+      : `${lock}.gate/owner`
+    await vi.waitFor(async () => {
+      expect(Date.now() - (await stat(marker)).mtimeMs).toBeLessThan(30_000)
+    })
+    let completed = false
+    contender = (kind === "reader"
+      ? createLocalWorkspaceStore(root).writeFile(path, { path, content: "after", metadata: { source: "replacement" } })
+      : createLocalWorkspaceStore(root).readFile(path))
+      .then((result) => { completed = true; return result })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(completed).toBe(false)
+    release()
+    const result = await active
+    const next = await contender
+    expect(kind === "reader" ? result : next).toMatchObject({
+      content: new TextEncoder().encode(kind === "reader" ? "before" : "after"),
+      metadata: { source: kind === "reader" ? "original" : "replacement" },
+    })
+    await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("completes a read while a writer holds the cleanup gate", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    let entered!: () => void
-    const writingStarted = new Promise<void>((resolve) => { entered = resolve })
+    const { promise: blocked, resolve: release } = signal()
+    const { promise: writingStarted, resolve: entered } = signal()
     let writing: Promise<unknown> | undefined
     vi.mocked(rm).mockImplementation(async (...args) => {
       await actual.rm(...args)
       if (String(args[0]).includes(".readers/") && !writing) {
         writing = store.writeFileStream!("file.txt", {
           path: "file.txt",
-          content: (async function* () {
-            entered()
-            await blocked
-            yield new TextEncoder().encode("after")
-          })(),
+          content: blockedContent(entered, blocked, "after"),
         })
         await writingStarted
       }
@@ -1492,15 +1318,8 @@ describe("local workspace store", () => {
   })
 
   it.each(["file.txt", "nested/file.txt"])("preserves overlapping readers while cleaning up locks for %s", async (path) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile(path, { path, content: "before", metadata: { source: "original" } })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    const signal = () => {
-      let resolve!: () => void
-      const promise = new Promise<void>((done) => { resolve = done })
-      return { promise, resolve }
-    }
     const entered = [signal(), signal()]
     const releases = [signal(), signal()]
     let calls = 0
@@ -1516,45 +1335,38 @@ describe("local workspace store", () => {
     const first = store.readFile(path)
     const second = store.readFile(path)
     let writing: Promise<unknown> | undefined
-    try {
-      await Promise.all(entered.map(item => item.promise))
-      releases[0]!.resolve()
-      await Promise.race([first, second])
-      const parts = path.split("/")
-      for (let index = 1; index <= parts.length; index++) {
-        const key = createHash("sha256").update(parts.slice(0, index).join("/")).digest("hex")
-        expect(await readdir(`${root}/.vitehub/locks/${key}.readers`)).toHaveLength(1)
-      }
-      let published = false
-      writing = store.writeFile(path, { path, content: "after", metadata: { source: "replacement" } })
-        .then(() => { published = true })
-      await new Promise(resolve => setTimeout(resolve, 100))
-      expect(published).toBe(false)
-      releases[1]!.resolve()
-      const reads = await Promise.all([first, second])
-      for (const result of reads) {
-        expect(result).toMatchObject({ content: new TextEncoder().encode("before"), metadata: { source: "original" } })
-      }
-      await writing
-      await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
-    }
-    finally {
+    onTestFinished(async () => {
       for (const release of releases) release.resolve()
       await Promise.allSettled([first, second, writing])
-      vi.mocked(readFile).mockImplementation(actual.readFile)
+    })
+    await Promise.all(entered.map(item => item.promise))
+    releases[0]!.resolve()
+    await Promise.race([first, second])
+    const parts = path.split("/")
+    for (let index = 1; index <= parts.length; index++) {
+      const key = createHash("sha256").update(parts.slice(0, index).join("/")).digest("hex")
+      expect(await readdir(`${root}/.vitehub/locks/${key}.readers`)).toHaveLength(1)
     }
+    let published = false
+    writing = store.writeFile(path, { path, content: "after", metadata: { source: "replacement" } })
+      .then(() => { published = true })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(published).toBe(false)
+    releases[1]!.resolve()
+    const reads = await Promise.all([first, second])
+    for (const result of reads) {
+      expect(result).toMatchObject({ content: new TextEncoder().encode("before"), metadata: { source: "original" } })
+    }
+    await writing
+    await expect(readdir(`${root}/.vitehub/locks`)).resolves.toEqual([])
   })
 
   it.each([false, true])("reads one content and ownership version during publication, streamed=%s", async (streamed) => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const reader = createLocalWorkspaceStore(root)
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { source: "original" } })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let publish!: () => void
-    let resume!: () => void
-    const published = new Promise<void>((resolve) => { publish = resolve })
-    const release = new Promise<void>((resolve) => { resume = resolve })
+    const { promise: published, resolve: publish } = signal()
+    const { promise: release, resolve: resume } = signal()
     vi.mocked(rename).mockImplementation(async (from, to) => {
       await actual.rename(from, to)
       if (String(to) === join(root, "file.txt")) {
@@ -1563,37 +1375,30 @@ describe("local workspace store", () => {
       }
     })
     const file = { path: "file.txt", metadata: { source: "replacement" } }
-    const writing = streamed
-      ? store.writeFileStream!("file.txt", { ...file, content: new Blob(["after"]).stream() })
-      : store.writeFile("file.txt", { ...file, content: "after" })
-    try {
-      await published
-      let completed = 0
-      const reads = Promise.all([reader.readFile("file.txt"), reader.stat("file.txt"), reader.list(), reader.snapshot()]
-        .map(async result => { const value = await result; completed++; return value }))
-      await new Promise(resolve => setTimeout(resolve, 100))
-      expect(completed).toBe(0)
+    const writing = writeAfter(store, streamed, file)
+    onTestFinished(async () => {
       resume()
       await writing
-      const [content, info, entries, snapshot] = await reads
-      expect(content).toMatchObject({ content: new TextEncoder().encode("after"), metadata: file.metadata })
-      const digest = createHash("sha256").update("after").digest("hex")
-      expect(info).toMatchObject({ size: 5, digest, metadata: file.metadata })
-      expect(entries).toEqual([expect.objectContaining({ size: 5, metadata: file.metadata })])
-      expect(snapshot).toMatchObject({ entries: { "file.txt": { digest, metadata: file.metadata } } })
-    }
-    finally {
-      resume()
-      await writing
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    })
+    await published
+    let completed = 0
+    const reads = Promise.all([reader.readFile("file.txt"), reader.stat("file.txt"), reader.list(), reader.snapshot()]
+      .map(async result => { const value = await result; completed++; return value }))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(completed).toBe(0)
+    resume()
+    await writing
+    const [content, info, entries, snapshot] = await reads
+    expect(content).toMatchObject({ content: new TextEncoder().encode("after"), metadata: file.metadata })
+    const digest = createHash("sha256").update("after").digest("hex")
+    expect(info).toMatchObject({ size: 5, digest, metadata: file.metadata })
+    expect(entries).toEqual([expect.objectContaining({ size: 5, metadata: file.metadata })])
+    expect(snapshot).toMatchObject({ entries: { "file.txt": { digest, metadata: file.metadata } } })
   })
 
   it("keeps the live file readable while preparing an atomic replacement", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     await store.writeFile("file.txt", { path: "file.txt", content: "before" })
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     let observed = false
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(from).endsWith(".tmp") && String(to) === join(root, "file.txt")) {
@@ -1602,51 +1407,38 @@ describe("local workspace store", () => {
       }
       await actual.rename(from, to)
     })
-    try {
-      await store.writeFile("file.txt", { path: "file.txt", content: "after" })
-      expect(observed).toBe(true)
-      await expect(store.readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("after"),
-      })
-    }
-    finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    await store.writeFile("file.txt", { path: "file.txt", content: "after" })
+    expect(observed).toBe(true)
+    await expect(store.readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("after"),
+    })
   })
 
   it("preserves the original file and cleans staging files when the content rename fails", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const absolute = join(root, "file.txt")
     await store.writeFile("file.txt", { path: "file.txt", content: "before", metadata: { owner: "original" } })
     await utimes(absolute, new Date(0), new Date(0))
     const before = await stat(absolute)
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const commitError = new Error("content rename failed")
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(from).endsWith(".tmp") && String(to) === absolute) throw commitError
       await actual.rename(from, to)
     })
-    try {
-      await expect(store.writeFile("file.txt", { path: "file.txt", content: "after", metadata: { owner: "replacement" } })).rejects.toBe(commitError)
-      const after = await stat(absolute)
-      expect(after.ino).toBe(before.ino)
-      expect(after.mtimeMs).toBe(before.mtimeMs)
-      expect(after.mode).toBe(before.mode)
-      await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-        content: new TextEncoder().encode("before"),
-        metadata: { owner: "original" },
-      })
-      await expect(readdir(join(root, ".vitehub/tmp"))).resolves.toEqual([])
-    }
-    finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    await expect(store.writeFile("file.txt", { path: "file.txt", content: "after", metadata: { owner: "replacement" } })).rejects.toBe(commitError)
+    const after = await stat(absolute)
+    expect(after.ino).toBe(before.ino)
+    expect(after.mtimeMs).toBe(before.mtimeMs)
+    expect(after.mode).toBe(before.mode)
+    await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+      content: new TextEncoder().encode("before"),
+      metadata: { owner: "original" },
+    })
+    await expect(readdir(join(root, ".vitehub/tmp"))).resolves.toEqual([])
   })
 
   it("revalidates sidecars across large repeated listings", async () => {
-    const store = await createStore()
-    const root = tempDirs.at(-1)!
+    const { root, store } = await createStoreAt()
     const paths = Array.from({ length: 1025 }, (_, index) => `file-${String(index).padStart(4, "0")}`)
     await Promise.all(paths.map(async (path) => {
       await writeFile(join(root, path), "content")
@@ -1657,20 +1449,16 @@ describe("local workspace store", () => {
     const handle = await open(`${metadataRoot(root)}/${paths[0]}/metadata.json`, "r")
     const read = vi.spyOn(Object.getPrototypeOf(handle), "readFile")
     await handle.close()
-    try {
-      expect(await store.list()).toHaveLength(1025)
-      expect(read).toHaveBeenCalledTimes(1025)
-      read.mockClear()
-      await writeFile(`${metadataRoot(root)}/${paths[0]}/metadata.json`, JSON.stringify({ path: paths[0], mediaType: "text/markdown" }))
-      expect(await store.list()).toEqual(expect.arrayContaining([expect.objectContaining({ path: paths[0], mediaType: "text/markdown" })]))
-      expect(read).toHaveBeenCalledTimes(1025)
-      read.mockClear()
-      expect(await store.list()).toHaveLength(1025)
-      expect(read).toHaveBeenCalledTimes(1025)
-    }
-    finally {
-      read.mockRestore()
-    }
+    onTestFinished(() => { read.mockRestore() })
+    expect(await store.list()).toHaveLength(1025)
+    expect(read).toHaveBeenCalledTimes(1025)
+    read.mockClear()
+    await writeFile(`${metadataRoot(root)}/${paths[0]}/metadata.json`, JSON.stringify({ path: paths[0], mediaType: "text/markdown" }))
+    expect(await store.list()).toEqual(expect.arrayContaining([expect.objectContaining({ path: paths[0], mediaType: "text/markdown" })]))
+    expect(read).toHaveBeenCalledTimes(1025)
+    read.mockClear()
+    expect(await store.list()).toHaveLength(1025)
+    expect(read).toHaveBeenCalledTimes(1025)
   }, 30_000)
 
   it("supports file tree operations, snapshots, and diffs", async () => {
@@ -1744,9 +1532,7 @@ describe("local workspace store", () => {
   })
 
   it("does not traverse excluded directories", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const store = createLocalWorkspaceStore(root)
+    const { root, store } = await createStoreAt()
 
     await store.writeFile(".git/objects/pack/data", { path: ".git/objects/pack/data", content: "ignored" })
     await store.writeFile("README.md", { path: "README.md", content: "included" })
@@ -1789,9 +1575,7 @@ describe("local workspace store", () => {
   })
 
   it("persists file metadata across Store instances without exposing sidecars", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     await first.writeFile(".agents/skills/browser/SKILL.md", {
       path: ".agents/skills/browser/SKILL.md",
       content: "# Browser\n",
@@ -1829,8 +1613,7 @@ describe("local workspace store", () => {
     { path: "file.txt", mediaType: "text/plain", metadata: [], expected: undefined },
     { path: "other.txt", mediaType: "text/plain", metadata: { owner: "browser" }, expected: undefined },
   ])("validates persisted attributes at the file boundary: %j", async ({ expected, ...attributes }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     await createLocalWorkspaceStore(root).writeFile("file.txt", {
       path: "file.txt",
       content: "content",
@@ -1852,8 +1635,7 @@ describe("local workspace store", () => {
   })
 
   it("reads file metadata written before repeated separators were collapsed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     const path = "notes/one.txt"
     const legacyPath = "notes//one.txt"
     const attributes = { mediaType: "text/plain", metadata: { owner: "notes" } }
@@ -1871,8 +1653,7 @@ describe("local workspace store", () => {
   })
 
   it.each([undefined, { source: "old" }])("refreshes cached attributes after another Store writes: %j", async (metadata) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     const reader = createLocalWorkspaceStore(root)
     const writer = createLocalWorkspaceStore(root)
     await writer.writeFile("file.txt", { path: "file.txt", content: "old", metadata })
@@ -1899,9 +1680,7 @@ describe("local workspace store", () => {
   })
 
   it("keeps metadata paths distinct for suffix-related Workspace paths", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     await first.writeFile("a", { path: "a", content: "first", metadata: { owner: "a" } })
     await first.writeFile("a.json/b", { path: "a.json/b", content: "second", metadata: { owner: "b" } })
 
@@ -1916,19 +1695,8 @@ describe("local workspace store", () => {
   })
 
   it("stages an unconditional write in the Workspace temp folder before publishing it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const store = createLocalWorkspaceStore(root)
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { root, store } = await createStoreAt()
+    const { release, writingStarted } = await blockNextWrite()
 
     const writing = store.writeFile("docs/readme.md", { path: "docs/readme.md", content: "hello" })
     await writingStarted
@@ -1943,20 +1711,9 @@ describe("local workspace store", () => {
   })
 
   it("allows unconditional sibling writes to overlap", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     const second = createLocalWorkspaceStore(root)
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { release, writingStarted } = await blockNextWrite()
 
     const writing = first.writeFile("docs/first.md", { path: "docs/first.md", content: "first" })
     await writingStarted
@@ -1968,22 +1725,11 @@ describe("local workspace store", () => {
   })
 
   it("preserves conditional-write isolation from concurrent unconditional writes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     const second = createLocalWorkspaceStore(root)
     await first.writeFile("docs/page.md", { path: "docs/page.md", content: "first" })
     const baseline = await first.stat("docs/page.md")
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { release, writingStarted } = await blockNextWrite()
 
     const writing = second.writeFile("docs/page.md", { path: "docs/page.md", content: "second" })
     await writingStarted
@@ -2000,9 +1746,7 @@ describe("local workspace store", () => {
   })
 
   it("rejects a conditional write from a stale local store", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     const second = createLocalWorkspaceStore(root)
     await first.writeFile("docs/page.md", { path: "docs/page.md", content: "first" })
     const baseline = await first.stat("docs/page.md")
@@ -2014,22 +1758,11 @@ describe("local workspace store", () => {
   })
 
   it("serializes parent removal with a conditional child write", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const first = createLocalWorkspaceStore(root)
+    const { root, store: first } = await createStoreAt()
     const second = createLocalWorkspaceStore(root)
     await first.writeFile("docs/page.md", { path: "docs/page.md", content: "first" })
     const baseline = await first.stat("docs/page.md")
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { release, writingStarted } = await blockNextWrite()
 
     const conditional = first.writeFileConditional?.(
       "docs/page.md",
@@ -2050,9 +1783,7 @@ describe("local workspace store", () => {
   })
 
   it("replaces metadata atomically through a temporary file", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const store = createLocalWorkspaceStore(root)
+    const { root, store } = await createStoreAt()
     const metadata = { status: "updating", files: 1 }
     const metaPath = join(root, ".vitehub", "metadata.json")
 
@@ -2067,31 +1798,24 @@ describe("local workspace store", () => {
   })
 
   it.each([false, true])("moves metadata from beside the root once when two Stores open it together, cross-device %s", async (crossDevice) => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(directory)
+    const directory = await tempRoot()
     const root = join(directory, "workspace")
     const legacyPath = `${root}.meta.json`
     await mkdir(root)
     await writeFile(legacyPath, JSON.stringify({ ready: "persisted" }))
-    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     vi.mocked(rename).mockClear()
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (crossDevice && from === legacyPath) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" })
       await actual.rename(from, to)
     })
-    try {
-      const first = createLocalWorkspaceStore(root)
-      const second = createLocalWorkspaceStore(root)
-      await expect(Promise.all([
-        first.getMeta!("ready"),
-        second.getMeta!("ready"),
-        first.setMeta!("first", 1),
-        second.setMeta!("second", 2),
-      ])).resolves.toEqual(["persisted", "persisted", undefined, undefined])
-    }
-    finally {
-      vi.mocked(rename).mockImplementation(actual.rename)
-    }
+    const first = createLocalWorkspaceStore(root)
+    const second = createLocalWorkspaceStore(root)
+    await expect(Promise.all([
+      first.getMeta!("ready"),
+      second.getMeta!("ready"),
+      first.setMeta!("first", 1),
+      second.setMeta!("second", 2),
+    ])).resolves.toEqual(["persisted", "persisted", undefined, undefined])
     expect(vi.mocked(rename).mock.calls.filter(([from]) => from === legacyPath)).toHaveLength(1)
     expect(vi.mocked(copyFile).mock.calls.filter(([from]) => from === legacyPath)).toHaveLength(crossDevice ? 1 : 0)
     expect(await readdir(directory)).toEqual(["workspace"])
@@ -2100,8 +1824,7 @@ describe("local workspace store", () => {
   })
 
   it("leaves a sibling Store directory at the legacy metadata path untouched", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(directory)
+    const directory = await tempRoot()
     const root = join(directory, "workspace")
     const sibling = createLocalWorkspaceStore(`${root}.meta.json`)
     await sibling.writeFile("notes.txt", { path: "notes.txt", content: "keep me" })
@@ -2113,8 +1836,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32")("does not migrate a symlink at the legacy metadata path", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(directory)
+    const directory = await tempRoot()
     const root = join(directory, "workspace")
     const target = join(directory, "unrelated.json")
     await writeFile(target, JSON.stringify({ ready: "unrelated" }))
@@ -2128,8 +1850,7 @@ describe("local workspace store", () => {
   })
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("copies legacy metadata from a read-only parent", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(directory)
+    const directory = await tempRoot()
     const root = join(directory, "workspace")
     const legacy = `${root}.meta.json`
     const contents = JSON.stringify({ ready: "persisted" })
@@ -2149,13 +1870,10 @@ describe("local workspace store", () => {
   })
 
   it("writes streamed files without buffering through fs.writeFile", async () => {
-    const store = await createStore()
+    const { root, store } = await createStoreAt()
     const content = new Uint8Array([0, 1, 2, 3, 254, 255])
     const digest = createHash("sha256").update(content).digest("hex")
-
-    const root = tempDirs.at(-1)!
-    let release!: () => void
-    const paused = new Promise<void>((resolve) => { release = resolve })
+    const { promise: paused, resolve: release } = signal()
     const writing = store.writeFileStream!("assets/blob.bin", {
       path: "assets/blob.bin",
       content: (async function* () {
@@ -2195,12 +1913,9 @@ describe("local workspace store", () => {
   })
 
   it("does not publish an unconditional streamed write before its content finishes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
-    const store = createLocalWorkspaceStore(root)
+    const store = await createStore()
     let release!: () => void
-    let signalWaiting!: () => void
-    const waiting = new Promise<void>((resolve) => { signalWaiting = resolve })
+    const { promise: waiting, resolve: signalWaiting } = signal()
     const content = (async function* () {
       yield new Uint8Array([0, 1, 2, 3])
       await new Promise<void>((resolve) => {
@@ -2245,14 +1960,12 @@ describe("local workspace store", () => {
 
 describe("local workspace store process locks", () => {
   async function createProcessStore() {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     return { root, store: createLocalWorkspaceStore(root, { locks: "process" }) }
   }
 
   it("rejects an unknown lock mode", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     // @ts-expect-error Runtime validation covers untyped configuration.
     expect(() => createLocalWorkspaceStore(root, { locks: "shared" })).toThrow("locks must be \"filesystem\" or \"process\"")
     expect(() => createLocalWorkspaceStore(root, { locks: "filesystem" })).not.toThrow()
@@ -2284,8 +1997,7 @@ describe("local workspace store process locks", () => {
   })
 
   it("passes the lock mode from Workspace store options", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
-    tempDirs.push(root)
+    const root = await tempRoot()
     const store = createWorkspaceStoreFromProvider({ name: "docs", store: { driver: "local", root, locks: "process" } })
     await store.writeFile("docs/readme.md", { path: "docs/readme.md", content: "hello" })
     await expect(stat(`${root}/.vitehub/locks`)).rejects.toMatchObject({ code: "ENOENT" })
@@ -2296,16 +2008,7 @@ describe("local workspace store process locks", () => {
     const second = createLocalWorkspaceStore(root, { locks: "process" })
     await store.writeFile("docs/page.md", { path: "docs/page.md", content: "initial" })
     vi.mocked(writeFile).mockClear()
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { release, writingStarted } = await blockNextWrite()
 
     const first = store.writeFile("docs/page.md", { path: "docs/page.md", content: "first" })
     await writingStarted
@@ -2328,16 +2031,7 @@ describe("local workspace store process locks", () => {
   it("lets a queued writer run before readers that arrive after it", async () => {
     const { store } = await createProcessStore()
     await store.writeFile("docs/page.md", { path: "docs/page.md", content: "initial" })
-    const { writeFile: actualWriteFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-    let release!: () => void
-    let signalWriting!: () => void
-    const writingStarted = new Promise<void>((resolve) => { signalWriting = resolve })
-    const blocked = new Promise<void>((resolve) => { release = resolve })
-    vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      signalWriting()
-      await blocked
-      return await actualWriteFile(...args)
-    })
+    const { release, writingStarted } = await blockNextWrite()
 
     const first = store.writeFile("docs/page.md", { path: "docs/page.md", content: "first" })
     await writingStarted
@@ -2352,8 +2046,7 @@ describe("local workspace store process locks", () => {
 
 describe("local workspace store Git ignore", () => {
   async function createCheckout() {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-git-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-git-")
     const { execFile } = await import("node:child_process")
     await new Promise<void>((resolve, reject) => execFile("git", ["init", "-q", root], error => error ? reject(error) : resolve()))
     await writeFile(join(root, ".gitignore"), "node_modules\ndist/\n")
@@ -2404,8 +2097,7 @@ describe("local workspace store Git ignore", () => {
   })
 
   it("reports an unusable Git root instead of disabling exclusions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-broken-git-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-broken-git-")
     await writeFile(join(root, ".git"), "gitdir: missing-worktree")
     await writeFile(join(root, ".gitignore"), "ignored/\n")
     await mkdir(join(root, "ignored"), { recursive: true })
@@ -2417,8 +2109,7 @@ describe("local workspace store Git ignore", () => {
 
   it("keeps case-variant directories visible on case-sensitive filesystems", async () => {
     if (process.platform === "win32") return
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-case-variant-git-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-case-variant-git-")
     await mkdir(join(root, ".GIT"), { recursive: true })
     await writeFile(join(root, ".GIT", "notes.txt"), "visible")
 

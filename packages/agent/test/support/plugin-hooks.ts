@@ -74,4 +74,3 @@ export function hookedAgent(root: string, tool: Pick<AgentToolDefinition, "execu
   })
   return { agent, lookup }
 }
-

@@ -40,29 +40,7 @@ export const content = defineContent({
 })
 ```
 
-Turn on Agents and Queue in the app config. Keep the other options of your app, and set `AI_GATEWAY_API_KEY` in the server environment for the model. See [Agent Drivers](/docs/agents/agent-drivers#use-a-model-backed-driver).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true, queue: true, workspace: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ agent: true, queue: true, workspace: true })],
-})
-```
-:::
-::
+Set `agent: true`, `queue: true`, and `workspace: true` in your ViteHub config (keeping your other options), and set `AI_GATEWAY_API_KEY` in the server environment for the model. See [Agent Drivers](/docs/agents/agent-drivers#use-a-model-backed-driver).
 
 ## Define the translator
 
@@ -197,10 +175,4 @@ Commit the English pages, the translations, and `vitehub.lock` to your repositor
 - In `vite dev` and on a Node server, the job runs in the server process, so that process needs `AI_GATEWAY_API_KEY`. See [Queue hosts](/docs/queue/hosts) for the other providers.
 - The Agent output is a draft. Review translations before you publish them.
 
-## Related pages
-
-- [Content Agent Capability](/docs/content/agent-capability#translations)
-- [Content locales](/docs/content/configure#locales)
-- [Work on a ref in a local folder](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder)
-- [Derived files](/docs/workspace/server-api#derived-files)
-- [Queue server API](/docs/queue/server-api)
+See also [Work on a ref in a local folder](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder), [Derived files](/docs/workspace/server-api#derived-files), and [Queue server API](/docs/queue/server-api).

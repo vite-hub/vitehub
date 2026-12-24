@@ -78,8 +78,14 @@ export interface SidebarContentSlots {
   default?: () => unknown;
 }
 
+export interface SidebarFooterProps {
+  stacked?: boolean;
+}
+
 export interface SidebarFooterSlots {
   default?: () => unknown;
+  actions?: () => unknown;
+  trailing?: () => unknown;
 }
 
 export interface SidebarGroupSlots {

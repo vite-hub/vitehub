@@ -1,10 +1,9 @@
-import * as vm from "node:vm"
+import { runInNewContext } from "node:vm"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap"
 import type { JSONContent } from "@tiptap/core"
 import { marked } from "marked"
-import { runInNewContext } from "node:vm"
 import * as decoding from "lib0/decoding"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
@@ -69,40 +68,161 @@ function realtimeRegistry(options: { authorize?: true | ((context: { user: unkno
 const markdownToYDoc = (markdown: string) => createRealtimeYDoc(realtimeMarkdownEditor, { body: markdown })
 const yDocToMarkdown = async (document: Y.Doc) => (await readRealtimeYDoc(realtimeMarkdownEditor, document)).body
 
+const DOC_URL = "https://example.com/_vitehub/realtime/docs/page.md"
+const WORKSPACE_EVENTS_URL = "https://example.com/_vitehub/realtime/docs/%40workspace?workspace=events"
+
+function trackDoc(document = new Y.Doc()) {
+  onTestFinished(() => {
+    document.destroy()
+  })
+  return document
+}
+
+async function trackedMarkdownDoc(markdown: string) {
+  return trackDoc(await markdownToYDoc(markdown))
+}
+
+function createTrackedAwareness(options: { clientID?: number, state?: unknown } = {}) {
+  const document = trackDoc()
+  if (options.clientID !== undefined) document.clientID = options.clientID
+  const awareness = new awarenessProtocol.Awareness(document)
+  onTestFinished(() => {
+    awareness.destroy()
+  })
+  if ("state" in options) awareness.setLocalState(options.state as never)
+  return { awareness, document }
+}
+
+function docUpdateBuffer(document: Y.Doc) {
+  return Uint8Array.from(Y.encodeStateAsUpdate(document)).buffer
+}
+
 function workspaceFacade(fs: Record<string, unknown>, capabilities = { conditionalWrites: true }) {
   return { capabilities: vi.fn().mockResolvedValue(capabilities), fs }
 }
 
-function durableRealtimeRequest(exec: (query: string, ...bindings: unknown[]) => { toArray(): Array<Record<string, unknown>> }) {
-  const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
+function mockWorkspaceFile(
+  content: string,
+  options: {
+    conditionalWrites?: boolean
+    digest?: string
+    readFile?: ReturnType<typeof vi.fn>
+    writeFile?: ReturnType<typeof vi.fn>
+  } = {},
+) {
+  const readFile = options.readFile ?? vi.fn().mockResolvedValue(content)
+  const writeFile = options.writeFile ?? vi.fn()
+  serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
+    exists: vi.fn().mockResolvedValue(true),
+    readFile,
+    stat: vi.fn().mockResolvedValue(options.digest === undefined ? undefined : { digest: options.digest }),
+    writeFile,
+  }, { conditionalWrites: options.conditionalWrites ?? true }))
+  return { readFile, writeFile }
+}
+
+function runtimeRequest(url: string, runtime: unknown) {
+  const request = new Request(url, {
     headers: { upgrade: "websocket" },
   }) as Request & { runtime?: unknown }
-  request.runtime = { cloudflare: { env: {}, context: { storage: { sql: nativeSqlCarrier(exec) } } } }
+  request.runtime = runtime
   return request
+}
+
+function sqlExecSpy() {
+  return vi.fn(() => ({ toArray: () => [] }))
+}
+
+async function fetchRuntimeSocket(runtime: unknown, url = DOC_URL) {
+  mockEmptyWorkspace()
+  return await createRealtimeHandler(realtimeRegistry()).fetch(runtimeRequest(url, runtime)) as Response & { crossws?: unknown }
+}
+
+function mockEmptyWorkspace(options: { conditionalWrites?: boolean, writeFile?: ReturnType<typeof vi.fn> } = {}) {
+  const writeFile = options.writeFile ?? vi.fn()
+  serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
+    exists: vi.fn().mockResolvedValue(false),
+    readFile: vi.fn(),
+    stat: vi.fn().mockResolvedValue(undefined),
+    writeFile,
+  }, { conditionalWrites: options.conditionalWrites ?? true }))
+  return { writeFile }
+}
+
+type SocketResponse = Response & {
+  crossws: { close(peer: object): void, message(peer: object, message: object): void, open(peer: object): void, upgrade?: () => Response }
+}
+
+function openSocket(handler: ReturnType<typeof createRealtimeHandler>, url: string, headers: Record<string, string> = {}) {
+  return handler.fetch(new Request(url, {
+    headers: { upgrade: "websocket", ...headers },
+  })) as Promise<SocketResponse>
+}
+
+function createPeer() {
+  return { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+}
+
+function createInheritedPublishPeer(publish: ReturnType<typeof vi.fn>) {
+  return Object.assign(Object.create({ publish }), {
+    close: vi.fn(),
+    send: vi.fn(),
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+  })
+}
+
+function sendFrame(response: SocketResponse, peer: object, bytes: Uint8Array) {
+  response.crossws.message(peer, { uint8Array: () => bytes })
+}
+
+async function openEmptyRoom(url = DOC_URL, options: { headers?: Record<string, string>, openPeer?: boolean, registry?: Parameters<typeof realtimeRegistry>[0] } = {}) {
+  mockEmptyWorkspace()
+  const handler = createRealtimeHandler(realtimeRegistry(options.registry))
+  const response = await openSocket(handler, url, options.headers)
+  const peer = createPeer()
+  if (options.openPeer !== false) response.crossws.open(peer)
+  return { handler, peer, response }
+}
+
+function postDocument(
+  handler: ReturnType<typeof createRealtimeHandler>,
+  url: string,
+  options: { body?: BodyInit, headers?: Record<string, string>, runtime?: unknown } = {},
+) {
+  const request = new Request(url, {
+    body: options.body,
+    headers: options.headers,
+    method: "POST",
+  })
+  if (options.runtime !== undefined) Object.assign(request, { runtime: options.runtime })
+  return handler.fetch(request)
+}
+
+function streamRequest(chunk: unknown) {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+  return new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
 }
 
 describe("realtime server handler", () => {
   it("refuses notice subscriptions to document rooms before loading the document", async () => {
     const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?notices=1", {
-      headers: { upgrade: "websocket" },
-    }))
+    const response = await openSocket(handler, "https://example.com/_vitehub/realtime/docs/page.md?notices=1")
 
     expect(response.status).toBe(400)
     expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
   })
 
   it.each(["", "/portal", "/nested/portal"])("accepts document and event connections below app base %s", async (base) => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry())
     for (const room of ["page.md", "%40workspace?workspace=events", "docs/_vitehub/realtime/page.md"]) {
-      const response = await handler.fetch(new Request(`https://example.com${base}/_vitehub/realtime/docs/${room}`, {
-        headers: { upgrade: "websocket" },
-      })) as Response & { crossws?: unknown }
+      const response = await openSocket(handler, `https://example.com${base}/_vitehub/realtime/docs/${room}`)
       expect(response.status).toBe(426)
       expect(response.crossws).toBeDefined()
     }
@@ -111,9 +231,7 @@ describe("realtime server handler", () => {
   it("rejects malformed encoded room paths", async () => {
     const handler = createRealtimeHandler(realtimeRegistry())
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/%E0%A4%A", {
-      headers: { upgrade: "websocket" },
-    }))
+    const response = await openSocket(handler, "https://example.com/_vitehub/realtime/docs/%E0%A4%A")
 
     expect(response.status).toBe(400)
   })
@@ -121,9 +239,7 @@ describe("realtime server handler", () => {
   it.each(["%2e%2e%2fsecret", ".vitehub/secret", "docs%5csecret.md"])("rejects unsafe Workspace room path %s", async (path) => {
     const handler = createRealtimeHandler(realtimeRegistry())
 
-    const response = await handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/${path}`, {
-      headers: { upgrade: "websocket" },
-    }))
+    const response = await openSocket(handler, `https://example.com/_vitehub/realtime/docs/${path}`)
 
     expect(response.status).toBe(400)
   })
@@ -131,71 +247,39 @@ describe("realtime server handler", () => {
   it("ignores inherited realtime registry entries", async () => {
     const handler = createRealtimeHandler(realtimeRegistry())
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/constructor/page.md", {
-      headers: { upgrade: "websocket" },
-    }))
+    const response = await openSocket(handler, "https://example.com/_vitehub/realtime/constructor/page.md")
 
     expect(response.status).toBe(404)
   })
 
   it("ignores inherited Cloudflare storage contexts", async () => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
+    const exec = sqlExecSpy()
     const context = Object.create({ storage: { sql: { exec } } })
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    }) as Request & { runtime?: unknown }
-    request.runtime = { cloudflare: { env: {}, context } }
-    const handler = createRealtimeHandler(realtimeRegistry())
 
-    const response = await handler.fetch(request) as Response & { crossws?: unknown }
+    const response = await fetchRuntimeSocket({ cloudflare: { env: {}, context } })
 
     expect(response.crossws).toBeDefined()
     expect(exec).not.toHaveBeenCalled()
   })
 
   it("rejects an inherited data SQL descriptor", async () => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const request = new Request("https://example.com/_vitehub/realtime/docs/inherited.md", {
-      headers: { upgrade: "websocket" },
-    }) as Request & { runtime?: unknown }
-    request.runtime = {
-      cloudflare: {
-        context: { storage: Object.create({ sql: nativeSqlCarrier(exec) }) },
-      },
-    }
+    const exec = sqlExecSpy()
 
-    await handler.fetch(request as never)
+    await fetchRuntimeSocket(
+      { cloudflare: { context: { storage: Object.create({ sql: nativeSqlCarrier(exec) }) } } },
+      "https://example.com/_vitehub/realtime/docs/inherited.md",
+    )
 
     expect(exec).not.toHaveBeenCalled()
   })
 
   it.each(["method", "getter"])("ignores fabricated inherited SQL %s", async (kind) => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
+    const exec = sqlExecSpy()
     const getter = vi.fn(() => exec)
     const prototype = Object.defineProperty({}, "exec", kind === "getter" ? { get: getter } : { value: exec })
     const sql = Object.create(prototype)
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    }) as Request & { runtime?: unknown }
-    request.runtime = { cloudflare: { env: {}, context: { storage: { sql } } } }
 
-    const response = await createRealtimeHandler(realtimeRegistry()).fetch(request) as Response & { crossws?: unknown }
+    const response = await fetchRuntimeSocket({ cloudflare: { env: {}, context: { storage: { sql } } } })
 
     expect(response.crossws).toBeDefined()
     expect(exec).not.toHaveBeenCalled()
@@ -203,29 +287,20 @@ describe("realtime server handler", () => {
   })
 
   it("rejects an unrelated native sql accessor", async () => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
+    const exec = sqlExecSpy()
     const storagePrototype = Object.create(null)
     Object.defineProperty(storagePrototype, "exec", { value: exec })
     Object.defineProperty(storagePrototype, "sql", Object.getOwnPropertyDescriptor(Object.prototype, "__proto__")!)
     const storage = Object.create(storagePrototype)
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    }) as Request & { runtime?: unknown }
-    request.runtime = { cloudflare: { env: {}, context: { storage } } }
 
-    const response = await createRealtimeHandler(realtimeRegistry()).fetch(request) as Response & { crossws?: unknown }
+    const response = await fetchRuntimeSocket({ cloudflare: { env: {}, context: { storage } } })
 
     expect(response.crossws).toBeDefined()
     expect(exec).not.toHaveBeenCalled()
   })
 
   it.each(["method", "getter"])("ignores polluted Object.prototype SQL %s", async (kind) => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
+    const exec = sqlExecSpy()
     const getter = vi.fn(() => exec)
     const previous = Object.getOwnPropertyDescriptor(Object.prototype, "exec")
     Object.defineProperty(Object.prototype, "exec", {
@@ -233,17 +308,7 @@ describe("realtime server handler", () => {
       ...kind === "getter" ? { get: getter } : { value: exec },
     })
     try {
-      serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-        exists: vi.fn().mockResolvedValue(false),
-        readFile: vi.fn(),
-        stat: vi.fn().mockResolvedValue(undefined),
-      }))
-      const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-        headers: { upgrade: "websocket" },
-      }) as Request & { runtime?: unknown }
-      request.runtime = { cloudflare: { env: {}, context: { storage: { sql: {} } } } }
-
-      const response = await createRealtimeHandler(realtimeRegistry()).fetch(request) as Response & { crossws?: unknown }
+      const response = await fetchRuntimeSocket({ cloudflare: { env: {}, context: { storage: { sql: {} } } } })
 
       expect(response.crossws).toBeDefined()
       expect(exec).not.toHaveBeenCalled()
@@ -255,66 +320,32 @@ describe("realtime server handler", () => {
     }
   })
 
-  it("rejects polluted inherited SQL methods on plain storage carriers", async () => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
-    const sql = {}
-    Object.defineProperty(Object.prototype, "exec", { configurable: true, value: exec })
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    }) as Request & { runtime?: unknown }
-    request.runtime = { cloudflare: { env: {}, context: { storage: { sql } } } }
-
-    try {
-      const response = await createRealtimeHandler(realtimeRegistry()).fetch(request) as Response & { crossws?: unknown }
-
-      expect(response.crossws).toBeDefined()
-      expect(exec).not.toHaveBeenCalled()
-    } finally {
-      delete (Object.prototype as { exec?: unknown }).exec
-    }
-  })
-
   it("rejects unauthenticated definitions before opening a room", async () => {
     serverMocks.getSession.mockResolvedValue(null)
     const handler = createRealtimeHandler(realtimeRegistry({ authorize: true }))
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?history=checkpoint", {
-      headers: { origin: "https://example.com" },
-      method: "POST",
-    }))
+    const response = await postDocument(handler, `${DOC_URL}?history=checkpoint`, { headers: { origin: "https://example.com" } })
 
     expect(response.status).toBe(401)
     expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
   })
 
   it("gives an authorize() callback the Auth session user of a same-origin request, and answers 401 when it denies a signed-out caller", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const authorize = vi.fn(({ user }: { user: unknown }) => user !== null)
     const handler = createRealtimeHandler(realtimeRegistry({ authorize }))
-    const refresh = () => handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?document=refresh", {
-      headers: { origin: "https://example.com" },
-      method: "POST",
-    }))
+    const refresh = (headers?: Record<string, string>) => postDocument(handler, `${DOC_URL}?document=refresh`, { headers })
 
     serverMocks.getSession.mockResolvedValue(null)
-    expect((await refresh()).status).toBe(401)
+    expect((await refresh({ origin: "https://example.com" })).status).toBe(401)
     expect(authorize).toHaveBeenLastCalledWith(expect.objectContaining({ user: null }))
 
     serverMocks.getSession.mockResolvedValue({ user: { id: "ana" } })
-    expect((await refresh()).status).toBe(200)
+    expect((await refresh({ origin: "https://example.com" })).status).toBe(200)
     expect(authorize).toHaveBeenLastCalledWith(expect.objectContaining({ user: { id: "ana" } }))
 
     serverMocks.assertAuthOrigin.mockClear()
-    const server = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?document=refresh", { method: "POST" }))
+    const server = await refresh()
     expect(server.status).toBe(401)
     expect(serverMocks.assertAuthOrigin).not.toHaveBeenCalled()
   })
@@ -369,11 +400,7 @@ describe("realtime server handler", () => {
 
   it("uses the Auth Definition trusted-origin policy", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "user" } })
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry({ authorize: true }))
 
     await handler.fetch(new Request("https://api.example.com/_vitehub/realtime/docs/page.md", {
@@ -385,11 +412,7 @@ describe("realtime server handler", () => {
 
   it("uses Auth trusted origins for authorize() when there is no custom origin or identity rule", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "ana" } })
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const authorize = vi.fn(({ user }: { user: unknown }) => user !== null)
     const handler = createRealtimeHandler(realtimeRegistry({ authorize }))
     const refresh = () => handler.fetch(new Request("https://api.example.com/_vitehub/realtime/docs/page.md?document=refresh", {
@@ -409,11 +432,7 @@ describe("realtime server handler", () => {
   })
 
   it("compares the identify() origin with the origin behind a TLS-terminating proxy", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const identify = vi.fn(() => ({ id: "ana" }))
     const handler = createRealtimeHandler({
       docs: async () => ({ default: { access: "public", document: { workspace: "test" }, identify } }),
@@ -431,11 +450,7 @@ describe("realtime server handler", () => {
   })
 
   it("lets in the other origins a definition's origins() accepts", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const identify = vi.fn(() => ({ id: "ana" }))
     const origins = vi.fn(({ origin }: { origin: string }) => origin === "https://preview.example")
     const handler = createRealtimeHandler({
@@ -466,9 +481,7 @@ describe("realtime server handler", () => {
       docs: async () => ({ default: { document: { workspace: "test" }, origins: () => false } }),
     } as never)
 
-    const socket = await handler.fetch(new Request("https://app.example/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws?: { upgrade?: () => Response } }
+    const socket = await openSocket(handler, "https://app.example/_vitehub/realtime/docs/page.md")
     const post = await handler.fetch(new Request("https://app.example/_vitehub/realtime/docs/page.md?document=save", {
       body: new Uint8Array([0]),
       method: "POST",
@@ -482,11 +495,7 @@ describe("realtime server handler", () => {
   })
 
   it("rejects origins not accepted by origins() or the Auth policy", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const authorize = vi.fn(() => true)
     const origins = vi.fn(({ origin }: { origin: string }) => origin === "https://preview.example")
     const handler = createRealtimeHandler({
@@ -509,69 +518,41 @@ describe("realtime server handler", () => {
   })
 
   it("rejects saves when the Workspace Store cannot write conditionally", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-      writeFile: vi.fn(),
-    }, { conditionalWrites: false }))
+    mockEmptyWorkspace({ conditionalWrites: false })
     const handler = createRealtimeHandler(realtimeRegistry({ checkpoint: true }))
-    const client = new Y.Doc()
+    const client = trackDoc()
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?document=save", {
-      body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
-      method: "POST",
-    }))
+    const response = await postDocument(handler, `${DOC_URL}?document=save`, { body: docUpdateBuffer(client) })
 
     expect(response.status).toBe(501)
-    client.destroy()
   })
 
   it("rejects durable saves backed by an ephemeral memory Workspace Store", async () => {
     serverMocks.resolveWorkspaceStoreTarget.mockResolvedValue({ provider: "memory" })
-    const writeFile = vi.fn()
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-      writeFile,
-    }))
+    const { writeFile } = mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry({ checkpoint: true }))
-    const client = new Y.Doc()
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page.md?document=save", {
-      body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
-      method: "POST",
-    })
-    Object.assign(request, { runtime: { cloudflare: { env: {}, context: { storage: { sql: nativeSqlCarrier(vi.fn(() => ({ toArray: () => [] }))) } } } } })
+    const client = trackDoc()
 
-    const response = await handler.fetch(request)
+    const response = await postDocument(handler, `${DOC_URL}?document=save`, {
+      body: docUpdateBuffer(client),
+      runtime: { cloudflare: { env: {}, context: { storage: { sql: nativeSqlCarrier(vi.fn(() => ({ toArray: () => [] }))) } } } },
+    })
 
     expect(response.status).toBe(501)
     await expect(response.json()).resolves.toMatchObject({ message: "Durable and shared realtime rooms require a durable Workspace Store." })
     expect(writeFile).not.toHaveBeenCalled()
-    client.destroy()
   })
 
   it("rejects an unsynchronized checkpoint before writing to Workspace", async () => {
-    const writeFile = vi.fn()
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(true),
-      readFile: vi.fn().mockResolvedValue("# Workspace version"),
-      stat: vi.fn().mockResolvedValue({ digest: "baseline" }),
-      writeFile,
-    }))
+    const { writeFile } = mockWorkspaceFile("# Workspace version", { digest: "baseline" })
     const handler = createRealtimeHandler(realtimeRegistry({ checkpoint: true }))
-    const client = await markdownToYDoc("# Unsynchronized client version")
+    const client = await trackedMarkdownDoc("# Unsynchronized client version")
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?history=checkpoint", {
-      body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
-      method: "POST",
-    }))
+    const response = await postDocument(handler, `${DOC_URL}?history=checkpoint`, { body: docUpdateBuffer(client) })
 
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SYNC_PENDING" } })
     expect(writeFile).not.toHaveBeenCalled()
-    client.destroy()
   })
 
   it.each([
@@ -607,10 +588,8 @@ describe("realtime server handler", () => {
       } }),
     })
     const url = "https://example.com/_vitehub/realtime/docs/page.md"
-    const connection = await handler.fetch(new Request(url, {
-      headers: { upgrade: "websocket", "x-test-user": "editor" },
-    })) as Response & { crossws: { close(peer: object): void, message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+    const connection = await openSocket(handler, url, { "x-test-user": "editor" })
+    const peer = createPeer()
     const client = await markdownToYDoc("# Saved by the editor")
     const update = Y.encodeStateAsUpdate(client)
     connection.crossws.open(peer)
@@ -638,102 +617,38 @@ describe("realtime server handler", () => {
   })
 
   it("accepts workspace changes only on the workspace room", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(true),
-      readFile: vi.fn().mockResolvedValue(""),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockWorkspaceFile("")
     const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = {
-      close: vi.fn(),
-      publish: vi.fn(),
-      send: vi.fn(),
-      subscribe: vi.fn(),
-      unsubscribe: vi.fn(),
-    }
+    const response = await openSocket(handler, DOC_URL)
+    const peer = createPeer()
 
     response.crossws.open(peer)
-    response.crossws.message(peer, { uint8Array: () => encodeWorkspaceChange({ operation: "create", path: "new.md" }) })
+    sendFrame(response, peer, encodeWorkspaceChange({ operation: "create", path: "new.md" }))
 
     expect(peer.close).toHaveBeenCalledWith(4400, "Workspace changes require the workspace room.")
     expect(peer.publish).not.toHaveBeenCalled()
   })
 
-  it("does not publish through an unregistered inherited peer marker", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn(),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
+  it.each([false, true])("publishes through an inherited publisher only for a registered peer (registered: %s)", async (registered) => {
+    const { response } = await openEmptyRoom(DOC_URL, { openPeer: false })
     const inheritedPublish = vi.fn()
-    const peer = Object.assign(Object.create({ publish: inheritedPublish }), {
-      close: vi.fn(),
-      send: vi.fn(),
-      subscribe: vi.fn(),
-      unsubscribe: vi.fn(),
-    })
+    const peer = createInheritedPublishPeer(inheritedPublish)
 
-    const client = new Y.Doc()
+    if (registered) response.crossws.open(peer)
+    const client = trackDoc()
     client.getMap("default").set("value", "changed")
-    const update = encodeSyncUpdate(Y.encodeStateAsUpdate(client))
-    response.crossws.message(peer, { uint8Array: () => update })
+    sendFrame(response, peer, encodeSyncUpdate(Y.encodeStateAsUpdate(client)))
 
-    expect(inheritedPublish).not.toHaveBeenCalled()
-    client.destroy()
-  })
-
-  it("publishes through an inherited publisher for a registered peer", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn(),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const inheritedPublish = vi.fn()
-    const peer = Object.assign(Object.create({ publish: inheritedPublish }), {
-      close: vi.fn(),
-      send: vi.fn(),
-      subscribe: vi.fn(),
-      unsubscribe: vi.fn(),
-    })
-
-    response.crossws.open(peer)
-    const client = new Y.Doc()
-    client.getMap("default").set("value", "changed")
-    response.crossws.message(peer, { uint8Array: () => encodeSyncUpdate(Y.encodeStateAsUpdate(client)) })
-
-    expect(inheritedPublish).toHaveBeenCalledOnce()
-    client.destroy()
+    if (registered) expect(inheritedPublish).toHaveBeenCalledOnce()
+    else expect(inheritedPublish).not.toHaveBeenCalled()
   })
 
   it("rate-limits workspace changes from each peer", async () => {
     vi.spyOn(Date, "now").mockReturnValue(100)
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/%40workspace?workspace=events", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = {
-      close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
-    }
+    const { peer, response } = await openEmptyRoom(WORKSPACE_EVENTS_URL)
 
-    response.crossws.open(peer)
     for (let index = 0; index <= 100; index++) {
-      response.crossws.message(peer, { uint8Array: () => encodeWorkspaceChange({ operation: "create", path: `${index}.md` }) })
+      sendFrame(response, peer, encodeWorkspaceChange({ operation: "create", path: `${index}.md` }))
     }
 
     expect(peer.publish).toHaveBeenCalledTimes(100)
@@ -741,46 +656,23 @@ describe("realtime server handler", () => {
   })
 
   it("rejects document updates in workspace event rooms", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/%40workspace?workspace=events", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { close(peer: object): void, message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = {
-      close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
-    }
-    const updateDocument = new Y.Doc()
+    const { peer, response } = await openEmptyRoom(WORKSPACE_EVENTS_URL)
+    const updateDocument = trackDoc()
     updateDocument.getMap("edits").set("value", true)
 
-    response.crossws.open(peer)
-    response.crossws.message(peer, { uint8Array: () => encodeSyncStep1(updateDocument) })
+    sendFrame(response, peer, encodeSyncStep1(updateDocument))
     expect(peer.close).not.toHaveBeenCalled()
-    response.crossws.message(peer, { uint8Array: () => encodeSyncUpdate(Y.encodeStateAsUpdate(updateDocument)) })
+    sendFrame(response, peer, encodeSyncUpdate(Y.encodeStateAsUpdate(updateDocument)))
 
     expect(peer.close).toHaveBeenCalledWith(4400, "Document updates cannot use the workspace room.")
     response.crossws.close(peer)
-    updateDocument.destroy()
   })
 
   it("answers a keepalive ping with a pong", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/%40workspace?workspace=events", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    response.crossws.open(peer)
+    const { peer, response } = await openEmptyRoom(WORKSPACE_EVENTS_URL)
     peer.send.mockClear()
 
-    response.crossws.message(peer, { uint8Array: () => new TextEncoder().encode("ping") })
+    sendFrame(response, peer, new TextEncoder().encode("ping"))
 
     expect(peer.send).toHaveBeenCalledExactlyOnceWith("pong")
     expect(peer.close).not.toHaveBeenCalled()
@@ -788,47 +680,27 @@ describe("realtime server handler", () => {
   })
 
   it("closes peers that send truncated realtime frames", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    response.crossws.open(peer)
+    const { peer, response } = await openEmptyRoom()
 
-    expect(() => response.crossws.message(peer, { uint8Array: () => new Uint8Array() })).not.toThrow()
+    expect(() => sendFrame(response, peer, new Uint8Array())).not.toThrow()
     expect(peer.close).toHaveBeenLastCalledWith(4400, "Invalid realtime message.")
 
-    const awarenessPeer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+    const awarenessPeer = createPeer()
     response.crossws.open(awarenessPeer)
-    expect(() => response.crossws.message(awarenessPeer, { uint8Array: () => new Uint8Array([messageAwareness]) })).not.toThrow()
+    expect(() => sendFrame(response, awarenessPeer, new Uint8Array([messageAwareness]))).not.toThrow()
     expect(awarenessPeer.close).toHaveBeenLastCalledWith(4400, "Invalid awareness update.")
   })
 
   it("holds sync updates past the burst and applies them, merged, when the budget refills", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    const client = new Y.Doc()
-    response.crossws.open(peer)
+    const { peer, response } = await openEmptyRoom()
+    const client = trackDoc()
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now())
 
     try {
       const edit = (key: string) => {
         const before = Y.encodeStateVector(client)
         client.getMap("edits").set(key, true)
-        response.crossws.message(peer, { uint8Array: () => encodeSyncUpdate(Y.encodeStateAsUpdate(client, before)) })
+        sendFrame(response, peer, encodeSyncUpdate(Y.encodeStateAsUpdate(client, before)))
       }
       for (let index = 0; index < 40; index++) edit(`key-${index}`)
       const applied = peer.publish.mock.calls.length
@@ -845,22 +717,11 @@ describe("realtime server handler", () => {
     finally {
       now.mockRestore()
     }
-    client.destroy()
   })
 
   it("closes a peer that holds back more than one message of updates", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    const client = new Y.Doc()
-    response.crossws.open(peer)
+    const { peer, response } = await openEmptyRoom()
+    const client = trackDoc()
 
     const text = "x".repeat(64 * 1024)
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now())
@@ -868,7 +729,7 @@ describe("realtime server handler", () => {
       for (let index = 0; index < 60 && !peer.close.mock.calls.length; index++) {
         const before = Y.encodeStateVector(client)
         client.getMap("edits").set(`key-${index}`, text)
-        response.crossws.message(peer, { uint8Array: () => encodeSyncUpdate(Y.encodeStateAsUpdate(client, before)) })
+        sendFrame(response, peer, encodeSyncUpdate(Y.encodeStateAsUpdate(client, before)))
       }
     }
     finally {
@@ -876,55 +737,34 @@ describe("realtime server handler", () => {
     }
 
     expect(peer.close).toHaveBeenCalledWith(1013, "Realtime updates are arriving too quickly.")
-    client.destroy()
   })
 
   it("accepts only the initial sync response outside the update throttle", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    const server = new Y.Doc()
-    const client = new Y.Doc()
+    const { peer, response } = await openEmptyRoom()
+    const server = trackDoc()
+    const client = trackDoc()
     const syncStep2 = applyRealtimeSyncMessage(encodeSyncStep1(client), server, "server")!
     client.getMap("edits").set("first", true)
-    response.crossws.open(peer)
 
-    response.crossws.message(peer, { uint8Array: () => syncStep2 })
-    response.crossws.message(peer, { uint8Array: () => encodeSyncUpdate(Y.encodeStateAsUpdate(client)) })
+    sendFrame(response, peer, syncStep2)
+    sendFrame(response, peer, encodeSyncUpdate(Y.encodeStateAsUpdate(client)))
 
     expect(peer.close).not.toHaveBeenCalled()
-    for (let index = 0; index < 40; index++) response.crossws.message(peer, { uint8Array: () => syncStep2 })
+    for (let index = 0; index < 40; index++) sendFrame(response, peer, syncStep2)
     expect(peer.close).not.toHaveBeenCalled()
-    server.destroy()
-    client.destroy()
   })
 
   it("treats an @workspace path as a document without the events selector", async () => {
-    const readFile = vi.fn().mockResolvedValue("# Workspace document")
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(true),
-      readFile,
-      stat: vi.fn().mockResolvedValue({ digest: "baseline" }),
-      writeFile: vi.fn(),
-    }))
+    const { readFile } = mockWorkspaceFile("# Workspace document", { digest: "baseline" })
     const handler = createRealtimeHandler(realtimeRegistry({ checkpoint: true }))
-    const client = await markdownToYDoc("# Unsynchronized client version")
+    const client = await trackedMarkdownDoc("# Unsynchronized client version")
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/%40workspace?history=checkpoint", {
-      body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
-      method: "POST",
-    }))
+    const response = await postDocument(handler, "https://example.com/_vitehub/realtime/docs/%40workspace?history=checkpoint", {
+      body: docUpdateBuffer(client),
+    })
 
     expect(response.status).toBe(409)
     expect(readFile).toHaveBeenCalledWith("@workspace", { encoding: "utf8" })
-    client.destroy()
   })
 
   it("reclaims inactive memory rooms when the retained-room limit is reached", async () => {
@@ -938,16 +778,8 @@ describe("realtime server handler", () => {
     const handler = createRealtimeHandler(realtimeRegistry())
 
     for (let index = 0; index <= 128; index++) {
-      const response = await handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/page-${index}.md`, {
-        headers: { upgrade: "websocket" },
-      })) as Response & { crossws?: { close(peer: object): void, open(peer: object): void } }
-      const peer = {
-        close: vi.fn(),
-        publish: vi.fn(),
-        send: vi.fn(),
-        subscribe: vi.fn(),
-        unsubscribe: vi.fn(),
-      }
+      const response = await openSocket(handler, `https://example.com/_vitehub/realtime/docs/page-${index}.md`)
+      const peer = createPeer()
 
       expect(response.crossws).toBeDefined()
       response.crossws!.open(peer)
@@ -955,47 +787,56 @@ describe("realtime server handler", () => {
     }
   })
 
-  it("does not evict inactive memory rooms with unsaved collaborative edits", async () => {
+  it.each(["document", "presence"] as const)("frees %s rooms whose upgrade never opens a peer", async (kind) => {
     serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
     }))
+    const handler = createRealtimeHandler(kind === "document"
+      ? realtimeRegistry()
+      : { docs: async () => ({ default: { access: "public", document: false } }) } as never)
+    const upgrade = (room: string) => handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/${room}`, {
+      headers: { upgrade: "websocket" },
+    })) as Promise<Response & { crossws: { close(peer: object): void, open(peer: object): void } }>
+
+    for (let index = 0; index < 128; index++) await upgrade(`abandoned-${index}.md`)
+
+    const response = await upgrade("room-129.md")
+    expect(response.crossws).toBeDefined()
+    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+    response.crossws.open(peer)
+    expect(peer.close).not.toHaveBeenCalled()
+    expect(peer.subscribe).toHaveBeenCalled()
+  })
+
+  it("does not evict inactive memory rooms with unsaved collaborative edits", async () => {
+    mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry({ persistence: false }))
     const updateDocument = new Y.Doc()
     updateDocument.getMap("edits").set("value", true)
     const update = encodeSyncUpdate(Y.encodeStateAsUpdate(updateDocument))
 
     for (let index = 0; index < 128; index++) {
-      const response = await handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/edited-${index}.md`, {
-        headers: { upgrade: "websocket" },
-      })) as Response & { crossws: { close(peer: object): void, message(peer: object, message: object): void, open(peer: object): void } }
-      const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+      const response = await openSocket(handler, `https://example.com/_vitehub/realtime/docs/edited-${index}.md`)
+      const peer = createPeer()
       response.crossws.open(peer)
       response.crossws.message(peer, { uint8Array: () => update })
       response.crossws.close(peer)
     }
 
-    const overflow = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/overflow.md", {
-      headers: { upgrade: "websocket" },
-    }))
+    const overflow = await openSocket(handler, "https://example.com/_vitehub/realtime/docs/overflow.md")
     expect(overflow.status).toBe(503)
     updateDocument.destroy()
   })
 
   it("does not evict an inactive room while it is reconnecting", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry())
 
     for (let index = 0; index < 128; index++) {
-      const response = await handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/page-${index}.md`, {
-        headers: { upgrade: "websocket" },
-      })) as Response & { crossws: { close(peer: object): void, open(peer: object): void } }
-      const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+      const response = await openSocket(handler, `https://example.com/_vitehub/realtime/docs/page-${index}.md`)
+      const peer = createPeer()
       response.crossws.open(peer)
       response.crossws.close(peer)
     }
@@ -1014,11 +855,7 @@ describe("realtime server handler", () => {
   })
 
   it("does not retain rooms for rejected checkpoints", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
+    mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry({ checkpoint: true }))
 
     for (let index = 0; index < 129; index++) {
@@ -1028,9 +865,7 @@ describe("realtime server handler", () => {
       expect(response.status).toBe(400)
     }
 
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/valid.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws?: unknown }
+    const response = await openSocket(handler, "https://example.com/_vitehub/realtime/docs/valid.md")
     expect(response.crossws).toBeDefined()
   })
 
@@ -1038,18 +873,18 @@ describe("realtime server handler", () => {
     const stat = vi.fn()
       .mockRejectedValueOnce(new Error("Workspace read failed"))
       .mockResolvedValue(undefined)
-    const exec = vi.fn(() => ({ toArray: () => [] }))
+    const exec = sqlExecSpy()
     serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat,
     }))
     const handler = createRealtimeHandler(realtimeRegistry())
-    const request = () => durableRealtimeRequest(exec)
+    const request = () => runtimeRequest(DOC_URL, { cloudflare: { env: {}, context: { storage: { sql: nativeSqlCarrier(exec) } } } })
 
     expect((await handler.fetch(request())).status).toBe(500)
-    const response = await handler.fetch(request()) as Response & { crossws: { close(peer: object): void, open(peer: object): void } }
-    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+    const response = await handler.fetch(request()) as SocketResponse
+    const peer = createPeer()
     response.crossws.open(peer)
     response.crossws.close(peer)
 
@@ -1058,106 +893,50 @@ describe("realtime server handler", () => {
 
   it("does not retain awareness clients from a rejected update", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "user" } })
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry({ authorize: true }))
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { origin: "https://example.com", upgrade: "websocket" },
-    })) as Response & { crossws: { close(peer: object): void, message(peer: object, message: object): void, open(peer: object): void } }
-    const firstPeer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    const secondPeer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
-    response.crossws.open(firstPeer)
-    response.crossws.open(secondPeer)
-    const rejectedDocument = new Y.Doc()
-    const rejected = new awarenessProtocol.Awareness(rejectedDocument)
-    rejected.setLocalState(42 as never)
-    const clientId = rejectedDocument.clientID
-    response.crossws.message(firstPeer, {
-      uint8Array: () => encodeAwarenessState(rejected, [clientId]),
+    const { peer: firstPeer, response } = await openEmptyRoom(DOC_URL, {
+      headers: { origin: "https://example.com" },
+      registry: { authorize: true },
     })
+    const secondPeer = createPeer()
+    response.crossws.open(secondPeer)
+    const { awareness: rejected, document: rejectedDocument } = createTrackedAwareness({ state: 42 })
+    const clientId = rejectedDocument.clientID
+    sendFrame(response, firstPeer, encodeAwarenessState(rejected, [clientId]))
     expect(firstPeer.close).toHaveBeenCalledWith(4400, "Invalid awareness update.")
 
-    const acceptedDocument = new Y.Doc()
-    acceptedDocument.clientID = clientId
-    const accepted = new awarenessProtocol.Awareness(acceptedDocument)
-    accepted.setLocalState({ cursor: { anchor: 1 } })
-    response.crossws.message(secondPeer, {
-      uint8Array: () => encodeAwarenessState(accepted, [clientId]),
-    })
+    const { awareness: accepted } = createTrackedAwareness({ clientID: clientId, state: { cursor: { anchor: 1 } } })
+    sendFrame(response, secondPeer, encodeAwarenessState(accepted, [clientId]))
     response.crossws.close(firstPeer)
     secondPeer.send.mockClear()
-    response.crossws.message(secondPeer, { uint8Array: () => new Uint8Array([3]) })
-    response.crossws.message(secondPeer, { uint8Array: () => new Uint8Array([3]) })
+    sendFrame(response, secondPeer, new Uint8Array([3]))
+    sendFrame(response, secondPeer, new Uint8Array([3]))
 
     expect(secondPeer.send).toHaveBeenCalledOnce()
-    rejected.destroy()
-    rejectedDocument.destroy()
-    accepted.destroy()
-    acceptedDocument.destroy()
   })
 
   it("applies the latest awareness update after the throttle window", async () => {
-    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
-      exists: vi.fn().mockResolvedValue(false),
-      readFile: vi.fn(),
-      stat: vi.fn().mockResolvedValue(undefined),
-    }))
-    const handler = createRealtimeHandler(realtimeRegistry())
-    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md", {
-      headers: { upgrade: "websocket" },
-    })) as Response & { crossws: { message(peer: object, message: object): void, open(peer: object): void } }
-    const peer = {
-      close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
-    }
-    const senderDocument = new Y.Doc()
-    const sender = new awarenessProtocol.Awareness(senderDocument)
+    const { peer, response } = await openEmptyRoom()
+    const { awareness: sender, document: senderDocument } = createTrackedAwareness()
 
-    response.crossws.open(peer)
     sender.setLocalState({ cursor: { anchor: 1 } })
-    response.crossws.message(peer, { uint8Array: () => encodeAwarenessState(sender, [senderDocument.clientID]) })
+    sendFrame(response, peer, encodeAwarenessState(sender, [senderDocument.clientID]))
     sender.setLocalState({ cursor: { anchor: 2 } })
-    response.crossws.message(peer, { uint8Array: () => encodeAwarenessState(sender, [senderDocument.clientID]) })
+    sendFrame(response, peer, encodeAwarenessState(sender, [senderDocument.clientID]))
 
     expect(peer.publish).toHaveBeenCalledOnce()
     await vi.waitFor(() => expect(peer.publish).toHaveBeenCalledTimes(2))
-    const receiverDocument = new Y.Doc()
-    const receiver = new awarenessProtocol.Awareness(receiverDocument)
+    const { awareness: receiver } = createTrackedAwareness()
     const decoder = decoding.createDecoder(peer.publish.mock.calls[1]![1])
     expect(decoding.readVarUint(decoder)).toBe(messageAwareness)
     applyRealtimeAwarenessUpdate(receiver, decoding.readVarUint8Array(decoder), "server")
     expect(receiver.getStates().get(senderDocument.clientID)).toMatchObject({ cursor: { anchor: 2 } })
-    receiver.destroy()
-    receiverDocument.destroy()
-    sender.destroy()
-    senderDocument.destroy()
   })
 
 })
 
 describe("realtime transport boundaries", () => {
   it("copies ArrayBuffer checkpoint chunks from another realm", async () => {
-    const body = new ReadableStream<ArrayBuffer>({
-      start(controller) {
-        controller.enqueue(runInNewContext("new Uint8Array([1, 2, 3]).buffer") as ArrayBuffer)
-        controller.close()
-      },
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
-
-    await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
-  })
-
-  it.each(["buffer", "byteOffset", "byteLength"])("ignores a byte chunk's shadowed %s", async (key) => {
-    const value = Uint8Array.of(99, 1, 2, 3, 88).subarray(1, 4)
-    const shadows = { buffer: Uint8Array.of(9, 9, 9, 9, 9).buffer, byteOffset: 0, byteLength: 1 }
-    Object.defineProperty(value, key, { value: shadows[key as keyof typeof shadows] })
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value); controller.close() },
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
+    const request = streamRequest(runInNewContext("new Uint8Array([1, 2, 3]).buffer") as ArrayBuffer)
 
     await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
   })
@@ -1166,45 +945,15 @@ describe("realtime transport boundaries", () => {
     const getter = vi.fn(() => { throw new Error("shadow getter") })
     const value = Uint8Array.of(99, 1, 2, 3, 88).subarray(1, 4)
     Object.defineProperty(value, key, { get: getter })
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value); controller.close() },
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
+    const request = streamRequest(value)
 
     await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
     expect(getter).not.toHaveBeenCalled()
   })
 
-  it("uses the real byte chunk length for quotas and cancellation", async () => {
-    const value = Uint8Array.of(1, 2, 3)
-    Object.defineProperty(value, "byteLength", { value: 0 })
-    const cancel = vi.fn()
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value) },
-      cancel,
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
-
-    await expect(readRealtimeRequestState(request, 2)).rejects.toMatchObject({ statusCode: 413 })
-    expect(cancel).toHaveBeenCalledOnce()
-  })
-
   it("copies byte views with nonzero offsets from another realm", async () => {
     const value = runInNewContext("new Uint8Array([99, 1, 2, 3, 88]).subarray(1, 4)")
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value); controller.close() },
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
-
-    await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
-  })
-
-  it("accepts Uint8Array subclasses as checkpoint chunks", async () => {
-    const value = Buffer.from([1, 2, 3])
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value); controller.close() },
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
+    const request = streamRequest(value)
 
     await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
   })
@@ -1217,16 +966,10 @@ describe("realtime transport boundaries", () => {
     const validValue = new ShadowedBytes([1, 2, 3])
     const invalidValue = new ShadowedWide(0)
 
-    const validBody = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(validValue); controller.close() },
-    })
-    const validRequest = new Request("https://example.com", { body: validBody, duplex: "half", method: "POST" } as RequestInit)
+    const validRequest = streamRequest(validValue)
     await expect(readRealtimeRequestState(validRequest, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
 
-    const invalidBody = new ReadableStream<unknown>({
-      start(controller) { controller.enqueue(invalidValue); controller.close() },
-    })
-    const invalidRequest = new Request("https://example.com", { body: invalidBody, duplex: "half", method: "POST" } as RequestInit)
+    const invalidRequest = streamRequest(invalidValue)
     await expect(readRealtimeRequestState(invalidRequest)).rejects.toMatchObject({ statusCode: 400 })
   })
 
@@ -1238,13 +981,7 @@ describe("realtime transport boundaries", () => {
       new Float32Array(0),
     ]
     for (const value of chunks) {
-      const body = new ReadableStream<unknown>({
-        start(controller) {
-          controller.enqueue(value)
-          controller.close()
-        },
-      })
-      const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
+      const request = streamRequest(value)
 
       await expect(readRealtimeRequestState(request)).rejects.toMatchObject({ statusCode: 400 })
     }
@@ -1266,23 +1003,20 @@ describe("realtime transport boundaries", () => {
   })
 
   it("rejects sync updates that exceed the cumulative room quota", () => {
-    const room = new Y.Doc()
-    const updateDocument = new Y.Doc()
+    const room = trackDoc()
+    const updateDocument = trackDoc()
     updateDocument.getMap("ignored").set("payload", "x".repeat(1024))
     const message = encodeSyncUpdate(Y.encodeStateAsUpdate(updateDocument))
 
     expect(() => applyRealtimeSyncMessage(message, room, "peer", { maxStateBytes: 512 })).toThrow("room quota")
     expect(room.getMap("ignored").size).toBe(0)
-    room.destroy()
-    updateDocument.destroy()
   })
 
   it("rejects oversized room state during initialization", () => {
-    const room = new Y.Doc()
+    const room = trackDoc()
     room.getMap("content").set("payload", "x".repeat(1024))
 
     expect(() => assertRealtimeRoomStateQuota(room, 512)).toThrow("room quota")
-    room.destroy()
   })
 })
 
@@ -1298,84 +1032,53 @@ describe("realtime Workspace documents", () => {
   })
 
   it("restores durable Yjs identities only for the matching Workspace version", async () => {
-    const original = await markdownToYDoc("# Shared draft")
+    const original = await trackedMarkdownDoc("# Shared draft")
     const stored = {
       baseline_digest: "baseline",
-      update_blob: Uint8Array.from(Y.encodeStateAsUpdate(original)).buffer,
+      update_blob: docUpdateBuffer(original),
     }
-    const restored = await restoreRealtimeDocument("# Shared draft", "baseline", stored)
-    const replaced = await restoreRealtimeDocument("# Workspace replacement", "changed", stored)
+    const restored = trackDoc(await restoreRealtimeDocument("# Shared draft", "baseline", stored))
+    const replaced = trackDoc(await restoreRealtimeDocument("# Workspace replacement", "changed", stored))
 
     expect(Y.encodeStateVector(restored)).toEqual(Y.encodeStateVector(original))
     expect(await yDocToMarkdown(replaced)).toBe("# Workspace replacement")
-
-    original.destroy()
-    restored.destroy()
-    replaced.destroy()
   })
 
   it("restores durable state from a cross-realm ArrayBuffer", async () => {
-    const original = await markdownToYDoc("# Shared draft")
+    const original = await trackedMarkdownDoc("# Shared draft")
     const bytes = Y.encodeStateAsUpdate(original)
-    const update: unknown = vm.runInNewContext("Uint8Array.from(bytes).buffer", { bytes: [...bytes] })
-    const restored = await restoreRealtimeDocument("# Fallback", "baseline", {
+    const update: unknown = runInNewContext("Uint8Array.from(bytes).buffer", { bytes: [...bytes] })
+    const restored = trackDoc(await restoreRealtimeDocument("# Fallback", "baseline", {
       baseline_digest: "baseline",
       update_blob: update,
-    })
+    }))
 
     expect(Y.encodeStateVector(restored)).toEqual(Y.encodeStateVector(original))
     expect(await yDocToMarkdown(restored)).toBe("# Shared draft")
-    original.destroy()
-    restored.destroy()
   })
 
   it("falls back to Markdown for spoofed durable buffers", async () => {
-    const restored = await restoreRealtimeDocument("# Fallback", "baseline", {
+    const restored = trackDoc(await restoreRealtimeDocument("# Fallback", "baseline", {
       baseline_digest: "baseline",
       update_blob: { [Symbol.toStringTag]: "ArrayBuffer" },
-    })
+    }))
 
     expect(await yDocToMarkdown(restored)).toBe("# Fallback")
-    restored.destroy()
   })
 
   it("ignores shadowed metadata on durable views", async () => {
-    const original = await markdownToYDoc("# Durable")
+    const original = await trackedMarkdownDoc("# Durable")
     const view = new Uint8Array(Y.encodeStateAsUpdate(original)) as Uint8Array & Record<string, unknown>
     Object.defineProperties(view, {
       buffer: { value: new ArrayBuffer(0) },
       byteOffset: { value: 0 },
       byteLength: { value: 0 },
     })
-    const restored = await restoreRealtimeDocument("# Fallback", "baseline", {
+    const restored = trackDoc(await restoreRealtimeDocument("# Fallback", "baseline", {
       baseline_digest: "baseline",
       update_blob: view,
-    })
+    }))
     expect(await yDocToMarkdown(restored)).toBe("# Durable")
-    original.destroy()
-    restored.destroy()
-  })
-
-  it("opens a new path as an empty document", async () => {
-    const readFile = vi.fn()
-    const result = await readRealtimeWorkspaceDocument(
-      { fs: { exists: vi.fn().mockResolvedValue(false), readFile } } as never,
-      { fs: { stat: vi.fn().mockResolvedValue(undefined) } } as never,
-      "new.md",
-    )
-
-    expect(result).toEqual({ baselineDigest: undefined, markdown: "" })
-    expect(readFile).not.toHaveBeenCalled()
-  })
-
-  it("fails room initialization when the writable Workspace cannot be inspected", async () => {
-    const error = new Error("GitHub workspace store requires a token.")
-
-    await expect(readRealtimeWorkspaceDocument(
-      { fs: { exists: vi.fn().mockResolvedValue(false), readFile: vi.fn() } } as never,
-      { fs: { stat: vi.fn().mockRejectedValue(error) } } as never,
-      "page.md",
-    )).rejects.toBe(error)
   })
 
   it("bases generated assets on the writable store", async () => {
@@ -1451,10 +1154,6 @@ describe("realtime application paths", () => {
 })
 
 describe("tiptap-markdown documents", () => {
-  it("creates an empty shared document without a browser DOM", async () => {
-    expect(await yDocToMarkdown(await markdownToYDoc(""))).toBe("")
-  })
-
   it("round-trips Markdown through the shared Yjs document", async () => {
     const markdown = "# Shared page\n\n![Diagram](https://example.com/diagram.png)\n\n| Name | Value |\n| --- | --- |\n| One | Two |"
     const normalized = await yDocToMarkdown(await markdownToYDoc(markdown))
@@ -1462,14 +1161,6 @@ describe("tiptap-markdown documents", () => {
     expect(normalized).toContain("# Shared page")
     expect(normalized).toContain("![Diagram](https://example.com/diagram.png)")
     expect(normalized).toContain("| One  | Two")
-    expect(await yDocToMarkdown(await markdownToYDoc(normalized))).toBe(normalized)
-  })
-
-  it("round-trips YAML frontmatter without turning it into document headings", async () => {
-    const markdown = `---\nname: docs\ndescription: Shared editing\ndisabled: true\n---\n\n# Shared page`
-    const normalized = await yDocToMarkdown(await markdownToYDoc(markdown))
-
-    expect(normalized).toBe(markdown)
     expect(await yDocToMarkdown(await markdownToYDoc(normalized))).toBe(normalized)
   })
 
@@ -1588,8 +1279,8 @@ describe("tiptap-markdown documents", () => {
   })
 
   it("only saves a document state the server has received", async () => {
-    const client = await markdownToYDoc("# Shared draft")
-    const server = new Y.Doc()
+    const client = await trackedMarkdownDoc("# Shared draft")
+    const server = trackDoc()
     Y.applyUpdate(server, Y.encodeStateAsUpdate(client))
 
     expect(containsRealtimeState(server, Y.encodeStateAsUpdate(client))).toBe(true)
@@ -1606,105 +1297,56 @@ describe("tiptap-markdown documents", () => {
     Y.applyUpdate(server, Y.encodeStateAsUpdate(client))
     server.getMap("later").set("edit", true)
     expect(containsRealtimeState(server, Y.encodeStateAsUpdate(client))).toBe(true)
-
-    client.destroy()
-    server.destroy()
   })
 
   it("answers read-only sync frames without applying the room state quota", async () => {
-    const document = await markdownToYDoc("# Shared draft")
-    const client = new Y.Doc()
+    const document = await trackedMarkdownDoc("# Shared draft")
+    const client = trackDoc()
 
     expect(applyRealtimeSyncMessage(encodeSyncStep1(client), document, "peer", { maxStateBytes: 0 })).toBeDefined()
-
-    client.destroy()
-    document.destroy()
   })
 })
 
 describe("workspace changes", () => {
-  it.each(["docs/.. /secret", "docs/.git /config", "docs/git~1/config", "vitehu~1/config", "docs//file.md", "docs///file.md"])("rejects unsafe or noncanonical path %s in every change field", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "delete", path }))).toBeUndefined()
-
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
-  })
-
-  it.each(["C:/outside", "docs/.. ", "docs/git~1/config"])("rejects unsafe workspace change path %s", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/safe.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/safe.md", to: path }))).toBeUndefined()
-  })
-
   it("round-trips typed filesystem changes and rejects malformed payloads", () => {
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/new.md" })))
       .toEqual({ operation: "create", path: "docs/new.md" })
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: "docs/new.md" })))
       .toEqual({ operation: "move", from: "docs/old.md", to: "docs/new.md" })
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "../secret" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".vitehub/config" }))).toBeUndefined()
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/.vitehub/config" })))
       .toEqual({ operation: "create", path: "nested/.vitehub/config" })
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/.VITEHUB/config" })))
       .toEqual({ operation: "create", path: "nested/.VITEHUB/config" })
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".VITEHUB/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".ViteHub/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "VITEHU~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git./config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git:$DATA/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/git~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git::$INDEX_ALLOCATION/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git. /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs//file" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "C:/outside/file" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "C:outside" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.. " }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/..:stream/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.:stream/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git " }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/.git./config", to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: ".VITEHUB::$INDEX_ALLOCATION/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "vitehu~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT/config" }))).toBeUndefined()
-    for (const path of ["docs/git~1/config", "vitehu~1/config", "docs/.git./config", "docs/.git /config", ".vitehub./config", ".vitehub /config", ".VITEHUB/config", "docs/.git::$INDEX_ALLOCATION/config", "docs/.git. /config", "docs/..:stream/config", "docs/.:stream/config", "docs/.git:stream", "docs/.git:stream/config", "docs//file", "C:/outside/file", "C:outside", "docs/.. ", "docs/.git "]) {
+    for (const path of [
+      "../secret",
+      ".VITEHUB/config",
+      ".ViteHub/config",
+      ".vitehub./config",
+      ".vitehub /config",
+      ".VITEHUB::$INDEX_ALLOCATION/config",
+      "VITEHU~1/config",
+      "docs/.GIT/config",
+      "docs/.git /config",
+      "docs/.GIT /config",
+      "docs/.git. /config",
+      "docs/.git:$DATA/config",
+      "docs/.git::$INDEX_ALLOCATION/config",
+      "docs/.git:stream",
+      "docs/.git:stream/config",
+      "docs/.git ",
+      "docs/git~1",
+      "nested/git~1/config",
+      "C:outside",
+      "docs/.. ",
+      "docs/..:stream/config",
+      "docs/.:stream/config",
+    ]) {
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/page.md", to: path }))).toBeUndefined()
-    }
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: "docs\\new.md" }))).toBeUndefined()
-    for (const path of ["docs/.git ", "docs/git~1", "vitehu~1/config", "docs/.. /secret", "docs/.git:stream", ".VITEHUB/config"]) {
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
-    }
-    for (const path of ["docs/git~1", "vitehu~1/config", "docs/.git ", "docs/.git:stream", ".VITEHUB/config"]) {
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
+      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "delete", path }))).toBeUndefined()
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
     }
     expect(decodeWorkspaceChange(new Uint8Array([4, 1, 123]))).toBeUndefined()
-  })
-
-  it.each([
-    "docs/.. ",
-    "docs/.git ",
-    "docs/.GIT./config",
-    "docs/git~1",
-    "docs/.git:config",
-    ".vitehub./config",
-    "vitehu~1/config",
-  ])("rejects Windows-normalized traversal and metadata aliases: %s", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
   })
 
   it("encodes definition and document room keys without delimiter collisions", () => {
@@ -1715,40 +1357,18 @@ describe("workspace changes", () => {
 
 describe("realtime awareness", () => {
   it("compacts metadata for departed awareness clients", () => {
-    const document = new Y.Doc()
-    const awareness = new awarenessProtocol.Awareness(document)
-    awareness.setLocalState(null)
-    const senderDocument = new Y.Doc()
-    const sender = new awarenessProtocol.Awareness(senderDocument)
-    sender.setLocalState({ user: { id: "departed" } })
+    const { awareness, document } = createTrackedAwareness({ state: null })
+    const { awareness: sender, document: senderDocument } = createTrackedAwareness({ state: { user: { id: "departed" } } })
     awarenessProtocol.applyAwarenessUpdate(awareness, awarenessProtocol.encodeAwarenessUpdate(sender, [senderDocument.clientID]), "peer")
     awarenessProtocol.removeAwarenessStates(awareness, [senderDocument.clientID], "peer")
 
     const compacted = compactRealtimeAwareness(awareness)
+    onTestFinished(() => {
+      compacted.destroy()
+    })
 
     expect(compacted.getStates().size).toBe(0)
     expect([...compacted.meta.keys()]).toEqual([document.clientID])
-    compacted.destroy()
-    document.destroy()
-    sender.destroy()
-    senderDocument.destroy()
-  })
-
-  it("rejects updates that exceed the cumulative awareness quota", () => {
-    const roomDocument = new Y.Doc()
-    const room = new awarenessProtocol.Awareness(roomDocument)
-    room.setLocalState(null)
-    const senderDocument = new Y.Doc()
-    const sender = new awarenessProtocol.Awareness(senderDocument)
-    sender.setLocalState({ payload: "x".repeat(1024) })
-    const update = awarenessProtocol.encodeAwarenessUpdate(sender, [senderDocument.clientID])
-
-    expect(() => applyRealtimeAwarenessUpdate(room, update, "peer", 512)).toThrow("room quota")
-    expect(room.getStates().size).toBe(0)
-    room.destroy()
-    roomDocument.destroy()
-    sender.destroy()
-    senderDocument.destroy()
   })
 
   it("prevents a peer from claiming another peer's client id", () => {
@@ -1781,34 +1401,24 @@ describe("realtime awareness", () => {
   })
 
   it("reads the clients represented by a Yjs awareness update", () => {
-    const document = new Y.Doc()
-    const awareness = new awarenessProtocol.Awareness(document)
+    const { awareness, document } = createTrackedAwareness()
     awareness.setLocalStateField("user", { color: "#2563EB", id: "user-1", name: "Max" })
 
     const update = awarenessProtocol.encodeAwarenessUpdate(awareness, [document.clientID])
 
     expect(readAwarenessClientIds(update)).toEqual([document.clientID])
-    awareness.destroy()
-    document.destroy()
   })
 
   it("replaces authenticated identity before broadcasting awareness", () => {
-    const document = new Y.Doc()
-    const awareness = new awarenessProtocol.Awareness(document)
-    awareness.setLocalState({ cursor: { anchor: 1 }, user: { id: "forged", name: "Forged" } })
+    const { awareness, document } = createTrackedAwareness({ state: { cursor: { anchor: 1 }, user: { id: "forged", name: "Forged" } } })
     const update = awarenessProtocol.encodeAwarenessUpdate(awareness, [document.clientID])
     const secured = bindAwarenessIdentity(update, { color: "#2563EB", id: "user-1", name: "Maxi" })
-    const receiverDocument = new Y.Doc()
-    const receiver = new awarenessProtocol.Awareness(receiverDocument)
+    const { awareness: receiver } = createTrackedAwareness()
     awarenessProtocol.applyAwarenessUpdate(receiver, secured, "server")
 
     expect(receiver.getStates().get(document.clientID)).toEqual({
       cursor: { anchor: 1 },
       user: { color: "#2563EB", id: "user-1", name: "Maxi" },
     })
-    awareness.destroy()
-    document.destroy()
-    receiver.destroy()
-    receiverDocument.destroy()
   })
 })

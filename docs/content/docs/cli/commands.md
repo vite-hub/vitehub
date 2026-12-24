@@ -7,7 +7,7 @@ navigation.group: Learn
 icon: i-lucide-list
 ---
 
-The `vitehub` CLI is one entry point for developers and coding agents. It loads your Vite config and collects the commands that each ViteHub package adds, so each command stays with the package that knows the workflow. Each run reads the commands and Provision Steps of each active plugin once. The [`vite-hub` npm package](https://www.npmjs.com/package/vite-hub) ships one binary, `vitehub`.
+Each `vitehub` run loads your Vite config and collects the commands and Provision Steps of each active ViteHub plugin once.
 
 The CLI loads your Vite config with Console routes, but without the development invocation route. During `vite dev`, the development invocation endpoint stays inside the reserved `/_vitehub/agent` namespace. An app fallback route may contain it, but exact, parameterized, and wildcard routes still conflict. Your own routes keep strict conflict checks. The first SSR import can load the generated Agent registry before server internals finish starting. Registry refreshes still reset found public URL names.
 
@@ -25,7 +25,7 @@ pnpm vitehub --help
 `--help` lists the namespaces (command groups) that you have:
 
 - `agent` when Agent is on, and `channels` when Agent or Channels is on. With the Console on, `agent` also has `list` and `invoke`.
-- `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`. With Daemon on, `prepare` writes the host files of the Vercel Daemons.
+- `analytics`, `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`. With Daemon on, `prepare` writes the host files of the Vercel Daemons.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
 - `types`, `task`, `choices`, and `sandbox` from the framework. `choices` and `sandbox` skip loading the project config, and `sandbox` also runs in a deployed container without Vite.
@@ -49,6 +49,7 @@ Available namespaces:
   resolve     Keep the local version of binary files that both sides changed.
   hooks       Git hooks that check checkout folders before a commit and push them with the default branch.
   agent       Agent development workflows.
+  analytics   Count the recorded events and read a funnel.
   blob        Read and write blobs of the Blob stores of the app, on the dev server or on a deployed app.
   channels    External Channel registration workflows.
   content     Inspect, edit, delete, restore, publish, and schedule Content documents in the running dev server or a deployed app.
@@ -112,6 +113,8 @@ Available namespaces:
 | `vitehub agent emulator` | Available | Agent Package | Show the URL, rules, and recent calls of the AI emulator that answers Agent models under `VITEHUB_MODELS=emulate`. |
 | `vitehub agent invocations` | Available | Agent Package | List, inspect, follow, export, or cancel records in the application's Agent Invocation journal, locally or on a deployed Console, or wait until no Invocation is active. |
 
+| `vitehub analytics query` | Available | Analytics Package | Count events, visitors, sessions, or users: one number, a time series with `--every`, or a ranking with `--by`. `vitehub analytics` runs it too. |
+| `vitehub analytics funnel` | Available | Analytics Package | Count the visitors who reached each event in order, on the same day. |
 | `vitehub blob list` | Available | Blob Package | List blobs of a Blob store, one page at a time. |
 | `vitehub blob head` | Available | Blob Package | Show the metadata of one blob. |
 | `vitehub blob get` | Available | Blob Package | Download one blob (up to 8 MiB) to a file or to stdout, byte for byte. |
@@ -136,6 +139,8 @@ Available namespaces:
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content revert` | Available | Content Package | In a tenant, drop the tenant's change to a base document from the draft, pinned to the draft digest that it read. |
+| `vitehub content rebase` | Available | Content Package | In a tenant, merge the base changes into the tenant's change to a base document. Prints the clashes and saves nothing when both changed the same part. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content export` | Available | Content Package | Save published documents and the Blob files selected with `--media` to an archive. |
 | `vitehub content load` | Available | Content Package | Check a [Content archive](/docs/content/cli#move-published-content) against the destination. Add `--yes` to copy missing files and publish documents. |
@@ -249,15 +254,3 @@ Available namespaces:
 | `vitehub inspect routes` | Available | ViteHub CLI | List the server routes and middleware that plugins add to the build, with method, path, and owner. |
 | `vitehub provision run` | Available | ViteHub CLI plus package Provision Steps | Create missing provider resources idempotently. |
 | `vitehub provision status` | Available | ViteHub CLI plus package Provision Steps | Show recorded provider ids, ids that no Definition declares, and pending plan actions. |
-
-## Next steps
-
-- [Project commands](/docs/cli/project): create, link, and deploy an app, or [update ViteHub packages](/docs/cli/project#update-vitehub-packages).
-- [Server Primitive commands](/docs/cli/primitives): read and write data in a running app.
-- [Agent commands](/docs/cli/agents): talk to an Agent and run Agent Evals.
-- [Inspect, operate, and provision](/docs/cli/inspect): see what ViteHub discovered and call any operation.
-- [CLI troubleshooting](/docs/cli/troubleshooting): what to do when a command fails.
-- [Agent Evals](/docs/agents/evals): check Agent behavior.
-- [Workspace](/docs/workspace): Workspace Sessions and write access.
-- [Provisioning](/docs/development/provisioning): provider resource ids.
-- [Config options](/docs/reference/config-options): package integration switches.

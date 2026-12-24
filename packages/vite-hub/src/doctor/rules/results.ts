@@ -3,11 +3,12 @@ import type { DoctorRule } from "vite-doctor/extension"
 
 import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, parentOf, readsAsTuple, resolver, semanticParent, unwrap } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 
-type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
+type HandleKind = "analytics" | "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
 
 const tupleMethods: Record<HandleKind, Set<string>> = {
+  analytics: new Set(["funnel", "query"]),
   kv: new Set(["clear", "delete", "get", "getAndDelete", "getMany", "has", "increment", "list", "set", "setIfAbsent", "setMany"]),
   blob: new Set(["copy", "createMultipartUpload", "delete", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
   media: new Set(["createFolder", "get", "handleUpload", "list", "move", "moveFolder", "put", "remove", "removeFolder", "replaceCrop", "update", "variants"]),
@@ -32,6 +33,7 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
   if (reference && reference.path.length === 0) {
     if (reference.module === "kv" && reference.name === "kv") return "kv"
     if (reference.module === "blob" && reference.name === "blob") return "blob"
+    if (reference.module === "analytics" && reference.name === "analytics") return "analytics"
     if (reference.module === "email" && reference.name === "email") return "email"
   }
   if (reference?.module === "blob" && reference.name === "blob" && reference.path.length === 1 && reference.path[0] === "media") return "media"
@@ -129,13 +131,7 @@ function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
 }
 
 export const destructureResultTuples: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/destructure-result-tuples",
-    title: "Destructure `[error, value]` results",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/destructure-result-tuples", "Destructure `[error, value]` results", "warn"),
   create(ctx) {
     const r = resolver(ctx)
     return {

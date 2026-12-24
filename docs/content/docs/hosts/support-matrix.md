@@ -36,7 +36,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
 | Device | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB |
-| Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
+| Email | Log | Cloudflare Email | Resend / PostHog | Resend / PostHog | Resend / PostHog | Host driver | Resend / PostHog / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
 | Rate Limit | memory | Durable Object | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
@@ -57,6 +57,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Feature | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Analytics | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
 | Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
 | Choices | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways |
@@ -66,6 +67,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
 | Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
+| Flags | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Forge | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea | GitHub / GitLab / Forgejo / Gitea |
 | Forms | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |
@@ -92,7 +94,7 @@ The table names built-in providers or adapters.
 - **Email:** `email: true` selects Cloudflare Email on the Cloudflare host. On other hosts, `vite dev` keeps each message in the development outbox and sends nothing, and a production build fails with `VITE_HUB_R0089` until you set `email.driver`, such as `resend`.
 - **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify and Deno builds with Realtime Definitions fail.
 
-Local Vite delivers Queue Jobs in the dev server through the local driver, which stores jobs in `.vitehub/data/queue`. For every Queue driver, development follows the retry, delay, and size rules of the driver of the build, and `vitehub queue jobs list` shows the jobs. The build still generates the hosted driver output. `vitehub({ queue })` fails on Netlify, also with `queue: { driver }`, because the host has no Queue Provider. `vitehub({ sandbox: { tasks: true } })` runs each Sandbox Task in a Docker container on the Node host and in Local Vite, and fails on the Netlify host. Set `sandbox: { tasks: { driver: 'vercel' } }` to use Vercel Sandbox with Vercel credentials. Cloudflare Sandbox works only on the Cloudflare host, because it needs a Cloudflare binding.
+Local Vite delivers Queue Jobs in the dev server through the local driver, which stores jobs in `.vitehub/data/queue`. For every Queue driver, development follows the retry, delay, and size rules of the driver of the build, and `vitehub queue jobs list` shows the jobs. The build still generates the hosted driver output. On Netlify, `vitehub({ queue })` uses Async Workloads, and a person turns on that extension first. See [Run on Netlify](/docs/queue/hosts#run-on-netlify). `vitehub({ sandbox: { tasks: true } })` runs each Sandbox Task in a Docker container on the Node host and in Local Vite, and fails on the Netlify host. Set `sandbox: { tasks: { driver: 'vercel' } }` to use Vercel Sandbox with Vercel credentials. Cloudflare Sandbox works only on the Cloudflare host, because it needs a Cloudflare binding.
 
 Workspace on Cloudflare uses the memory store by default, so its state stays in one Worker isolate. Select the Cloudflare Artifacts or GitHub Workspace Store for durable state. On other hosts, `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` at build time selects Vercel Blob. Without them at build time, Vercel uses process-local memory. On the other hosts, Workspace Definitions without a Workspace `store` or `root` check them at runtime and use local files when they are missing. Realtime on Node and Vercel shares rooms across instances with Redis or Postgres. With `memory`, rooms stay in one process.
 
@@ -176,6 +178,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `web-container` | Tested | Tested | Tested | Tested |
 | `env` | Tested | Tested | Tested | Tested |
 | `email` | Tested | Tested | Tested | Tested |
+| `flags` | Tested | Tested | Tested | Tested |
 | `forms` | Tested | Tested | Tested | Tested |
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
@@ -189,6 +192,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `shell` | Tested | Tested | Tested | Tested |
 | `browser` | Tested | Tested | Tested | Tested |
 | `compress` | Tested | Tested | Tested | Tested |
+| `analytics` | Tested | Tested | Tested | Tested |
 
 Not tested:
 
@@ -206,12 +210,8 @@ Packages without a row:
 
 ## Qualifications
 
-- **Local Vite:** Active integrations expose their imports and generated registries. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` give local state. A local build can still generate output for an explicit or detected hosted provider.
-- **Cloudflare:** Integrations build the Worker, `wrangler.json`, bindings, callbacks, and runtime modules. Browser and Agent add package-owned output. ViteHub can provision R2 buckets, D1 databases, KV namespaces, and Cloudflare Queues.
-- **Vercel:** Integrations write Vercel Build Output, functions, routes, cron entries, and runtime modules. Agent routes add package-owned output. ViteHub can create a Blob store and set the project environment.
-- **Netlify:** Blob uses `netlify-blobs`. Agent HTTP routes and static Schedules write functions under `.netlify/v1/functions`. There is no Netlify provisioning or live test.
-- **Deno:** Agent chat and webhook routes and KV with `deno-kv` need their documented permissions. A production build stages the Nitro application under `.output`. With `schedule: true`, it adds `Deno.cron` output and a `.output/main.ts` entrypoint that loads it before the server. There is no live Deno test.
-- **Nitro and UnJS:** Auth and Agent handlers, the Schedule Nitro bridge, Workspace runtime setup, and Database Nuxt D1 wiring belong to their packages. Nitro is glue, not a storage or execution provider. There is no Nitro provisioning or unified live matrix.
-- **Node and self-hosted:** Server APIs and handlers run when their driver supports Node. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` are single-process providers. ViteHub does not emit one Node deployment bundle, provision a self-hosted plan, or publish a live suite.
-
-Local memory and filesystem providers stay single-process after deployment. Generated files belong to their packages. Do not import them in app code.
+- **Local Vite:** Active integrations expose their imports, generated registries, and local state (Blob `fs`, KV `fs-lite`, Rate Limit `memory`, Workspace `local` or `memory`), and can still build output for an explicit or detected host.
+- **Cloudflare and Vercel:** Integrations write host output (`wrangler.json` or `.vercel/output`), bindings, routes, and package-owned output; ViteHub can provision R2, D1, KV, and Queues on Cloudflare, and Blob stores plus project env on Vercel.
+- **Netlify and Deno:** Netlify writes `.netlify/v1/functions` for Agent HTTP routes and static Schedules and uses `netlify-blobs`. Deno stages the Nitro app under `.output` (plus `.output/main.ts` and `Deno.cron` output with `schedule: true`) and needs documented Deno permissions for `deno-kv` and routes. Neither host has provisioning or live tests.
+- **Nitro and UnJS:** Nitro is integration glue for package handlers and bridges, not a storage or execution provider, and has no provisioning or live matrix.
+- **Node and self-hosted:** Local memory and filesystem providers stay single-process after deployment. ViteHub emits no single Node deployment bundle, provisioning plan, or live suite. Do not import generated package files in app code.

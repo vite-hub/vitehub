@@ -23,10 +23,6 @@ import { MessageParts } from "vite-hub/ui";
 
 ## Usage
 
-```ts
-import { MessageParts } from "vite-hub/ui";
-```
-
 ```vue
 <MessageParts :parts="message.parts" :streaming="status === 'streaming'" />
 ```
@@ -47,12 +43,6 @@ MessageParts (data-slot="message-parts", class="cht")
 ```
 
 Each step has `data-kind` (`reasoning`, `tool`, or `source`) and `data-status` (`running`, `waiting`, `error`, or `done`). Colors come from the `--comark-*` tokens, which ViteHub sets from its own tokens on `[data-slot="message-parts"]`.
-
-## Features
-
-- Renders every AI SDK `UIMessage` part type.
-- Groups reasoning, tool calls, and sources into one Trace per run.
-- Gives every part type its own slot.
 
 ## Supported Parts
 
@@ -134,5 +124,4 @@ Every slot receives `{ part, index }` and what comark-chat read from the part, s
 
 ## Related
 
-- [Markdown](/docs/ui/markdown) renders text parts.
-- [Chat message](/docs/ui/chat-message) wraps the parts in a message layout.
+See [Markdown](/docs/ui/markdown) and [Chat message](/docs/ui/chat-message).

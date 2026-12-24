@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -10,6 +10,7 @@ import { H3, H3Event } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveConfig } from "vite"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { commentRoom, commentsApiRoute } from "../src/page.ts"
 import { comments, componentNames, githubRepository, hubComments, readCommentsBuild, readCommentsComponents, readCommentsDatabase } from "../src/vite.ts"
 
@@ -24,11 +25,8 @@ function authorizer(definition: ReturnType<typeof commentsRealtime>) {
   return authorize
 }
 
-const roots: string[] = []
-
 async function project(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-comments-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-comments-", tmpdir())
   for (const [file, source] of Object.entries(files)) {
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), source)
@@ -53,9 +51,8 @@ async function readComponentsModule(root: string): Promise<Record<string, string
   return (await import(`data:text/javascript,${encodeURIComponent(source)}`)).default
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("hubComments", () => {

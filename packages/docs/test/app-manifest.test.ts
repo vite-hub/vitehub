@@ -1,34 +1,25 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { createDocsManifest, docsAppManifest, docsAppManifestSource, docsAppPanelSource } from "../src/manifest.ts"
 import { docsHomePath, docsManifestPages, docsPanelSidebarGroups, docsSectionPanels, docsStartPage, findDocsPage, loadDocsPanels } from "../src/navigation.ts"
+import { tempDirSync } from "./support/temp.ts"
 
 import type { DocsPanelLoaders } from "../src/navigation.ts"
 import type { DocsAppPage, DocsManifest } from "../src/types.ts"
 
 async function appManifest(files: Record<string, string>, panels = false): Promise<{ full: DocsManifest, app: DocsManifest<DocsAppPage>, loaders: DocsPanelLoaders }> {
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "vitehub-docs-app-manifest-"))
-  try {
-    for (const [file, contents] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, file)), { recursive: true })
-      writeFileSync(join(dir, file), contents)
-    }
-    const full = await createDocsManifest({ dir, base: "/docs" })
-    const split = docsAppManifest(full, { panels })
-    writeFileSync(join(dir, "app-manifest.mjs"), docsAppManifestSource(split.manifest))
-    split.panels.forEach((panel, index) => writeFileSync(join(dir, `panel-${index}.mjs`), docsAppPanelSource(panel)))
-    const app = (await import(join(dir, "app-manifest.mjs")) as { default: DocsManifest<DocsAppPage> }).default
-    const pages = await Promise.all(split.panels.map(async (_, index) => await import(join(dir, `panel-${index}.mjs`)) as { default: DocsAppPage[] }))
-    const loaders: DocsPanelLoaders = Object.fromEntries(split.panels.map((panel, index) => [panel.path, async () => pages[index]!]))
-    return { full, app, loaders }
-  }
-  finally {
-    rmSync(dir, { force: true, recursive: true })
-  }
+  const dir = tempDirSync("vitehub-docs-app-manifest-", files)
+  const full = await createDocsManifest({ dir, base: "/docs" })
+  const split = docsAppManifest(full, { panels })
+  writeFileSync(join(dir, "app-manifest.mjs"), docsAppManifestSource(split.manifest))
+  split.panels.forEach((panel, index) => writeFileSync(join(dir, `panel-${index}.mjs`), docsAppPanelSource(panel)))
+  const app = (await import(join(dir, "app-manifest.mjs")) as { default: DocsManifest<DocsAppPage> }).default
+  const pages = await Promise.all(split.panels.map(async (_, index) => await import(join(dir, `panel-${index}.mjs`)) as { default: DocsAppPage[] }))
+  const loaders: DocsPanelLoaders = Object.fromEntries(split.panels.map((panel, index) => [panel.path, async () => pages[index]!]))
+  return { full, app, loaders }
 }
 
 describe("docsAppManifestSource", () => {
@@ -70,6 +61,7 @@ describe("docsAppManifestSource", () => {
     expect(docsManifestPages(app).map(entry => entry.path)).toEqual(docsManifestPages(full).map(entry => entry.path))
     expect(app.sections.map(section => ({ ...section, pages: [] }))).toEqual(full.sections.map(section => ({ ...section, pages: [] })))
   })
+
   it("loads the pages of a panel when a reader opens it", async () => {
     const { full, app, loaders } = await appManifest({
       "docs/kv/index.md": "---\ntitle: KV\n---\n",
@@ -109,33 +101,21 @@ describe("docsAppManifestSource", () => {
   })
 
   it("strips default fields in serialized output and hydrates all non-default page and section fields losslessly", async () => {
-    const files = {
+    const { full, app } = await appManifest({
       "docs/index.md": "---\ntitle: Docs\ndescription: All docs.\n---\n",
       "docs/kv/.navigation.yml": "title: KV\nicon: i-lucide-database\ncategory: Data\ngroup: Storage\nfold: true\norder: 5\nrelated: [blob]\n",
       "docs/kv/index.md": "---\ntitle: KV\ndescription: Store values.\nlayout: landing\nsidebar: collapsed\ntoc: false\nicon: i-lucide-database\n---\n",
       "docs/kv/quickstart.md": "---\ntitle: KV quickstart\nnavigation.title: Quickstart\nnavigation.group: Guides\nnavigation.kind: guide\nnavigation.order: 2\nlayout: tutorial\ntutorial: quickstart\ncodePanel: true\nicon: i-lucide-rocket\n---\n",
       "docs/kv/hidden.md": "---\ntitle: Hidden\nnavigation: false\nsidebar: false\n---\n",
       "about.md": "---\ntitle: About\ndescription: About us.\n---\n",
-    }
-    const { app } = await appManifest(files, true)
-    const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "vitehub-docs-app-compact-"))
-    try {
-      for (const [file, contents] of Object.entries(files)) {
-        mkdirSync(dirname(join(dir, file)), { recursive: true })
-        writeFileSync(join(dir, file), contents)
-      }
-      const full = await createDocsManifest({ dir, base: "/docs" })
-      const split = docsAppManifest(full, { panels: true })
-      const source = docsAppManifestSource(split.manifest)
-      expect(source).not.toContain('"layout":"article"')
-      expect(source).not.toContain('"sidebar":true')
-      expect(source).not.toContain('"toc":true')
-      expect(source).not.toContain('"navigation":true')
-      expect(source).not.toContain("9007199254740991")
-      expect(app).toEqual(split.manifest)
-    }
-    finally {
-      rmSync(dir, { force: true, recursive: true })
-    }
+    }, true)
+    const split = docsAppManifest(full, { panels: true })
+    const source = docsAppManifestSource(split.manifest)
+    expect(source).not.toContain('"layout":"article"')
+    expect(source).not.toContain('"sidebar":true')
+    expect(source).not.toContain('"toc":true')
+    expect(source).not.toContain('"navigation":true')
+    expect(source).not.toContain("9007199254740991")
+    expect(app).toEqual(split.manifest)
   })
 })

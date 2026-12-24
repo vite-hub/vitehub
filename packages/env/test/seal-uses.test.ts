@@ -1,44 +1,24 @@
-import { createClient } from "@libsql/client"
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
-import { drizzle } from "drizzle-orm/libsql"
 import { Miniflare } from "miniflare"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as v from "valibot"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { seal, unseal } from "../src/index.ts"
+import { openTestDb } from "./support/database.ts"
+import { flipBase64UrlByte as flip, stubEnv, tempDir, useFakeTimers } from "./support/env.ts"
 
 const root = "seal-test-root-secret-at-least-32-characters"
-const cleanup: Array<() => void | Promise<void>> = []
-
-function flip(sealed: string, index: number): string {
-  const bytes = Uint8Array.from(atob(sealed.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0))
-  bytes[index]! ^= 1
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
 
 async function sharedDatabase() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-seal-uses-"))
-  cleanup.push(() => rm(dir, { recursive: true, force: true }))
+  const dir = await tempDir("vitehub-seal-uses-")
   const url = `file:${join(dir, "app.db")}`
-  return () => {
-    const client = createClient({ url })
-    cleanup.push(() => client.close())
-    return { client, db: drizzle({ client }) }
-  }
+  return () => openTestDb(url)
 }
 
 beforeEach(() => {
-  vi.stubEnv("VITEHUB_SECRET", root)
-  vi.stubEnv("NUXT_APP_SECRET", "")
-})
-
-afterEach(async () => {
-  vi.unstubAllEnvs()
-  vi.useRealTimers()
-  for (const close of cleanup.splice(0)) await close()
+  stubEnv("VITEHUB_SECRET", root)
+  stubEnv("NUXT_APP_SECRET", "")
 })
 
 describe("seal with uses", () => {
@@ -74,7 +54,7 @@ describe("seal with uses", () => {
   })
 
   it("returns ENV_SEAL_EXPIRED after the ttl, and deletes the row", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
+    useFakeTimers({ toFake: ["Date"] })
     const { client, db } = (await sharedDatabase())()
     const link = await seal("app:share", "hello", { uses: 5, ttl: "1m", db })
     vi.setSystemTime(Date.now() + 61_000)
@@ -157,7 +137,7 @@ describe("seal with uses on D1", () => {
       modules: true,
       script: "export default { fetch: () => new Response() }",
     })
-    cleanup.push(() => worker.dispose())
+    onTestFinished(() => worker.dispose())
     const db = drizzleD1(await worker.getD1Database("DB"))
     const once = await seal("app:share", "hello", { uses: 1, db })
     expect(await unseal("app:share", once, { db })).toEqual([undefined, "hello"])

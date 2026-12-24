@@ -128,6 +128,28 @@ function cloudflareExecError(cause: Error) {
   return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox exec failed: ${cause.message}`, cause })
 }
 
+function moduleDefinition(source: string, execution?: "module") {
+  return { entry: "definition.mjs", ...(execution ? { execution } : {}), modules: { "definition.mjs": source } }
+}
+
+function projectBundle(digest: string, packageJson: object = { private: true, type: "module" }) {
+  return {
+    entry: ".vitehub-sandbox-task/definition.js",
+    modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
+    project: {
+      digest,
+      files: {
+        "package.json": {
+          contents: Buffer.from(JSON.stringify(packageJson)).toString("base64"),
+          encoding: "base64" as const,
+        },
+      },
+      install: { args: ["install", "--frozen-lockfile"], command: "pnpm" as const, cwd: "." },
+      packagePath: ".",
+    },
+  }
+}
+
 function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExecResult, holdExecution?: boolean, holdFileWrite?: boolean, holdInstall?: boolean, installDelay?: number, onExecute?: SandboxExecHook, provider?: "cloudflare" | "vercel" } = {}) {
   const files = new Map<string, Uint8Array>()
   const directories = new Set<string>(["/"])
@@ -298,11 +320,7 @@ describe("executeSandboxTaskDefinition", () => {
       })
       const readFile = vi.spyOn(sandbox, "readFile")
 
-      await expect(executeSandboxTaskDefinition(sandbox, "complete-output", undefined, {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      })).rejects.toMatchObject({
+      await expect(executeSandboxTaskDefinition(sandbox, "complete-output", undefined, moduleDefinition("export default async () => true", "module"))).rejects.toMatchObject({
         code: "SANDBOX_TASK_HANDLER_ERROR",
         message: "Sandbox Task Definition output is not valid JSON.",
         details: { output },
@@ -314,11 +332,7 @@ describe("executeSandboxTaskDefinition", () => {
       const { sandbox } = createFakeSandbox({ provider })
       const readFile = vi.spyOn(sandbox, "readFile")
 
-      await expect(executeSandboxTaskDefinition(sandbox, "complete-output", undefined, {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => ({ ok: true })" },
-      })).resolves.toEqual({ ok: true })
+      await expect(executeSandboxTaskDefinition(sandbox, "complete-output", undefined, moduleDefinition("export default async () => ({ ok: true })", "module"))).resolves.toEqual({ ok: true })
       expect(readFile).toHaveBeenCalledTimes(1)
     })
   })
@@ -338,11 +352,7 @@ describe("executeSandboxTaskDefinition", () => {
       if (failure !== "transport error")
         readFile.mockResolvedValueOnce(failure === "partial output" ? '{"ok":' : " \n\t")
 
-      await expect(executeSandboxTaskDefinition(sandbox, "recover-output", undefined, {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      })).rejects.toMatchObject({
+      await expect(executeSandboxTaskDefinition(sandbox, "recover-output", undefined, moduleDefinition("export default async () => true", "module"))).rejects.toMatchObject({
         code: "SANDBOX_TASK_HANDLER_ERROR",
         message: "Sandbox Task Definition output is not valid JSON.",
         details: { output },
@@ -366,10 +376,7 @@ describe("executeSandboxTaskDefinition", () => {
     })
     let trackedExecution: Promise<unknown> | undefined
     const controller = new AbortController()
-    const run = executeSandboxTaskDefinition(sandbox, "release-notes", undefined, {
-      entry: "definition.mjs",
-      modules: { "definition.mjs": "export default async () => true" },
-    }, undefined, undefined, {
+    const run = executeSandboxTaskDefinition(sandbox, "release-notes", undefined, moduleDefinition("export default async () => true"), undefined, undefined, {
       onExecution(execution) { trackedExecution = execution },
     }, controller.signal)
     await vi.waitFor(() => expect(execCalls.some(call => call.cmd === "node")).toBe(true))
@@ -409,10 +416,7 @@ describe("executeSandboxTaskDefinition", () => {
       return await exec(command, args, options)
     })
 
-    const run = executeSandboxTaskDefinition(sandbox, "release-notes", { timeout: 25 }, {
-      entry: "definition.mjs",
-      modules: { "definition.mjs": "export default async () => true" },
-    })
+    const run = executeSandboxTaskDefinition(sandbox, "release-notes", { timeout: 25 }, moduleDefinition("export default async () => true"))
     await vi.waitFor(() => expect(execCalls.some(call => call.cmd === "node")).toBe(true))
     await vi.waitFor(() => expect(cleanupStarted).toBe(true))
     expect(cleanupOptions?.signal).toBeUndefined()
@@ -442,10 +446,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true"),
       undefined,
       undefined,
       undefined,
@@ -467,10 +468,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true"),
       undefined,
       undefined,
       { onCommandStart },
@@ -497,10 +495,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true"),
       undefined,
       undefined,
       { onCommandStart },
@@ -565,12 +560,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       { timeout: 10 },
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
       undefined,
       undefined,
       { onCommandStart },
@@ -593,12 +583,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
       undefined,
       undefined,
       { onCommandStart },
@@ -614,12 +599,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
     )).resolves.toEqual({ ok: true })
 
     const launchCalls = execCalls.filter(call => call.cmd === "node")
@@ -635,13 +615,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: {
-          "definition.mjs": "await Promise.resolve(); export default async () => ({ ok: true })",
-        },
-      },
+      moduleDefinition("await Promise.resolve(); export default async () => ({ ok: true })", "module"),
     )).resolves.toEqual({ ok: true })
 
     const launch = execCalls.find(call => call.cmd === "node")!
@@ -698,11 +672,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "image-optimizer",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async ({ image }) => image" },
-      },
+      moduleDefinition("export default async ({ image }) => image", "module"),
       {
         image: new Blob([Uint8Array.from([0xff, 0xd8, 0xff])], { type: "image/jpeg" }),
         markerObject,
@@ -724,11 +694,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "bounded-input",
       { transfer: { maxInputBytes: 32 } },
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       { image: new Blob(["abc"]), message: "x".repeat(100) },
     )).rejects.toMatchObject({
       code: "SANDBOX_TASK_TRANSFER_LIMIT",
@@ -749,11 +715,7 @@ describe("executeSandboxTaskDefinition", () => {
       },
     })
     const payload = { nested: true }
-    await executeSandboxTaskDefinition(sandbox, "input-depth", { transfer: { maxDepth: 1 } }, {
-      entry: "definition.mjs",
-      execution: "module",
-      modules: { "definition.mjs": "export default () => true" },
-    }, useToJSON ? { toJSON: () => payload } : payload, { requestId: "test" })
+    await executeSandboxTaskDefinition(sandbox, "input-depth", { transfer: { maxDepth: 1 } }, moduleDefinition("export default () => true", "module"), useToJSON ? { toJSON: () => payload } : payload, { requestId: "test" })
   })
 
   it("stages a multipart File with its Blob bytes and media type", async () => {
@@ -768,11 +730,7 @@ describe("executeSandboxTaskDefinition", () => {
         expect(read(`${inputPath}.files/0`)).toEqual(Uint8Array.from([97, 98, 99]))
       },
     })
-    await executeSandboxTaskDefinition(sandbox, "multipart-file", { transfer: { maxSidecarBytes: 3 } }, {
-      entry: "definition.mjs",
-      execution: "module",
-      modules: { "definition.mjs": "export default () => true" },
-    }, { image: multipart.get("image") })
+    await executeSandboxTaskDefinition(sandbox, "multipart-file", { transfer: { maxSidecarBytes: 3 } }, moduleDefinition("export default () => true", "module"), { image: multipart.get("image") })
   })
 
   it("preserves transfer errors from the generated entry script", async () => {
@@ -786,11 +744,7 @@ describe("executeSandboxTaskDefinition", () => {
       },
     })
 
-    await expect(executeSandboxTaskDefinition(sandbox, "bounded-result", undefined, {
-      entry: "definition.mjs",
-      execution: "module",
-      modules: { "definition.mjs": "export default () => true" },
-    })).rejects.toMatchObject({
+    await expect(executeSandboxTaskDefinition(sandbox, "bounded-result", undefined, moduleDefinition("export default () => true", "module"))).rejects.toMatchObject({
       code: "SANDBOX_TASK_TRANSFER_LIMIT",
       message: "Sandbox result exceeds its maxSidecars limit (2 > 1).",
     } satisfies Partial<ViteHubError>)
@@ -804,11 +758,7 @@ describe("executeSandboxTaskDefinition", () => {
       },
     })
 
-    await executeSandboxTaskDefinition(sandbox, "bounded-entry", { transfer: { maxDepth: 3, maxOutputBytes: 1024 } }, {
-      entry: "definition.mjs",
-      execution: "module",
-      modules: { "definition.mjs": "export default () => true" },
-    })
+    await executeSandboxTaskDefinition(sandbox, "bounded-entry", { transfer: { maxDepth: 3, maxOutputBytes: 1024 } }, moduleDefinition("export default () => true", "module"))
 
     expect(entrySource).toContain('const transferLimits = {"maxDepth":3,"maxSidecars":64,"maxSidecarBytes":67108864,"maxOutputBytes":1024}')
   })
@@ -820,11 +770,7 @@ describe("executeSandboxTaskDefinition", () => {
         return { code: 0, ok: true, stderr: "", stdout: "" }
       },
     })
-    const source = {
-      entry: "definition.mjs",
-      execution: "module" as const,
-      modules: { "definition.mjs": "export default async () => true" },
-    }
+    const source = moduleDefinition("export default async () => true", "module")
 
     await expect(executeSandboxTaskDefinition(
       sandbox,
@@ -862,11 +808,7 @@ describe("executeSandboxTaskDefinition", () => {
       },
     })
 
-    await expect(executeSandboxTaskDefinition(sandbox, "bounded-recovery", { transfer: { maxSidecarBytes: 3 } }, {
-      entry: "definition.mjs",
-      execution: "module",
-      modules: { "definition.mjs": "export default async () => true" },
-    })).rejects.toMatchObject({
+    await expect(executeSandboxTaskDefinition(sandbox, "bounded-recovery", { transfer: { maxSidecarBytes: 3 } }, moduleDefinition("export default async () => true", "module"))).rejects.toMatchObject({
       code: "SANDBOX_TASK_TRANSFER_LIMIT",
       details: { label: "result", limit: "maxSidecarBytes", maximum: 3, value: 4 },
     } satisfies Partial<ViteHubError>)
@@ -896,11 +838,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "buffer-transform",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async bytes => bytes" },
-      },
+      moduleDefinition("export default async bytes => bytes", "module"),
       { bytes: Buffer.from([1, 2, 3]) },
       {},
     )
@@ -934,11 +872,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "json-semantics",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       payload,
       {},
     )).resolves.toBe(true)
@@ -951,11 +885,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "invalid-json-hook",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       { toJSON() { throw new Error("broken JSON hook") } },
       {},
     )).rejects.toMatchObject({
@@ -975,11 +905,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "invalid-json-getter",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       payload,
       {},
     )).rejects.toMatchObject({
@@ -1006,15 +932,9 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "invalid-result-json-getter",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: {
-          "definition.mjs": `export default async () => Object.defineProperty({}, "toJSON", {
+      moduleDefinition(`export default async () => Object.defineProperty({}, "toJSON", {
             get() { throw new Error("broken result JSON getter") },
-          })`,
-        },
-      },
+          })`, "module"),
       {},
       {},
     )).rejects.toMatchObject({
@@ -1033,11 +953,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "invalid-payload-getter",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       payload,
       {},
     )).rejects.toMatchObject({
@@ -1070,11 +986,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "class-payload",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       new Payload(),
       {},
     )).resolves.toBe(true)
@@ -1104,11 +1016,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "array-payload",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       new Payload(Uint8Array.from([1, 2, 3])),
       {},
     )).resolves.toBe(true)
@@ -1132,11 +1040,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "boxed-payload",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       { boolean: Object(true), number: Object(5), string: Object("ready") },
       {},
     )).resolves.toBe(true)
@@ -1166,11 +1070,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "image-optimizer",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
     )).rejects.toMatchObject({ code: "SANDBOX_TASK_SERIALIZATION_ERROR" })
   })
 
@@ -1181,13 +1081,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       { timeout: 10 },
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: {
-          "definition.mjs": "await new Promise(() => {}); export default null",
-        },
-      },
+      moduleDefinition("await new Promise(() => {}); export default null", "module"),
     )).rejects.toMatchObject({
       code: "SANDBOX_TASK_TIMEOUT",
       details: { provider: "cloudflare", timeout: 10 },
@@ -1203,11 +1097,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "binary-timeout",
       { timeout: 10 },
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
       Uint8Array.from([1, 2, 3]),
       {},
     )).rejects.toMatchObject({
@@ -1253,21 +1143,7 @@ describe("executeSandboxTaskDefinition", () => {
 
   it("prepares one package project once per digest", async () => {
     const { sandbox, execCalls, hasFile, mkdirCalls } = createFakeSandbox()
-    const bundle = {
-      entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
-      project: {
-        digest: "a".repeat(64),
-        files: {
-          "package.json": {
-            contents: Buffer.from(JSON.stringify({ private: true, type: "module" })).toString("base64"),
-            encoding: "base64" as const,
-          },
-        },
-        install: { args: ["install", "--frozen-lockfile"], command: "pnpm" as const, cwd: "." },
-        packagePath: ".",
-      },
-    }
+    const bundle = projectBundle("a".repeat(64))
 
     await expect(executeSandboxTaskDefinition(sandbox, "release-notes", { env: { SECRET: "handler-only" } }, bundle))
       .resolves.toEqual({ ok: true })
@@ -1292,21 +1168,7 @@ describe("executeSandboxTaskDefinition", () => {
 
   it("serializes concurrent preparation for one project digest", async () => {
     const { sandbox, execCalls, releaseInstall } = createFakeSandbox({ holdInstall: true })
-    const bundle = {
-      entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
-      project: {
-        digest: "b".repeat(64),
-        files: {
-          "package.json": {
-            contents: Buffer.from(JSON.stringify({ private: true, type: "module" })).toString("base64"),
-            encoding: "base64" as const,
-          },
-        },
-        install: { args: ["install", "--frozen-lockfile"], command: "pnpm" as const, cwd: "." },
-        packagePath: ".",
-      },
-    }
+    const bundle = projectBundle("b".repeat(64))
 
     const first = executeSandboxTaskDefinition(sandbox, "release-notes", undefined, bundle)
     await vi.waitFor(() => expect(execCalls.filter(call => call.cmd === "pnpm")).toHaveLength(1))
@@ -1322,21 +1184,7 @@ describe("executeSandboxTaskDefinition", () => {
   it("prepares separate Sandbox filesystems that share an id", async () => {
     const firstSandbox = createFakeSandbox({ holdInstall: true })
     const secondSandbox = createFakeSandbox()
-    const bundle = {
-      entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
-      project: {
-        digest: "c".repeat(64),
-        files: {
-          "package.json": {
-            contents: Buffer.from(JSON.stringify({ private: true })).toString("base64"),
-            encoding: "base64" as const,
-          },
-        },
-        install: { args: ["install", "--frozen-lockfile"], command: "pnpm" as const, cwd: "." },
-        packagePath: ".",
-      },
-    }
+    const bundle = projectBundle("c".repeat(64), { private: true })
 
     const first = executeSandboxTaskDefinition(firstSandbox.sandbox, "first", undefined, bundle)
     await vi.waitFor(() => expect(firstSandbox.execCalls.filter(call => call.cmd === "pnpm")).toHaveLength(1))
@@ -1352,21 +1200,7 @@ describe("executeSandboxTaskDefinition", () => {
     const shared = createFakeSandbox({ holdInstall: true })
     const competing = { ...shared.sandbox, id: "competing" } as TaskSandbox
     const digest = "d".repeat(64)
-    const bundle = {
-      entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
-      project: {
-        digest,
-        files: {
-          "package.json": {
-            contents: Buffer.from(JSON.stringify({ private: true })).toString("base64"),
-            encoding: "base64" as const,
-          },
-        },
-        install: { args: ["install", "--frozen-lockfile"], command: "pnpm" as const, cwd: "." },
-        packagePath: ".",
-      },
-    }
+    const bundle = projectBundle(digest, { private: true })
 
     const first = executeSandboxTaskDefinition(shared.sandbox, "first", undefined, bundle)
     const second = executeSandboxTaskDefinition(competing, "second", undefined, bundle)
@@ -1386,12 +1220,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
     )).resolves.toEqual({ ok: true })
 
     expect(execCalls.at(-1)).toMatchObject({
@@ -1410,10 +1239,7 @@ describe("executeSandboxTaskDefinition", () => {
     })
     const readFile = vi.spyOn(sandbox, "readFile")
 
-    await expect(executeSandboxTaskDefinition(sandbox, "release-notes", undefined, {
-      entry: "definition.mjs",
-      modules: { "definition.mjs": "export default { run() { return { ok: true } } }" },
-    })).rejects.toBe(coldStart)
+    await expect(executeSandboxTaskDefinition(sandbox, "release-notes", undefined, moduleDefinition("export default { run() { return { ok: true } } }"))).rejects.toBe(coldStart)
     expect(readFile).not.toHaveBeenCalled()
   })
 
@@ -1543,12 +1369,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
     )).rejects.toThrow(execError)
   })
 
@@ -1566,12 +1387,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "release-notes",
       undefined,
-      {
-        entry: "definition.mjs",
-        modules: {
-          "definition.mjs": "export default { run() { return { ok: true } } }",
-        },
-      },
+      moduleDefinition("export default { run() { return { ok: true } } }"),
     )).rejects.toMatchObject({
       name: "ViteHubError",
       code: "SANDBOX_TASK_HANDLER_ERROR",
@@ -1596,11 +1412,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "malformed-output",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
     )).rejects.toMatchObject({
       code: "SANDBOX_TASK_HANDLER_ERROR",
       message: "Sandbox Task Definition output is not valid JSON.",
@@ -1619,11 +1431,7 @@ describe("executeSandboxTaskDefinition", () => {
       sandbox,
       "malformed-output",
       undefined,
-      {
-        entry: "definition.mjs",
-        execution: "module",
-        modules: { "definition.mjs": "export default async () => true" },
-      },
+      moduleDefinition("export default async () => true", "module"),
     )).rejects.toMatchObject({
       code: "SANDBOX_TASK_HANDLER_ERROR",
       message: "Sandbox Task Definition output is not valid JSON.",

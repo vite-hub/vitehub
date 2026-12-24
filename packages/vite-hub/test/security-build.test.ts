@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { join } from "node:path"
 
@@ -7,11 +7,12 @@ import { describe, expect, it } from "vitest"
 
 import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
-import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
+import { createNuxt } from "./support/nuxt-nitro-build.ts"
 import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
+import { tempNuxtFixture } from "./support/slice-b/temp-dir.ts"
 
 const routes = {
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
@@ -239,18 +240,13 @@ describe("security in a built Node server", () => {
 })
 
 it.each([true, false])("passes poweredBy: %s to the Nuxt production policy", async (poweredBy) => {
-  const { app, root } = await nuxtFixture()
-  try {
-    const { nitroConfig, nuxt } = createNuxt(app, false)
-    await viteHubNuxt({ host: "node", poweredBy }, nuxt)
-    await nitroConfig()
-    const policy = await readFile(join(app, ".vitehub/nitro/request-policy.mjs"), "utf8")
-    expect(policy.includes('"Built-With","ViteHub"')).toBe(poweredBy)
-    expect(policy).toContain("Strict-Transport-Security")
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const { app } = await tempNuxtFixture()
+  const { nitroConfig, nuxt } = createNuxt(app, false)
+  await viteHubNuxt({ host: "node", poweredBy }, nuxt)
+  await nitroConfig()
+  const policy = await readFile(join(app, ".vitehub/nitro/request-policy.mjs"), "utf8")
+  expect(policy.includes('"Built-With","ViteHub"')).toBe(poweredBy)
+  expect(policy).toContain("Strict-Transport-Security")
 })
 
 describe("security headers for static files on hosts that serve them without the server", () => {

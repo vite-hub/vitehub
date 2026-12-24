@@ -1,7 +1,7 @@
 import discoveredDefinition from "#vitehub/auth/definition"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { betterAuth, getBaseURL } from "better-auth"
-import { isDevelopmentServer, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
+import { authRequestInputKey, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { withSessionMarker } from "./session-marker.ts"
@@ -128,11 +128,23 @@ export function authForRequest(
   event?: ViteHubContext,
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
-  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
+  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && getBaseURL()) {
     return requestProvider(definition, {
       providerKey: "static",
       get providerOptions() { return createBetterAuthOptions(definition) },
     }, request) as RegisteredAuth
   }
+  if (definition.cacheByInput && typeof definition.options === "function") {
+    const env = envResolverFor(definition)?.(event) ?? {}
+    const providerKey = authRequestInputKey({ env, event, request })
+    const resolve = () => resolveAuthOptions(definition, { request, event, env: () => env })
+    const resolved = providerKey === undefined ? resolve() : {
+      providerKey,
+      get providerOptions() { return resolve().providerOptions },
+    }
+    // SAFETY: Both paths construct the registered provider from the same Auth Definition.
+    return requestProvider(definition, resolved, request) as RegisteredAuth
+  }
+  // SAFETY: resolveAuthOptions uses the same registered Definition that supplies the provider type.
   return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

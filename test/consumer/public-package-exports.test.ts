@@ -13,6 +13,8 @@ import { array, boolean, type InferOutput, object, optional, parse, record, stri
 import { parse as parseYaml } from "yaml"
 
 import { publicPackageBinContracts, publicPackageExportContracts } from "../public-package-exports"
+import { assertRootDeclarationsAvoidOptionalPeers, packedManifest } from "./packed-app"
+import { skipVersionsYoungerThanADay } from "./release-age"
 import { type DeclarationDiagnostic, type DeclarationProgram, isPackageDeclarationFile } from "./declaration-diagnostics"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "../utils/release-artifacts"
 import { packageInfos } from "../utils/repo"
@@ -115,7 +117,7 @@ async function workspaceConfig(specs: Record<string, string>) {
   })
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`)
-  return ["packages:", "  - .", "overrides:", ...overrides, ""].join("\n")
+  return ["packages:", "  - .", ...skipVersionsYoungerThanADay(repoRoot), "overrides:", ...overrides, ""].join("\n")
 }
 
 async function readManifest(path: string) {
@@ -139,7 +141,7 @@ async function requiredPeerSpecs() {
     ...agentCatalog,
     ...browserCatalog,
     ...chatCatalog,
-    ...await catalogDependencySpecs("markdown-ui", ["comark-ui"]),
+    ...await catalogDependencySpecs("markdown-ui", ["comark-ui", "markshape"]),
     ...await catalogDependencySpecs("nuxt", ["nuxt"]),
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),
@@ -209,6 +211,7 @@ async function packPublicPackages(packDir: string) {
       return join(destination, tarballs[0]!)
     })
     await assertPackedTargets(info.packageName, tarball)
+    await assertRootDeclarationsAvoidOptionalPeers(tarball, await packedManifest(tarball))
     return [info.packageName, `file:${tarball}`] as const
   }))
   if (releaseTarballs) expect(releaseTarballs.size).toBe(packageInfos.length)

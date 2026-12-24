@@ -1,31 +1,25 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { isBuiltin, registerHooks } from "node:module"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
 
-import { afterEach, vi } from "vitest"
+import { onTestFinished, vi } from "vitest"
 
 import { runViteHubCli } from "../src/index.ts"
+import { createStream } from "./support/cli.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionStep } from "@vite-hub/internal/provision"
 import type { Result } from "whocalls"
 
-const directories: string[] = []
-const packageResolvers: ReturnType<typeof registerHooks>[] = []
-
-afterEach(async () => {
-  for (const hooks of packageResolvers.splice(0)) hooks.deregister()
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+export { createProject, pnpmManifest, viteConfig } from "./support/temp.ts"
 
 export function isolateProjectPackages(root: string): void {
   const issuer = pathToFileURL(join(root, "package.json")).href
-  packageResolvers.push(registerHooks({
+  const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/")
       if (context.parentURL === issuer && !isBuiltin(specifier) && !existsSync(join(root, "node_modules", name))) {
@@ -33,23 +27,10 @@ export function isolateProjectPackages(root: string): void {
       }
       return nextResolve(specifier, context)
     },
-  }))
-}
-
-export async function createProject(files: Record<string, string> = {}): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cli-setup-"))
-  directories.push(root)
-  for (const [file, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, file)), { recursive: true })
-    await writeFile(join(root, file), content)
-  }
-  return root
-}
-
-export const pnpmManifest: string = JSON.stringify({ name: "app", packageManager: "pnpm@10.0.0", type: "module" })
-
-export function viteConfig(options: string): string {
-  return `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub(${options})],\n})\n`
+  })
+  onTestFinished(() => {
+    hooks.deregister()
+  })
 }
 
 interface SetupRun<T> {
@@ -103,7 +84,7 @@ export function fakePackageManager(root: string): { calls: string[][], spawn: Vi
 
 export const noHostCli: HostCliRun = async () => ({ exitCode: 1, stdout: "" })
 
-interface SetupRunOptions {
+export interface SetupRunOptions {
   fetch?: typeof fetch
   provisionRoot?: string
   provisionSteps?: () => readonly ProvisionStep[]
@@ -113,8 +94,8 @@ interface SetupRunOptions {
 }
 
 export async function runSetup<T = Record<string, unknown>>(args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, options: SetupRunOptions = {}): Promise<SetupRun<T>> {
-  let stdout = ""
-  let stderr = ""
+  const stdout = createStream()
+  const stderr = createStream()
   const loadConfig = vi.fn(async () => {
     throw new Error("setup commands must not load the config")
   })
@@ -129,11 +110,11 @@ export async function runSetup<T = Record<string, unknown>>(args: string[], cwd:
     loadProvision: async () => ({ rootDir: options.provisionRoot ?? cwd, steps: options.provisionSteps?.() ?? [] }),
     runHostCli: options.runHostCli ?? noHostCli,
     spawn: options.spawn ?? noSpawn,
-    stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { isTTY: options.terminal, write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
+    stderr,
+    stdout: { isTTY: options.terminal, write: stdout.write },
   })
-  const json = (args.includes("--json") ? JSON.parse(stdout) : {}) as T
-  return { exitCode, json, loadConfig, stderr, stdout }
+  const json = (args.includes("--json") ? JSON.parse(stdout.output()) : {}) as T
+  return { exitCode, json, loadConfig, stderr: stderr.output(), stdout: stdout.output() }
 }
 
 export async function runOperationCommand<T = Record<string, unknown>>(args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, options: SetupRunOptions = {}) {

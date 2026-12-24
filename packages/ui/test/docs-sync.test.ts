@@ -23,6 +23,7 @@ const pages: Record<string, string> = {
   FileView: "code-view",
   FileDiff: "diff",
   FileTree: "file-tree",
+  BrowserFrame: "browser-frame",
   DeviceFrame: "device-frame",
   DeviceFrameToolbar: "device-frame",
   DocumentEditor: "document-editor",
@@ -95,6 +96,7 @@ const pages: Record<string, string> = {
   Message: "message",
   MorphText: "motion",
   MotionList: "motion",
+  PagePill: "page-pill",
   Progress: "motion",
   RollNumber: "motion",
   SwapIcon: "motion",
@@ -127,6 +129,10 @@ const pages: Record<string, string> = {
   TraceLine: "trace",
   TraceTitle: "trace",
   Workbench: "workbench",
+  PullRequestView: "pull-request-view",
+  TicketView: "ticket-view",
+  ActivityTimeline: "activity-timeline",
+  LineChart: "line-chart",
 };
 
 const workspacePages: Record<string, string> = {

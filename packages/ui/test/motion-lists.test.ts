@@ -496,6 +496,25 @@ describe("createHoldToDelete", () => {
     hold.destroy();
   });
 
+  it("lets a delete that began after an Undo finish its own exit", async () => {
+    forceReducedMotion(false);
+    const { button, commit, hold } = setup({ confirm: () => true });
+    button.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.state).toBe("leaving");
+    tick(120);
+    await vi.advanceTimersByTimeAsync(100);
+    button.click();
+    expect(hold.state).toBe("idle");
+    button.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.state).toBe("leaving");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(hold.state).toBe("leaving");
+    expect(commit).not.toHaveBeenCalled();
+    hold.destroy();
+  });
+
   it("commits once, after the Undo window", async () => {
     const { button, commit, events, hold, press } = setup();
     press();

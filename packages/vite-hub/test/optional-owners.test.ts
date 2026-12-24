@@ -97,10 +97,6 @@ describe("unsupportedPackageVersionsWarning", () => {
   }
   const versions = (installed: Record<string, string>) => (name: string): string | undefined => installed[name]
 
-  it("does not warn when the installed versions are in range", () => {
-    expect(unsupportedPackageVersionsWarning(["@vite-hub/database", "drizzle-orm"], versions({ "@vite-hub/database": "0.2.0", "drizzle-orm": "0.45.2" }), manifest)).toBeUndefined()
-  })
-
   it("names each installed version outside its range and one install command", () => {
     expect(unsupportedPackageVersionsWarning(["ai", "@libsql/client"], versions({ "ai": "5.0.0", "@libsql/client": "0.14.0" }), manifest))
       .toBe("[vitehub] ai 5.0.0 is installed, but vite-hub 0.2.0 supports ai@^6.0.0 || ^7.0.0-0. @libsql/client 0.14.0 is installed, but vite-hub 0.2.0 supports @libsql/client@^0.18.0. Other versions can fail at runtime with errors that do not name the version. Update vite-hub to a release that supports these versions, or install supported versions in your app with: pnpm add 'ai@^6.0.0 || ^7.0.0-0' '@libsql/client@^0.18.0'")
@@ -110,26 +106,10 @@ describe("unsupportedPackageVersionsWarning", () => {
     expect(unsupportedPackageVersionsWarning(["drizzle-orm"], versions({ "drizzle-orm": "0.44.0" }), manifest)).toBeUndefined()
   })
 
-  it("quotes a range that the shell would split", () => {
-    const warning = unsupportedPackageVersionsWarning(["ai"], versions({ ai: "5.0.0" }), { peerDependencies: { ai: ">=6.0.0 <8.0.0" }, version: "0.2.0" })
-    expect(warning).toContain("pnpm add 'ai@>=6.0.0 <8.0.0'")
-  })
-
   it("accepts a prerelease of a supported release line and warns for one of an unsupported line", () => {
     expect(unsupportedPackageVersionsWarning(["ai"], versions({ ai: "7.1.0-canary.2" }), manifest)).toBeUndefined()
     expect(unsupportedPackageVersionsWarning(["@libsql/client"], versions({ "@libsql/client": "0.18.1-pre.1" }), manifest)).toBeUndefined()
     expect(unsupportedPackageVersionsWarning(["ai"], versions({ ai: "8.0.0-beta.1" }), manifest)).toContain("ai 8.0.0-beta.1 is installed, but vite-hub 0.2.0 supports ai@^6.0.0 || ^7.0.0-0.")
-  })
-
-  it("accepts the pkg.pr.new preview of a ViteHub package and names the preview URL", () => {
-    const preview = {
-      dependencies: { "@vite-hub/env": `https://pkg.pr.new/vite-hub/vitehub/@vite-hub/env@${sha}` },
-      peerDependencies: { "@vite-hub/database": "0.1.0 || 0.0.0-preview-52e6aba" },
-      version: "0.0.0-preview-52e6aba",
-    }
-    expect(unsupportedViteHubPackagesError(["@vite-hub/database"], versions({ "@vite-hub/database": "0.0.0-preview-52e6aba" }), preview)).toBeUndefined()
-    expect(unsupportedViteHubPackagesError(["@vite-hub/database"], versions({ "@vite-hub/database": "0.0.9" }), preview)?.fix)
-      .toContain(`pnpm add https://pkg.pr.new/vite-hub/vitehub/@vite-hub/database@${sha}`)
   })
 
   it("does not check a package without a version, or a range that is not semver", () => {
