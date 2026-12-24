@@ -216,6 +216,27 @@ describe("PostHog Email driver", () => {
     vi.useRealTimers()
   })
 
+  it("sends `cc` and `bcc` as plain addresses with one `to` recipient", async () => {
+    const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => accepted())
+    const client = createEmail({ driver: posthog({ apiKey: "phs_test", fetch: fetchFake }) })
+
+    const [error, sent] = await client.send({ ...message, bcc: "audit@example.com", cc: [{ email: "grace@example.com", name: "Grace" }, "alan@example.com"] })
+
+    expect(error).toBeUndefined()
+    expect(sent).toMatchObject({ driver: "posthog", id: "01963d8a" })
+    expect(requestOf(fetchFake).body).toMatchObject({ bcc: ["audit@example.com"], cc: ["grace@example.com", "alan@example.com"], to: "ada@example.com" })
+  })
+
+  it("returns EMAIL_OPERATION_UNSUPPORTED for a second `to` recipient", async () => {
+    const fetchFake = vi.fn(async () => accepted())
+    const client = createEmail({ driver: posthog({ apiKey: "phs_test", fetch: fetchFake }) })
+
+    const [error] = await client.send({ ...message, cc: "alan@example.com", to: ["ada@example.com", "grace@example.com"] })
+
+    expect(error?.code).toBe("EMAIL_OPERATION_UNSUPPORTED")
+    expect(fetchFake).not.toHaveBeenCalled()
+  })
+
   it("rejects an idempotency key with a delay, and more than one `to` recipient", async () => {
     const fetchFake = vi.fn(async () => accepted())
     const driver = posthog({ apiKey: "phs_test", fetch: fetchFake })
@@ -232,7 +253,8 @@ describe("PostHog Email driver", () => {
     [{ idempotencyKey: "order 42" }, "visible ASCII"],
     [{ idempotencyKey: " order-42 " }, "visible ASCII"],
     [{ delay: "8d" }, "7 days"],
-    [{ cc: "grace@example.com" }, "without `cc` or `bcc`"],
+    [{ cc: Array.from({ length: 11 }, (_, index) => `cc-${index}@example.com`) }, "10 addresses"],
+    [{ to: ["ada@example.com", "grace@example.com"], bcc: "audit@example.com" }, "one `to` recipient"],
   ] as const)("rejects %o before it sends", async (fields, problem) => {
     const fetchFake = vi.fn(async () => accepted())
 

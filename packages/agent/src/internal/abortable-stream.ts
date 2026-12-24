@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 function abortSignalError(signal: AbortSignal, fallbackMessage: string): unknown {
   return signal.reason ?? agentDiagnostics.AGENT_R0451({ message: fallbackMessage })
 }
