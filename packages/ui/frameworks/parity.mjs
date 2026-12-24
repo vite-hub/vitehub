@@ -15,6 +15,7 @@ const modes = ["client", "ssr"]
 const fields = ["tree", "accessibility", "focus", "styles", "forms"]
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
+const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const ported = generate()
@@ -51,7 +52,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: { "@vite-hub/ui/motion": `${root}../src/motion.ts` }, dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -66,7 +67,7 @@ const base = server.resolvedUrls.local[0]
 
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
-  return existsSync(file) ? (await import(file)).default : tabs
+  return existsSync(file) ? await import(file) : { default: tabs }
 }
 
 async function settle(page) {
@@ -112,6 +113,10 @@ function readPage() {
         if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
       } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
         lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
+        if (child.shadowRoot) {
+          lines.push(`${"  ".repeat(depth + 1)}#shadow-root`)
+          walk(child.shadowRoot, depth + 2)
+        }
         if (child.localName !== "svg" && child.localName !== "textarea") walk(child, depth + 1)
       }
     }
@@ -154,9 +159,11 @@ async function run(framework, example, mode) {
     }
     return { step, ...reading }
   }
+  const script = await stepsOf(example)
+  await script.ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const steps = [await record("load")]
   const hydration = [...logs]
-  for (const { name, run: act } of await stepsOf(example)) {
+  for (const { name, run: act } of script.default) {
     await act(page)
     steps.push(await record(name))
   }
@@ -181,6 +188,11 @@ function differences(expected, actual) {
 
 const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
 const used = new Set()
+const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
+  const entry = allowed.find(item => item.field === "logs" && item.example === example && item.framework === framework && log.includes(item.match))
+  if (entry) used.add(entry)
+  return !entry
+})
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
 for (const example of examples) {
@@ -190,12 +202,13 @@ for (const example of examples) {
       const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode)))
       const failures = []
       try {
-        if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
+        if (mode === "ssr") assert.deepEqual(unexpectedLogs(reference, example, expected.logs), [], `${reference} logged during hydration`)
         if (expected.errors.length) failures.push(`${reference} logged an error after load:\n  ${expected.errors.join("\n  ")}`)
         for (const [position, framework] of frameworks.entries()) {
           const actual = actuals[position]
           if (actual.errors.length) failures.push(`${framework} logged an error after load:\n  ${actual.errors.join("\n  ")}`)
-          if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
+          const logs = mode === "ssr" ? unexpectedLogs(framework, example, actual.logs) : []
+          if (logs.length) failures.push(`${framework} logged during hydration:\n  ${logs.join("\n  ")}`)
           const entries = field => allowed.filter(item => (!item.example || item.example === example) && item.framework === framework && item.field === field)
           const moved = (step, field, line, wanted) => {
             if (wanted === undefined || line === wanted) return line
@@ -204,18 +217,29 @@ for (const example of examples) {
             used.add(entry)
             return wanted
           }
+          const accepted = (field, step, match) => {
+            const entry = entries(field).find(item => (!item.step || item.step === step) && item.match === match)
+            if (entry) used.add(entry)
+            return entry
+          }
           const normalized = actual.steps.map((step, index) => ({
             ...step,
             accessibility: step.accessibility.map((line, row) => moved(step.step, "accessibility", line, expected.steps[index].accessibility[row])),
             focus: moved(step.step, "focus", step.focus, expected.steps[index].focus),
+            styles: Object.fromEntries(Object.entries(step.styles).map(([part, values]) => {
+              const base = expected.steps[index]?.styles[part]
+              if (!base) return [part, values]
+              return [part, Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value !== base[name] && accepted("styles", step.step, name) ? base[name] : value]))]
+            })),
             tree: step.tree.map((line, row) => {
-              if (!line.trimStart().startsWith("<svg ")) return moved(step.step, "tree", line, expected.steps[index].tree[row])
-              return line.replace(/ class="([^"]*)"/, (_, value) => {
-                const classes = value.split(" ").filter(token => {
-                  const entry = entries("tree").find(item => (!item.step || item.step === step.step) && item.match === token)
-                  if (entry) used.add(entry)
-                  return !entry
-                })
+              const base = expected.steps[index]?.tree[row]?.match(/ style="([^"]*)"/)?.[1].split("; ") ?? []
+              const styled = line.replace(/ style="([^"]*)"/, (_, value) => {
+                const declarations = value.split("; ").filter(declaration => base.includes(declaration) || !accepted("tree", step.step, declaration.split(": ")[0]))
+                return declarations.length ? ` style="${declarations.join("; ")}"` : ""
+              })
+              if (!styled.trimStart().startsWith("<svg ")) return moved(step.step, "tree", styled, expected.steps[index].tree[row])
+              return styled.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => !accepted("tree", step.step, token))
                 return classes.length ? ` class="${classes.join(" ")}"` : ""
               })
             }),
