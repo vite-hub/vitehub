@@ -1,5 +1,6 @@
 import { parseDuration, toResultError } from "@vite-hub/runtime"
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { installedAnalyticsKey } from "@vite-hub/internal/runtime/primitive-analytics"
 
 import { fillSteps, steps } from "./aggregate.ts"
 import { analyticsErrors } from "./errors.ts"
@@ -12,7 +13,6 @@ import type { Result } from "@vite-hub/runtime"
 
 export type * from "./types.ts"
 
-const installedKey = Symbol.for("vitehub.analytics.installed")
 const metrics = ["events", "visitors", "sessions", "users"]
 const intervals = ["hour", "day", "week", "month"]
 const propertyKey = /^[\w.$-]{1,64}$/
@@ -162,13 +162,13 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
 
 /** Puts the Analytics of the app in place. The generated Nitro plugin calls it. */
 export function installAnalytics(instance: AnalyticsInstance): void {
-  Reflect.set(globalThis, installedKey, instance)
+  Reflect.set(globalThis, installedAnalyticsKey, instance)
 }
 
 /** The Analytics that the generated Nitro plugin put in place. */
 export function installedAnalytics(): AnalyticsInstance | undefined {
   // SAFETY: Only installAnalytics() writes this process slot.
-  return Reflect.get(globalThis, installedKey) as AnalyticsInstance | undefined
+  return Reflect.get(globalThis, installedAnalyticsKey) as AnalyticsInstance | undefined
 }
 
 function withInstalled<T>(call: (instance: AnalyticsInstance) => Promise<Result<T, AnalyticsErrorCode>>): Promise<Result<T, AnalyticsErrorCode>> {
