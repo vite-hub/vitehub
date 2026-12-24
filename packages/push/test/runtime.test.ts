@@ -12,16 +12,18 @@ import { subscription } from "./browser.ts"
 const app = {}
 let client: ReturnType<typeof createClient>
 let user: string | undefined
+let session: string
 
 beforeEach(async () => {
   user = "ada"
+  session = "s1"
   client = createClient({ url: ":memory:" })
   await client.executeMultiple(pushTables.join(";\n"))
   installAppPush(app, { database: () => drizzle({ client }), seal: async (_, value) => `sealed:${String(value)}`, unseal: async (_, value) => [undefined, value.slice(7)] })
 })
 afterEach(() => client.close())
 
-const handler = createPushHandler({ session: async () => user ? { user, session: "s1" } : null })
+const handler = createPushHandler({ session: async () => user ? { user, session } : null })
 
 function call(method: string, path: string, body?: unknown, headers: Record<string, string> = { origin: "https://example.com" }) {
   return handler.fetch(new Request(`https://example.com/app/_vitehub/push/${path}`, { method, headers, ...body ? { body: JSON.stringify(body) } : {} }))
@@ -39,6 +41,15 @@ it("saves, finds and removes the browser of the signed-in user", async () => {
   expect(await (await call("POST", "status", { endpoint: phone.endpoint })).json()).toEqual({ saved: true })
   await call("DELETE", "subscription", { endpoint: phone.endpoint })
   expect(await (await call("POST", "status", { endpoint: phone.endpoint })).json()).toEqual({ saved: false })
+})
+
+it("asks the browser to subscribe again after a new sign-in", async () => {
+  const { endpoint, keys } = subscription("laptop")
+  await call("POST", "subscription", { endpoint, keys })
+  session = "s2"
+  expect(await (await call("POST", "status", { endpoint })).json()).toEqual({ saved: false })
+  await call("POST", "subscription", { endpoint, keys })
+  expect(await (await call("POST", "status", { endpoint })).json()).toEqual({ saved: true })
 })
 
 it("refuses signed-out users, other sites and bodies that are not a subscription", async () => {

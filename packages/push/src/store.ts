@@ -1,4 +1,4 @@
-import { and, eq, inArray, is } from "drizzle-orm"
+import { and, eq, is, isNull, or } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
 import { pushKeys, pushKeysPostgres, pushSubscriptions, pushSubscriptionsPostgres } from "./database.ts"
@@ -17,11 +17,6 @@ export type StoredSubscription = typeof pushSubscriptions.$inferSelect
 export type StoredKeys = Omit<typeof pushKeys.$inferSelect, "id">
 
 const keyId = "vapid"
-const maxParameters = 90
-
-function chunks<T>(values: readonly T[]): T[][] {
-  return Array.from({ length: Math.ceil(values.length / maxParameters) }, (_, index) => values.slice(index * maxParameters, (index + 1) * maxParameters))
-}
 
 export function isMissingPushTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
@@ -40,23 +35,25 @@ export function createPushStore(connect: () => PushDatabase) {
   // SAFETY: The Database of a dialect runs the builder calls of the table of the same dialect.
   const db = () => connect() as PushSqliteDatabase
 
-  const matching = (target: PushTarget) => "user" in target
-    ? [eq(subscriptions().user, target.user)]
-    : chunks([target.device].flat()).map(devices => inArray(subscriptions().device, devices))
+  const matching = ({ device, user }: PushTarget) => and(
+    eq(subscriptions().user, user),
+    device === undefined ? undefined : eq(subscriptions().device, device),
+  )
 
   return {
     async find(target: PushTarget): Promise<StoredSubscription[]> {
-      return (await Promise.all(matching(target).map(where => db().select().from(subscriptions()).where(where)))).flat()
+      return await db().select().from(subscriptions()).where(matching(target))
     },
-    async has(endpoint: string, user: string): Promise<boolean> {
+    async has(endpoint: string, user: string, session: string): Promise<boolean> {
       const table = subscriptions()
-      return (await db().select({ endpoint: table.endpoint }).from(table).where(and(eq(table.endpoint, endpoint), eq(table.user, user)))).length > 0
+      const ownSession = or(isNull(table.session), eq(table.session, session))
+      return (await db().select({ endpoint: table.endpoint }).from(table).where(and(eq(table.endpoint, endpoint), eq(table.user, user), ownSession))).length > 0
     },
     async save({ endpoint, ...values }: StoredSubscription): Promise<void> {
       await db().insert(subscriptions()).values({ endpoint, ...values }).onConflictDoUpdate({ target: subscriptions().endpoint, set: values })
     },
     async remove(target: PushTarget): Promise<void> {
-      await Promise.all(matching(target).map(where => db().delete(subscriptions()).where(where)))
+      await db().delete(subscriptions()).where(matching(target))
     },
     async removeEndpoint(endpoint: string, user: string): Promise<void> {
       await db().delete(subscriptions()).where(and(eq(subscriptions().endpoint, endpoint), eq(subscriptions().user, user)))

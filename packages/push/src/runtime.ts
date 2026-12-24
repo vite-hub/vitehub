@@ -76,7 +76,7 @@ async function write(request: Request, push: PushInstance, { session, user }: { 
   const subscription = parseSubscription(await readBoundedText(request, maxBytes))
   if (!subscription) return reply(400)
   if (request.method === "DELETE") return answer(await push.removeEndpoint(subscription.endpoint, user))
-  if (new URL(request.url).pathname.endsWith("/status")) return answer(await push.has(subscription.endpoint, user), saved => ({ saved }))
+  if (new URL(request.url).pathname.endsWith("/status")) return answer(await push.has(subscription.endpoint, user, session), saved => ({ saved }))
   return answer(await push.save(subscription, { user, session }))
 }
 

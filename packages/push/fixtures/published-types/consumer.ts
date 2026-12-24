@@ -14,7 +14,7 @@ export async function notify(): Promise<PushReport> {
   return report
 }
 export const status: Promise<PushStatus> = client.status()
-await push.send({ to: { device: ["phone", "laptop"] }, data: { build: 42 } })
+await push.send({ to: { user: "ada", device: "phone" }, data: { build: 42 } })
 
 // @ts-expect-error a message needs a recipient.
 await push.send({ title: "Hello" })

@@ -2,8 +2,11 @@ import type { Duration, Result } from "@vite-hub/runtime"
 
 export type PushErrorCode = "PUSH_KEYS_UNREADABLE" | "PUSH_MESSAGE_INVALID" | "PUSH_NOT_INSTALLED" | "PUSH_OPERATION_FAILED" | "PUSH_SUBSCRIPTION_INVALID" | "PUSH_TABLES_MISSING"
 
-/** Every browser and app of a user, or the native apps with these ids. */
-export type PushTarget = { user: string } | { device: string | readonly string[] }
+/** Every browser and app of a user, or the one native app of that user with this id. */
+export interface PushTarget {
+  user: string
+  device?: string
+}
 
 /** What `subscription.toJSON()` returns in a browser. A native app builds the same object. */
 export interface PushSubscriptionInput {
@@ -15,7 +18,7 @@ export interface PushOwner {
   user: string
   /** The id of the Auth session. The subscription gets nothing after the session ends. */
   session?: string
-  /** Your own id for a native app, which `send({ to: { device } })` finds. */
+  /** Your own id for a native app, which `send({ to: { user, device } })` finds. */
   device?: string
 }
 
@@ -56,7 +59,7 @@ export interface Push {
   send: (message: PushMessage, options?: PushSendOptions) => Promise<Result<PushReport, PushErrorCode>>
   /** Saves the subscription of a native app. The browser client saves its own. */
   save: (subscription: PushSubscriptionInput, owner: PushOwner) => Promise<Result<void, PushErrorCode>>
-  /** Deletes the subscriptions of a user or of native apps. */
+  /** Deletes the subscriptions of a user, or of one native app of the user. */
   remove: (target: PushTarget) => Promise<Result<void, PushErrorCode>>
   /** The VAPID public key that a native app subscribes with. */
   publicKey: () => Promise<Result<string, PushErrorCode>>

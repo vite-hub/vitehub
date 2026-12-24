@@ -37,7 +37,7 @@ export interface CreatePushOptions {
 
 /** `Push` and what only the browser route calls. */
 export interface PushInstance extends Push {
-  has: (endpoint: string, user: string) => Promise<Result<boolean, PushErrorCode>>
+  has: (endpoint: string, user: string, session: string) => Promise<Result<boolean, PushErrorCode>>
   removeEndpoint: (endpoint: string, user: string) => Promise<Result<void, PushErrorCode>>
 }
 
@@ -106,7 +106,7 @@ export function createPush({ database, seal, sessions, subject, unseal }: Create
       await store.save({ ...subscription, user, session: session ?? null, device: device ?? null, createdAt: Date.now() })
     }),
     remove: target => run("remove the subscriptions", () => store.remove(target)),
-    has: (endpoint, user) => run("read the subscription", () => store.has(endpoint, user)),
+    has: (endpoint, user, session) => run("read the subscription", () => store.has(endpoint, user, session)),
     removeEndpoint: (endpoint, user) => run("remove the subscription", () => store.removeEndpoint(endpoint, user)),
     send: (message, { event } = {}) => run("send the message", async () => {
       const { payload, ttlSeconds } = encodeMessage(message)

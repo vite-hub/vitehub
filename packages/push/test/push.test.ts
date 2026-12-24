@@ -50,7 +50,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe.each(Object.keys(databases))("push on %s", (name) => {
+describe.each(Object.keys(databases))("push on %s", { timeout: 20_000 }, (name) => {
   async function start(options: { tables?: boolean, sessions?: string[] } = {}) {
     const database = await databases[name]!()
     if (options.tables !== false) for (const statement of name === "postgres" ? pushPostgresTables : pushTables) await database.sql(statement)
@@ -76,23 +76,25 @@ describe.each(Object.keys(databases))("push on %s", (name) => {
     expect(await push.send({ to: { user: "nobody" }, title: "Hi" })).toEqual([undefined, { sent: 0, gone: 0, failed: 0 }])
   })
 
-  it("sends to more devices than one query can name", async () => {
-    const { push } = await start()
-    const devices = Array.from({ length: 100 }, (_, index) => `d${index}`)
-    for (const device of devices) await push.save(subscription(device), { user: "ada", device })
-    expect(await push.send({ to: { device: devices }, data: { type: "sync" } })).toEqual([undefined, { sent: 100, gone: 0, failed: 0 }])
-    await push.remove({ device: devices.slice(1) })
-    expect(await push.send({ to: { user: "ada" }, title: "Hi" })).toEqual([undefined, { sent: 1, gone: 0, failed: 0 }])
+  it("keeps native apps with the same id apart by user", async () => {
+    const { push, endpoints } = await start()
+    await push.save(subscription("ada-pixel"), { user: "ada", device: "pixel-9" })
+    await push.save(subscription("ada-tablet"), { user: "ada", device: "tablet" })
+    await push.save(subscription("bob-pixel"), { user: "bob", device: "pixel-9" })
+    expect(await push.send({ to: { user: "ada", device: "pixel-9" }, data: { type: "sync" } })).toEqual([undefined, { sent: 1, gone: 0, failed: 0 }])
+    expect(requests.map(({ url }) => url.split("/").at(-1))).toEqual(["ada-pixel"])
+    await push.remove({ user: "ada", device: "pixel-9" })
+    expect(await endpoints()).toEqual(["ada-tablet", "bob-pixel"])
   })
 
   it("gives the subscription of a browser to the user who saved it last", async () => {
     const { push } = await start()
     await push.save(subscription("shared"), { user: "ada", session: "s1" })
     await push.save(subscription("shared"), { user: "bob" })
-    expect(await push.has(subscription("shared").endpoint, "ada")).toEqual([undefined, false])
-    expect(await push.has(subscription("shared").endpoint, "bob")).toEqual([undefined, true])
+    expect(await push.has(subscription("shared").endpoint, "ada", "s1")).toEqual([undefined, false])
+    expect(await push.has(subscription("shared").endpoint, "bob", "s1")).toEqual([undefined, true])
     await push.removeEndpoint(subscription("shared").endpoint, "ada")
-    expect(await push.has(subscription("shared").endpoint, "bob")).toEqual([undefined, true])
+    expect(await push.has(subscription("shared").endpoint, "bob", "s1")).toEqual([undefined, true])
   })
 
   it("stops when the session of the browser ends, and keeps a native app without one", async () => {

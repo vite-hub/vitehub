@@ -27,7 +27,7 @@ console.log(report) // { sent: 2, gone: 0, failed: 0 }
 
 | Field | Use |
 | --- | --- |
-| `to` | `{ user }` for every device of a user, or `{ device }` for one or more native apps |
+| `to` | `{ user }` for every device of a user, or `{ user, device }` for one native app |
 | `title` | The first line. A browser shows nothing without it |
 | `body` | The text below it |
 | `url` | The page that a click opens. The default is the start page |
@@ -71,7 +71,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 - `push.publicKey()` returns the key that the app subscribes with.
-- `device` is your own id. `push.send({ to: { device: 'pixel-9' }, … })` finds it.
+- `device` is your own id for the app. `push.send({ to: { user: 'user_1', device: 'pixel-9' }, … })` finds it. Two users can have the same id.
 - Pass `session` to stop the notifications when that Auth session ends.
 - The app gets one flat JSON object: your `data` fields beside `title`, `body`, `url`, and `tag`.
 
@@ -80,7 +80,7 @@ export default defineEventHandler(async (event) => {
 ```ts [server/utils/forget.ts]
 import { push } from 'vite-hub/push'
 
-await push.remove({ device: 'pixel-9' })
+await push.remove({ user: 'user_1', device: 'pixel-9' })
 await push.remove({ user: 'user_1' })
 ```
 

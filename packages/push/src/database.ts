@@ -18,7 +18,6 @@ export const pushSubscriptions = sqliteTable("vitehub_push_subscriptions", {
   auth: text("auth").notNull(),
   createdAt: integer("created_at").notNull(),
 }, table => [
-  index("vitehub_push_subscriptions_device").on(table.device),
   index("vitehub_push_subscriptions_user").on(table.user),
 ])
 
@@ -39,7 +38,6 @@ export const pushSubscriptionsPostgres = pgTable("vitehub_push_subscriptions", {
   auth: pgText("auth").notNull(),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 }, table => [
-  pgIndex("vitehub_push_subscriptions_device").on(table.device),
   pgIndex("vitehub_push_subscriptions_user").on(table.user),
 ])
 
@@ -53,7 +51,6 @@ function statements(time: "bigint" | "integer"): readonly string[] {
   return [
     "CREATE TABLE IF NOT EXISTS \"vitehub_push_keys\" (\"id\" text PRIMARY KEY NOT NULL, \"public_key\" text NOT NULL, \"private_key\" text NOT NULL)",
     `CREATE TABLE IF NOT EXISTS "vitehub_push_subscriptions" ("endpoint" text PRIMARY KEY NOT NULL, "user_id" text NOT NULL, "session_id" text, "device" text, "p256dh" text NOT NULL, "auth" text NOT NULL, "created_at" ${time} NOT NULL)`,
-    "CREATE INDEX IF NOT EXISTS \"vitehub_push_subscriptions_device\" ON \"vitehub_push_subscriptions\" (\"device\")",
     "CREATE INDEX IF NOT EXISTS \"vitehub_push_subscriptions_user\" ON \"vitehub_push_subscriptions\" (\"user_id\")",
   ]
 }
