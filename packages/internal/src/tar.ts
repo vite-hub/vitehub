@@ -61,9 +61,8 @@ export function tar(entries: readonly TarEntry[]): Uint8Array<ArrayBuffer> {
   return archive
 }
 
-/** One file or directory of an archive that {@link readTarGzip} read. */
+/** One regular file of an archive that {@link readTarGzip} read. */
 export interface TarFile {
-  directory?: true
   path: string
   bytes: Uint8Array<ArrayBuffer>
   mode: number
@@ -71,23 +70,18 @@ export interface TarFile {
 
 /**
  * The regular files of a `.tar.gz`, in archive order, with web APIs only. GNU and PAX paths override the ustar path.
- * The caller checks each path. Links are skipped. Directory entries are optional.
+ * The caller checks each path. Directories and links are skipped.
  */
-export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirectories = false): Promise<TarFile[]> {
+export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<TarFile[]> {
   const bytes = new Uint8Array(await new Response(new Response(archive).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
   const decoder = new TextDecoder()
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
   let longPath: string | undefined
-  for (let offset = 0; offset < bytes.length;) {
-    if (offset + blockSize > bytes.length) {
-      if (bytes.subarray(offset).some(byte => byte !== 0)) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry header" })
-      break
-    }
-    if (bytes[offset] === 0) break
+  for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
     const field = text(offset + 124, 12).trim()
     const size = Number.parseInt(field, 8)
-    if (!/^[0-7]+$/.test(field) || Math.ceil(size / blockSize) * blockSize > bytes.length - offset - blockSize) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })
+    if (!/^[0-7]+$/.test(field) || size > bytes.length - offset - blockSize) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })
     const type = text(offset + 156, 1)
     const start = offset + blockSize
     const end = start + size
@@ -104,9 +98,8 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
         record = next
       }
     }
-    else if (type === "" || type === "0" || (includeDirectories && type === "5")) {
+    else if (type === "" || type === "0") {
       files.push({
-        ...(type === "5" ? { directory: true as const } : {}),
         bytes: bytes.slice(start, end),
         mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8),
         path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
@@ -121,10 +114,9 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
 /** Strip leading ./ segments and one safe wrapper shared by all files. */
 export function unwrapTarFiles(files: readonly TarFile[]): TarFile[] {
   const entries = files.map(entry => ({ ...entry, path: entry.path.replace(/^(?:\.\/)+/, "") }))
-  const regular = entries.filter(entry => !entry.directory)
-  const [first] = regular[0]?.path.split("/") ?? []
-  if (!first || !isSafeRelativePath(first) || !regular.every(entry => entry.path.startsWith(`${first}/`))) return entries
-  return entries.map(entry => entry.path.startsWith(`${first}/`) ? { ...entry, path: entry.path.slice(first.length + 1) } : entry)
+  const [first] = entries[0]?.path.split("/") ?? []
+  if (!first || !isSafeRelativePath(first) || !entries.every(entry => entry.path.startsWith(`${first}/`))) return entries
+  return entries.map(entry => ({ ...entry, path: entry.path.slice(first.length + 1) }))
 }
 
 /** The entries as a `.tar.gz`, with web APIs only. The gzip encoder can vary across runtimes. */

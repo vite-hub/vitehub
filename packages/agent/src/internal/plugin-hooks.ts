@@ -25,7 +25,7 @@ import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/i
 export interface PluginHooks {
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
   run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal) => Promise<PluginHookEventRun<TEvent> | undefined>
-  report: (plugin: string, report: PluginReport) => void
+  report: (plugin: string, report: PluginReport) => Promise<void>
   close: () => Promise<void>
 }
 
@@ -119,7 +119,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       }
       if (continuations === maxContinuations) {
         for (const handler of stopped.handlers) {
-          if (handler.outcome.kind === "output") hooks.report(handler.plugin, { code: "hooks.continuation-limit", message: `The Stop hook asked for more than ${maxContinuations} continuations in a row. The Agent stopped.`, path: ["hooks", "Stop"] })
+          if (handler.outcome.kind === "output") await hooks.report(handler.plugin, { code: "hooks.continuation-limit", message: `The Stop hook asked for more than ${maxContinuations} continuations in a row. The Agent stopped.`, path: ["hooks", "Stop"] })
         }
         return
       }

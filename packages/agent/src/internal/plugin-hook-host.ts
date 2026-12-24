@@ -10,11 +10,14 @@ import type { PluginHooks } from "./plugin-hooks.ts"
 import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks | undefined {
+export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: PluginHooks["report"]): PluginHooks | undefined {
   const byKey = new Map(plugins.filter(plugin => plugin.hooks).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
   let host: ReturnType<typeof openPluginHostSession> | undefined
-  const report = (plugin: string, entry: PluginReport) => byKey.get(plugin)?.reports.push(entry)
+  const report = async (plugin: string, entry: PluginReport) => {
+    byKey.get(plugin)?.reports.push(entry)
+    await publish(plugin, entry).catch(error => console.warn("[vitehub] Could not update plugin inspection.", error))
+  }
   return {
     async run(event, fields, signal) {
       const targets = [...byKey.values()].flatMap((plugin) => {
@@ -34,14 +37,14 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks
           signal,
         })
         for (const handler of run.handlers) {
-          if (handler.outcome.kind === "failed" || handler.outcome.kind === "skipped") for (const entry of handler.outcome.reports) report(handler.plugin, entry)
+          if (handler.outcome.kind === "failed" || handler.outcome.kind === "skipped") for (const entry of handler.outcome.reports) await report(handler.plugin, entry)
         }
         return run
       }
       catch (error) {
         host = undefined
         const message = `The ${event} hook handlers could not run: ${error instanceof Error ? error.message : String(error)}`
-        for (const { plugin } of targets) report(plugin.key, { code: "hooks.invocation-failed", message, path: ["hooks", event] })
+        for (const { plugin } of targets) await report(plugin.key, { code: "hooks.invocation-failed", message, path: ["hooks", event] })
       }
     },
     report,
