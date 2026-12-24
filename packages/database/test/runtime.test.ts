@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineRelations, eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { getActiveCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { build } from "esbuild"
 
 import { defaultDatabaseNotConfiguredError } from "../src/runtime/agent.ts"
@@ -57,48 +57,60 @@ function createFakeD1Binding() {
   }
 }
 
-async function createHostedAnalyticsDb(http: true | { authToken: string, url: string } = true) {
+function createD1JsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, status })
+}
+
+function createD1Response(...rows: unknown[][][]) {
+  return createD1JsonResponse({ result: rows.map(resultRows => ({ results: { rows: resultRows }, success: true })), success: true })
+}
+
+function stubCloudflareEnv(accountId = "account-id", apiToken = "api-token") {
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", accountId)
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", apiToken)
+}
+
+function stubD1Fetch(...rows: unknown[][][]) {
+  const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response(...rows))
+  vi.stubGlobal("fetch", fetchMock)
+  return fetchMock
+}
+
+async function createHostedDb(overrides: Record<string, unknown>, schema: Parameters<typeof defineRelations>[0] = defaultSchema) {
   const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
-  const db = createHostedDrizzleDb({
-    cloudflare: {
-      binding: "DB_ANALYTICS",
-      databaseId: "analytics-d1-id",
-      http,
-      migrationsDir: "server/databases/analytics/migrations",
-    },
-    dialect: "sqlite",
-    generatedSchemaFile: ".vitehub/database/schema/analytics.ts",
-    migrationsDir: "server/databases/analytics/migrations",
-    mode: "named",
+  const name = (overrides.name as string | undefined) ?? "default"
+  const mode = (overrides.mode as "default" | "named" | undefined) ?? (name === "default" ? "default" : "named")
+  const migrationsDir = (overrides.migrationsDir as string | undefined) ?? (name === "default" ? "src/database/migrations" : `server/databases/${name}/migrations`)
+  return {
+    db: createHostedDrizzleDb({
+      dialect: "sqlite",
+      generatedSchemaFile: `.vitehub/database/schema/${name}.ts`,
+      migrationsDir,
+      mode,
+      name,
+      orm: "drizzle",
+      ...overrides,
+    } as Parameters<typeof createHostedDrizzleDb>[0], defineRelations(schema)),
+  }
+}
+
+async function createHostedAnalyticsDb(http: true | { authToken: string, url: string } = true) {
+  return await createHostedDb({
+    cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", http, migrationsDir: "server/databases/analytics/migrations" },
     name: "analytics",
-    orm: "drizzle",
-  }, defineRelations(analyticsSchema))
-  return { db }
+  }, analyticsSchema)
 }
 
 async function createLocalAnalyticsDb(http: true | { authToken: string, url: string } = true) {
   const { createDefinitionRuntime } = await import("../src/runtime/definition-local.ts")
-  const db = createDefinitionRuntime({
-    cloudflare: {
-      binding: "DB_ANALYTICS",
-      databaseId: "analytics-d1-id",
-      http,
-    },
-    name: "analytics",
-    relations: defineRelations(analyticsSchema),
-    schema: analyticsSchema,
-  })
-  return { db }
-}
-
-function createD1Response(...rows: unknown[][][]) {
-  return new Response(JSON.stringify({
-    result: rows.map(resultRows => ({ results: { rows: resultRows }, success: true })),
-    success: true,
-  }), {
-    headers: { "Content-Type": "application/json" },
-    status: 200,
-  })
+  return {
+    db: createDefinitionRuntime({
+      cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", http },
+      name: "analytics",
+      relations: defineRelations(analyticsSchema),
+      schema: analyticsSchema,
+    }),
+  }
 }
 
 function expectD1HttpRequest(
@@ -321,38 +333,20 @@ describe("drizzle runtime", () => {
     runtimeDatabaseEntriesFactory = () => ({
       analytics: {
         config: {
-          cloudflare: {
-            binding: "DB_ANALYTICS",
-            databaseId: "analytics-d1-id",
-            http: {
-              authToken: "proxy-token",
-              url: "https://d1.example.com/raw",
-            },
-            migrationsDir: "src/database/analytics/migrations",
-          },
-          dialect: "sqlite",
-          generatedSchemaFile: ".vitehub/database/schema/analytics.ts",
-          migrationsDir: "src/database/analytics/migrations",
-          mode: "named",
-          name: "analytics",
-          orm: "drizzle",
+          cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", http: { authToken: "proxy-token", url: "https://d1.example.com/raw" }, migrationsDir: "src/database/analytics/migrations" },
+          dialect: "sqlite", generatedSchemaFile: ".vitehub/database/schema/analytics.ts", migrationsDir: "src/database/analytics/migrations", mode: "named", name: "analytics", orm: "drizzle",
         },
         schema: analyticsSchema,
       },
     })
     vi.resetModules()
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "page-view"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    const fetchMock = stubD1Fetch([[1, "page-view"]])
 
     const { databases } = (await import("../src/runtime/drizzle-runtime.ts")).getRuntimeDatabases()
     await expect(databases.analytics.db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
 
     expect(fetchMock).toHaveBeenCalledOnce()
-    expectD1HttpRequest(fetchMock.mock.calls[0]!, {
-      authToken: "proxy-token",
-      table: "analytics_events",
-      url: "https://d1.example.com/raw",
-    })
+    expectD1HttpRequest(fetchMock.mock.calls[0]!, { authToken: "proxy-token", table: "analytics_events", url: "https://d1.example.com/raw" })
   })
 
   it("prefers an active Cloudflare D1 binding over the configured fallback URL", async () => {
@@ -414,26 +408,17 @@ describe("database definition runtime", () => {
   })
 
   it("queries configured Cloudflare D1 over HTTP from a local definition", async () => {
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "page-view"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    const fetchMock = stubD1Fetch([[1, "page-view"]])
 
-    const { db } = await createLocalAnalyticsDb({
-      authToken: "proxy-token",
-      url: "https://d1.example.com/raw",
-    })
+    const { db } = await createLocalAnalyticsDb({ authToken: "proxy-token", url: "https://d1.example.com/raw" })
     await expect(db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
 
     expect(fetchMock).toHaveBeenCalledOnce()
-    expectD1HttpRequest(fetchMock.mock.calls[0]!, {
-      authToken: "proxy-token",
-      table: "analytics_events",
-      url: "https://d1.example.com/raw",
-    })
+    expectD1HttpRequest(fetchMock.mock.calls[0]!, { authToken: "proxy-token", table: "analytics_events", url: "https://d1.example.com/raw" })
   })
 
   it("inherits remote D1 settings when a local definition supplies a partial Cloudflare config", async () => {
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "page-view"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    const fetchMock = stubD1Fetch([[1, "page-view"]])
 
     const { createDefinitionRuntime } = await import("../src/runtime/definition-local.ts")
     const db = createDefinitionRuntime({
@@ -442,20 +427,12 @@ describe("database definition runtime", () => {
       relations: defineRelations(analyticsSchema),
       schema: analyticsSchema,
     }, {
-      cloudflare: {
-        binding: "DEFAULT_DB",
-        databaseId: "analytics-d1-id",
-        http: { authToken: "proxy-token", url: "https://d1.example.com/raw" },
-      },
+      cloudflare: { binding: "DEFAULT_DB", databaseId: "analytics-d1-id", http: { authToken: "proxy-token", url: "https://d1.example.com/raw" } },
     })
 
     await expect(db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
     expect(fetchMock).toHaveBeenCalledOnce()
-    expectD1HttpRequest(fetchMock.mock.calls[0]!, {
-      authToken: "proxy-token",
-      table: "analytics_events",
-      url: "https://d1.example.com/raw",
-    })
+    expectD1HttpRequest(fetchMock.mock.calls[0]!, { authToken: "proxy-token", table: "analytics_events", url: "https://d1.example.com/raw" })
   })
 
   it("requires a database id when local D1 HTTP is selected", async () => {
@@ -542,89 +519,37 @@ describe("database definition runtime", () => {
 })
 
 describe("hosted drizzle runtime", () => {
-  it("defers hosted URL validation until the database is used", async () => {
-    const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
-
-    const db = createHostedDrizzleDb({
-      connection: {
-        url: "file:.data/database.sqlite",
-      },
-      dialect: "sqlite",
-      generatedSchemaFile: ".vitehub/database/schema/default.ts",
-      migrationsDir: "src/database/migrations",
-      mode: "default",
-      name: "default",
-      orm: "drizzle",
-    }, defineRelations(defaultSchema))
-
-    expect(() => db.run).toThrow("The database \"default\" has no connection. It needs an active Cloudflare D1 binding, `cloudflare.http` with `cloudflare.databaseId`, or a remote libSQL URL")
-  })
-
-  it("rejects non-libsql remote schemes in hosted mode", async () => {
-    const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
-
-    const db = createHostedDrizzleDb({
-      connection: {
-        url: "postgres://database.example.com/app",
-      },
-      dialect: "sqlite",
-      generatedSchemaFile: ".vitehub/database/schema/default.ts",
-      migrationsDir: "src/database/migrations",
-      mode: "default",
-      name: "default",
-      orm: "drizzle",
-    }, defineRelations(defaultSchema))
-
+  it.each([
+    ["defers hosted URL validation until the database is used", "file:.data/database.sqlite"],
+    ["rejects non-libsql remote schemes in hosted mode", "postgres://database.example.com/app"],
+  ])("%s", async (_label, url) => {
+    const { db } = await createHostedDb({ connection: { url } })
     expect(() => db.run).toThrow("The database \"default\" has no connection. It needs an active Cloudflare D1 binding, `cloudflare.http` with `cloudflare.databaseId`, or a remote libSQL URL")
   })
 
   it("uses the active Cloudflare binding when hosted outputs run on Cloudflare", async () => {
     const binding = createFakeD1Binding()
     setActiveCloudflareEnv({ DB_ANALYTICS: binding })
-
-    const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
-    const db = createHostedDrizzleDb({
-      cloudflare: {
-        binding: "DB_ANALYTICS",
-        databaseId: "analytics-d1-id",
-        http: true,
-        migrationsDir: "src/database/analytics/migrations",
-      },
-      dialect: "sqlite",
-      generatedSchemaFile: ".vitehub/database/schema/analytics.ts",
-      migrationsDir: "src/database/analytics/migrations",
-      mode: "named",
-      name: "analytics",
-      orm: "drizzle",
-    }, defineRelations(analyticsSchema))
+    const { db } = await createHostedAnalyticsDb()
 
     expect((db as { $client?: unknown }).$client).toBe(binding)
   })
 
   it("queries configured Cloudflare D1 over authenticated HTTP", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "page-view"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    stubCloudflareEnv()
+    const fetchMock = stubD1Fetch([[1, "page-view"]])
 
     const { db } = await createHostedAnalyticsDb()
     await expect(db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, request] = fetchMock.mock.calls[0]!
     expect(url).toBe("https://api.cloudflare.com/client/v4/accounts/account-id/d1/database/analytics-d1-id/raw")
-    expect(request).toMatchObject({
-      headers: {
-        Authorization: "Bearer api-token",
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    })
+    expect(request).toMatchObject({ headers: { Authorization: "Bearer api-token", "Content-Type": "application/json" }, method: "POST" })
     expect(JSON.parse(String(request?.body))).toMatchObject({ params: [], sql: expect.stringContaining("analytics_events") })
   })
 
   it("maps all, get, and run results through the D1 raw transport", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
+    stubCloudflareEnv()
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(createD1Response([[1, "page-view"]]))
       .mockResolvedValueOnce(createD1Response([[2, "download"]]))
@@ -640,13 +565,9 @@ describe("hosted drizzle runtime", () => {
 
   it("uses an explicitly configured authenticated D1 proxy", async () => {
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "cloudflare-token-must-not-be-used")
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "page-view"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    const fetchMock = stubD1Fetch([[1, "page-view"]])
 
-    const { db } = await createHostedAnalyticsDb({
-      authToken: "proxy-token",
-      url: "https://d1.example.com/raw",
-    })
+    const { db } = await createHostedAnalyticsDb({ authToken: "proxy-token", url: "https://d1.example.com/raw" })
     await db.select().from(analyticsSchema.analyticsEvents)
 
     const [url, request] = fetchMock.mock.calls[0]!
@@ -658,41 +579,26 @@ describe("hosted drizzle runtime", () => {
   it("preserves a configured libSQL fallback when D1 HTTP is not selected", async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
-    const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
-    const db = createHostedDrizzleDb({
-      cloudflare: {
-        binding: "DB_ANALYTICS",
-        databaseId: "analytics-d1-id",
-        migrationsDir: "server/databases/analytics/migrations",
-      },
+    const { db } = await createHostedDb({
+      cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", migrationsDir: "server/databases/analytics/migrations" },
       connection: { url: "libsql://analytics.example.turso.io" },
-      dialect: "sqlite",
-      generatedSchemaFile: ".vitehub/database/schema/analytics.ts",
-      migrationsDir: "server/databases/analytics/migrations",
-      mode: "named",
       name: "analytics",
-      orm: "drizzle",
-    }, defineRelations(analyticsSchema))
+    }, analyticsSchema)
 
     expect((db as { $client?: unknown }).$client).toBeDefined()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("sends Drizzle batches through one Cloudflare D1 request", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
-    const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => createD1Response([[1, "first"]], [[2, "second"]]))
-    vi.stubGlobal("fetch", fetchMock)
+    stubCloudflareEnv()
+    const fetchMock = stubD1Fetch([[1, "first"]], [[2, "second"]])
 
     const { db } = await createHostedAnalyticsDb()
     const batchDb = db as unknown as { batch: (queries: unknown[]) => Promise<unknown[]> }
     await expect(batchDb.batch([
       db.select().from(analyticsSchema.analyticsEvents).where(eq(analyticsSchema.analyticsEvents.id, 1)),
       db.select().from(analyticsSchema.analyticsEvents).where(eq(analyticsSchema.analyticsEvents.id, 2)),
-    ])).resolves.toEqual([
-      [{ id: 1, name: "first" }],
-      [{ id: 2, name: "second" }],
-    ])
+    ])).resolves.toEqual([[{ id: 1, name: "first" }], [{ id: 2, name: "second" }]])
     const [, request] = fetchMock.mock.calls[0]!
     expect(JSON.parse(String(request?.body))).toMatchObject({
       batch: [
@@ -703,8 +609,7 @@ describe("hosted drizzle runtime", () => {
   })
 
   it("requires Cloudflare API credentials before D1 HTTP access", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "")
+    stubCloudflareEnv("", "")
     const { db } = await createHostedAnalyticsDb()
     expect(() => db.run).toThrow("The database \"analytics\" uses D1 HTTP and needs the `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` environment variables at runtime.")
   })
@@ -716,41 +621,27 @@ describe("hosted drizzle runtime", () => {
   })
 
   it("rejects malformed and failed D1 responses without exposing credentials", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "secret-api-token")
-    const fetchMock = vi.fn()
+    stubCloudflareEnv("account-id", "secret-api-token")
+    vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response("not json", { status: 502 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        errors: [{ message: "permission denied" }],
-        success: false,
-      }), { headers: { "Content-Type": "application/json" }, status: 403 }))
-    vi.stubGlobal("fetch", fetchMock)
+      .mockResolvedValueOnce(createD1JsonResponse({ errors: [{ message: "permission denied" }], success: false }, 403)))
 
     const { db } = await createHostedAnalyticsDb()
     const malformedError = await db.select().from(analyticsSchema.analyticsEvents).then(() => undefined, error => error)
     const deniedError = await db.select().from(analyticsSchema.analyticsEvents).then(() => undefined, error => error)
-    expect(malformedError).toMatchObject({
-      cause: { message: "Cloudflare D1 request failed with HTTP 502." },
-    })
-    expect(deniedError).toMatchObject({
-      cause: { message: "Cloudflare D1 request failed with HTTP 403: permission denied" },
-    })
+    expect(malformedError).toMatchObject({ cause: { message: "Cloudflare D1 request failed with HTTP 502." } })
+    expect(deniedError).toMatchObject({ cause: { message: "Cloudflare D1 request failed with HTTP 403: permission denied" } })
     expect(JSON.stringify([malformedError, deniedError])).not.toContain("secret-api-token")
   })
 
   it("rejects per-query errors and mismatched D1 batch results", async () => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        result: [
-          { results: { rows: [[1, "first"]] }, success: true },
-          { errors: [{ message: "second query failed" }], success: false },
-        ],
+    stubCloudflareEnv()
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(createD1JsonResponse({
+        result: [{ results: { rows: [[1, "first"]] }, success: true }, { errors: [{ message: "second query failed" }], success: false }],
         success: true,
-      }), { headers: { "Content-Type": "application/json" }, status: 200 }))
-      .mockResolvedValueOnce(createD1Response([[1, "only-result"]]))
-    vi.stubGlobal("fetch", fetchMock)
+      }))
+      .mockResolvedValueOnce(createD1Response([[1, "only-result"]])))
 
     const { db } = await createHostedAnalyticsDb()
     const batch = () => (db as unknown as { batch: (queries: unknown[]) => Promise<unknown[]> }).batch([
@@ -765,12 +656,8 @@ describe("hosted drizzle runtime", () => {
     { label: "missing results", result: { success: true } },
     { label: "missing rows", result: { success: true, results: {} } },
   ])("accepts successful rowless D1 writes with $label", async ({ result }) => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ result: [result], success: true }), {
-      headers: { "Content-Type": "application/json" },
-      status: 200,
-    })))
+    stubCloudflareEnv()
+    vi.stubGlobal("fetch", vi.fn(async () => createD1JsonResponse({ result: [result], success: true })))
 
     const { db } = await createHostedAnalyticsDb()
     await expect(db.insert(analyticsSchema.analyticsEvents).values({ name: "signup" }).run()).resolves.toEqual({ rows: [] })
@@ -781,12 +668,8 @@ describe("hosted drizzle runtime", () => {
     { expected: { code: "DATABASE_D1_REQUEST_FAILED", message: "Cloudflare D1 query 1 failed with HTTP 200." }, label: "missing rows", result: { success: true, results: {} } },
     { expected: { code: "DATABASE_D1_INVALID_RESPONSE" }, label: "non-array rows", result: { results: { rows: { id: 1 } }, success: true } },
   ])("rejects successful D1 row responses with $label", async ({ expected, result }) => {
-    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id")
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "api-token")
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ result: [result], success: true }), {
-      headers: { "Content-Type": "application/json" },
-      status: 200,
-    })))
+    stubCloudflareEnv()
+    vi.stubGlobal("fetch", vi.fn(async () => createD1JsonResponse({ result: [result], success: true })))
 
     const { db } = await createHostedAnalyticsDb()
     const error = await db.select().from(analyticsSchema.analyticsEvents).then(() => undefined, error => error)

@@ -15,7 +15,7 @@ import type { MarkdownCodeBlockProps } from "./types.ts";
 
 defineOptions({ name: "MarkdownCodeBlock", inheritAttrs: false });
 const { language, filename, numbers, wrap = false, frame } = defineProps<MarkdownCodeBlockProps>();
-const slots = defineSlots<{ default?: () => VNode[] }>();
+defineSlots<{ default?: () => VNode[] }>();
 
 type Child = VNode | string;
 
@@ -93,7 +93,7 @@ function firstLine(children: Child[]): VNode | undefined {
   return undefined;
 }
 
-function Body() {
+function Body(_props: Record<string, never>, { slots }: { slots: { default?: () => VNode[] } }) {
   const nodes = flatten(slots.default?.() ?? []);
   const code = nodes.find((node): node is VNode => typeof node !== "string" && node.type === "code");
   const children = code ? flatten(code.children) : nodes;
@@ -115,6 +115,6 @@ function Body() {
     <CodeBlockActions v-else>
       <CodeBlockCopyButton :value="() => copied" copy-label="Copy code" />
     </CodeBlockActions>
-    <Body />
+    <Body><slot /></Body>
   </CodeBlock>
 </template>

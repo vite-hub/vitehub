@@ -88,7 +88,7 @@ function registerConsoleSection<TOptions>(
   return registered
 }
 
-const { authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, rateLimitVite, sandboxTaskVite, scheduleVite, workflowVite, workspaceVite } = ownerModules
+const { analyticsVite, authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, rateLimitVite, sandboxTaskVite, scheduleVite, workflowVite, workspaceVite } = ownerModules
 
 async function rateLimitInspectionOptions(config?: ResolvedConfig) {
   if (!config) return
@@ -98,6 +98,7 @@ async function rateLimitInspectionOptions(config?: ResolvedConfig) {
 }
 
 const registeredSections: readonly ConsoleRegisteredSection[] = [
+  analyticsVite && registerConsoleSection(analyticsVite.analyticsConsoleSection, () => undefined),
   authConsole && registerConsoleSection(authConsole.authConsoleSection, () => undefined),
   contentVite && registerConsoleSection(contentVite.contentConsoleSection, context => ({
     contentImportBase: context.contentImportBase,

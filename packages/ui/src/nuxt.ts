@@ -2,9 +2,9 @@ import {
   addComponent,
   createResolver,
   defineNuxtModule,
+  normalizeModuleTranspilePath,
   runWithNuxtContext,
 } from "@nuxt/kit";
-import { createRequire } from "node:module";
 import { icons as viteHubIcons } from "@vite-hub/icons";
 import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentParts } from "./component-names.ts";
@@ -26,24 +26,21 @@ declare module "@nuxt/schema" {
   }
 }
 
-type ViteAliasOptions = readonly { find: string | RegExp; replacement: string }[] | { [find: string]: string };
 
 /** The parts of a Nuxt instance that `addViteHubUIRuntime()` uses. */
 export interface ViteHubUIRuntimeNuxt {
   options: {
     build: { transpile: Array<string | RegExp | ((context: never) => unknown)> };
     plugins: Array<string | { src: string }>;
-    vite: { resolve?: { alias?: ViteAliasOptions } };
   };
   hook: (name: "icon:clientBundleIcons", callback: (icons: Set<string>) => void) => unknown;
 }
 
 /**
  * Adds what the styled parts need at runtime in a Nuxt app: the plugin that gives them their icon names, their
- * icons in the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies, and Shiki's WebAssembly as a
- * module the server build can bundle. The plugin imports `#app`, which only Nuxt's bundler resolves, so its runtime
- * directory is transpiled: Node cannot load the plugin from `node_modules` during server rendering. The module calls it,
- * and so does `vite-hub/nuxt` when the app installed this package. It is safe to call twice.
+ * icons in the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies. Only Nuxt can resolve
+ * the plugin’s `#app` import during server rendering, so Nuxt transpiles the runtime directory. Both this module
+ * and `vite-hub/nuxt` can call this function. It is safe to call twice.
  */
 export function addViteHubUIRuntime(nuxt: ViteHubUIRuntimeNuxt): void {
   const resolver = createResolver(import.meta.url);
@@ -54,19 +51,6 @@ export function addViteHubUIRuntime(nuxt: ViteHubUIRuntimeNuxt): void {
   nuxt.hook("icon:clientBundleIcons", (icons) => {
     for (const icon of viteHubUIIcons) icons.add(icon);
   });
-  inlineShikiWasm(nuxt.options.vite);
-}
-
-function inlineShikiWasm(vite: ViteHubUIRuntimeNuxt["options"]["vite"]): void {
-  const shiki = createRequire(import.meta.url).resolve("shiki/package.json");
-  const wasm = createRequire(shiki).resolve("@shikijs/engine-oniguruma/wasm-inlined");
-  const resolve = (vite.resolve ??= {});
-  const alias = resolve.alias ?? [];
-  if (!Array.isArray(alias)) {
-    resolve.alias = { "shiki/wasm": wasm, ...alias };
-    return;
-  }
-  if (!alias.some(({ find }) => find === "shiki/wasm")) resolve.alias = [...alias, { find: "shiki/wasm", replacement: wasm }];
 }
 
 export { viteHubUIIcons };
@@ -108,6 +92,13 @@ const viteHubUINuxtModule: ViteHubUINuxtModule = defineNuxtModule<ViteHubUINuxtO
     nuxt.options.runtimeConfig.public.viteHubUI = options;
     addViteHubUIRuntime(nuxt);
     addViteHubUIComponents(nuxt, prefix);
+    const { transpile } = nuxt.options.build;
+    const index = transpile.length;
+    nuxt.hookOnce("module:done", ({ name, path }) => {
+      if (name !== "@vite-hub/ui" || !path) return;
+      const root = normalizeModuleTranspilePath(resolver.resolve(".."));
+      if (transpile[index] === root) transpile.splice(index, 1);
+    });
   },
 });
 

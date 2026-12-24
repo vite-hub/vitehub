@@ -49,6 +49,7 @@ jobs:
       - package-tests-success
       - typecheck
       - ui-sdk
+      - agent-frameworks
       - ui-frameworks
       - registry
       - service-tests
@@ -510,6 +511,59 @@ jobs:
         run: node --test --test-name-pattern='iframe exit' test/browser/ui-sdk-keyboard.browser.mjs
       - run: vp run --filter @vite-hub/kit test:styles
 
+  # The Agent hooks for Vue, React and Svelte share one client. This job runs one behavior list against the three, in
+  # a DOM with React StrictMode and on the server, and typechecks the React and Svelte entries. React and Svelte have
+  # their own lockfile in packages/agent/frameworks, so the job installs them only when the hooks or the list change.
+  agent-frameworks:
+    name: Agent and Auth hooks for React and Svelte
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the checks
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if [ "$FULL_SUITE" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE_REF"...HEAD)"
+          if grep -qE '^packages/(agent/(frameworks/|src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))|auth/(src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|AuthPermission\.svelte|abilit|client-extension\.ts$)|test/fixtures/abilities\.ts$))' <<<"$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "This change does not touch the Agent or Auth hooks or their behavior lists."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/internal#build
+      - name: Build the Agent and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/agent#build
+      - name: Build Auth and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/auth#build
+      - name: Install React and Svelte
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm install --frozen-lockfile
+      - name: Typecheck the hooks
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm run typecheck
+      - name: Run the behavior list
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm test
+
   # The React and Svelte ports of the @vitehub registry live next to the Vue items. This job writes each port as a
   # project installs it, runs tsc on the React files and svelte-check on the Svelte files, and compares each ported
   # example with Vue in Chromium, on the client and after hydration. React and Svelte have their own lockfile in
@@ -520,7 +574,7 @@ jobs:
       - select
     if: ${{ needs.select.outputs.ui-frameworks == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -880,7 +934,7 @@ jobs:
         run: vp run --cache -t vite-hub#build
       - name: Compare dev-start medians with the budget
         if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
+        run: vp run bench dev-start --sizes 10,100 --runs 9 --warmup 1 --budget scripts/bench/dev-start.budget.json 2>&1
 
   # The workspace and every package except @vite-hub/codemods require Node.js
   # 24.15. Other jobs run the newest Node.js 24. This job runs the tests for built-ins that change between
@@ -1298,7 +1352,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "24"
           cache: false

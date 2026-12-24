@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { loadNuxt } from "nuxt";
@@ -10,14 +10,15 @@ import { viteHubUIIcons } from "../src/icons.ts";
 import { tempDir } from "./support/dom.ts";
 
 describe("ViteHub UI Nuxt module", () => {
-  it("registers icons, styles, narrowed runtime transpile, and per-component auto-imports without Nuxt UI", { timeout: 30_000 }, async () => {
+  it.each([false, true])("registers icons, styles, narrowed runtime transpile, and per-component auto-imports without Nuxt UI (explicit transpile: %s)", { timeout: 30_000 }, async (explicit) => {
     const root = await tempDir("vitehub-ui-nuxt-");
     await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({})\n");
-    const moduleUrl = pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href;
-    const viteHubUI = (await import(moduleUrl)).default as never;
+    const packageRoot = resolve(import.meta.dirname, "..");
+    const viteHubUI = join(import.meta.dirname, "../dist/nuxt.js");
     const nuxt = await loadNuxt({
       cwd: root,
       overrides: {
+        build: { transpile: explicit ? [packageRoot] : [] },
         dev: false,
         devtools: { enabled: false },
         telemetry: false,
@@ -45,15 +46,10 @@ describe("ViteHub UI Nuxt module", () => {
       ),
     ).toBe(true);
     expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui");
+    expect(nuxt.options.build.transpile.filter((entry) => entry === packageRoot)).toHaveLength(explicit ? 1 : 0);
     expect(
       nuxt.options.build.transpile.some((entry) => typeof entry === "string" && entry.endsWith("/dist/runtime")),
     ).toBe(true);
-
-    expect(nuxt.options.vite.resolve?.alias).toEqual(
-      expect.arrayContaining([
-        { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
-      ]),
-    );
 
     const components: Array<{ export?: string; filePath?: string; pascalName?: string }> = [];
     await nuxt.callHook("components:extend", components as never);

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { rollNumber } from "@vite-hub/ui/motion";
-import { type ComponentPublicInstance, createTextVNode, shallowRef, watch } from "vue";
+import { type ComponentPublicInstance, createTextVNode, shallowRef, type VNode, watch } from "vue";
 import { elementOf } from "./element.ts";
 import type { RollNumberProps, RollNumberSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps<RollNumberProps>();
-defineSlots<RollNumberSlots>();
+defineSlots<RollNumberSlots<VNode>>();
 
 const format = (value: number) => props.text ?? (props.format ?? String)(value);
 const seed = format(props.value);

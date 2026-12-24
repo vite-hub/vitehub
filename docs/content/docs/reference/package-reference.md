@@ -24,12 +24,14 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | Package | Owns | Primary imports |
 | --- | --- | --- |
 | `@vite-hub/agent` | Agent Definitions, Invocations, Drivers, Capabilities, Evals, and Triggers | `@vite-hub/agent`, `@vite-hub/agent/capabilities`, `@vite-hub/agent/channels`, `@vite-hub/agent/eval`, `@vite-hub/agent/vite` |
+| `@vite-hub/analytics` | [Analytics](/docs/analytics): page views and app events, kept in Database or KV or sent to Cloudflare, Plausible, PostHog, or Umami, and the queries that read them | `@vite-hub/analytics`, `@vite-hub/analytics/client`, `@vite-hub/analytics/drivers/*`, `@vite-hub/analytics/vite` |
 | `@vite-hub/auth` | Auth Definitions, Better Auth server setup, generated Auth routes | `@vite-hub/auth`, `@vite-hub/auth/server`, `@vite-hub/auth/vite` |
 | `@vite-hub/blob` | Blob Stores, the default Blob Store, Blob Driver Modules, provider storage output | `@vite-hub/blob`, `@vite-hub/blob/vite`, `@vite-hub/blob/drivers/*` |
 | `@vite-hub/browser` | Browser Definitions, per-invocation sessions, controllers, drivers, live handoff, Browser Run output | `@vite-hub/browser`, `@vite-hub/browser/controllers/*`, `@vite-hub/browser/drivers/*`, `@vite-hub/browser/vite` |
 | `@vite-hub/bundle` | [Bundle reports](/docs/bundle) of production builds for Vite with Nitro 3, Nuxt 4.7 with the `nitro` package, and Nuxt 5: client, server, and startup sizes, groups, import chains, and `vitehub bundle` commands | `@vite-hub/bundle`, `@vite-hub/bundle/cli`, `@vite-hub/bundle/vite` |
 | `@vite-hub/choices` | [Choices](/docs/choices): `defineChoices()` turns text into choices from your options, for filters, search facets, and command palettes. Uses a gateway with `ask()`. No Vite or Nitro code. | `@vite-hub/choices`, `@vite-hub/choices/vue` |
 | `@vite-hub/device` | [Device](/docs/device): stored reads in the browser. `useStoredData()` shows the last answer from IndexedDB at once, for the account that `setDeviceAccount()` names, then calls the loader. No server code. | `@vite-hub/device`, `@vite-hub/device/vue` |
+| `@vite-hub/flags` | [Flags](/docs/flags): `defineFlags()` in `server/flags.ts`, `useFlags()` on the server and in Vue, rules and user choices in Database, and the `vitehub flags` commands | `@vite-hub/flags`, `@vite-hub/flags/database`, `@vite-hub/flags/vue` |
 | `@vite-hub/forge` | [Forge](/docs/forge): `useForge()` for GitHub App installation tokens and GitHub, GitLab, and Forgejo clients, the Forge Server Env, and the `forges` building blocks that ViteHub packages use | `@vite-hub/forge` |
 | `@vite-hub/forms` | Forms that visitors send to the site owner: `defineForm()` with spam protection, Standard Schema validation, a submissions table, email, and `submitForm()` on the client | `@vite-hub/forms`, `@vite-hub/forms/client`, `@vite-hub/forms/database`, `@vite-hub/forms/vue` |
 | `@vite-hub/sandbox` | Sandbox Definitions, execution sessions across providers, Sandbox Tasks | `@vite-hub/sandbox`, `@vite-hub/sandbox/ssh`, `@vite-hub/sandbox/task`, `@vite-hub/sandbox/task/vite` |
@@ -51,6 +53,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/markdown-template` | [Markdown templates](/docs/markdown-template) with data bindings, conditions, and fragments | `@vite-hub/markdown-template` |
 | `@vite-hub/mcp` | [MCP server](/docs/mcp) for your app, tool Definitions, Standard Schema validation, and MCP OAuth integration | `@vite-hub/mcp`, `@vite-hub/mcp/vite` |
 | `@vite-hub/presets` | [Agent presets](/docs/presets): ready-made Agents such as Babysitter, the Workspace preset, and the Gmail Labeller | `@vite-hub/presets/babysitter`, `@vite-hub/presets/labeller`, `@vite-hub/presets/workspace` |
+| `@vite-hub/web-push` | [Web Push](/docs/web-push): notifications to the browsers and native apps of a user, with the subscriptions and keys in Database | `@vite-hub/web-push`, `@vite-hub/web-push/client`, `@vite-hub/web-push/vite` |
 | `@vite-hub/queue` | Queue Definitions, dispatch helpers, provider queue output | `@vite-hub/queue`, `@vite-hub/queue/vite` |
 | `@vite-hub/rate-limit` | Rate Limit declarations, runtime decisions, drivers, provider output | `@vite-hub/rate-limit`, `@vite-hub/rate-limit/runtime`, `@vite-hub/rate-limit/drivers/*`, `@vite-hub/rate-limit/vite` |
 | `@vite-hub/realtime` | Realtime documents, server routes, history, Vue bindings | `@vite-hub/realtime`, `@vite-hub/realtime/server`, `@vite-hub/realtime/vue`, `@vite-hub/realtime/vite` |

@@ -1,7 +1,9 @@
 import type { TraceEvent } from "@vite-hub/runtime"
 
 import { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE } from "../invocations.ts"
-import type { AgentInvocationRecord, AgentInvocationStore } from "../invocations.ts"
+import { agentInvocationsStore } from "../internal/invocation-store.ts"
+import { isAgentInvocations } from "../invocations.ts"
+import type { AgentInvocationRecord, AgentInvocations, AgentInvocationStore } from "../invocations.ts"
 import { agentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import type { AgentTelemetryContentOptions } from "../types.ts"
 import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
@@ -10,10 +12,12 @@ import { parseOtlpTraces, type OtlpParseFailure, type OtlpSpan } from "./parse.t
 export interface OtlpIngestOptions {
   /** Content categories to keep from the payload. Everything except metadata is dropped by default. */
   content?: AgentTelemetryContentOptions | boolean
+  /** Spans accepted in one call. At most 512, which is also the default. */
+  maxSpans?: number
 }
 
 export type OtlpIngestResult =
-  | { acceptedSpans: number, ok: true, rejectedSpans: number, runIds: string[] }
+  | { acceptedSpans: number, addedRuns: number, addedSpans: number, ok: true, rejectedSpans: number, runIds: string[] }
   | { code: OtlpParseFailure, message: string, ok: false }
 
 interface SpanEvents {
@@ -43,7 +47,7 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
     ...attributes,
     "agent.invocation.id": runId,
     "agent.run.id": runId,
-    ...(root ? {} : { "step.id": span.spanId }),
+    ...(root ? { "gen_ai.agent.name": otlpAgentName(span) } : { "step.id": span.spanId }),
   }
   const observation = (event: Pick<TraceEvent, "name" | "type">, timestamp: string, identity: string, extra: Record<string, unknown> = {}) => ({
     attributes: { ...common, ...extra, [AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]: `otlp:${span.spanId}:${identity}` },
@@ -61,12 +65,14 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
   ]
 }
 
+/** Writes the spans of an OTLP/JSON payload as runs in a store or in the store of an Agent journal. */
 export async function ingestOtlpTraces(
-  store: AgentInvocationStore,
+  target: AgentInvocationStore | AgentInvocations,
   payload: unknown,
   options: OtlpIngestOptions = {},
 ): Promise<OtlpIngestResult> {
-  const parsed = parseOtlpTraces(payload)
+  const store = isAgentInvocations(target) ? agentInvocationsStore(target) : target
+  const parsed = parseOtlpTraces(payload, options)
   if (!parsed.ok) return parsed
   const traces = new Map<string, Map<string, OtlpSpan>>()
   for (const span of parsed.spans) {
@@ -76,6 +82,8 @@ export async function ingestOtlpTraces(
   }
   const runIds: string[] = []
   let acceptedSpans = 0
+  let addedRuns = 0
+  let addedSpans = 0
   for (const [traceId, spanMap] of traces) {
     const spans = [...spanMap.values()]
     const runId = `otlp_${traceId}`
@@ -97,15 +105,20 @@ export async function ingestOtlpTraces(
       traceId,
       updatedAt,
     }
-    await store.create(record)
+    const creation = await store.create(record)
+    if (creation.created) addedRuns += 1
+    const existing = new Set(creation.record.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]))
     const observations = spans
       .flatMap(span => spanObservations(span, runId, options.content))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
     for (const appendObservation of observations) {
-      await store.update(runId, { appendObservation, timestamp: appendObservation.timestamp })
+      const identity = appendObservation.attributes[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]
+      if (existing.has(identity)) continue
+      const updated = await store.update(runId, { appendObservation, timestamp: appendObservation.timestamp })
+      if (updated && identity.endsWith(":finish")) addedSpans += 1
     }
     runIds.push(runId)
     acceptedSpans += spans.length
   }
-  return { acceptedSpans, ok: true, rejectedSpans: parsed.rejectedSpans, runIds }
+  return { acceptedSpans, addedRuns, addedSpans, ok: true, rejectedSpans: parsed.rejectedSpans, runIds }
 }
