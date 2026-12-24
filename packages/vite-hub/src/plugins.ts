@@ -1398,14 +1398,12 @@ function deploymentPlugins(
             const cacheStorage = resolveCacheStorage(options.cache, plan.host, options.kv ? requireOptionalOwner(ownerModules.kvVite, "kv").kvStorageDriver : undefined)
             nitro = applyCacheStorage(nitro, cacheStorage)
           }
-          const rollupConfig = cloneRecord(nitro.rollupConfig)
-          nitro = { ...nitro, rollupConfig: { ...rollupConfig, external: mergeNitroExternal(rollupConfig.external, "cloudflare:workers") } }
+          if (building) nitro = { ...nitro, rollupConfig: { ...cloneRecord(nitro.rollupConfig), external: mergeNitroExternal(cloneRecord(nitro.rollupConfig).external, "cloudflare:workers") } }
           // SAFETY: Nitro reads its options from this extra field on the mutable Vite config.
           ;(config as { nitro?: unknown }).nitro = nitro
         },
       },
     },
-    // SAFETY: Vite runs the standard plugin hooks and ViteHub reads the extra deploymentOutput API.
     {
       name: "vite-hub/deployment-output",
       enforce: "post",
@@ -1420,7 +1418,6 @@ function deploymentPlugins(
         }),
       },
       config(config) {
-        // SAFETY: The Nitro adapter marks its config with this private symbol and only true enables the hook.
         if ((config as { [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean })[VITEHUB_NITRO_CONFIG_CONTEXT] === true) {
           const plugins: readonly unknown[] | undefined = config.plugins
           resolvedPlugins = plugins?.flat(Infinity)
