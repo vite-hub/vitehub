@@ -139,7 +139,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
           </Button>
         </div>
         <div v-if="isDocsRoute" class="vh-docs-menu" data-motion-press="none">
-          <nav class="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-2 py-1.5" aria-label="Site">
+          <nav class="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-6 py-1.5" aria-label="Site">
             <Button
               v-for="link in docsMobileLinks"
               :key="link.to"
@@ -205,6 +205,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
   display: flex;
   height: calc(100dvh - var(--ui-header-height) - 1rem);
   flex-direction: column;
+  margin-inline: -1rem;
 }
 
 .vh-docs-menu-sidebars {

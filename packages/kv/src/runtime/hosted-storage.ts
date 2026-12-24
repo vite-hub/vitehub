@@ -37,6 +37,12 @@ function deserializeValue(value: unknown) {
   return destr(value)
 }
 
+function normalizedKey(key: string): string {
+  const normalized = normalizeKey(key)
+  assertKVKeyLength(normalized)
+  return normalized
+}
+
 /** Creates storage with the build-selected driver; connection credentials are resolved at runtime. */
 export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | undefined, name = "default", loadDatabases?: KVDatabasesLoader): RuntimeStorage {
   const store = resolveHostedKVStore(config, name)
@@ -52,33 +58,18 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     listKeys: options => driver.listKeys({ ...options, prefix: normalizeKVListPrefix(options.prefix) }),
     // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements RuntimeStorage's caller-typed atomic read contract.
     getAndDeleteItem: getAndDeleteItem && (async <T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null> => {
-      const normalized = normalizeKey(key)
-      assertKVKeyLength(normalized)
-      const value = await getAndDeleteItem(normalized)
+      const value = await getAndDeleteItem(normalizedKey(key))
       // SAFETY: kv.getAndDelete() types a `type: "text"` read as string; otherwise destr mirrors the caller-typed storage.getItem read.
       return (options?.type === "text" ? value : deserializeValue(value)) as T | null
     }),
-    expiryItem: expiryItem && (async (key) => {
-      const normalized = normalizeKey(key)
-      assertKVKeyLength(normalized)
-      return expiryItem(normalized)
-    }),
-    incrementItem: incrementItem && (async (key, ttl, by) => {
-      const normalized = normalizeKey(key)
-      assertKVKeyLength(normalized)
-      return incrementItem(normalized, ttl, by)
-    }),
+    expiryItem: expiryItem && (async key => expiryItem(normalizedKey(key))),
+    incrementItem: incrementItem && (async (key, ttl, by) => incrementItem(normalizedKey(key), ttl, by)),
     setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
-      const normalized = normalizeKey(key)
-      assertKVKeyLength(normalized)
+      const normalized = normalizedKey(key)
       const text = serializeKVValue(value, "setIfAbsent")
       assertKVTextValue(text, "setIfAbsent")
       return setIfAbsentItem(normalized, text, ttl)
     }),
-    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => {
-      const normalized = normalizeKey(key)
-      assertKVKeyLength(normalized)
-      return deleteIfEqualsItem(normalized, serializeKVValue(expected, "deleteIfEquals"))
-    }),
+    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizedKey(key), serializeKVValue(expected, "deleteIfEquals"))),
   }
 }
