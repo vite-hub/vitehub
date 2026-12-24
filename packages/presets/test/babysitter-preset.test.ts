@@ -2451,6 +2451,10 @@ describe("Babysitter preset runtime", () => {
       expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget } })).toThrow(/dailyPassBudget must be a positive integer or false/);
     }
     expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget: false } })).not.toThrow();
+    for (const repositoryPriorityMinutes of [[], { app: 5 }, { "org/lib": -1 }, { "org/lib": 0.5 }, { "org/lib": "10" }]) {
+      expect(() => defineAgent({ extends: babysitter, options: { repositoryPriorityMinutes: repositoryPriorityMinutes as never } })).toThrow(/repositoryPriorityMinutes must be/);
+    }
+    expect(() => defineAgent({ extends: babysitter, options: { repositoryPriorityMinutes: { "org/lib": 10 } } })).not.toThrow();
     expect(() => defineAgent({ extends: babysitter, options: { deferWhilePending: "yes" as unknown as boolean } })).toThrow(/deferWhilePending must be a boolean/);
     expect(() => defineAgent({ extends: babysitter, options: { install: { command: "" } } })).toThrow(/install must be a boolean or \{ command, args, cache, concurrency, required, refreshes \}/);
     expect(() => defineAgent({ extends: babysitter, options: { install: { concurrency: 0 } } })).toThrow(/install must be/);
