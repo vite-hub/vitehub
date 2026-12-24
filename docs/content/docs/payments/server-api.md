@@ -59,16 +59,21 @@ Each error carries its HTTP status and diagnostic code, so `throw error` in a ro
 
 `payments.get(order)` returns `[error, payment]`. `payment.status` is `open`, `paid`, `fulfilled`, `failed`, or `refunded`. `paid` means `onPaid` has not returned yet. If no order matches, it returns [`PAYMENTS_NOT_FOUND`](/docs/payments/diagnostics/payments_not_found).
 
+For orders created with `user` above, check ownership before returning the order status. `payments.get()` does not check who made the request.
+
 ```ts [server/api/orders/[order].get.ts]
-import { payments } from 'vite-hub/payments'
+import { requireAuth } from 'vite-hub/auth/server'
+import { payments, paymentsErrors } from 'vite-hub/payments'
 import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
 
 export default defineEventHandler(async (event) => {
+  const { user } = await requireAuth(event)
   const order = getRouterParam(event, 'order')
   if (!order) throw new HTTPError({ status: 400, message: 'Missing order id.' })
   const [error, payment] = await payments.get(order)
   if (error) throw error
-  return payment
+  if (payment.user !== user.id) throw paymentsErrors.PAYMENTS_NOT_FOUND({ order })
+  return { status: payment.status }
 })
 ```
 

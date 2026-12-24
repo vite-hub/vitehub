@@ -32,7 +32,7 @@ Open a Checkout Session from a route. Pass a unique `order` id (1 to 200 charact
 ```ts [buy.ts]
 import { payments } from "@vite-hub/payments"
 
-export async function startCheckout(userId?: string) {
+export async function startCheckout(request: Request, userId?: string) {
   const [error, checkout] = await payments.checkout({
     order: `order-${crypto.randomUUID()}`,
     amount: 1990,
@@ -43,7 +43,7 @@ export async function startCheckout(userId?: string) {
     cancelUrl: "https://example.com/cart",
   })
   if (error) return Response.json({ error: error.message }, { status: error.status ?? 500 })
-  return Response.redirect(checkout.url, 303)
+  return Response.redirect(new URL(checkout.url, request.url), 303)
 }
 ```
 
