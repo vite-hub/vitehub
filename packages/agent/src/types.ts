@@ -369,6 +369,8 @@ export type {
 export type {
   AgentToolDefinition,
   AgentToolExecutionContext,
+  AgentToolPluginProfile,
+  AgentToolPluginProfileName,
   AgentToolPolicyContext,
   AgentToolPolicyDecision,
   AgentToolSchema,
