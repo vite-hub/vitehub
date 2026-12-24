@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { parseAst } from "vite"
 import { describe, expect, it, vi } from "vitest"
-import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 import { features } from "@vite-hub/internal/features"
 import { startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 
@@ -133,11 +133,14 @@ describe("glob() calls in a module", () => {
     const configureServer = plugin.configureServer as (server: unknown) => void
     const watcher = new EventEmitter()
     const send = vi.fn()
-    configureServer({ config: { root, logger: { error: vi.fn() } }, watcher: Object.assign(watcher, { add: vi.fn() }), environments: { nitro: { hot: { send } } } })
+    const add = vi.fn()
+    const app = join(root, "app")
+    configureServer({ config: { root: app, [VITEHUB_PROJECT_ROOT]: root, logger: { error: vi.fn() } }, watcher: Object.assign(watcher, { add }), environments: { nitro: { hot: { send } } } })
     const module = join(root, "server/content.ts")
     const code = `import { glob } from "vite-hub/source"\nexport const docs = glob({ cwd: "docs", include: "**/*.md" })`
-    const environment = { name: "nitro", config: { consumer: "server", command: "serve", root } }
+    const environment = { name: "nitro", config: { consumer: "server", command: "serve", root: app } }
     expect(transform.call({ parse, environment }, code, module)).toBeUndefined()
+    expect(add).toHaveBeenCalledWith(join(root, "docs"))
     for (const event of ["change", "add", "unlink"]) watcher.emit(event, join(root, "docs/guide/intro.md"))
     for (const path of ["docs-old/intro.md", "docs/logo.svg", "docs/.data/notes.md", "docs/node_modules/pkg/readme.md"]) watcher.emit("change", join(root, path))
     expect(send.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ type: "full-reload", triggeredBy: module }]))

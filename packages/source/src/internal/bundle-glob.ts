@@ -100,30 +100,33 @@ export function findGlobCalls(program: Node): GlobCall[] {
 }
 
 /** In dev the files of a `glob()` stay on disk and are not modules, so reload the module with the call when one of them changes. */
-export function createDevGlobReload() {
-  const tracked = new Map<string, { environment: string, module: string, matches: ((root: string, file: string) => boolean)[] }>()
+export function createDevGlobReload(root: string, watcher: ViteDevServer["watcher"]) {
+  const tracked = new Map<string, { environment: string, module: string, matches: ((file: string) => boolean)[] }>()
   return {
     track(environment: string, module: string, calls: GlobCall[]) {
       const key = `${environment}\0${module}`
-      const matches: ((root: string, file: string) => boolean)[] = []
+      const matches: ((file: string) => boolean)[] = []
       for (const call of calls) {
         if (call.input === undefined) continue
         const { cwd = ".", dot = false, ignore = [], include } = resolveGlobInput(call.input)
-        const directory = isAbsolute(cwd) ? cwd : normalizeSourcePath(cwd)
+        const directory = resolve(root, isAbsolute(cwd) ? cwd : normalizeSourcePath(cwd))
+        const fromRoot = relative(root, directory).replaceAll("\\", "/")
+        if (fromRoot === ".." || fromRoot.startsWith("../") || isAbsolute(fromRoot)) continue
+        watcher.add(directory)
         const included = createPathMatcher(include, dot)
         const ignored = createPathMatcher(["**/.git/**", "**/node_modules/**", ...[ignore].flat()])
-        matches.push((root, file) => {
-          const path = relative(resolve(root, directory), file).replaceAll("\\", "/")
+        matches.push((file) => {
+          const path = relative(directory, file).replaceAll("\\", "/")
           return path !== ".." && !path.startsWith("../") && included(path) && !ignored(path)
         })
       }
       if (matches.length) tracked.set(key, { environment, module, matches })
       else tracked.delete(key)
     },
-    reload(server: Pick<ViteDevServer, "environments">, root: string, file: string) {
+    reload(server: Pick<ViteDevServer, "environments">, file: string) {
       for (const [key, { environment, module, matches }] of tracked) {
         if (module === file) tracked.delete(key)
-        else if (matches.some(match => match(root, file))) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
+        else if (matches.some(match => match(file))) server.environments[environment]?.hot.send({ type: "full-reload", triggeredBy: module })
       }
     },
   }

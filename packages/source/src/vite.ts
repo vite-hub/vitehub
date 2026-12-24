@@ -897,7 +897,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   }>()
   const sourcePreparationByRoot = new Map<string, Promise<unknown>>()
   const contentDefinitionByRoot = new Map<string, ContentDefinitionFile>()
-  const devGlobReload = createDevGlobReload()
+  let devGlobReload: ReturnType<typeof createDevGlobReload> | undefined
   const getContentDefinition = (projectRoot?: string) => {
     const root = projectRoot ? resolve(projectRoot) : latestProjectRoot
     return root ? contentDefinitionByRoot.get(root) : undefined
@@ -1027,7 +1027,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         const ast = this.parse(code, nitroBuild ? { lang } : undefined)
         // SAFETY: Rolldown's ESTree program is a plain node with type, start, end and a body of child nodes.
         const calls = findGlobCalls(ast as unknown as Parameters<typeof findGlobCalls>[0])
-        if (environment && environment.command !== "build") return devGlobReload.track(this.environment.name, file, calls)
+        if (environment && environment.command !== "build") return devGlobReload?.track(this.environment.name, file, calls)
         for (const call of calls.filter(call => call.input === undefined)) {
           const hint = sourceErrorDiagnostics.SOURCE_GLOB_OPTIONS_NOT_LITERAL()
           const config = environment ?? nitroBuild ?? resolvedConfig
@@ -1216,6 +1216,8 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         ? root ? [resolve(root, "server")] : []
         : root ? lifecycleServerDirs.map(directory => resolve(root, directory)) : []
       server.watcher.add(effectiveServerDirs)
+      const globReload = createDevGlobReload(root, server.watcher)
+      devGlobReload = globReload
       let hostRefreshRetry: ReturnType<typeof setTimeout> | undefined
       let pausedHostRefreshRetryFile: string | undefined
       let hostRefreshRetryDelay = initialHostRefreshRetryDelay
@@ -1364,7 +1366,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       }
       const refreshHost = (file: string) => {
         if (serverClosed) return
-        devGlobReload.reload(server, root, file)
+        globReload.reload(server, file)
         if (!root || !sourceDefinitionPath(file, root, lifecycleServerDirs)) return
         clearHostRefreshRetry()
         hostRefreshRetryDelay = initialHostRefreshRetryDelay
