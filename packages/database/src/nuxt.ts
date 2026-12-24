@@ -357,8 +357,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           const nodeD1Http = runtime && runtimeProvider === "cloudflare" && !provider ? runtime : undefined
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
+          const customRegistry = isRecord(config.alias) && databaseRegistryImport in config.alias
+          if (building && runtime && provider === "netlify" && !customRegistry) assertHostedDatabaseConnections(runtime, contributions, "netlify")
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
-            if (building && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) {
+            if (building && !customRegistry) {
               if (runtimeProvider === "vercel") assertHostedDatabaseConnections(runtime, contributions, runtimeProvider)
               else assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
             }
@@ -372,8 +374,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const startDatabases = migrateOnStart ? selectMigrateOnStartDatabases(runtime, migrateOnStart, startHost) : []
           const localStartDatabases = migrateOnStart ? selectLocalStartDatabases(runtime, migrateOnStart, startHost) : []
           const migratesOnStart = startDatabases.length > 0 || localStartDatabases.length > 0
-          if (!runtimeProvider) {
-            const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
+          if (!runtimeProvider || runtimeProvider === "netlify") {
+            const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined, false, provider)
             if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
             if (localRuntime && usesPostgres(localRuntime)) installNitroPostgresShutdown(config)
           }
@@ -492,6 +494,7 @@ async function installNitroLocalDatabaseRuntime(
   contributions: CollectedDatabaseContributions = { definitions: [], tables: [], uses: [] },
   resolvedRuntime?: ResolvedDBViteConfig,
   dev = false,
+  provider?: string,
 ) {
   const file = resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)
   const migrationsFile = resolve(generatedRoot, generatedNitroShippedMigrations)
@@ -594,7 +597,7 @@ async function installNitroLocalDatabaseRuntime(
     "  },",
   ].join("\n"))
   await writeFileIfChanged(migrationsFile, renderShippedMigrationsModule(runtime, resolveMigrateOnStart(options)))
-  await writeFileIfChanged(file, renderDatabaseRuntimeModule({
+  const writeRegistry = (hosted: boolean) => writeFileIfChanged(file, renderDatabaseRuntimeModule({
     chunkParametersImport: pathToFileURL(resolve(databaseRuntimeDir, "chunk-parameters.js")).href,
     createAgentDatabaseImport: pathToFileURL(resolve(databaseRuntimeDir, "agent.js")).href,
     databaseEntries: entries,
@@ -602,7 +605,7 @@ async function installNitroLocalDatabaseRuntime(
     ensureMigrationsImport: pathToFileURL(resolve(databaseRuntimeDir, "migrate-on-start.js")).href,
     migrations: { import: pathToFileURL(migrationsFile).href },
     imports: [
-      `import { createDefinitionRuntime } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, "definition-local.js")).href)}`,
+      `import { createDefinitionRuntime } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, hosted ? "definition-hosted.js" : "definition-local.js")).href)}`,
       `import { mergeDatabaseRelations } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, "relations.js")).href)}`,
       ...imports,
       ...renderPostgresRuntimeImports(runtime, module => pathToFileURL(resolve(databaseRuntimeDir, `${module.slice("runtime/".length)}.js`)).href, dev),
@@ -613,7 +616,15 @@ async function installNitroLocalDatabaseRuntime(
     shareWithNodeCopy: dev,
     useDatabaseImport: pathToFileURL(resolve(databaseRuntimeDir, "use-database.js")).href,
   }))
+  await writeRegistry(provider === "netlify")
   ensureRecord(config, "alias")[databaseRegistryImport] = file
+  if (!dev && !provider) {
+    const modules = Array.isArray(config.modules) ? [...config.modules] : []
+    modules.push(async ({ options }: { options: Record<string, unknown> }) => {
+      if (resolveHost({ nitro: options }) === "netlify" && isRecord(options.alias) && options.alias[databaseRegistryImport] === file) await writeRegistry(true)
+    })
+    config.modules = modules
+  }
   if (dev) {
     const kit = createNitroServerKit(config)
     kit.addPlugin(file, "start")
@@ -823,15 +834,15 @@ function installNitroHostedDatabase(config: Record<string, unknown>, root: strin
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push(async ({ options }: { options: Record<string, unknown> }) => {
     const host = resolveHost({ nitro: options })
-    if (host !== "vercel" && host !== "aws-lambda") return
-    if (migrateOnStart?.explicit) assertMigrateOnStartSupported(host)
+    if (host !== "vercel" && host !== "aws-lambda" && host !== "netlify") return
+    if (host !== "netlify" && migrateOnStart?.explicit) assertMigrateOnStartSupported(host)
     const directory = resolve(root, ".vitehub/database")
     const alias = ensureRecord(options, "alias")
     const registry = alias[databaseRegistryImport]
     if (registry && registry !== resolve(root, ".vitehub", generatedNitroLocalDatabaseRuntime)
       && registry !== resolve(directory, "cloudflare-runtime.mjs") && registry !== resolve(directory, "vercel-runtime.mjs")) return
     if (building) assertHostedDatabaseConnections(runtime, contributions, host)
-    if (host === "aws-lambda") return
+    if (host !== "vercel") return
     await writeHostedDatabaseRuntimeModules(directory, runtime, ["vercel"])
     alias[databaseRegistryImport] = resolve(directory, "vercel-runtime.mjs")
     mergeNitroDatabaseRuntimeAlias(options, root, "vercel")

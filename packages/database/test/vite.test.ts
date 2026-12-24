@@ -559,6 +559,50 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartForNetlify(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("uses the hosted SQLite adapter for runtime URLs on Netlify", async () => {
+    const root = await createTempProject()
+    await writeDefinition(root, "server/databases/default.ts")
+    const plugin = hubDatabase()
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root })
+    const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
+    expect(resolveId("#vitehub/database/definition-runtime")).toMatch(/definition-hosted\.(?:js|ts)$/)
+  })
+
+  it("rejects a SQLite Definition without a remote connection when Vite builds for Netlify", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const buildStart = await buildStartForNetlify(rootDir)
+
+    expect(buildStart).toThrow(expect.objectContaining({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output needs a hosted connection for \"default\""),
+    }))
+  })
+
+  it.each([
+    { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example'," },
+    { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined },
+  ])("builds a Netlify Definition with $name", async ({ cloudflare, connection }) => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare, connection })
+    const buildStart = await buildStartForNetlify(rootDir)
+
+    expect(buildStart).not.toThrow()
+  })
+
+  it("builds a Netlify app that enables Database and has no Definition", async () => {
+    const rootDir = await createTempProject()
+    const buildStart = await buildStartForNetlify(rootDir, {})
+
+    expect(buildStart).not.toThrow()
+  })
+
   async function buildStartWithNitroPreset(rootDir: string, preset: string) {
     const plugin = hubDatabase()
     plugin.nitro.setup({ hooks: { hook: () => {} }, options: { output: { serverDir: join(rootDir, "deploy-output", "server") }, preset } })
@@ -583,6 +627,7 @@ describe("hubDatabase", () => {
 
     vi.stubEnv("VERCEL", "1")
     expect(await buildStartWithNitroPreset(rootDir, "node-server")).not.toThrow()
+    expect(await buildStartWithNitroPreset(rootDir, "netlify")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
   })
 
   it.each([

@@ -1,4 +1,5 @@
 import type { ViteHubHost, DeploymentService } from "./deployment.ts"
+import { sourceFiles, starter } from "./feature-starters.ts"
 import { invariant } from "./invariant.ts"
 
 /** The catalog keys that an app can set in `vitehub({...})`. */
@@ -160,12 +161,6 @@ type FeatureInput<K extends FeatureId> = Omit<FeatureDefinition<K>, DefaultField
   discovery?: FeatureDiscovery
 }
 
-const sourceExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"] as const
-
-function sourceFiles(base: string): string[] {
-  return sourceExtensions.map(extension => `${base}.${extension}`)
-}
-
 const paymentsStarter: FeatureStarter = {
   conflicts: () => sourceFiles("server/payments"),
   dir: "server",
@@ -203,20 +198,6 @@ export default defineContent({
   },
 })
 `,
-}
-
-function starter(dir: string, template: (name: string) => string, options: { defaultName?: string, suffix?: string, folder?: string } = {}): FeatureStarter {
-  return {
-    conflicts: name => [
-      ...sourceFiles(`${dir}/${name}`).slice(1),
-      ...(options.folder ? sourceFiles(`${dir}/${name}/${options.folder}`) : []),
-      ...(options.suffix ? [...sourceFiles(`src/${name}.${options.suffix}`), ...sourceFiles(`${name}.${options.suffix}`)] : []),
-    ],
-    ...(options.defaultName ? { defaultName: options.defaultName } : {}),
-    dir,
-    file: name => `${dir}/${name}.ts`,
-    template,
-  }
 }
 
 const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]

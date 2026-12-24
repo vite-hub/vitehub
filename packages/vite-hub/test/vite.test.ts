@@ -1718,6 +1718,8 @@ describe("vitehub", () => {
     config: Record<string, unknown>,
     serverDir = "/app/.output/server",
     rootDir = "/app",
+    dir = join(rootDir, ".output"),
+    publicDir = join(dir, "public"),
   ) {
     const plugins = vitehub(options)
     const preset = dependencyPluginByName(plugins, "vite-hub/deployment-host")
@@ -1726,11 +1728,12 @@ describe("vitehub", () => {
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
     const nitro = {
-      hooks: { beforeEach: vi.fn(), hook: vi.fn() },
+      hooks: { afterEach: vi.fn(), beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
       options: {
+        baseURL: "/",
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
-        output: { dir: join(rootDir, ".output"), serverDir },
+        output: { dir, publicDir, serverDir },
         preset: "cloudflare_module",
         rootDir,
       },
@@ -1739,6 +1742,85 @@ describe("vitehub", () => {
     module(nitro)
     return { commands: nitro.options.commands, modules: nitroConfig.modules, nitro }
   }
+
+  function runBuildBefore(nitro: Awaited<ReturnType<typeof cloudflareCommands>>["nitro"]) {
+    const { beforeEach, hook, hookOnce } = nitro.hooks
+    for (const [callback] of beforeEach.mock.calls) callback({ name: "build:before" })
+    for (const [name, callback] of [...hook.mock.calls, ...hookOnce.mock.calls]) if (name === "build:before") callback()
+    for (const [callback] of nitro.hooks.afterEach.mock.calls) callback({ name: "build:before" })
+  }
+
+  it("points D1 migrations at the final Wrangler config", async () => {
+    const { installMigrateOnDeploy } = await import("../../database/src/internal/migrate-on-deploy.ts")
+    const { resolveDBViteConfig } = await import("../../database/src/config.ts")
+    const root = await tempRoot("vitehub-d1-layout-")
+    const config = resolveDBViteConfig({ driver: "cloudflare", databaseId: "database-id", databaseName: "app" }, root, { implicitDefault: true })
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    const update = installMigrateOnDeploy(nitro, () => ({ bindings: ["DB"], config }))
+    update()
+    runBuildBefore(nitro)
+    update()
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it("uses the final Wrangler path when a later hook separates the Cloudflare folders", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/build", publicDir: "/app/build/public", serverDir: "/app/build/worker" }
+    })
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./worker/wrangler.json")
+  })
+
+  it("updates the Sandbox deploy command when the Cloudflare server starts inside the public folder", async () => {
+    const { nitro } = await cloudflareCommands(
+      { host: "cloudflare", sandbox: { tasks: true } },
+      {},
+      "/app/dist/_worker.js",
+      "/app",
+      "/app/dist",
+      "/app/dist",
+    )
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json --containers-rollout=gradual")
+  })
+
+  it("moves a Cloudflare server folder that another plugin put inside the public folder to the standard layout", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/dist", publicDir: "/app/dist", serverDir: "/app/dist/_worker.js" }
+    })
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual({ dir: "/app/.output", publicDir: "/app/.output/public", serverDir: "/app/.output/server" })
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it.each(["/app/dist", "/app/dist/docs/app"])("keeps Wrangler assets under public when relocating %s with a base URL", async incomingPublicDir => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", incomingPublicDir)
+    nitro.options.baseURL = "/docs/app/"
+
+    runBuildBefore(nitro)
+
+    const { publicDir, serverDir } = nitro.options.output
+    expect(publicDir).toBe("/app/.output/public/docs/app")
+    expect(join(publicDir, "..", "..")).toBe(join(serverDir, "../public"))
+  })
+
+  it("keeps a Cloudflare layout whose server folder is outside the public folder", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/.output/cloudflare worker")
+    const output = { ...nitro.options.output }
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual(output)
+  })
 
   it.each([undefined, true])("deploys Cloudflare builds with the generated Wrangler config when deployConfig is %s", async deployConfig => {
     const { commands } = await cloudflareCommands(
@@ -1795,6 +1877,8 @@ describe("vitehub", () => {
     })
     expect(modules[1]).toBe(userModule)
     userModule(nitro)
+    nitro.options.output.publicDir = nitro.options.output.dir
+    runBuildBefore(nitro)
     expect(commands.deploy).toBe("node ./deploy.mjs")
   })
 
