@@ -69,7 +69,7 @@ const viteHubAppEntries = [
   "server/databases/*.{ts,mts,js,mjs}",
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
-  "server/{auth,comments,content}.{ts,mts,js,mjs}",
+  "server/{auth,comments,content,flags}.{ts,mts,js,mjs}",
   "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
@@ -88,6 +88,7 @@ const packageEntries = [
 
 const bundledInternal: Record<string, string[]> = {
   agent: ["@sqlite.org/sqlite-wasm", "@valibot/to-json-schema", "@vercel/nft"],
+  analytics: ["@valibot/to-json-schema"],
   blob: ["@valibot/to-json-schema"],
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema"],
@@ -99,6 +100,7 @@ const bundledInternal: Record<string, string[]> = {
   database: ["@sqlite.org/sqlite-wasm"],
   email: ["@valibot/to-json-schema"],
   env: ["@valibot/to-json-schema"],
+  flags: ["@valibot/to-json-schema"],
   forms: ["@valibot/to-json-schema"],
   kv: ["@valibot/to-json-schema"],
   queue: ["@valibot/to-json-schema"],
@@ -116,6 +118,7 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
   auth: { ignoreDependencies: ["@types/node"] },
@@ -151,15 +154,18 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  "onmax-lock": { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
     entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
+    ignore: ["frameworks/**", "registry/*/{react,svelte}/**", "registry/core/contract.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",
@@ -261,6 +267,7 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "vitest.artifact.config.ts"] },
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
+    "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),
