@@ -27,6 +27,10 @@ it("reads the local folder of a Cloudflare store while a framework prerenders in
     expect(await kv.set("visits", 3)).toEqual([undefined, undefined])
     expect(await kv.get("visits")).toEqual([undefined, 3])
     expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV"))).toBe(true)
+    delete process.env.VITEHUB_PRERENDER
+    expect((await kv.get("visits"))[0]).toMatchObject({ code: "KV_OPERATION_FAILED" })
+    process.env.VITEHUB_PRERENDER = "1"
+    expect(await kv.get("visits")).toEqual([undefined, 3])
   }
   finally {
     await disposeKVStores()

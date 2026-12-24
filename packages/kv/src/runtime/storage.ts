@@ -104,7 +104,7 @@ async function resolveStorage(name = "default") {
     }, "default"), storage => storage.dispose())
   }
   while (disposal) await disposal
-  const current = generatedConfig.kv === undefined && typeof process !== "undefined" ? process.env.VITEHUB_PRERENDER_KV : undefined
+  const current = generatedConfig.kv === undefined && typeof process !== "undefined" ? readEnv(process.env, "VITEHUB_PRERENDER_KV") || (readEnv(process.env, "VITEHUB_PRERENDER") === "1" ? "1" : undefined) : undefined
   if (current !== prerenderConfig) {
     prerenderConfig = current
     if (storagePromises.size) await disposeKVStores()

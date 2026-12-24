@@ -672,11 +672,9 @@ export function normalizeBlobOptions(
  */
 export function prerenderBlobOptions(config: ResolvedBlobModuleOptions, env: Record<string, string | undefined> = process.env): ResolvedBlobModuleOptions {
   const local = (store: ResolvedBlobStoreConfig, name?: string) => store.driver === "fs" ? store : resolveFsStore({}, env, name)
-  return {
-    ...config,
-    store: local(config.store),
-    ...(config.stores ? { stores: Object.fromEntries(Object.entries(config.stores).map(([name, store]) => [name, local(store, name)])) } : {}),
-  }
+  const stores = config.stores && Object.fromEntries(Object.entries(config.stores).map(([name, store]) => [name, local(store, name)]))
+  if (stores) assertSeparateStoreLocations(stores, env, MASKED_BLOB_RUNTIME_VALUE)
+  return { ...config, store: local(config.store), ...(stores ? { stores } : {}) }
 }
 
 export function warnVercelBlobFallback(

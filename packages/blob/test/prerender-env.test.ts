@@ -41,3 +41,12 @@ it("reads the local folder in place of a hosted store, and never the hosted stor
   expect(existsSync(join(directory, ".vitehub/data/blob/notes/hello.txt"))).toBe(true)
   expect(fetched).not.toHaveBeenCalled()
 })
+
+it("rejects stores that share a folder only during prerender", async () => {
+  const { hubBlob } = await import("../src/vite.ts")
+  const plugin = hubBlob({ stores: {
+    default: { driver: "cloudflare", binding: "MEDIA" },
+    archive: { driver: "fs", base: ".vitehub/data/blob" },
+  } })
+  expect(() => plugin.vitehub.frameworkPrerenderEnv()).toThrow(expect.objectContaining({ code: "BLOB_STORES_SHARE_LOCATION" }))
+})

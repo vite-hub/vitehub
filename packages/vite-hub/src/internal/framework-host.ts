@@ -198,7 +198,7 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
         writeBothPageFiles(input.prerenderDir)
         cpSync(input.prerenderDir, input.publicDir, { recursive: true })
       }
-      const own = await flattenPlugins(input.plugins ?? [])
+      const own = (await flattenPlugins(input.plugins ?? [])).map(plugin => ({ ...plugin }))
       for (const plugin of own) {
         const { applyToEnvironment } = plugin
         plugin.applyToEnvironment = environment => environment.name !== "ssr" && (applyToEnvironment?.(environment) ?? true)

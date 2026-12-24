@@ -72,6 +72,7 @@ describe("the build half of the framework host", () => {
     environments.clear()
     await host.buildServer({ entry, publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
+    expect(userPlugin.applyToEnvironment).toBeUndefined()
     expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
     expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
     expect(process.env.VITEHUB_PRERENDER_KV).toBeUndefined()
