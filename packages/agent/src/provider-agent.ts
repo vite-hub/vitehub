@@ -2300,6 +2300,9 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
     : partitionedUsage && options.accumulator.observedPartition
       ? undefined
       : partitionTotal ?? usedTokens ?? cumulativeTurnTokens
+  if (baseline === undefined && cumulative !== undefined && totalTokens !== undefined && cumulative >= totalTokens) {
+    options.accumulator.cumulativeBaseline = cumulative - totalTokens
+  }
   const includePartition = partitionedUsage ? accumulatedPartition : partitionTotal !== undefined
   const normalizedInputTokens = partitionedUsage ? options.accumulator.inputTokens : inputTokens
   const normalizedOutputTokens = partitionedUsage ? options.accumulator.outputTokens : outputTokens
@@ -2718,9 +2721,15 @@ async function* runProvider<
           const combined = combineCallRecords(records, sumCallUsage(records.map(record => record.usage)))!
           if (!combined.usage) continue
           const details = { ...combined.usage.details }
-          if (records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
+          const complete = records.every(record => record.usage?.inputTokens !== undefined && record.usage.outputTokens !== undefined)
+          if (!complete) {
+            delete details.cachedInputTokens
+            delete details.reasoningOutputTokens
+          }
+          if (!complete || records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
           if (records.some(record => record.usage?.details?.hasSubagents)) details.hasSubagents = true
-          event.usageRecord = { ...combined, usage: { ...combined.usage, details } }
+          const usage = complete ? combined.usage : { totalTokens: combined.usage.totalTokens }
+          event.usageRecord = { ...combined, usage: { ...usage, details } }
         }
         if (!auxiliary) rememberProviderUsage(context.context, event.usageRecord)
       }

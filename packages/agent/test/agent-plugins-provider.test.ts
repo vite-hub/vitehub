@@ -227,8 +227,8 @@ it("starts one more Codex turn with the reasons when Stop asks to continue", asy
 it.each([false, true])("counts cumulative usage once across Stop continuations (resumed %s)", async (resumed) => {
   harness.resumed = resumed
   plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
-  if (!resumed) harness.usage.push({ usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 7, outputTokens: 3 })
-  const snapshots = resumed ? [{ usedTokens: 10, totalProcessedTokens: 100 }, { totalProcessedTokens: 107 }] : [{ totalProcessedTokens: 5 }, { totalProcessedTokens: 17 }]
+  harness.usage.push({ usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 7, outputTokens: 3 })
+  const snapshots = resumed ? [{ usedTokens: 5, totalProcessedTokens: 100 }, { totalProcessedTokens: 112 }] : [{ totalProcessedTokens: 5 }, { totalProcessedTokens: 17 }]
   for (const tokens of snapshots) {
     harness.turns.push(async () => [
       { type: "usage", scope: "response", tokens, raw: tokens },
@@ -238,7 +238,9 @@ it.each([false, true])("counts cumulative usage once across Stop continuations (
   const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
   expect(error).toBeUndefined()
   expect(result?.text).toBe("Done.")
-  expect(result?.usageRecord?.usage?.totalTokens).toBe(17)
+  expect(result?.usageRecord?.usage).toMatchObject({ totalTokens: 17, details: { usageStatus: "partial" } })
+  expect(result?.usageRecord?.usage?.inputTokens).toBeUndefined()
+  expect(result?.usageRecord?.usage?.outputTokens).toBeUndefined()
 })
 
 it("finishes the turn when a Stop handler fails", async () => {
