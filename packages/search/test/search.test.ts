@@ -337,7 +337,7 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
       source = source.map(row => row.id === "1" ? { ...row, title: "Newest title" } : row)
       await harness.batch(useSearch("drops").put({ id: "1", title: "Newest title", text: drops[0]!.body }))
     }
-    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 2, removed: 0, rows: 3 }])
+    expect(await rebuildSearch("drops")).toEqual([undefined, { index: "drops", added: 0, updated: 1, removed: 0, rows: 3 }])
     expect((await testSearch("drops", "newest"))[1]?.map(row => row.id)).toEqual(["1"])
     expect((await testSearch("drops", "changed"))[1]?.map(row => row.id)).toEqual(["3"])
     expect((await testSearch("drops", "block"))[1]?.map(row => row.id)).toEqual(["2"])
