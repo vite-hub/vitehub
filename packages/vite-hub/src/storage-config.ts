@@ -163,6 +163,15 @@ export function withComments(options: ViteHubOptions): ViteHubOptions {
   return options.database === undefined ? { ...options, database: true } : options
 }
 
+/** Analytics turns on the store of its driver: `database`, the default, or `kv`. The store set to `false` fails. */
+export function withAnalytics(options: ViteHubOptions): ViteHubOptions {
+  if (!options.analytics) return options
+  const driver = options.analytics === true ? "database" : options.analytics.driver ?? "database"
+  if (driver !== "database" && driver !== "kv") return options
+  if (options[driver] === false) throw viteHubErrorDiagnostics.VITE_HUB_ANALYTICS_STORE_OFF({ driver })
+  return options[driver] === undefined ? { ...options, [driver]: true } : options
+}
+
 /**
  * Connections store grants and activity in the default Database, so they enable `database` when it is unset.
  * `database: false` with `connections` fails.

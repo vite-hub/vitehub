@@ -48,8 +48,8 @@ interface RequestState {
 }
 
 const installedKey = Symbol.for("vitehub.flags.installed")
-const requests = new WeakMap<object, Promise<RequestState>>()
-const users = new WeakMap<object, Promise<UserRead>>()
+const requests = new WeakMap<FlagsRequest, Promise<RequestState>>()
+const users = new WeakMap<FlagsRequest, Promise<UserRead>>()
 const emptySnapshot = (): FlagsSnapshot => ({ rules: new Map(), choices: new Map() })
 
 /** Install the flags of the app. The generated Nitro plugin calls it; a test calls it with a store. */

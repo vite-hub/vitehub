@@ -24,7 +24,7 @@ import manifest from "./package.json" with { type: "json" }
 import { playgroundSkillFiles } from "./skills.ts"
 import { contentConsoleSection } from "../../packages/content/src/vite.ts"
 import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
-import { playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
+import { playgroundAnalyticsSection, playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
 
 // SAFETY: console.fixture.json holds Agent Invocation records in the shape that the journal store creates.
 const fixture = fixtureDocument as { invocations: AgentInvocationStoreCreateInput[] }
@@ -40,6 +40,7 @@ for (let index = 0; index < 120; index++) {
 }
 const { description, icon, id, label, pages, view } = contentConsoleSection
 const playgroundContentSection = { description, icon, id, label, pages: pages?.filter(page => page.id !== "media"), view }
+const showAnalytics = Boolean(process.env.VITEHUB_PLAYGROUND_ANALYTICS)
 const sections = [
   "content",
   "logs",
@@ -62,6 +63,7 @@ const sections = [
   "queues",
   "schedules",
   "webhooks",
+  ...(showAnalytics ? ["analytics"] : []),
   "comments",
   "site",
 ] as const;
@@ -491,7 +493,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
   if (path === "/_vitehub/api/sections") {
-    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
+    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, ...(showAnalytics ? [playgroundAnalyticsSection] : []), servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
     return true
   }
 

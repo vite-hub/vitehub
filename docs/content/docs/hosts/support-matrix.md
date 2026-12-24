@@ -57,6 +57,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Feature | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Analytics | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
 | Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
 | Choices | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways |
@@ -180,6 +181,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `web-container` | Tested | Tested | Tested | Tested |
 | `env` | Tested | Tested | Tested | Tested |
 | `email` | Tested | Tested | Tested | Tested |
+| `flags` | Tested | Tested | Tested | Tested |
 | `forms` | Tested | Tested | Tested | Tested |
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
@@ -193,6 +195,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `shell` | Tested | Tested | Tested | Tested |
 | `browser` | Tested | Tested | Tested | Tested |
 | `compress` | Tested | Tested | Tested | Tested |
+| `analytics` | Tested | Tested | Tested | Tested |
 
 Not tested:
 

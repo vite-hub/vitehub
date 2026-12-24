@@ -1,6 +1,7 @@
 import type { DemoSpec } from "./types";
 import type { LandingDemoName } from "./runtime";
 import agents from "./specs/agents";
+import analytics from "./specs/analytics";
 import auth from "./specs/auth";
 import blob from "./specs/blob";
 import browser from "./specs/browser";
@@ -42,6 +43,7 @@ export * from "./runtime";
 
 export const landingDemos = {
   agents,
+  analytics,
   auth,
   blob,
   browser,

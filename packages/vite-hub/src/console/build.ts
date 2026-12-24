@@ -201,6 +201,13 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     sectionOverrides.webhooks = describeViteHubConsoleSection(webhooksVite.webhooksConsoleSection)
     if (!entries.includes("webhooks")) entries.push("webhooks")
   }
+  const plugins = await flattenPluginOptions(options.plugins)
+  const analyticsVite = ownerModules.analyticsVite
+  if (analyticsVite && plugins.some(plugin => "name" in plugin && plugin.name === analyticsVite.ANALYTICS_VITE_PLUGIN_NAME)) {
+    content.analytics = await readViteHubConsoleSection(analyticsVite.analyticsConsoleSection, undefined)
+    sectionOverrides.analytics = describeViteHubConsoleSection(analyticsVite.analyticsConsoleSection)
+    if (!entries.includes("analytics")) entries.push("analytics")
+  }
   if (findServedSkillsEntry({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content["served-skills"] = await readViteHubConsoleSection(servedSkillsConsoleSection, undefined)
     sectionOverrides["served-skills"] = describeViteHubConsoleSection(servedSkillsConsoleSection)
@@ -209,7 +216,6 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   const manualSchedules = (schedules ?? [])
     .filter(definition => definition.manual !== false)
     .map(definition => ({ handler: definition.handler, name: definition.name }))
-  const plugins = await flattenPluginOptions(options.plugins)
   const contributed = await collectOperationContributions(plugins)
   const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
   if (contributed.length || pluginSections.length) {

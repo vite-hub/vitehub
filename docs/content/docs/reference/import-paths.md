@@ -92,6 +92,15 @@ the same behavior.
 | `vite-hub/docs` | Docs site frontmatter schema, manifest types, and navigation helpers. Re-exports `@vite-hub/docs`. |
 | `vite-hub/docs/assistant` | `docsAssistant`, the Agent preset that answers reader questions from the docs, and `docsRateLimit()`. Re-exports `@vite-hub/docs/assistant`. |
 | `vite-hub/docs/server` | `createDocsManifest()`, the Markdown parser, and `toRawMarkdown()`, for tools and tests that read a content folder without Nuxt. Re-exports `@vite-hub/docs/server`. |
+| `vite-hub/analytics` | [`analytics`](/docs/analytics/server-api) records and reads events on the server, and `createAnalytics()` does so over a driver you pass. Re-exports `@vite-hub/analytics`. |
+| `vite-hub/analytics/client` | [`track()` and `trackPageviews()`](/docs/analytics/client) for the browser. Re-exports `@vite-hub/analytics/client`. |
+| `vite-hub/analytics/database` | The Analytics tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/analytics/database`. |
+| `vite-hub/analytics/drivers/database` | `createDatabaseAnalyticsDriver()`: events in two tables of a SQLite or Postgres Database. |
+| `vite-hub/analytics/drivers/kv` | `createKVAnalyticsDriver()`: events in a KV store, for small sites. |
+| `vite-hub/analytics/drivers/memory` | `createMemoryAnalyticsDriver()`: events in one process, for local runs and tests. |
+| `vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()`: events in PostHog, read back with HogQL. |
+| `vite-hub/analytics/operations` | The `analytics.query` and `analytics.funnel` operations of `vitehub analytics`, the Console, and MCP. Re-exports `@vite-hub/analytics/operations`. |
+| `vite-hub/analytics/runtime` | The browser route and the server setup that generated files import. Re-exports `@vite-hub/analytics/runtime`. |
 | `vite-hub/auth` and `vite-hub/auth/server` | Auth Definitions and server runtime helpers. |
 | `vite-hub/auth/abilities` | [`defineAbilities()`, `guest()`, and `deny()`](/docs/auth/abilities) for permission rules shared by server and app. |
 | `vite-hub/auth/mcp` | OAuth sign-in, discovery, request checks, and unused-client cleanup for an app's MCP server. Needs `@better-auth/oauth-provider`. |
@@ -268,6 +277,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `vite-hub` | The app import for `vitehub()`. |
 | `vite-hub/nuxt` | The Nuxt module. It passes the Vite plugin config to Nitro. |
 | `vite-hub/doctor` | ViteHub [Doctor rules](/docs/reference/doctor-rules) for Vite Doctor. `vitehub()` and `vite-hub/nuxt` register it. |
+| `@vite-hub/analytics/vite` | The plugin that `vitehub({ analytics })` adds. It adds the browser route, page views, and the Analytics tables. |
 | `@vite-hub/auth/vite` | The plugin that `vitehub({ auth })` adds. |
 | `@vite-hub/blob/vite` | The plugin that `vitehub({ blob })` adds. |
 | `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, with Cloudflare Browser Run Provider Output. |
