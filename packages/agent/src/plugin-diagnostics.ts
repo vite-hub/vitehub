@@ -24,6 +24,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ path, plugin }: { path: string, plugin: string }) => `[vitehub] The path "${path}" of plugin "${plugin}" resolves outside the plugin root.`,
       fix: "Keep every file of the plugin inside its root directory. Replace a link that leaves the root with a copy of its target.",
     },
+    AGENT_PLUGIN_SANDBOX_UNSUPPORTED: {
+      why: ({ problem }: { problem: string }) => `[vitehub] The Sandbox that runs the plugin processes ${problem}.`,
+      fix: "Run plugin hooks and stdio MCP servers in a Sandbox whose driver supports `fs.realpath()`, `spawn()`, and stdin, such as the trusted-host driver.",
+    },
     AGENT_PLUGIN_SOURCE_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The source of plugin "${plugin}" in agentPlugins() is not valid: ${problem}`,
       fix: "Pass a local directory path, a Workspace Source such as `github()`, or `pluginArchive()` for each plugin, and a key of letters, digits, `.`, `_`, or `-`.",
