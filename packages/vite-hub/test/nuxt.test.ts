@@ -963,7 +963,11 @@ describe("ViteHub Nuxt integration", () => {
   it("gives the vite-hub/ui parts their runtime, icons, and auto-imports without Nuxt UI", async () => {
     const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = await setUpNuxt({ console: false, env: false, host: "node" })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    nuxt.options.build.transpile.push("vite-hub")
     runModulesDoneHook()
+    const patterns = nuxt.options.build.transpile.map(entry => typeof entry === "string" ? new RegExp(RegExp.escape(entry)) : entry)
+    expect(patterns.some(pattern => pattern.test("vite-hub/nuxt"))).toBe(true)
+    expect(patterns.some(pattern => pattern.test("@vite-hub/ui"))).toBe(false)
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
     expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")

@@ -1611,6 +1611,14 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       writeApp: writeNuxtConsoleApp,
     })
   }
+  const transpile = nuxt.options.build?.transpile
+  if (transpile) {
+    const index = transpile.length
+    nuxt.hook?.("modules:done", () => {
+      if (transpile[index] === "vite-hub")
+        transpile[index] = /(?:^|[\\/]node_modules[\\/])vite-hub(?:[\\/]|$)/
+    })
+  }
 }
 
 viteHubNuxtModule.getMeta = async () => ({
