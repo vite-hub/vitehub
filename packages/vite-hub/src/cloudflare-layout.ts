@@ -7,6 +7,7 @@ interface CloudflareLayoutNitro {
     hookOnce: (name: "build:before", callback: () => void) => () => void
   }
   options: {
+    baseURL?: string
     cloudflare?: { deployConfig?: boolean }
     commands: Record<string, unknown>
     output: { dir: string, publicDir: string, serverDir: string }
@@ -44,10 +45,11 @@ export function installCloudflareLayout(
     if (name !== "build:before") return
     removeLayout?.()
     removeLayout = nitro.hooks.hookOnce("build:before", () => {
-      const { output, rootDir } = nitro.options
+      const { baseURL = "/", output, rootDir } = nitro.options
       if (isPathInside(output.publicDir, output.serverDir)) {
         const dir = resolve(rootDir, options.directory)
-        nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
+        const publicDir = join(dir, "public", ...baseURL.split("/").filter(Boolean))
+        nitro.options.output = { ...output, dir, publicDir, serverDir: join(dir, "server") }
       }
       if (generated && nitro.options.commands.deploy === generated) {
         nitro.options.commands.deploy = deployCommand()

@@ -1724,6 +1724,7 @@ describe("vitehub", () => {
     const nitro = {
       hooks: { afterEach: vi.fn(), beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
       options: {
+        baseURL: "/",
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
         output: { dir, publicDir, serverDir },
@@ -1793,6 +1794,17 @@ describe("vitehub", () => {
 
     expect(nitro.options.output).toEqual({ dir: "/app/.output", publicDir: "/app/.output/public", serverDir: "/app/.output/server" })
     expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it("keeps Wrangler assets under public when relocating a Cloudflare build with a base URL", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    nitro.options.baseURL = "/docs/app/"
+
+    runBuildBefore(nitro)
+
+    const { publicDir, serverDir } = nitro.options.output
+    expect(publicDir).toBe("/app/.output/public/docs/app")
+    expect(join(publicDir, "..", "..")).toBe(join(serverDir, "../public"))
   })
 
   it("keeps a Cloudflare layout whose server folder is outside the public folder", async () => {
