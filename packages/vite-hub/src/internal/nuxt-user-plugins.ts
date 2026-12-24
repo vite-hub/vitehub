@@ -67,7 +67,7 @@ export default defineNuxtPlugin({
     let known
     watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (user) => {
       if (user === undefined) return
-      if (known !== undefined && user !== known) state.refresh().catch(report)
+      if (known !== undefined && user !== known) state.switchUser().catch(report)
       known = user
     }, { immediate: true })`
   await writeFileIfChanged(client, `import { defineNuxtPlugin, useRuntimeConfig, useState${options.auth ? ", watch" : ""} } from "#imports"

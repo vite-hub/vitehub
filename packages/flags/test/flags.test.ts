@@ -302,6 +302,20 @@ describe("createFlagsState", () => {
     expect(state.values.newEditor).toBe(true)
   })
 
+  it("discards the previous user's pending answer at sign-out, also when the new read fails", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    const fetch = () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer)))
+    const state = createFlagsState({ url: "/_vitehub/flags", initial: { values: { newEditor: true }, personal: true }, fetch })
+    const pending = state.refresh()
+    const switched = state.switchUser()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(switched).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await pending
+    expect(state.values).toEqual({})
+    expect(state.personal).toBe(false)
+  })
+
   it("applies a refresh that answers after a refused choice", async () => {
     const answers: Array<() => void> = []
     const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push(() => resolve(init?.method === "PUT"

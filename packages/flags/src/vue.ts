@@ -30,6 +30,8 @@ export interface FlagsState {
   /** The values belong to the visitor. `false` after server rendering of a route that a cache can share. */
   personal: boolean
   refresh: () => Promise<void>
+  /** The signed-in user changed: drop the values of the previous user, ignore its pending requests, and read again. */
+  switchUser: () => Promise<void>
   choose: <V extends boolean | string | null>(name: string, value: V) => Promise<Result<{ flag: string, value: V }>>
 }
 
@@ -98,6 +100,12 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
     async refresh() {
       const error = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }))
       if (error) throw error
+    },
+    async switchUser() {
+      applied = started
+      for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
+      state.personal = false
+      await state.refresh()
     },
     async choose(name, value) {
       const error = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {

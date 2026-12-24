@@ -34,7 +34,7 @@ export const useUserSession = () => stubs.session
   const source = readFileSync(client, "utf8").replace(/from "(?:#imports|vite-hub\/flags\/vue|vite-hub\/auth\/vue)"/g, `from ${JSON.stringify(pathToFileURL(stub).href)}`)
   writeFileSync(client, source)
   const session = { ready: ref(true), error: ref<unknown>(null), user: ref<{ id: string } | null>({ id: "ada" }) }
-  const state = { personal: true, refresh: vi.fn(async () => {}) }
+  const state = { personal: true, refresh: vi.fn(async () => {}), switchUser: vi.fn(async () => {}) }
   Reflect.set(globalThis, stubs, { session, state, watch })
   const plugin = (await import(pathToFileURL(client).href)).default
   plugin.setup({ vueApp: { provide: () => {} }, payload: { serverRendered: true }, hooks: { hookOnce: () => {} } })
@@ -43,5 +43,6 @@ export const useUserSession = () => stubs.session
   session.error.value = null
   session.user.value = null
   await nextTick()
-  expect(state.refresh).toHaveBeenCalledOnce()
+  expect(state.switchUser).toHaveBeenCalledOnce()
+  expect(state.refresh).not.toHaveBeenCalled()
 })
