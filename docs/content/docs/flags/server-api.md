@@ -72,4 +72,4 @@ The app's MCP server exposes all four operations. The Console **Flags** view lis
 
 ## Tables
 
-Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When a user is deleted through Auth, their choices are deleted and their id is removed from `users` in stored rules.
+Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When Auth deletes a user, Flags deletes their choices. Their id stays in stored rules. Use `vitehub flags set` to replace each affected rule or `vitehub flags clear` to remove it.
