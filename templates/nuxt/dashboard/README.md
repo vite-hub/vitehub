@@ -21,9 +21,8 @@ A team feedback hub: customers send feedback and read the blog, and the team tri
 ## Setup
 
 ```sh
-npx giget@latest gh:vite-hub/vitehub/templates/nuxt/dashboard my-dashboard
+pnpm create vitehub@latest my-dashboard --template dashboard --yes
 cd my-dashboard
-pnpm install
 pnpm exec nuxt prepare
 pnpm db:migrate
 pnpm dev
