@@ -4,8 +4,8 @@ import type { ConsoleInvitation, ConsoleMemberEntry } from "@vite-hub/internal/c
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  invitations: "List, create, resend, cancel, and accept the invitations of a team in the ViteHub Console. The Console sends no email: give the invited person the link. Needs `vitehub login`.",
-  members: "List the members of a team in the ViteHub Console, change their role, apps, and Console sections, and remove them. Needs `vitehub login`.",
+  invitations: "Manage the invitations of a team in the ViteHub Console. You can list, create, resend, cancel, and accept them. The Console sends no email: give the invited person the link. Needs `vitehub login`.",
+  members: "Manage the members of a team in the ViteHub Console. You can list them, change their role, apps, and Console sections, and remove them. Needs `vitehub login`.",
 }
 
 type Access = Pick<ConsoleMemberEntry, "access" | "projectIds" | "projectSections">

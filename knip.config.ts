@@ -118,6 +118,7 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
   auth: { ignoreDependencies: ["@types/node"] },
@@ -153,6 +154,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  "onmax-lock": { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
@@ -163,6 +165,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",

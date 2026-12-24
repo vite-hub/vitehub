@@ -55,6 +55,10 @@ export async function loadConsoleInvocations(): Promise<AgentInvocations> {
 
 const emptyJournals = new WeakSet<AgentInvocations>()
 
+export function isEmptyConsoleJournal(journal: AgentInvocations): boolean {
+  return emptyJournals.has(journal)
+}
+
 /**
  * Registers the journal that the Console reads: `configuredInvocations`, else the app-wide Agent journal.
  * The Console does not create a durable journal. With `agent.invocations: false`, it reads an empty memory journal.
