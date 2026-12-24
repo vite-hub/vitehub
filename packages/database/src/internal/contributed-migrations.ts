@@ -137,6 +137,18 @@ export function writeContributedMigrations(migrationsDir: string, pending: reado
   })
 }
 
+const extensionStatement = /^CREATE\s+(?:EXTENSION\b|SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:[^"]|"")+"|[\w$]+)\s*;?$)/i
+
+/**
+ * True for a Postgres file that only creates extensions, and schemas to hold them. Generated tables can use the types
+ * of an extension, and an extension never uses a table, so such a file goes before the generated migrations.
+ */
+export function createsOnlyExtensions(migration: ContributedMigration, dialect: DatabaseDialect): boolean {
+  if (dialect !== "postgresql") return false
+  const statements = splitSqlStatements(readFileSync(migration.file, "utf8"), dialect)
+  return statements.length > 0 && statements.every(statement => extensionStatement.test(statement))
+}
+
 /** Describes a contributed migration file for messages, such as `0001_feedback.sql from "feedback" (plugin "x")`. */
 export function describeContributedMigration(migration: ContributedMigration): string {
   return `${basename(migration.file)} from ${describeDatabaseContribution(migration.contribution)}`
