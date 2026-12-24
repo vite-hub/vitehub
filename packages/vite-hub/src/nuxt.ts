@@ -44,7 +44,7 @@ import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-not
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
 import { addViteHubUIStyles } from "./internal/nuxt-ui-styles.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
-import { addDevicePlugin, addFlagsPlugins, addSyncSignOutPlugin } from "./internal/nuxt-user-plugins.ts"
+import { addDevicePlugin, addFlagsPlugins } from "./internal/nuxt-user-plugins.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
 import { discoverConsoleBuildCatalog, type ConsoleBuildCatalog } from "./console/build.ts"
 import { consoleAppModuleHasDocumentEditors, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./console/app-module.ts"
