@@ -94,10 +94,14 @@ describe("stageClaudePlugins()", () => {
     hooks = JSON.parse(await readFile(join(wrapper, ".claude-plugin/hooks.json"), "utf8")).hooks
   })
 
-  it("rejects extra plugin directories for primary and auxiliary launches", async () => {
+  it("rejects extra plugins and conflicting settings for primary and auxiliary launches", async () => {
     await expect(stageClaudePlugins([plugin], scratch, ["--plugin-dir", "/extra"])).rejects.toThrow("--plugin-dir")
     await expect(stageClaudePlugins([], scratch, ["--plugin-dir=/extra"])).rejects.toThrow("--plugin-dir")
     for (const selected of [[plugin], []]) {
+      for (const flag of ["--plugin-dir-no-mcp", "--settings"]) {
+        await expect(stageClaudePlugins(selected, scratch, [flag, "/extra"])).rejects.toThrow(flag)
+        await expect(stageClaudePlugins(selected, scratch, [`${flag}=/extra`])).rejects.toThrow(flag)
+      }
       await expect(stageClaudePlugins(selected, scratch, ["--plugin-url=https://example.com/plugin"])).rejects.toThrow("--plugin-url")
       await expect(stageClaudePlugins(selected, scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
     }

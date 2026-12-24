@@ -54,8 +54,8 @@ export interface StagedClaudePlugins {
 const toolEvents: ReadonlySet<PluginHookEvent> = new Set(["PreToolUse", "PostToolUse"])
 
 export function validateClaudePluginArgs(callerArgs: readonly string[] = [], environmentPluginDirs?: string) {
-  if (environmentPluginDirs || callerArgs.some(arg => /^--plugin-(?:dir|url)(?:=|$)/.test(arg))) {
-    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-url and CLAUDE_CODE_PLUGIN_DIRS. Select plugins with the plugins option." })
+  if (environmentPluginDirs || callerArgs.some(arg => /^--(?:plugin-dir(?:-no-mcp)?|plugin-url|settings)(?:=|$)/.test(arg))) {
+    throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Remove --plugin-dir, --plugin-dir-no-mcp, --plugin-url, --settings and CLAUDE_CODE_PLUGIN_DIRS. The plugins option supplies its own settings file." })
   }
 }
 
