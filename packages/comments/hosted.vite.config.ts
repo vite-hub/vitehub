@@ -11,6 +11,7 @@ import { overlayAliases, standaloneStyles, standaloneUI } from "./overlay.aliase
 const root = import.meta.dirname
 const outDir = resolve(root, "dist/hosted")
 const editModule = resolve(root, "src/overlay/edit.ts")
+const roomsModule = resolve(root, "src/overlay/rooms.ts")
 const markerModule = resolve(root, "src/overlay/marker.ts")
 
 export const hostedEntry = "hosted-comments.js"
@@ -33,7 +34,7 @@ const hostedToolStubs: Record<string, string> = {
     "export function startMarker() { return { strokes: () => [], undo() {}, commit() {}, freeze() {}, restyle() {}, remove() {} } }",
     "export async function captureMarked() { return undefined }",
   ].join("\n"),
-  "\0hosted-tools:realtime": "export {}",
+  "\0hosted-tools:realtime": "export const roomsAvailable = false; export async function loadRealtime() { return undefined }",
   "\0hosted-tools:screenshot": "export async function domToCanvas() { return undefined }",
 }
 
@@ -43,11 +44,11 @@ function slimHostedTools(): Plugin {
     enforce: "pre",
     async resolveId(source, importer, options) {
       if (this.environment?.name !== "tools") return
-      if (source === "@vite-hub/realtime/client") return "\0hosted-tools:realtime"
       if (source === "modern-screenshot") return "\0hosted-tools:screenshot"
-      if (!importer || (!source.endsWith("edit.ts") && !source.endsWith("marker.ts"))) return
+      if (!importer || (!source.endsWith("edit.ts") && !source.endsWith("marker.ts") && !source.endsWith("rooms.ts"))) return
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
       if (resolved?.id === editModule) return "\0hosted-tools:edit"
+      if (resolved?.id === roomsModule) return "\0hosted-tools:realtime"
       if (resolved?.id === markerModule) return "\0hosted-tools:marker"
     },
     load(id) {
