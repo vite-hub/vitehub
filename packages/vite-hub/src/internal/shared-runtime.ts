@@ -14,9 +14,11 @@
  *
  * Client subpaths such as `vite-hub/auth/vue` render with the framework and stay in the importing environment.
  * A dev environment that runs in the Vite process, such as the one the ViteHub CLI loads project code in, and Vitest
- * have no Nitro dev worker, so their imports stay as they are.
+ * have no Nitro dev worker, so their imports stay as they are. The exception is framework mode: for a framework that
+ * owns its server, ViteHub runs Nitro in the Vite process with the `self` runner, so the Nitro dev worker and its
+ * `__VITE_ENVIRONMENT_RUNNER_IMPORT__` are in that process, and the framework's runnable environment gets the proxy.
  */
-import { isRunnableDevEnvironment, type Plugin } from "vite"
+import { isRunnableDevEnvironment, type Environment, type Plugin } from "vite"
 
 import { viteHubPackagePath } from "../vitest-inline.ts"
 
@@ -24,6 +26,13 @@ const proxyPrefix = "\0vite-hub/shared-runtime:"
 const exportsPrefix = "virtual:vite-hub/shared-runtime/"
 const viteHubImport = /^@?vite-hub\/([^?#]+)$/
 const clientSegment = /^(?:vue|client|ui|editor|page|.+\.\w+)$/
+
+/** The plugin that framework mode adds. It forces Nitro's `self` dev runner, so Nitro's modules are in the Vite process. */
+export const frameworkPluginName = "vite-hub/framework"
+
+function runsNitroInProcess(environment: Environment): boolean {
+  return environment.getTopLevelConfig().plugins.some(plugin => plugin.name === frameworkPluginName)
+}
 
 /** Whether `id` is a ViteHub import that server environments share, such as `vite-hub/kv` or `@vite-hub/queue`. */
 export function isSharedRuntimeImport(id: string): boolean {
@@ -46,7 +55,7 @@ export function sharedRuntimePlugin(): Plugin {
         if (!isSharedRuntimeImport(id) || (importer && viteHubPackagePath.test(importer))) return
         await this.resolve(id, importer, { ...options, skipSelf: true })
         if (this.environment.mode === "build") return { id, external: true }
-        return isRunnableDevEnvironment(this.environment) ? undefined : proxyPrefix + id
+        return isRunnableDevEnvironment(this.environment) && !runsNitroInProcess(this.environment) ? undefined : proxyPrefix + id
       },
     },
     load(id) {

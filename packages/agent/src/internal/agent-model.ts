@@ -6,7 +6,7 @@ import type {
   AgentRuntimeConfig,
 } from "../types.ts"
 import type { LanguageModel } from "ai"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { emulatedLanguageModel, emulatedModelApi, emulatedModelObject, missingKeyEmulatorUrl, resolveModelEmulation } from "./agent-emulation.ts"
 
 function isLanguageModel(value: Record<string, unknown>): boolean {
