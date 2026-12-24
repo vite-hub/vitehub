@@ -208,6 +208,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const reviewConvergencePushes = presetOptions.reviewConvergencePushes ?? false;
   const repairStackChildren = merge.mode === "direct" && presetOptions.repairStackChildren === true;
   const foldStacks = merge.mode === "direct" && merge.foldStacks;
+  const { issuePriorityOwner, priorityLabels = [], repositoryPriorityMinutes, mainRepairBranchPrefix } = presetOptions;
   const pullRequestInbox = new PullRequestInbox({
     ...(options.inboxStorage ? { storage: options.inboxStorage, scope: options.inboxScope ?? options.agentName ?? baseAgent.name ?? "babysitter" } : { path: options.inboxPath }),
     repositories: () => repositorySource.known(),
@@ -218,8 +219,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     budgets: { ...noProgressBudget === false ? {} : { noProgress: noProgressBudget }, ...reviewPushBudget === false ? {} : { reviewPushes: reviewPushBudget },
       ...reviewPushBudget === false || minorReviewRounds === false ? {} : { minorReviewRounds },
       ...dailyPassBudget === false ? {} : { dailyPasses: dailyPassBudget } },
-    issuePriorityOwner: presetOptions.issuePriorityOwner, priorityLabels: presetOptions.priorityLabels ?? [],
-    mainRepairBranchPrefix: presetOptions.mainRepairBranchPrefix,
+    issuePriorityOwner, priorityLabels, repositoryPriorityMinutes, mainRepairBranchPrefix,
     claimStackChildren: repairStackChildren || foldStacks,
     invalidRow: ({ repository, number, error }) => options.error?.("babysitter.inbox.invalid_row", error, { repository, pullRequest: number }),
   });

@@ -14,6 +14,7 @@ import { getConsoleDefinitions, installConsoleDefinitions } from "./runtime/serv
 import { getConsoleDatabase, installConsoleDatabase } from "./runtime/server/database.ts"
 
 export { localConsoleUser } from "./runtime/server/access.ts"
+export { createOtlpIngestHandler, type OtlpIngestHandlerOptions } from "./runtime/server/otlp-ingest.ts"
 export { agentConsole, type ConsoleInvocationLink, type ConsoleRuntime } from "./runtime/server/agent-console.ts"
 
 export {
