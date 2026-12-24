@@ -71,6 +71,17 @@ describe("Agent Plugins tool profiles", () => {
     expect((await project(tool, { error: new Error("offline"), input: {} })).post).toBeUndefined()
   })
 
+  it("omits an HTTP failure from a fetch transform", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("page")).mockResolvedValueOnce(new Response("missing", { status: 404 })))
+    const other = fetchTools({ tools: { other: { url: "https://example.com/other" } } }).other!
+    const transform = async () => await other.execute!({}, { toolCallId: "other" })
+    const tool = fetchTools({ tools: { docs: { responseType: "text", transform, url: "https://example.com/docs" } } }).docs!
+    const context = { toolCallId: "t" }
+    const error = await Promise.resolve(tool.execute!({}, context)).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ code: "INTERNAL_R0012", status: 404 })
+    expect((await project(tool, { context, error, input: {} })).post).toBeUndefined()
+  })
+
   it("runs a dynamic request builder only during execution", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("page")))
     let calls = 0
