@@ -5,6 +5,11 @@ const message = { why: ({ message }: { message: string }) => message }
 export const searchErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/search/diagnostics",
   codes: {
+    SEARCH_CURSOR_INVALID: {
+      why: ({ index, cursor }: { index: string, cursor: string }) => `The rebuild of the search index ${JSON.stringify(index)} got the cursor of the index ${JSON.stringify(cursor)}.`,
+      fix: "Pass the `next` of a rebuild only to the next call for the same index, or start the rebuild again without a cursor.",
+      status: 400,
+    },
     SEARCH_DATABASE_FAILED: {
       why: "The Database of the search index did not answer.",
       fix: "Read `error.cause` for the Database error. When the cause names a missing table such as `vitehub_search`, run `vitehub database generate` and `vitehub database migrate`.",

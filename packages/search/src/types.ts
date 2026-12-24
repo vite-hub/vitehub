@@ -98,6 +98,8 @@ export interface SearchRebuildResult {
 
 /** Where a rebuild continues. Give it back as it is. */
 export interface SearchRebuildCursor {
+  /** The index of the rebuild. A call for another index refuses the cursor. */
+  index: string
   /** The last `row` of the index when the rebuild started. The rebuild removes no entry that was written after it. */
   upTo: number
   /** The number of the rebuild. The ids that `rows()` gives get it, and the removal takes the entries with a lower number. */

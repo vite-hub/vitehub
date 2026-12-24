@@ -9,8 +9,8 @@
  * `text.ts`, so Postgres folds accents as SQLite does.
  *
  * `row` grows with each write: `put()` gives the entry a new `row`. A rebuild removes only entries with a `row` from
- * before it started, and replaces the text of an entry only if its `row` did not change, so it never undoes a write
- * that ran during the rebuild.
+ * before it started, and replaces the text of an entry only if its `row` and its text did not change since it read
+ * them, so it never undoes a write that ran during the rebuild, or the text of a later rebuild that runs at the same time.
  *
  * `seen` is the number of the last rebuild whose `rows()` gave the id. Each rebuild takes a number higher than every
  * `seen` of the index, sets it on each id that `rows()` gives, and then removes the entries with a lower `seen` and a
@@ -96,8 +96,11 @@ export interface SearchStatements {
   remove: (index: string, ids: readonly string[]) => BatchItem[]
   /** Adds the entries that the index does not have yet, and keeps the text of the ones it has. */
   addAbsent: (index: string, entries: readonly SearchEntry[]) => BatchItem[]
-  /** Replaces the text of the entry with this `row`. It changes nothing if a `put()` gave the entry a new `row`. */
-  replace: (row: number, entry: SearchEntry) => BatchItem[]
+  /**
+   * Replaces the text of the stored entry. It changes nothing if a `put()` gave the entry a new `row`, or if another
+   * rebuild changed its text since `stored()` read it.
+   */
+  replace: (stored: StoredEntry, entry: SearchEntry) => BatchItem[]
   removeRows: (rows: readonly number[]) => BatchItem[]
   /** Sets `seen` to `mark` on the entries of the list of ids, unless their `seen` is higher. */
   mark: (index: string, ids: readonly string[], mark: number) => BatchItem[]
@@ -181,7 +184,7 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       db.insert(rows).values({ idx: index, id: entry.id }).onConflictDoNothing(),
       insertText(index, entry, true),
     ]),
-    replace: (row, entry) => [db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(eq(entries.rowid, row))],
+    replace: (stored, entry) => [db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(and(eq(entries.rowid, stored.row), ...[entries.f0, entries.f1, entries.f2, entries.f3].map((column, position) => eq(column, stored.fields[position] ?? ""))))],
     removeRows: list => [
       db.delete(entries).where(sql`${entries.rowid} in (select value from json_each(${JSON.stringify(list)}))`),
       db.delete(rows).where(sql`${rows.row} in (select value from json_each(${JSON.stringify(list)}))`),
@@ -248,7 +251,7 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
     ],
     remove: (index, ids) => chunks(ids).map(part => db.delete(table).where(and(eq(table.idx, index), inArray(table.id, part)))),
     addAbsent: (index, list) => chunks(list).map(part => db.insert(table).values(part.map(entry => values(index, entry))).onConflictDoNothing({ target: [table.idx, table.id] })),
-    replace: (row, entry) => [db.update(table).set(text(entry)).where(eq(table.row, row))],
+    replace: (stored, entry) => [db.update(table).set(text(entry)).where(and(eq(table.row, stored.row), ...[table.f0, table.f1, table.f2, table.f3].map((column, position) => eq(column, stored.fields[position] ?? ""))))],
     removeRows: list => [db.delete(table).where(sql`${table.row} in (select jsonb_array_elements_text(${JSON.stringify(list)}::jsonb)::bigint)`)],
     mark: (index, ids, mark) => [db.update(table).set({ seen: sql`greatest(${table.seen}, ${mark})` }).where(and(eq(table.idx, index), postgresIdIn(table.id, ids)))],
     match: (index, words, alias) => postgresMatch(db, index, words, alias),
