@@ -1,5 +1,5 @@
 type Proc = "a" | "b";
-type Pc = "idle" | "acq1" | "setPending" | "acq2" | "clearPending" | "read" | "commit" | "checkPending" | "release" | "postCheck" | "reacq";
+type Pc = "idle" | "acq1" | "setPending" | "acq2" | "clearPending" | "read" | "commit" | "release" | "reacq";
 
 let lock: Proc | null = null;
 let lockExpired = false;
@@ -60,20 +60,12 @@ export const commitCursor = (who: Proc) => {
   if (!owns(who)) { threw[who] = true; pc[who] = "release"; return; }
   cursor = listed[who];
   if (cursor > maxCursor) maxCursor = cursor;
-  pc[who] = "checkPending";
+  pc[who] = "release";
 };
-export const checkPending = (who: Proc) => {
-  if (pc[who] !== "checkPending") return;
-  pc[who] = pending ? "clearPending" : "release";
-};
-export const release = (who: Proc) => {
+export const release = (who: Proc, pastDeadline: boolean) => {
   if (pc[who] !== "release") return;
   if (lock === who) { lock = null; lockExpired = false; }
-  pc[who] = "postCheck";
-};
-export const postCheck = (who: Proc) => {
-  if (pc[who] !== "postCheck") return;
-  pc[who] = pending ? "reacq" : "idle";
+  pc[who] = pending && !pastDeadline ? "reacq" : "idle";
 };
 export const reacquire = (who: Proc) => {
   if (pc[who] !== "reacq") return;
@@ -82,4 +74,4 @@ export const reacquire = (who: Proc) => {
 
 export const cursorNeverMovesBackward = () => cursor === maxCursor;
 export const noNotificationLost = () =>
-  !(pc.a === "idle" && pc.b === "idle" && !threw.a && !threw.b && cursor !== head);
+  !(pc.a === "idle" && pc.b === "idle" && !threw.a && !threw.b && !pending && cursor !== head);

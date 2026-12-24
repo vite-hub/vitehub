@@ -2,7 +2,8 @@ type Refresher = "r" | "s";
 type Status = "connected" | "reauth_required" | "revoked";
 type Pc = "read" | "claim" | "recheck" | "request" | "replace" | "setStatus" | "release" | "done";
 type VPc = "claim" | "provider" | "replace" | "setStatus" | "release" | "done";
-const RELEASE_CAN_FAIL = false;
+const RELEASE_ATTEMPTS = 3;
+let failedDeletes = 0;
 
 let rev = 1;
 let tokenGen = 1;
@@ -108,8 +109,12 @@ export const markConnected = (a: Refresher) => {
 
 export const release = (a: Refresher, fails: boolean) => {
   if (pc[a] !== "release") return;
-  if (fails && !RELEASE_CAN_FAIL) return;
+  if (!keep[a] && fails) {
+    failedDeletes += 1;
+    if (failedDeletes < RELEASE_ATTEMPTS) return;
+  }
   if (!keep[a] && !fails && lease === a) {
+    failedDeletes = 0;
     lease = "";
     leaseExpired = false;
   }
@@ -174,8 +179,12 @@ export const vSetStatus = () => {
 
 export const vRelease = (fails: boolean) => {
   if (vpc !== "release") return;
-  if (fails && !RELEASE_CAN_FAIL) return;
+  if (fails) {
+    failedDeletes += 1;
+    if (failedDeletes < RELEASE_ATTEMPTS) return;
+  }
   if (!fails && lease === "v") {
+    failedDeletes = 0;
     lease = "";
     leaseExpired = false;
   }
@@ -184,12 +193,14 @@ export const vRelease = (fails: boolean) => {
 
 const quiet = () => pc.r === "done" && pc.s === "done" && vpc === "done" && lease === "";
 
-export const settledNormallyReleasesLease = () =>
+export const settledNormallyReleasesLease = () => failedDeletes === RELEASE_ATTEMPTS || (
   !(lease === "r" && pc.r === "done" && result.r === "ok") &&
   !(lease === "s" && pc.s === "done" && result.s === "ok") &&
-  !(lease === "v" && vpc === "done" && vResult === "ok");
+  !(lease === "v" && vpc === "done" && vResult === "ok"));
 
 export const connectedMeansLiveGrant = () => !quiet() || status !== "connected" || (!tokenIsMarker && tokenGen === grantGen);
 
 export const revokedMeansMarker = () => !quiet() || status !== "revoked" || tokenIsMarker;
 
+export const exhaustedRetriesKeepLease = () =>
+  failedDeletes !== RELEASE_ATTEMPTS || lease !== "";
