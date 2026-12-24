@@ -84,10 +84,14 @@ When the work writes to the Database, put the hold statements in the same `db.ba
 ```ts [server/api/publish.post.ts]
 import { useDatabase } from 'vite-hub/database'
 import { quotas } from 'vite-hub/quotas'
-import { defineEventHandler, readBody } from 'vite-hub/server'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 
 export default defineEventHandler(async (event) => {
-  const { id, body } = await readBody<{ id: string, body: string }>(event) ?? { id: '', body: '' }
+  const input = await readBody<{ id?: unknown, body?: unknown }>(event)
+  if (typeof input?.body !== 'string' || typeof input.id !== 'string' || !input.id.trim()) {
+    throw new HTTPError({ status: 400, message: 'Provide a valid page id and a string body.' })
+  }
+  const { id, body } = input
   const userId = 'user-1'
   const size = new TextEncoder().encode(body).byteLength
   const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
@@ -111,10 +115,14 @@ On SQLite, libSQL, and Postgres, pass a Drizzle transaction as `transaction` to 
 ```ts [server/api/publish-tx.post.ts]
 import { useDatabase } from 'vite-hub/database'
 import { quotas } from 'vite-hub/quotas'
-import { defineEventHandler, readBody } from 'vite-hub/server'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 
 export default defineEventHandler(async (event) => {
-  const { id, body } = await readBody<{ id: string, body: string }>(event) ?? { id: '', body: '' }
+  const input = await readBody<{ id?: unknown, body?: unknown }>(event)
+  if (typeof input?.body !== 'string' || typeof input.id !== 'string' || !input.id.trim()) {
+    throw new HTTPError({ status: 400, message: 'Provide a valid page id and a string body.' })
+  }
+  const { id, body } = input
   const userId = 'user-1'
   const size = new TextEncoder().encode(body).byteLength
   const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
@@ -144,7 +152,11 @@ import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'vite-hu
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')
   if (!id) throw new HTTPError({ status: 400, message: 'Missing page id.' })
-  const { body, version } = await readBody<{ body: string, version: number }>(event) ?? { body: '', version: 1 }
+  const input = await readBody<{ version?: unknown, body?: unknown }>(event)
+  if (typeof input?.body !== 'string' || typeof input.version !== 'number' || !Number.isSafeInteger(input.version) || input.version < 1) {
+    throw new HTTPError({ status: 400, message: 'Provide a valid page version and a string body.' })
+  }
+  const { version, body } = input
   const userId = 'user-1'
   const { db, schema } = useDatabase()
   const [page] = await db.select().from(schema.pages)
