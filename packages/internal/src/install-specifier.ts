@@ -12,7 +12,7 @@ const installRanges: Readonly<Record<string, string>> = {
  * Other packages keep their name. Feature catalogs, status, and removal use the plain name.
  */
 export function installSpecifier(name: string): string {
-  const range = installRanges[name]
+  const range = Object.hasOwn(installRanges, name) ? installRanges[name] : undefined
   return range ? `${name}@${range}` : name
 }
 

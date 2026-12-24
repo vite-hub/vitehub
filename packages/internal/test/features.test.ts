@@ -60,6 +60,7 @@ describe("feature catalog", () => {
       }
     }
     expect(installSpecifier("@vite-hub/database")).toBe("@vite-hub/database")
+    expect(installSpecifier("constructor")).toBe("constructor")
   })
 
   it("lists drizzle-orm for Auth, which requires it as a peer", () => {
