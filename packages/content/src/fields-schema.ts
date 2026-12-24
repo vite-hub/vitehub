@@ -21,7 +21,7 @@ export function fieldsJsonSchema(fields: ContentFields): Record<string, unknown>
 function acceptsUndefined(field: ContentField): boolean {
   try {
     const result = field["~standard"].validate(undefined)
-    return !(result instanceof Promise) && !result.issues
+    return !("then" in result) && !result.issues
   }
   catch {
     return false
