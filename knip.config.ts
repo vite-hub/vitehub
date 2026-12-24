@@ -241,6 +241,9 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
     },
     ...packageWorkspaces,
+    "packages/agent/frameworks": {
+      entry: ["vitest.config.ts", "*.spec.{ts,tsx}"],
+    },
     docs: {
       entry: [
         ...matching("docs", viteHubAppEntries),
