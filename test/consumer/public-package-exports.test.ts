@@ -25,7 +25,7 @@ const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
 const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
-const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
+const optionalPeers = ["@ai-sdk/react", "@ai-sdk/svelte", "@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@types/react", "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "react", "svelte", "vite", "vite-doctor", "vitest", "vue"]
 const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
 const parallelism = availableParallelism()
 const processSlots = createLimit(parallelism)
@@ -643,6 +643,7 @@ async function addOptionalPeers(appDir: string) {
     "@nuxt/ui": await installedVersion(join(repoRoot, "test/fixtures/nuxt-ui-host/node_modules/@nuxt/ui/package.json")),
     ...Object.fromEntries(markdownEditorTiptapPeers.map(name => [name, tiptapVersion])),
     ...Object.fromEntries(await Promise.all(markdownEditorDragHandlePeers.map(async name => [name, await installedVersion(join(repoRoot, `packages/ui/node_modules/${name}/package.json`))]))),
+    "@types/react": (await readManifest(join(appDir, "node_modules/@vite-hub/auth/package.json"))).peerDependencies!["@types/react"]!,
     "@upstash/redis": await installedVersion(join(repoRoot, "packages/kv/node_modules/@upstash/redis/package.json")),
     "@vueuse/core": await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/@vueuse/core/package.json")),
     evalite: await installedVersion(join(repoRoot, "packages/agent/node_modules/evalite/package.json")),

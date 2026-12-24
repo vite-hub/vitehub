@@ -209,6 +209,7 @@
     "@better-auth/oauth-provider": "catalog:auth",
     "@types/json-schema": "catalog:ai",
     "@types/mdast": "catalog:markdown",
+    "@types/react": "^18 || ^19",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "better-auth": "catalog:auth",
@@ -221,6 +222,9 @@
   },
   "peerDependenciesMeta": {
     "@better-auth/oauth-provider": {
+      "optional": true
+    },
+    "@types/react": {
       "optional": true
     },
     "@vite-hub/agent": {

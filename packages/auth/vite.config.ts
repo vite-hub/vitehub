@@ -50,6 +50,7 @@ export default defineConfig({
           if (chunk?.type === "chunk") {
             const reference = file.includes("/") ? "../host-declarations.d.ts" : "./host-declarations.d.ts"
             chunk.code = `/// <reference path="${reference}" />\n${chunk.code}`
+            if (file === "svelte.svelte.d.ts") chunk.code = chunk.code.replace('"./AuthPermission.svelte"', '"./AuthPermission.svelte.js"')
           }
         }
       },
