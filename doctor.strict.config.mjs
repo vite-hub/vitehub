@@ -25,7 +25,6 @@ export default {
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
     "packages/flags/examples/nuxt/**",
     "packages/docs/playground/**",
-    "packages/flags/examples/nuxt/**",
     "playground/docs/**",
     "templates/nuxt/**",
   ],
