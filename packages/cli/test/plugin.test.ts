@@ -53,6 +53,19 @@ describe("vitehub plugin emit", () => {
     expect(validate.stdout).toContain("release-tools 1.2.0 (Agent Plugins 1.1.0)\nskills: release\nMCP servers: release-tools\nhooks: PreToolUse\nThe package is valid.\n")
   })
 
+  it("keeps helper scripts executable when emitting an archive", async () => {
+    const cwd = await createProject()
+    const encoder = new TextEncoder()
+    const archive = await tarGzip([
+      tarEntry("plugin.json", encoder.encode(JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" })))!,
+      tarEntry("bin/helper", encoder.encode("#!/bin/sh"), 0o755)!,
+    ])
+    const emit = await runSetup(["plugin", "emit", "--from", "https://app.example.com/tools.tar.gz", "--out", "plugin"], cwd, {}, { fetch: async () => new Response(archive) })
+
+    expect(emit.exitCode, emit.stdout).toBe(0)
+    expect((await stat(join(cwd, "plugin/bin/helper"))).mode & 0o7777).toBe(0o755)
+  })
+
   it("refuses an archive that does not match the digest of index.json", async () => {
     const cwd = await createProject()
     const tampered = serve(response => response.headers.get("content-type") === "application/gzip" ? new Response(new Uint8Array([1, 2, 3])) : response)
@@ -83,6 +96,17 @@ describe("vitehub plugin emit", () => {
 })
 
 describe("vitehub plugin validate", () => {
+  it.each(["metadata: { version: 1 }", "compatibility: 1", "allowed-tools: [Read]"])("rejects invalid Skill fields such as %s", async (field) => {
+    const cwd = await createProject()
+    await writePackage(cwd, {
+      "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }),
+      "skills/check/SKILL.md": `---\nname: check\ndescription: Check files.\n${field}\n---\n`,
+    })
+    const run = await runSetup<PluginValidation>(["plugin", "validate", ".", "--json"], cwd)
+    expect(run.exitCode).toBe(1)
+    expect(run.json.reports).toContainEqual(expect.objectContaining({ code: "skills.skill-invalid" }))
+  })
+
   it("normalizes relative hook commands before looking up executables", async () => {
     const cwd = await createProject()
     const files = {

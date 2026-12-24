@@ -826,8 +826,9 @@ async function composeInstructions(
   instructions: string,
   context: AgentAdapterMetadataContext,
   workspace?: Record<string, unknown>,
+  literal?: string,
 ) {
-  return await composeInstructionDocument(instructions, { context: context.context.toJSON(), workspace })
+  return await composeInstructionDocument(instructions, { literal, context: context.context.toJSON(), workspace })
 }
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
@@ -1435,12 +1436,13 @@ async function createAgent(
   const instructions = await composeInstructions(
     joinInstructions(
       await resolveInstructions(options, metadataContext),
-      context.instructions,
+      context.instructionParts?.template ?? context.instructions,
       resolveMessageChannelInstructions(context.context, context),
       agentOutputInstructions(context.output),
     ),
     metadataContext,
     context.workspaceInstructionBindings,
+    context.instructionParts?.literal,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
   const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
@@ -1657,7 +1659,8 @@ async function createAgent(
       stopWhen: ((settings as Record<string, unknown>).stopWhen ?? isStepCount(stepLimit ?? 20)) as never,
       ...(Object.keys(toolSet).length ? { tools: toolSet as never } : {}),
     }),
-    model: instrumentedModel,
+    // SAFETY: The resolved driver model and its middleware wrappers implement the AI SDK model contract.
+    model: instrumentedModel as ToolLoopAgentSettings["model"],
     repairOutput,
     auxiliaryCalls, trackCall,
     tools: Object.keys(toolSet).length ? toolSet : undefined,
@@ -1779,7 +1782,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
           : undefined
         if (synthesized) return await validatedSynthesizedOutput(synthesized)
         const repairedOutput = failure && repairOutput
@@ -1793,9 +1796,9 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
         const synthesized = generated !== originalGenerated && fallbackCapture
-          ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-          : await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
-            ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          ? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture.evidence(), fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+          : await synthesizeWorkspaceFallback(model, context, generated, fallback.maxToolResults, fallbackUsageCapture, turn.plugins?.fallbackPrompt)
+            ?? await synthesizeWorkspaceFallbackFromEvidence(model, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture, turn.plugins?.fallbackPrompt)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
       if (!repaired && repairOutput && context.output) {
@@ -1877,7 +1880,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }) as StreamTextResult<ToolSet, never, never>
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
-      return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
+      return withWorkspaceFallbackStreamResult(result, model, context, fallback, fallbackCapture?.evidence, turn.plugins?.fallbackPrompt)
     },
   })
 }

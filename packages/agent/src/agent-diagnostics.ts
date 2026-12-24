@@ -319,8 +319,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0569: withFix("Set route.resumable.owner to a function that returns the owner of the chat."),
     AGENT_R0570: withFix("Set route.resumable.scope to \"shared\" to keep streams in the database of the Agent journal, or to \"process\" when the chat runs in one process."),
     AGENT_R0571: withFix("Make route.resumable.owner() return a non-empty string, such as the user ID."),
-    AGENT_R0607: withFix("Point the client at the Agent Invocation Stream route of an app with the same vite-hub version."),
-    AGENT_R0608: withFix("Raise the stream timeout, such as vitehub agent dev --timeout 180000, or check why the Agent sent no events during that time."),
     AGENT_R0628: withFix("Set tablePrefix of the SQLite Agent Invocation store to start with a letter or underscore and have only letters, numbers, and underscores."),
     AGENT_R0629: withFix("Pass list() a limit that is a positive integer, such as 50. The maximum is 100."),
     AGENT_R0630: withFix("Pass list() search as a string, or remove it."),

@@ -1,12 +1,15 @@
 {
   "name": "@vite-hub/analytics",
   "version": "0.17.1",
-  "description": "Record events from the server and the browser and query them back, in the Database, KV, or PostHog of the app.",
+  "description": "Record events from the server and the browser and query them back, in the Database or KV of the app, or in PostHog, Umami, Plausible, or Cloudflare.",
   "keywords": [
     "analytics",
+    "cloudflare",
     "events",
     "page-views",
+    "plausible",
     "posthog",
+    "umami",
     "vitehub"
   ],
   "homepage": "https://vitehub.dev",
@@ -41,6 +44,11 @@
       "import": "./dist/database.js",
       "default": "./dist/database.js"
     },
+    "./drivers/cloudflare": {
+      "types": "./dist/drivers/cloudflare.d.ts",
+      "import": "./dist/drivers/cloudflare.js",
+      "default": "./dist/drivers/cloudflare.js"
+    },
     "./drivers/database": {
       "types": "./dist/drivers/database.d.ts",
       "import": "./dist/drivers/database.js",
@@ -56,10 +64,20 @@
       "import": "./dist/drivers/memory.js",
       "default": "./dist/drivers/memory.js"
     },
+    "./drivers/plausible": {
+      "types": "./dist/drivers/plausible.d.ts",
+      "import": "./dist/drivers/plausible.js",
+      "default": "./dist/drivers/plausible.js"
+    },
     "./drivers/posthog": {
       "types": "./dist/drivers/posthog.d.ts",
       "import": "./dist/drivers/posthog.js",
       "default": "./dist/drivers/posthog.js"
+    },
+    "./drivers/umami": {
+      "types": "./dist/drivers/umami.d.ts",
+      "import": "./dist/drivers/umami.js",
+      "default": "./dist/drivers/umami.js"
     },
     "./operations": {
       "types": "./dist/operations.d.ts",

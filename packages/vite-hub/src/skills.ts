@@ -1,4 +1,5 @@
 import { revisionControl, skillRevisions } from "./skills/revisions.ts"
+import { optionalSkillFieldProblem } from "@vite-hub/internal/agent-plugins/format"
 import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { defineErrors } from "@vite-hub/runtime"
 import { files as sourceFiles } from "@vite-hub/source/internal/files"
@@ -148,7 +149,7 @@ function createSkill(files: SkillFiles, folder: string | undefined, path?: strin
   const main = entries.find(entry => entry.path === skillFile)
   if (!main) throw skillErrors.SKILL_FILE_MISSING({ root: folder ?? "" })
   const frontmatter = frontmatterOf(main.text ?? decoder.decode(main.bytes))
-  const { compatibility, description, metadata, name } = frontmatter
+  const { description, name } = frontmatter
   if (typeof name !== "string" || name.length > 64 || !namePattern.test(name)) {
     throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: `\`name\` must be lowercase letters, digits, and single hyphens, at most 64 characters. It is ${JSON.stringify(name)}.` })
   }
@@ -158,17 +159,8 @@ function createSkill(files: SkillFiles, folder: string | undefined, path?: strin
   if (typeof description !== "string" || !description.trim() || description.length > 1024) {
     throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`description` must be a non-empty string of at most 1024 characters." })
   }
-  if (compatibility !== undefined && (typeof compatibility !== "string" || !compatibility.trim() || compatibility.length > 500)) {
-    throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`compatibility` must be a non-empty string of at most 500 characters." })
-  }
-  if (metadata !== undefined && (metadata === null || typeof metadata !== "object" || Array.isArray(metadata) || Object.values(metadata).some(value => typeof value !== "string"))) {
-    throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`metadata` must map string keys to string values." })
-  }
-  for (const field of ["license", "allowed-tools"]) {
-    if (frontmatter[field] !== undefined && typeof frontmatter[field] !== "string") {
-      throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: `\`${field}\` must be a string.` })
-    }
-  }
+  const problem = optionalSkillFieldProblem(frontmatter)
+  if (problem) throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem })
   const others = entries.filter(entry => entry !== main).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   return Object.freeze({ description, files: Object.freeze([main, ...others]), frontmatter: Object.freeze(frontmatter), name, path: path ?? name })
 }

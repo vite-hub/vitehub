@@ -16,6 +16,7 @@ beforeAll(async () => {
     rules: [
       { id: "fallback", match: { textContains: "Workspace tool results:" }, reply: [{ type: "text", text: "Summarized." }] },
       { id: "corrected", match: { textContains: "Check again." }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "London" } }] },
+      { id: "verify", match: { textContains: "Verify the answer." }, reply: [{ type: "text", text: "Verified." }] },
       { id: "call", match: { hasToolResult: false }, reply: [{ type: "tool_call", name: "lookup", arguments: { city: "Paris" } }] },
       { id: "answer", match: { hasToolResult: true }, reply: [{ type: "text", text: "Answered." }] },
     ],
@@ -143,6 +144,11 @@ it("retains completed tool calls and results when Stop continues the turn", asyn
   const { agent, lookup } = hookedAgent(plugin.root)
   const [error] = await runAgent(agent, { prompt: "Weather in Paris?" })
   expect(error).toBeUndefined()
-  expect((await ai.calls()).map(call => call.matched?.id)).toEqual(["call", "answer", "answer"])
+  const calls = await ai.calls()
+  expect(calls.map(call => call.matched?.id)).toEqual(["call", "answer", "verify"])
+  const parts = calls[2]!.messages.flatMap(message => message.parts)
+  const call = parts.find(part => part.type === "tool_call")
+  expect(call?.name).toBe("lookup")
+  expect(parts).toContainEqual(expect.objectContaining({ type: "tool_result", id: call?.id, output: expect.stringContaining("celsius") }))
   expect(lookup).toHaveBeenCalledTimes(1)
 })

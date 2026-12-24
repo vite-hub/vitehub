@@ -126,6 +126,11 @@ export interface AgentModelsEmulateSeed {
 
 export interface AgentModelsOptions {
   /**
+   * AI SDK providers to keep when Vite bundles Gateways. Omit to keep all providers for dynamic selection.
+   * This does not affect dev, direct SDK imports, or the ChatGPT model through Connections.
+   */
+  providers?: readonly ("openai" | "anthropic" | "openai-compatible")[]
+  /**
    * In `vite dev`, start the AI emulator (`@emulators/ai`) on a free loopback port and run every model Driver Agent on
    * it with no AI key. `true` uses the default answers; a seed object sets the rules.
    * The plugin sets `VITEHUB_MODELS=emulate` and `VITEHUB_EMULATE_URL` in `vite dev` only. A build does not start the
