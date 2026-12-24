@@ -720,6 +720,7 @@ describe("Agent telemetry", () => {
     expect(payload).toContain("gen_ai.tool.call.arguments")
     expect(payload).toContain("gen_ai.tool.call.result")
     expect(payload).toContain("child done")
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain("child done")
 
     type Span = { attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }
     const spans: Span[] = fetch.mock.calls.flatMap((_call, index) => postedBody(fetch, index).resourceSpans[0].scopeSpans[0].spans)

@@ -33,7 +33,7 @@ function isOtlpBinding(value: unknown): value is CloudflareOtlpBinding {
 function stringValue(value: unknown): string {
   if (typeof value === "string") return value
   const ancestors: object[] = []
-  return JSON.stringify(value, function (this: object, _key, item: unknown) {
+  return JSON.stringify(value, function (this: unknown, _key, item: unknown) {
     if (typeof item === "bigint") return String(item)
     if (!item || typeof item !== "object") return item
     while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop()
