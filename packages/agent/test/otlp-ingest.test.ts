@@ -143,10 +143,11 @@ describe("ingestOtlpTraces", () => {
 
     const legacy = createMemoryAgentInvocationStore()
     const record = await readRun(store, `otlp_${traceId}`)
-    await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed" })
+    await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed", updatedAt: "2099-01-01T00:00:00.000Z" })
     await ingestOtlpTraces(legacy, root)
     const replay = await readRun(legacy, record.id)
     expect(replay).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "ai-sdk" }, status: "failed" })
+    expect(replay.completedAt).toBe(record.completedAt)
     expect(replay.observations).toHaveLength(record.observations.length)
   })
 

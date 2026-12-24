@@ -121,7 +121,7 @@ describe("readAgentUsage()", { timeout: 60_000 }, () => {
     })
     await store.create({
       agentName: "import", completedAt: time, createdAt: time, id: "split-trace", origin: "otlp",
-      observations: [call(12), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, { name: "agent.model.call.finish", attributes: { "gen_ai.request.model": "small", "gen_ai.usage.input_tokens": 7, "gen_ai.usage.output_tokens": 1 } }]
+      observations: [call(12), recorded("0.25"), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, { name: "agent.model.call.finish", attributes: { "gen_ai.request.model": "small", "gen_ai.usage.input_tokens": 7, "gen_ai.usage.output_tokens": 1 } }]
         .map((event, index) => ({ ...event, sequence: index + 1, timestamp: time, type: "run" as const })),
       status: "failed", traceId: "split-trace", updatedAt: time,
     })
@@ -129,7 +129,7 @@ describe("readAgentUsage()", { timeout: 60_000 }, () => {
     const { period, summary } = await expected(store, query)
     const result = await readAgentUsage(client, query, period)
     expect(result.agents).toMatchObject([{ errors: 1, models: ["small"] }])
-    expect(result.sessions).toMatchObject([{ partial: true, totals: { inputTokens: 19, outputTokens: 2, totalTokens: 21 } }])
+    expect(result.sessions).toMatchObject([{ partial: true, totals: { costUsd: "0.25", inputTokens: 19, outputTokens: 2, totalTokens: 21 } }])
     expect(result.partial).toBe(true)
     expect(withoutTime(result)).toEqual(withoutTime(summary))
     client.close()

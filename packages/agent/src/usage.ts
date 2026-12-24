@@ -504,7 +504,7 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
       if (name !== "agent.model.call.finish" && name !== "agent.model.call.error") return []
       return [object(attributes?.["usage.record"]) ?? otlpModelUsage(attributes ?? {})]
     })
-    const usage = usageNode({ calls })
+    const usage = withRecordedCost(usageNode({ calls }), observations)
     const incomplete = observations.some(event => event.name === "agent.invocation.error") || (calls.length > 0 && usage?.totalTokens === undefined)
     return { incomplete, usage }
   }
@@ -512,7 +512,7 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
     const observation = observations[index]
     if (!observation) continue
     if (observation.name === "otlp.usage") {
-      const usage = usageNode(observation.attributes?.["usage.record"])
+      const usage = withRecordedCost(usageNode(observation.attributes?.["usage.record"]), observations)
       return { incomplete: observation.attributes?.["usage.partial"] === true || Boolean(usage?.calls?.length && usage.totalTokens === undefined), usage }
     }
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")

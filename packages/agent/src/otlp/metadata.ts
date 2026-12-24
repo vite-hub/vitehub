@@ -26,5 +26,5 @@ export function reconcileOtlpMetadata(
     updated.startedAt = incoming.timestamp
   }
   if (incoming.timestamp > updated.updatedAt) updated.updatedAt = incoming.timestamp
-  updated.completedAt = updated.updatedAt
+  if (!updated.completedAt || incoming.timestamp > updated.completedAt) updated.completedAt = incoming.timestamp
 }

@@ -239,8 +239,14 @@ const selectedSummary = computed(() =>
 const deletedInvocations = createConsoleInvocationDeletion();
 const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
 const firstMatchingInvocation = computed(() => list.invocations.value.find(item => matchesOrigin(item.origin) && !deletedInvocations.has(item.id)));
+const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);
+const bootstrapNames = computed(() => {
+  const first = firstMatchingInvocation.value;
+  return unscopedInvocation.value || (!route.params.agent && !selectedAgentName.value && first?.origin === "otlp" && !first.agentName)
+    ? [] : sessionAgentNames.value;
+});
 const { selectAgentName } = useConsoleSessionBootstrap({
-  agentNames: sessionAgentNames,
+  agentNames: bootstrapNames,
   firstInvocation: firstMatchingInvocation,
   initialBootstrapPending,
   isUsageRoute,
@@ -366,7 +372,7 @@ const selectedSessionFilters = computed(() =>
 );
 const selectedSessionFilterIds = computed(() => selectedSessionFilters.value.map((item) => item.id));
 const routeInvocation = computed(() => {
-  const value = route.params.invocation;
+  const value = route.params.invocation || unscopedInvocation.value;
   return Array.isArray(value) ? value[0] : value;
 });
 const routeAgent = computed(() => {
@@ -400,12 +406,12 @@ const selectedRefreshable = computed(() =>
 const selectedActions = computed(() => {
   const invocation = invocationView.value;
   const actions = record(record(detail.invocation.value)?.actions);
-  if (!invocation?.agentName || !actions) return;
+  if (!invocation || (!invocation.agentName && invocation.origin !== "otlp") || !actions) return;
   const rerun = record(actions.rerun);
   const prompt = stringValue(rerun?.prompt);
   const invokerProfileId = stringValue(rerun?.invokerProfileId);
   return {
-    agent: invocation.agentName,
+    agent: invocation.agentName ?? "",
     deletable: record(actions.delete)?.available === true,
     deleteUnavailableReason: stringValue(record(actions.delete)?.reason),
     id: invocation.id,
@@ -582,12 +588,23 @@ function observedConfiguration(
   }
 }
 
+function agentsLocation(invocation?: string) {
+  return {
+    name: resolveConsoleRouteName(route.name, "vitehub-console-agents"),
+    query: { ...keptSessionQuery({ closeDetails: !invocation }), invocation },
+  };
+}
+
 async function selectInvocation(
-  invocation: Pick<AgentInvocationListItem, "agent" | "id">,
+  invocation: Pick<AgentInvocationListItem, "agent" | "id" | "origin">,
 ): Promise<void> {
-  const agentName = invocation.agent?.trim() || selectedAgentName.value;
-  if (!agentName) return;
+  const agentName = invocation.agent?.trim() || (invocation.origin === "otlp" ? undefined : selectedAgentName.value);
+  if (!agentName && invocation.origin !== "otlp") return;
   sessionsOpen.value = false;
+  if (!agentName) {
+    await router.push(agentsLocation(invocation.id));
+    return;
+  }
   newChatAgentName.value = undefined;
   updateSelectedAgentName(agentName);
   await router.push({
@@ -613,6 +630,7 @@ async function removeDeletedInvocation(id: string): Promise<void> {
       }
     },
     async navigate() {
+      if (selected && !agentName) await router.replace(agentsLocation());
       if (selected && agentName) {
         await router.replace({
           name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
@@ -671,7 +689,7 @@ async function applySessionFilters(): Promise<void> {
             params: { agent: encodeAgentRouteParam(selectedAgentName.value) },
             query: keptSessionQuery({ closeDetails: true }),
           })
-        : Promise.resolve(),
+        : router.replace(agentsLocation()),
     refresh: () => list.refresh(),
   });
 }
@@ -884,9 +902,15 @@ watch(
     if (requestedInvocation || requestedAgent) {
       initialBootstrapPending.value = false;
     }
+    if (unscopedInvocation.value) {
+      selectedAgentName.value = undefined;
+      selectedInvocationId.value = unscopedInvocation.value;
+      return;
+    }
     if (!requestedAgent && !agentName) {
       if (!firstInvocation) return;
       if (!firstInvocation.agentName) {
+        if (firstInvocation.origin === "otlp") await router.replace(agentsLocation(firstInvocation.id));
         initialBootstrapPending.value = false;
         return;
       }
@@ -927,7 +951,7 @@ watch(
 );
 
 watch(
-  [routeAgent, sessionAgentNames, isUsageRoute, initialBootstrapPending],
+  [routeAgent, bootstrapNames, isUsageRoute, initialBootstrapPending],
   async ([requestedAgent, names, usageRoute, bootstrapPending]) => {
     if (usageRoute) return;
     if (!names.length) return;
