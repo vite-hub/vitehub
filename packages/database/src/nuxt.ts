@@ -354,7 +354,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const nodeD1Http = runtime && runtimeProvider === "cloudflare" && !provider ? runtime : undefined
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           const customRegistry = isRecord(config.alias) && databaseRegistryImport in config.alias
-          if (building && runtime && runtimeProvider === "netlify" && !customRegistry) assertServerlessDatabaseConnections(runtime, contributions, "netlify")
+          if (building && runtime && provider === "netlify" && !customRegistry) assertServerlessDatabaseConnections(runtime, contributions, "netlify")
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
             if (building && !customRegistry) {
               if (runtimeProvider === "vercel") assertServerlessDatabaseConnections(runtime, contributions, "vercel")
@@ -371,7 +371,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const startDatabases = migrateOnStart ? selectMigrateOnStartDatabases(runtime, migrateOnStart, startHost) : []
           const localStartDatabases = migrateOnStart ? selectLocalStartDatabases(runtime, migrateOnStart, startHost) : []
           const migratesOnStart = startDatabases.length > 0 || localStartDatabases.length > 0
-          if (!runtimeProvider) {
+          if (!runtimeProvider || runtimeProvider === "netlify") {
             const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
             if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
             if (localRuntime && usesPostgres(localRuntime)) installNitroPostgresShutdown(config)

@@ -868,7 +868,18 @@ describe("Database Nuxt integration", () => {
     })
 
     const hosted = await setupNuxtDb({ rootDir }, { connection: { url: "libsql://database.example" } })
-    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "netlify" })).resolves.toBeUndefined()
+    const config = await resolveNitroConfig(hosted.hooks, { alias: {}, preset: "netlify" })
+    const registry = join(rootDir, ".vitehub/database/local-runtime.mjs")
+    expect(config.alias).toMatchObject({ "@vite-hub/database/runtime/registry": registry })
+    const source = await readFile(registry, "utf8")
+    expect(source).toContain('["default"]:')
+    expect(source).toContain("libsql://database.example")
+
+    const native = await setupNuxtDb({ rootDir }, { driver: "cloudflare", databaseId: "native-id", databaseName: "native-db" })
+    await expect(callHook(native.hooks, "nitro:config", { alias: {}, preset: "netlify" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output"),
+    })
 
     const idle = await setupNuxtDb({ rootDir: await createProject(".vitest-nuxt-netlify-idle-", process.cwd()) })
     await expect(callHook(idle.hooks, "nitro:config", { alias: {}, preset: "netlify" })).resolves.toBeUndefined()
