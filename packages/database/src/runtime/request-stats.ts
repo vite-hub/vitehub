@@ -79,7 +79,7 @@ interface D1StatementLike {
 
 const trackedD1 = new WeakSet<object>()
 
-function trackedMethod(target: object, value: Function): (...args: unknown[]) => Promise<unknown> {
+function trackedMethod<TTarget extends object>(target: TTarget, value: Function): (...args: unknown[]) => Promise<unknown> {
   return (...args: unknown[]) => trackDatabaseCall<unknown>(() => Reflect.apply(value, target, args))
 }
 
@@ -97,9 +97,13 @@ function proxyMethods<TTarget extends object>(
   })
 }
 
-function wrapTransactionCallback(target: object, value: Function, wrap: (transaction: object) => object) {
+function wrapTransactionCallback<TTarget extends object, TTransaction extends object>(
+  target: TTarget,
+  value: Function,
+  wrap: (transaction: TTransaction) => TTransaction,
+) {
   return (...args: unknown[]) => Reflect.apply(value, target, args.map(arg => typeof arg === "function"
-    ? (transaction: object, ...rest: unknown[]) => Reflect.apply(arg, undefined, [wrap(transaction), ...rest])
+    ? (transaction: TTransaction, ...rest: unknown[]) => Reflect.apply(arg, undefined, [wrap(transaction), ...rest])
     : arg))
 }
 
