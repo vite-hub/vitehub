@@ -170,7 +170,12 @@ async function insertWithEvent(database: AuthDatabase, insert: SQL, event: AuthE
 export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, retention?: AuthEventRetention | false }): AuthEventStore {
   const database = options.db
   const db = envSqlRunner(database)
-  const retention = options.retention === false ? false : { ...defaultAuthEventRetention, ...options.retention }
+  const retention = options.retention === false
+    ? false
+    : {
+        maxAgeMs: options.retention?.maxAgeMs ?? defaultAuthEventRetention.maxAgeMs,
+        maxRecords: options.retention?.maxRecords ?? defaultAuthEventRetention.maxRecords,
+      }
   if (retention && Object.values(retention).some(value => !Number.isSafeInteger(value) || value < 1)) {
     throw authErrorDiagnostics.AUTH_EVENT_RETENTION_INVALID()
   }
