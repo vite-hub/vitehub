@@ -74,7 +74,7 @@ const flags = useFlags()
 In server code, pass the event:
 
 ```ts [server/api/documents.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useFlags } from 'vite-hub/flags'
 
 export default defineEventHandler(async (event) => {
