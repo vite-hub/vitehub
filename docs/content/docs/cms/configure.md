@@ -106,7 +106,7 @@ export default defineEventHandler(event =>
 
 - **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
 - **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base, except in collections with `tenants: 'override'`. Reading a tenant that has no saves adds no rows.
-- **`content` has no reads or writes.** With `tenants`, `content.collection()`, `content.list()`, `content.sitemap()`, and the other calls that depend on a tenant are type errors, and they throw `CONTENT_TENANT_REQUIRED`. `content.tenant(id)` and `content.base` have them. `content` keeps `sources`, `seo`, `robots`, `preview`, `route`, `access`, `live`, `hasPolicy`, `tags`, `tenants`, and `dispose`.
+- **`content` has no reads or writes.** With `tenants`, `content.collection()`, `content.list()`, `content.sitemap()`, and the other calls that depend on a tenant are type errors, and they throw `CONTENT_TENANT_REQUIRED`. `content.tenant(id)` and `content.base` have them. `content` keeps `sources`, `seo`, `robots`, `preview`, `route`, `access`, `live`, `hasPolicy`, `tenants`, and `dispose`.
 - **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 
 `authorize` and `authorizeDraftRender` get the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
@@ -146,7 +146,7 @@ import content from '../content'
 
 export const getPost = defineCachedFunction(
   (tenant: string, id: string) => content.tenant(tenant).collection('posts').get(id),
-  { maxAge: 3600, getKey: (tenant: string, id: string) => `${tenant}:${id}`, tags: (_tenant: string, id: string) => content.tags('posts', id) },
+  { maxAge: 3600, getKey: (tenant: string, id: string) => `${tenant}:${id}`, tags: (tenant: string, id: string) => content.tenant(tenant).tags('posts', id) },
 )
 ```
 

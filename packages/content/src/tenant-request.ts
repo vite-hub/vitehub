@@ -98,7 +98,7 @@ export function setContentTenantRequests(runtime: object, requests: ContentTenan
 }
 
 /** The members that the root of `defineContent({ tenants })` keeps. No other member of the request runtime is on it. */
-export const contentRootKeys = ["sources", "seo", "robots", "preview", "route", "access", "live", "hasPolicy", "tags", "tenants", "tenant", "base", "forRequest", "dispose"] as const
+export const contentRootKeys = ["sources", "seo", "robots", "preview", "route", "access", "live", "hasPolicy", "tenants", "tenant", "base", "forRequest", "dispose"] as const
 
 /**
  * The runtime of one tenant: its document operations, and every read of the request runtime with the tenant bound.
@@ -110,7 +110,7 @@ export function contentBoundRuntime(requests: ContentTenantRequests, runtime: ob
   const root: ReadonlySet<string> = new Set(contentRootKeys)
   const bound: object = { ...operations }
   for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(runtime))) {
-    if (!descriptor.enumerable || Object.hasOwn(bound, key) || (root.has(key) && key !== "tags")) continue
+    if (!descriptor.enumerable || Object.hasOwn(bound, key) || root.has(key)) continue
     if (descriptor.get) Object.defineProperty(bound, key, { enumerable: true, get: () => bind(requests.bind(tenant, () => Reflect.get(runtime, key)), runtime) })
     else if (key === "cache") Reflect.set(bound, key, Object.fromEntries(Object.entries(Object(descriptor.value)).map(([name, method]) => [name, bind(method, Object(descriptor.value))])))
     else Reflect.set(bound, key, bind(descriptor.value, runtime))

@@ -421,7 +421,7 @@ export type ContentRootKey = typeof contentRootKeys[number]
  * `content.forRequest(request)` return. It has the document operations and every read, such as `list()`, `get()`,
  * `sitemap()`, and `history()`. `tenant` is the tenant id, or null for the base content.
  */
-export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, Exclude<ContentRootKey, "tags">> & TMethods & { readonly tenant: string | null }
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections, TMethods = unknown> = Omit<ContentRuntime & ContentDocumentsRuntime<TCollections>, ContentRootKey> & TMethods & { readonly tenant: string | null }
 
 /** `content` without `defineContent({ tenants })`: the Sources, the document operations, and every read. */
 export type ContentRequestRuntime<TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [], TCollections extends ContentCollections = ContentCollections> = ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections, Omit<ContentMethods<TPlugins>, "search">>
