@@ -1,0 +1,240 @@
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { after, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { isDeepStrictEqual } from "node:util"
+import { svelte } from "@sveltejs/vite-plugin-svelte"
+import vue from "@vitejs/plugin-vue"
+import { chromium } from "playwright-core"
+import { createServer } from "vite"
+import { generate } from "./generate.ts"
+
+const reference = "vue"
+const modes = ["client", "ssr"]
+const fields = ["tree", "accessibility", "focus", "styles"]
+const root = fileURLToPath(new URL("./", import.meta.url))
+const desktop = { height: 700, width: 1000 }
+const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
+
+const ported = generate()
+const named = process.argv.slice(2)
+const known = [...new Set(Object.values(ported).flat())].sort()
+const unknown = named.filter(name => !known.includes(name))
+assert.ok(!unknown.length, `No port has the example ${unknown.join(", ")}. The ported examples are: ${known.join(", ")}.`)
+const examples = named.length ? named : known
+
+const vueCompiler = await import(createRequire(new URL("../package.json", import.meta.url)).resolve("vue/compiler-sfc"))
+const server = await createServer({
+  configFile: false,
+  logLevel: "warn",
+  oxc: { jsx: { importSource: "react", runtime: "automatic" } },
+  plugins: [
+    vue({ compiler: vueCompiler }),
+    svelte({ configFile: false }),
+    {
+      name: "frameworks-server-html",
+      configureServer(dev) {
+        dev.middlewares.use(async (request, response, next) => {
+          const url = new URL(request.url, "http://localhost")
+          if (url.pathname !== "/" || url.searchParams.get("mode") !== "ssr") return next()
+          try {
+            const { render } = await dev.ssrLoadModule("/server.ts")
+            const body = await render(url.searchParams.get("framework"), url.searchParams.get("example"))
+            const page = await dev.transformIndexHtml(request.url, readFileSync(`${root}index.html`, "utf8"))
+            response.setHeader("content-type", "text/html").end(page.replace("<!--ssr-->", () => body))
+          } catch (error) {
+            next(error)
+          }
+        })
+      },
+    },
+  ],
+  cacheDir: `${root}node_modules/.vite`,
+  root,
+  server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
+})
+await server.listen()
+const browser = await chromium.launch()
+after(async () => {
+  await browser.close()
+  await server.close()
+})
+const base = server.resolvedUrls.local[0]
+
+async function stepsOf(example) {
+  const file = new URL(`./steps/${example}.mjs`, import.meta.url)
+  return existsSync(file) ? (await import(file)).default : tabs
+}
+
+async function settle(page) {
+  await page.evaluate(async () => {
+    const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 60))))
+    const moving = () => document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity && animation.playState !== "finished")
+    for (let quiet = 0, turn = 0; quiet < 3 && turn < 60; turn += 1) {
+      await frames()
+      const animations = moving()
+      quiet = animations.length ? 0 : quiet + 1
+      await Promise.all(animations.map(animation => animation.finished.catch(() => {})))
+    }
+  })
+}
+
+function readPage() {
+  const references = new Set(["id", "for", "aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant"])
+  const ids = new Map()
+  const token = (id) => {
+    if (!ids.has(id)) ids.set(id, `id-${ids.size + 1}`)
+    return ids.get(id)
+  }
+  for (const animation of document.getAnimations()) {
+    if (animation.effect?.getComputedTiming().iterations !== Infinity) continue
+    animation.pause()
+    animation.currentTime = 0
+  }
+  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [])
+    .map(({ name, value }) => {
+      if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
+      if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]
+      if (name === "class") return [name, [...element.classList].sort().join(" ")]
+      return [name, value]
+    })
+    .filter(([name, value]) => !(name === "class" && !value) && !(name === "style" && !value))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, value]) => (value === "" ? name : `${name}="${value}"`))
+  const lines = []
+  const walk = (node, depth) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = child.nodeValue.replace(/\s+/g, " ").trim()
+        if (text) lines.push(`${"  ".repeat(depth)}"${text}"`)
+      } else if (child.nodeType === Node.ELEMENT_NODE && !["SCRIPT", "STYLE", "LINK", "VITE-ERROR-OVERLAY"].includes(child.tagName)) {
+        lines.push(`${"  ".repeat(depth)}<${[child.localName, ...attributes(child)].join(" ")}>`)
+        if (child.localName !== "svg") walk(child, depth + 1)
+      }
+    }
+  }
+  walk(document.body, 0)
+  const seen = new Map()
+  const styles = {}
+  for (const element of document.querySelectorAll("[data-slot]")) {
+    const slot = element.dataset.slot
+    seen.set(slot, (seen.get(slot) ?? 0) + 1)
+    const computed = getComputedStyle(element)
+    styles[`${slot} ${seen.get(slot)}`] = Object.fromEntries([...computed].filter(name => !name.startsWith("--")).map(name => [name, computed.getPropertyValue(name)]))
+  }
+  const active = document.activeElement
+  const focus = !active || active === document.body ? "(body)" : `<${[active.localName, ...attributes(active)].join(" ")}>`
+  return { focus, styles, tree: lines }
+}
+
+async function run(framework, example, mode) {
+  const context = await browser.newContext({ reducedMotion: "reduce", viewport: desktop })
+  const page = await context.newPage()
+  const logs = []
+  page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
+  page.on("pageerror", error => logs.push(`page error: ${error.message}`))
+  const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
+  if (mode === "ssr") assert.match(await (await context.request.get(url)).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  await page.goto(url)
+  await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 20_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  const read = async () => {
+    await settle(page)
+    return { accessibility: (await page.locator("body").ariaSnapshot()).split("\n"), ...await page.evaluate(readPage) }
+  }
+  const record = async (step) => {
+    let reading = await read()
+    for (let turn = 0; turn < 20; turn += 1) {
+      const next = await read()
+      if (isDeepStrictEqual(reading, next)) break
+      reading = next
+    }
+    return { step, ...reading }
+  }
+  const steps = [await record("load")]
+  for (const { name, run: act } of await stepsOf(example)) {
+    await act(page)
+    steps.push(await record(name))
+  }
+  return { logs, page, steps }
+}
+
+function compare(expected, actual) {
+  if (Array.isArray(expected)) {
+    const length = Math.max(expected.length, actual.length)
+    return Array.from({ length }, (_, line) => (expected[line] === actual[line] ? null : `line ${line + 1}: ${reference} ${expected[line] ?? "(none)"} | port ${actual[line] ?? "(none)"}`)).filter(Boolean)
+  }
+  if (typeof expected === "string") return expected === actual ? [] : [`${reference} ${expected} | port ${actual}`]
+  return [...new Set([...Object.keys(expected), ...Object.keys(actual)])].flatMap((part) => {
+    if (!expected[part] || !actual[part]) return [`${part}: only in ${expected[part] ? reference : "the port"}`]
+    return Object.keys(expected[part]).filter(name => expected[part][name] !== actual[part][name]).map(name => `${part}: ${name}: ${reference} ${expected[part][name]} | port ${actual[part][name]}`)
+  })
+}
+
+function differences(expected, actual) {
+  return expected.flatMap((step, position) => fields.flatMap(field => compare(step[field], actual[position][field]).map(detail => ({ detail, field, step: step.step }))))
+}
+
+const allowed = JSON.parse(readFileSync(new URL("./allowed-differences.json", import.meta.url), "utf8"))
+const used = new Set()
+const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
+
+for (const example of examples) {
+  const frameworks = Object.keys(ported).filter(port => ported[port].includes(example))
+  for (const mode of modes) {
+    test(`${example}, ${mode}: ${frameworks.join(" and ")} match ${reference}`, async () => {
+      const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode)))
+      const failures = []
+      try {
+        if (mode === "ssr") assert.deepEqual(expected.logs, [], `${reference} logged during hydration`)
+        for (const [position, framework] of frameworks.entries()) {
+          const actual = actuals[position]
+          if (mode === "ssr" && actual.logs.length) failures.push(`${framework} logged during hydration:\n  ${actual.logs.join("\n  ")}`)
+          const normalized = actual.steps.map(step => ({
+            ...step,
+            tree: step.tree.map(line => {
+              if (!line.trimStart().startsWith("<svg ")) return line
+              return line.replace(/ class="([^"]*)"/, (_, value) => {
+                const classes = value.split(" ").filter(token => {
+                  const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "tree" && (!item.step || item.step === step.step) && item.match === token)
+                  if (entry) used.add(entry)
+                  return !entry
+                })
+                return classes.length ? ` class="${classes.join(" ")}"` : ""
+              })
+            }),
+          }))
+          const unexpected = differences(expected.steps, normalized)
+          if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
+        }
+      } finally {
+        await Promise.all([expected, ...actuals].map(({ page }) => page.context().close()))
+      }
+      assert.ok(!failures.length, failures.join("\n\n"))
+    })
+  }
+}
+
+if (!named.length) {
+  test("each allowed difference still happens", () => {
+    const stale = allowed.filter(entry => !used.has(entry))
+    assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
+  })
+
+  test("the check reports a part that lost an attribute, a style, and its name", async () => {
+    const [expected, actual] = await Promise.all([run(reference, "button", "client"), run("react", "button", "client")])
+    try {
+      await actual.page.evaluate(() => {
+        const button = document.querySelector('[data-slot="button"]')
+        button.removeAttribute("data-variant")
+        button.textContent = "Ship"
+      })
+      const last = expected.steps.slice(-1)
+      const broken = [{ step: last[0].step, accessibility: (await actual.page.locator("body").ariaSnapshot()).split("\n"), ...await actual.page.evaluate(readPage) }]
+      const found = differences(last, broken)
+      assert.deepEqual([...new Set(found.map(difference => difference.field))].sort(), ["accessibility", "styles", "tree"], show(found))
+    } finally {
+      await Promise.all([expected, actual].map(({ page }) => page.context().close()))
+    }
+  })
+}

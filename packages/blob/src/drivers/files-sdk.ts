@@ -5,7 +5,7 @@ import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsBindingCapabilities, gcsUnsignedCapabilities, gcsWorkloadIdentityCapabilities, s3BindingCapabilities, s3RoleCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
-import { KEYLESS_S3_MAX_EXPIRES_IN } from "../internal/keyless-store.ts"
+import { KEYLESS_AZURE_MAX_EXPIRES_IN, KEYLESS_S3_MAX_EXPIRES_IN } from "../internal/keyless-store.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
@@ -247,6 +247,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
+      if (options.driver === "azure" && (options.managedIdentity || options.tenantId) && signOptions.expiresIn > KEYLESS_AZURE_MAX_EXPIRES_IN) {
+        throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut", `An Azure identity signs a URL for at most ${KEYLESS_AZURE_MAX_EXPIRES_IN} seconds. Pass a smaller \`expiresIn\`.`)
+      }
       if (options.driver === "s3" && options.roleArn && signOptions.expiresIn > KEYLESS_S3_MAX_EXPIRES_IN) {
         throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut", `Temporary AWS credentials sign a URL for at most ${KEYLESS_S3_MAX_EXPIRES_IN} seconds. Pass a smaller \`expiresIn\`.`)
       }
