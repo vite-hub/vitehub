@@ -142,14 +142,16 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentT
     const approval = span.name.startsWith("agent.approval")
     const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.") && (selectedGenAiContent(key, policy) ?? true)))
     for (const key of driverMessageKeys) {
-      if (!(key in attributes)) continue
+      if (!Object.hasOwn(attributes, key)) continue
       const messages = driverMessages(attributes[key], policy)
       attributes[key] = messages === undefined ? undefined : stringValue(messages)
     }
     const parent = keptParent(span)
     const callId = source["gen_ai.tool.call.id"]
     const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
-    for (const [key, value] of Object.entries(chats.get(span.spanId) ?? {})) attributes[key] ??= value
+    for (const [key, value] of Object.entries(chats.get(span.spanId) ?? {})) {
+      if (!Object.hasOwn(attributes, key) || attributes[key] == null) attributes[key] = value
+    }
     attributes["gen_ai.operation.name"] = operation
     if (policy.toolInputs && source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
     if (policy.toolOutputs && source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
