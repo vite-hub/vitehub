@@ -13,16 +13,23 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const wrap = vi.fn(() => ({ lookup: guarded }))
   const context = {}
   const effective: Array<{ role: "user" | "assistant", content: string }> = [{ role: "user", content: "effective" }]
+  const setup = vi.fn(async () => {})
+  const pendingContext: string[] = []
+  effective.push({ role: "assistant", content: "prefill" })
   const prepared = preparePluginCalls({ submit }, () => ({
     prepareStep: () => ({ messages: effective }),
     tools: { unchanged, lookup: replacement },
-  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }))
+  }), { unchanged, lookup: unchanged }, wrap, context, step => ({ messages: [...step.messages, { role: "user", content: "context" }] }), { setup, pendingContext })
   const first = await prepared.preparePluginCall({ prompt: "original" })
   const options = {
     messages: [{ role: "user" as const, content: "original" }], initialMessages: [], responseMessages: [],
     steps: [], stepNumber: 0, instructions: undefined, initialInstructions: undefined,
     model: "openai/gpt-5.1", toolsContext: {}, runtimeContext: {},
   }
+  submit.mockRejectedValueOnce(new Error("denied"))
+  await expect(first.prepareStep(options)).rejects.toThrow("denied")
+  expect(setup).not.toHaveBeenCalled()
+  submit.mockClear()
   const step = await first.prepareStep(options)
   expect(step?.messages).toEqual([...effective, { role: "user", content: "context" }])
   const transcript = {}
@@ -30,6 +37,12 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   const tail = [{ role: "assistant" as const, content: "answer" }, { role: "user" as const, content: "reminder" }]
   expect(pluginReminderMessages(transcript, [{ role: "user", content: "original" }, ...tail])).toEqual([...step!.messages!, ...tail])
   expect(submit).toHaveBeenCalledWith("effective")
+  expect(submit).toHaveBeenCalledBefore(setup)
+  pendingContext.push("post")
+  const tool = { role: "tool" as const, content: [] }
+  prepared.completeStep([tool])
+  preparePluginReminder(context, transcript, true)
+  expect(pluginReminderMessages(transcript, tail)).toEqual([...step!.messages!, tool, { role: "user", content: "post" }, ...tail])
   expect(prepared.reviewedInput).toEqual({ messages: step?.messages })
   expect(wrap).toHaveBeenCalledWith({ lookup: replacement })
   expect(first.tools).toEqual({ unchanged, lookup: guarded })
@@ -42,6 +55,7 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
   effective[0] = { role: "user", content: "edited" }
   effective.push({ role: "assistant", content: "answer" })
   await first.prepareStep({ ...options, stepNumber: 1, messages: [...tail] })
+  expect(setup).toHaveBeenCalledTimes(1)
   expect(submit).toHaveBeenLastCalledWith("edited")
   expect(prepared.reviewedInput.messages?.[0]?.content).toBe("edited")
 })

@@ -1401,6 +1401,8 @@ async function createAgent(
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
   { plugins, steering }: ReturnType<typeof openAgentSteering> = {},
   stepLog?: AgentStepLog,
+  initialMessages?: ModelMessage[],
+  materialize = false,
 ) {
   const aiSdk = await loadAiSdk()
   const { ToolLoopAgent, isStepCount, jsonSchema } = aiSdk
@@ -1644,8 +1646,12 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
+  const setup = materialize && context.workspace && "materialize_sources" in toolSet
+    ? () => reportWorkspaceMaterialization(toolSet, context.toolStepReporter)
+    : undefined
   const prepared = plugins && steering && preparePluginCalls(plugins, commonSettings.prepareCall, toolSet, replacements =>
-    preparedPluginTools(replacements, plugins, context.input.abortSignal, fallbackCapture?.collect), context.context, steering.prepareStep(undefined))
+    preparedPluginTools(replacements, plugins, context.input.abortSignal, fallbackCapture?.collect), context.context, steering.prepareStep(undefined), { initialMessages, setup, pendingContext: plugins.pendingContext })
+  if (!prepared) await setup?.()
 
   return {
     agent: new ToolLoopAgent({
@@ -1669,7 +1675,7 @@ async function createAgent(
     model: instrumentedModel as ToolLoopAgentSettings["model"],
     repairOutput, reviewedInput: prepared?.reviewedInput,
     auxiliaryCalls, trackCall,
-    tools: Object.keys(toolSet).length ? toolSet : undefined,
+    completeStep: prepared?.completeStep,
   }
 }
 
@@ -1687,14 +1693,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, tools } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages, true).catch((error: unknown) => {
         steering?.close()
         throw error
       })
-      if (context.workspace && tools && "materialize_sources" in tools) {
-        // SAFETY: createAgent returns the same Agent tool set that it passes to preparePluginCalls.
-        await reportWorkspaceMaterialization(tools as AgentToolSet, context.toolStepReporter)
-      }
       const usageCapture = createUsageCapture(context.executionBudget)
       const repairUsageCaptures: Array<ReturnType<typeof createUsageCapture>> = []
       const fallbackUsageCapture = createUsageCapture(context.executionBudget)
@@ -1712,7 +1714,8 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const generationCallbacks = (capture: ReturnType<typeof createUsageCapture>) => ({
         onEnd: capture.onEnd,
         onLanguageModelCallEnd: capture.onLanguageModelCallEnd,
-        async onStepEnd(event: unknown) {
+        async onStepEnd(event: { response?: { messages?: ModelMessage[] } }) {
+          completeStep?.(event.response?.messages)
           approvalPending ||= hasPendingToolApproval(event)
           await capture.onStepEnd(event)
           fallbackCapture?.collect(event)
@@ -1868,11 +1871,12 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, completeStep } = await createAgent(options, context, fallbackCapture, turn, context.stepLog, callInput.messages).catch((error: unknown) => {
         steering?.close()
         throw error
       })
-      const captureStep = async (event: unknown) => {
+      const captureStep = async (event: { response?: { messages?: ModelMessage[] } }) => {
+        completeStep?.(event.response?.messages)
         await usageCapture.onStepEnd(event)
         fallbackCapture?.collect(event)
       }
