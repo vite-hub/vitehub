@@ -29,6 +29,10 @@ export const consoleFeatureOperations = {
     fix: setFeature("blob"),
     operations: { blob: ["delete", "get", "head", "list", "media", "put", "variants"] },
   },
+  analyticsOperations: {
+    fix: setFeature("analytics"),
+    operations: { analytics: ["funnel", "query"] },
+  },
   bundleOperations: {
     fix: setFeature("bundle"),
     operations: { bundle: ["report", "why"] },
