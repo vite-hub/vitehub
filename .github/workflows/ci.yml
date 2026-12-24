@@ -245,7 +245,14 @@ jobs:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
         run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
-        run: vp run doctor:strict --format text
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/doctor-strict.log"
+          if ! vp run doctor:strict --format text 2>&1 | tee "$log"; then
+            # Keep missing evidence next to the failure even after the graph and stack trace.
+            grep -E 'Evidence missing:|Runtime:.*unresolved' "$log" | tail -n 5 || true
+            exit 1
+          fi
 
   # Split from checks, which took 9 minutes because typecheck, contracts and
   # examples each ran a full build in sequence.
