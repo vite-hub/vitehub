@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { registrySourceStyles } from "./registry/source-styles.ts";
 import { defineConfig } from "vite-plus";
@@ -21,8 +20,6 @@ const parts = Object.fromEntries(["components", "composables", "headless", "play
     .filter((file) => file.endsWith(".ts"))
     .map((file) => [`parts/${dir}/${file.slice(0, -3)}`, `src/${dir}/${file}`]),
 ));
-
-const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
 
 const shikiWithoutUnwasm: Record<string, string> = {
   "shiki/core": "@shikijs/core",
@@ -48,7 +45,6 @@ function minifyCss(css: string, filename: string): string {
 export default defineConfig({
   pack: {
     ...packDefaults,
-    alias: { "vega-canvas": vegaCanvasBrowser },
     dts: { vue: true },
     plugins: [
       registrySourceStyles(),
@@ -75,9 +71,8 @@ export default defineConfig({
     ],
     copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }],
     deps: {
-      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-/, "vega-canvas"],
+      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-/],
       neverBundle: [
-        "vega-loader",
         "#app",
         "@comark/vue",
         /^@comark\/vue\//,
