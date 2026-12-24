@@ -356,6 +356,22 @@ describe("createFlagsState", () => {
     expect(state.personal).toBe(false)
   })
 
+  it("keeps both choices when the second PUT commits first", async () => {
+    const answers: Array<{ init: RequestInit | undefined, resolve: (response: Response) => void }> = []
+    const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push({ init, resolve }))
+    const state = createFlagsState({ url: "/_vitehub/flags", fetch })
+    const first = state.choose("newEditor", true)
+    const second = state.choose("listLayout", "grid")
+    answers[1]!.resolve(Response.json({ flags: { newEditor: false, listLayout: "grid" }, signedIn: true }))
+    await second
+    answers[0]!.resolve(Response.json({ flags: { newEditor: true, listLayout: "grid" }, signedIn: true }))
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    expect(answers[2]!.init?.method).toBeUndefined()
+    answers[2]!.resolve(Response.json({ flags: { newEditor: true, listLayout: "grid" }, signedIn: true }))
+    expect(await first).toEqual([undefined, { flag: "newEditor", value: true }])
+    expect(state.values).toEqual({ newEditor: true, listLayout: "grid" })
+  })
+
   it("applies a refresh that answers after a refused choice", async () => {
     const answers: Array<() => void> = []
     const fetch = (_: string, init?: RequestInit) => new Promise<Response>(resolve => answers.push(() => resolve(init?.method === "PUT"
@@ -414,6 +430,36 @@ describe("flags in Vue without a provided state", () => {
     vue.useFlags()
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
     expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/flags", expect.anything())
+  })
+
+  it("drops the previous user's values when refreshFlags() fails after sign-out", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer))))
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const flags = vue.useFlags()
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await vi.waitFor(() => expect(flags).toEqual({ newEditor: true }))
+    const refreshed = vue.refreshFlags()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(refreshed).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    expect(vue.useFlags()).toEqual({})
+  })
+
+  it("does not apply an answer that started before a failed refreshFlags()", async () => {
+    const answers: Array<(response: Response | Error) => void> = []
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve, reject) => answers.push(answer => answer instanceof Error ? reject(answer) : resolve(answer))))
+    vi.resetModules()
+    const vue = await import("../src/vue.ts")
+    const flags = vue.useFlags()
+    const refreshed = vue.refreshFlags()
+    answers[1]!(new TypeError("Failed to fetch"))
+    await expect(refreshed).rejects.toMatchObject({ code: "FLAGS_REQUEST_FAILED" })
+    answers[0]!(Response.json({ flags: { newEditor: true }, signedIn: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(flags).toEqual({})
   })
 })
 
