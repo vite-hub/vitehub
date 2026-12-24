@@ -303,7 +303,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
 
   function resetHoldStyles(): void {
     hold = 0;
-    button.style.setProperty("--vh-hold", "0");
+    button.style.removeProperty("--vh-hold");
     fill.style.opacity = "";
     can.style.color = "";
   }
