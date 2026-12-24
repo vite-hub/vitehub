@@ -1718,7 +1718,7 @@ describe("vitehub", () => {
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
     const nitro = {
-      hooks: { beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
+      hooks: { afterEach: vi.fn(), beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
       options: {
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
@@ -1736,7 +1736,31 @@ describe("vitehub", () => {
     const { beforeEach, hook, hookOnce } = nitro.hooks
     for (const [callback] of beforeEach.mock.calls) callback({ name: "build:before" })
     for (const [name, callback] of [...hook.mock.calls, ...hookOnce.mock.calls]) if (name === "build:before") callback()
+    for (const [callback] of nitro.hooks.afterEach.mock.calls) callback({ name: "build:before" })
   }
+
+  it("uses the relocated Wrangler config for D1 migrations and deployment", async () => {
+    const { installMigrateOnDeploy } = await import("../../database/src/internal/migrate-on-deploy.ts")
+    const { resolveDBViteConfig } = await import("../../database/src/config.ts")
+    const root = await tempRoot("vitehub-d1-layout-")
+    const config = resolveDBViteConfig({ driver: "cloudflare", databaseId: "database-id", databaseName: "app" }, root, { implicitDefault: true })
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    const update = installMigrateOnDeploy(nitro, () => ({ bindings: ["DB"], config }))
+    update()
+    runBuildBefore(nitro)
+    update()
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it("restores Nitro's command when a later hook disables the Wrangler config", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.cloudflare = { deployConfig: false }
+    })
+    runBuildBefore(nitro)
+    expect(nitro.options.commands.deploy).toBe("npx wrangler --cwd ./ deploy")
+  })
 
   it("uses the final Wrangler path when a later hook separates the Cloudflare folders", async () => {
     const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")

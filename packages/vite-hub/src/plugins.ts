@@ -1014,6 +1014,7 @@ function deploymentNitroModule(
         const config = outputRelativeArgument(dir, join(serverDir, "wrangler.json"))
         return `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
       }
+      const original = nitro.options.commands.deploy
       const generated = nitro.options.cloudflare.deployConfig !== false && !isDeployCommandOwned() ? deployCommand() : undefined
       if (generated) nitro.options.commands.deploy = generated
       let removeLayout: (() => void) | undefined
@@ -1026,7 +1027,9 @@ function deploymentNitroModule(
             const dir = resolve(rootDir, plan.output.directory)
             nitro.options.output = { ...output, dir, publicDir: join(dir, "public"), serverDir: join(dir, "server") }
           }
-          if (generated && nitro.options.commands.deploy === generated && nitro.options.cloudflare?.deployConfig !== false) nitro.options.commands.deploy = deployCommand()
+          if (generated && nitro.options.commands.deploy === generated) {
+            nitro.options.commands.deploy = nitro.options.cloudflare?.deployConfig === false ? original : deployCommand()
+          }
         })
       })
     }
