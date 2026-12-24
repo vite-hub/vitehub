@@ -49,6 +49,7 @@ describe("driver edges", () => {
     expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, retryAfter: 60, used: 8 }])
     clock = 61_000
     expect(await driver.peek(request)).toEqual([undefined, { remaining: 6, resetAt: 63_000, used: 4 }])
+    expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, resetAt: 63_000, retryAfter: 2, used: 4 }])
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, remaining: 2, used: 8 }])
     clock = 63_000
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, resetAt: 121_000, used: 8 }])
