@@ -10,7 +10,7 @@ import type { LineChartProps as LineChartContract, LineChartSeries, LineChartSlo
 
 export type LineChartProps = ReactProps<LineChartContract, NoEmits, LineChartSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
-const vars = (values: Record<string, string | undefined>) => values as CSSProperties;
+const vars = (values: Record<string, string | undefined>): CSSProperties => values;
 const formatNumber = (value: number) => value.toLocaleString("en");
 
 export function LineChart({ label, description, series, max, ticks = [], bands = [], markers = [], legend, format = formatNumber, formatX = formatNumber, tooltip, ...rest }: LineChartProps) {
