@@ -48,7 +48,7 @@ describe("env.inspect", () => {
       },
     }))
     expect(JSON.stringify(result)).not.toContain(canary)
-    expect(JSON.stringify(result)).not.toContain(String(canary.length))
+    expect(JSON.stringify({ ...result, durationMs: undefined })).not.toContain(String(canary.length))
   })
 
   it("is ok when every required value is set", async () => {
