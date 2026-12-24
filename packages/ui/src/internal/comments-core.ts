@@ -587,8 +587,9 @@ export function createCommentsCore(host: CommentsCoreHost) {
         view.savedGuest = guest;
       }));
     }
-    document.addEventListener("keydown", onKeydown);
-    stops.push(() => document.removeEventListener("keydown", onKeydown));
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener("keydown", onKeydown, { signal });
 
     let frame = 0;
     const schedule = (): void => {
@@ -598,11 +599,11 @@ export function createCommentsCore(host: CommentsCoreHost) {
         measure();
       });
     };
-    window.addEventListener("scroll", schedule, { capture: true, passive: true });
-    window.addEventListener("resize", schedule);
-    window.addEventListener("load", schedule, { capture: true });
-    document.fonts?.addEventListener("loadingdone", schedule);
-    window.addEventListener("popstate", locationChanged);
+    window.addEventListener("scroll", schedule, { capture: true, passive: true, signal });
+    window.addEventListener("resize", schedule, { signal });
+    window.addEventListener("load", schedule, { capture: true, signal });
+    document.fonts?.addEventListener("loadingdone", schedule, { signal });
+    window.addEventListener("popstate", locationChanged, { signal });
     const observer = new MutationObserver(records => {
       if (records.every(record => record.target instanceof Element && defaultIgnore(record.target))) return;
       schedule();
@@ -611,11 +612,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     live = { schedule, observer, resizes, watched: new Set(), session: host.session ? sessionLoader() : undefined };
     stops.push(() => {
       live = undefined;
-      window.removeEventListener("scroll", schedule, { capture: true });
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("load", schedule, { capture: true });
-      window.removeEventListener("popstate", locationChanged);
-      document.fonts?.removeEventListener("loadingdone", schedule);
+      listeners.abort();
       observer.disconnect();
       resizes?.disconnect();
       clearTimeout(revealTimer);

@@ -264,19 +264,20 @@ describe("connect", () => {
 });
 
 describe("keys", () => {
-  it("ignores the hotkey in a field, with a modifier, and when it is off", async () => {
+  it("ignores the hotkey in a field or with a modifier", async () => {
     const { view } = await connected();
     press("c", {}, document.getElementById("field")!);
     press("c", { metaKey: true });
     expect(view.active).toBe(false);
     press("C");
     expect(view.active).toBe(true);
+  });
 
-    const off = await connected([], { options: { hotkey: false } });
-    off.view.active = false;
+  it("ignores the hotkey when disabled", async () => {
+    const { view } = await connected([], { options: { hotkey: false } });
     view.active = false;
     press("c");
-    expect(off.view.active).toBe(false);
+    expect(view.active).toBe(false);
   });
 
   it("starts a draft on the focused element with Enter, and leaves comment mode on Escape", async () => {
