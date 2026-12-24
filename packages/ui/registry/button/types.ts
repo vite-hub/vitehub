@@ -1,7 +1,3 @@
-import type { Component, InjectionKey } from "vue";
-
-export const buttonLinkKey: InjectionKey<Component> = Symbol.for("ViteHubButtonLink");
-
 export type ButtonVariant = "solid" | "outline" | "soft" | "ghost" | "link" | "destructive";
 export type ButtonSize = "xs" | "sm" | "md" | "lg";
 

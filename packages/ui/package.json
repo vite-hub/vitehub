@@ -162,6 +162,7 @@
     "linkifyjs": "4.3.3",
     "shiki": "^4.6.0",
     "comark": "catalog:markdown-ui",
+    "unlogo": "catalog:",
     "valibot": "catalog:runtime",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",

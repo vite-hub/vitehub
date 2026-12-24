@@ -30,7 +30,7 @@ export * from "./components/device-frame.ts";
 export { DropField } from "./components/drop-field.ts";
 export type * from "./components/drop-field.ts";
 export { Button } from "../registry/button/index.ts";
-export { buttonLinkKey } from "../registry/button/types.ts";
+export { buttonLinkKey } from "../registry/button/link.ts";
 export type { ButtonProps, ButtonSize, ButtonSlots, ButtonVariant } from "../registry/button/types.ts";
 export { ViteHubIcon as Icon, type IconProps } from "./ui-sdk/stand-ins.ts";
 export { ViteHubTabs as TabList, ViteHubTooltip as Tooltip, type TabListEmits, type TabListProps, type TabListSlots, type TooltipProps, type TooltipSlots } from "./ui-sdk/components.ts";
