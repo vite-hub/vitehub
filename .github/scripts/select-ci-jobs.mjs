@@ -8,17 +8,18 @@ import { findServiceTests } from "../../test/service-tests.mjs"
 
 const root = resolve(import.meta.dirname, "../..")
 
-const nothing = Object.fromEntries(["console-pixels", "formal", "package-exports", "registry", "schedule-os", "service-tests", "ui-sdk"].map(job => [job, false]))
+const nothing = Object.fromEntries(["console-pixels", "formal", "package-exports", "registry", "schedule-os", "service-tests", "ui-frameworks", "ui-sdk"].map(job => [job, false]))
 
 const paths = {
   "console-pixels": /^(packages\/vite-hub\/src\/console\/|packages\/kit\/src\/styles\/|packages\/vite-hub\/test\/console-pixels\.browser\.mjs$|playground\/console\/)/,
   "schedule-os": /^(packages\/schedule\/|packages\/internal\/src\/systemd\.ts$|\.github\/workflows\/ci\.yml$|\.github\/actions\/setup\/)/,
   "service-tests": /^(test\/service-tests\.mjs$|packages\/[^/]+\/src\/.*(postgres|redis|libsql|upstash))/,
+  "ui-frameworks": /^(packages\/ui\/(registry|frameworks)\/|packages\/kit\/src\/styles\/tokens\.css$|patches\/@ui-sdk__)/,
   "ui-sdk": /^(patches\/@ui-sdk__|packages\/kit\/(src\/styles\/|test\/browser\/|vite\.config\.ts)|packages\/ui\/test\/browser\/(parity|ui-sdk-keyboard)|\.github\/scripts\/check-ui-sdk\.mjs)/,
   "workflow-lint": /^\.github\//,
 }
-const registryItems = /^(packages\/ui\/registry\/|packages\/internal\/src\/payload-text\.ts$|test\/registry-install\/|patches\/@ui-sdk__)/
-const registrySources = /^(packages\/ui\/src\/|packages\/ui\/package\.json|packages\/kit\/src\/styles\/tokens\.css)/
+const registryItems = /^(packages\/ui\/registry\/(?![^/]+\/(react|svelte)\/)|packages\/internal\/src\/payload-text\.ts$|test\/registry-install\/|patches\/@ui-sdk__)/
+const registrySources = /^(packages\/ui\/(registry|src)\/|packages\/ui\/package\.json|packages\/kit\/src\/styles\/tokens\.css)/
 
 function exportTargets(value) {
   if (typeof value === "string") return [value]
@@ -51,6 +52,7 @@ export function selectJobs({ event, files = [], formalSpecs = "", fullSuite = fa
   const workflowLint = fullSuite || matches(paths["workflow-lint"])
   if (stacked) return { ...nothing, "workflow-lint": workflowLint }
   const hasBase = event === "pull_request"
+  const uiSdkChanged = /^[-+].*@ui-sdk\//m.test(lockfileDiff)
   const consumerContractsRun = fullSuite
   return {
     "console-pixels": hasBase && matches(paths["console-pixels"]),
@@ -59,7 +61,8 @@ export function selectJobs({ event, files = [], formalSpecs = "", fullSuite = fa
     "registry": fullSuite || matches(registryItems) || (matches(registrySources) && "compare"),
     "schedule-os": fullSuite || matches(paths["schedule-os"]),
     "service-tests": fullSuite || matches(paths["service-tests"]) || files.some(file => serviceTests.includes(file)),
-    "ui-sdk": fullSuite || matches(paths["ui-sdk"]) || /^[-+].*@ui-sdk\//m.test(lockfileDiff),
+    "ui-frameworks": fullSuite || matches(paths["ui-frameworks"]) || uiSdkChanged,
+    "ui-sdk": fullSuite || matches(paths["ui-sdk"]) || uiSdkChanged,
     "workflow-lint": workflowLint,
   }
 }

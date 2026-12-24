@@ -49,6 +49,7 @@ jobs:
       - package-tests-success
       - typecheck
       - ui-sdk
+      - ui-frameworks
       - registry
       - service-tests
       - agent-codex-emulator
@@ -197,6 +198,7 @@ jobs:
       registry: ${{ steps.jobs.outputs.registry }}
       schedule-os: ${{ steps.jobs.outputs.schedule-os }}
       service-tests: ${{ steps.jobs.outputs.service-tests }}
+      ui-frameworks: ${{ steps.jobs.outputs.ui-frameworks }}
       ui-sdk: ${{ steps.jobs.outputs.ui-sdk }}
       workflow-lint: ${{ steps.jobs.outputs.workflow-lint }}
     steps:
@@ -507,6 +509,37 @@ jobs:
         working-directory: packages/ui
         run: node --test --test-name-pattern='iframe exit' test/browser/ui-sdk-keyboard.browser.mjs
       - run: vp run --filter @vite-hub/kit test:styles
+
+  # The React and Svelte ports of the @vitehub registry live next to the Vue items. This job writes each port as a
+  # project installs it, runs tsc on the React files and svelte-check on the Svelte files, and compares each ported
+  # example with Vue in Chromium, on the client and after hydration. React and Svelte have their own lockfile in
+  # packages/ui/frameworks, so the job installs them only when the registry, the kit tokens, ui-sdk or the check change.
+  ui-frameworks:
+    name: UI React and Svelte ports
+    needs:
+      - select
+    if: ${{ needs.select.outputs.ui-frameworks == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - run: vp run --cache -t @vite-hub/internal#build
+      - name: Install React and Svelte
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: ./packages/ui/frameworks/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+      - name: Typecheck the ports
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm run typecheck
+      - name: Compare the ports with Vue
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm test
 
   # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
