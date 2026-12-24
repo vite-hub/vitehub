@@ -2,13 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
-interface IconSet {
-  prefix: string;
-  icons: Record<string, object>;
-  aliases?: Record<string, { parent: string }>;
-  width?: number;
-  height?: number;
-}
+import type { IconifyJSON } from "@iconify-json/simple-icons";
 
 const repo = resolve(import.meta.dirname, "../../..");
 const require = createRequire(import.meta.url);
@@ -31,9 +25,9 @@ export function iconSourceFiles(): string[] {
   ];
 }
 
-export function usedIconCollection(prefix: string, files = iconSourceFiles()): IconSet {
-  const set: IconSet = JSON.parse(readFileSync(require.resolve(`@iconify-json/${prefix}/icons.json`), "utf8"));
-  const used: Required<Pick<IconSet, "icons" | "aliases">> = { icons: {}, aliases: {} };
+export function usedIconCollection(prefix: string, files = iconSourceFiles()): IconifyJSON {
+  const set: IconifyJSON = JSON.parse(readFileSync(require.resolve(`@iconify-json/${prefix}/icons.json`), "utf8"));
+  const used: Required<Pick<IconifyJSON, "icons" | "aliases">> = { icons: {}, aliases: {} };
   for (const file of files) {
     for (let name of iconNamesIn(readFileSync(file, "utf8"), prefix)) {
       for (let alias = set.aliases?.[name]; alias; alias = set.aliases?.[name]) {
