@@ -13,7 +13,7 @@ import { flagsErrors } from "./errors.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InjectionKey } from "vue"
-import type { FlagName, FlagValue, RegisteredFlags } from "./types.ts"
+import type { FlagValue, PublicChoiceFlagName, RegisteredFlags } from "./types.ts"
 
 /** The `public: true` flags of `server/flags.ts`. A value is `undefined` until the browser reads it. */
 export type PublicFlagValues = { readonly [K in keyof RegisteredFlags as RegisteredFlags[K] extends { public: true } ? K : never]?: FlagValue<RegisteredFlags[K]> }
@@ -144,7 +144,7 @@ export async function refreshFlags(): Promise<void> {
  * Store the visitor's own choice for a flag with `public: true` and `userChoice: true`, then read the flags again.
  * `null` clears it. It returns `[error, data]` with the codes of the server's `setFlagChoice()`.
  */
-export async function setFlagChoice<N extends FlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+export async function setFlagChoice<N extends PublicChoiceFlagName>(name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
   const state = currentState()
   if (!state) return [flagsErrors.FLAGS_NOT_INSTALLED(), undefined]
   const [error] = await state.choose(name, value)

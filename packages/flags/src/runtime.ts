@@ -13,7 +13,7 @@ import { evaluateFlag, isFlagValue, parseFlagRule } from "./evaluate.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
-import type { AnyFlag, FlagExplanation, FlagName, FlagRule, FlagUser, FlagValue, FlagValues, RegisteredFlags } from "./types.ts"
+import type { AnyFlag, ChoiceFlagName, FlagExplanation, FlagRule, FlagUser, FlagValue, FlagValues, RegisteredFlags } from "./types.ts"
 
 export type FlagsRequest = Request | { req: Request }
 
@@ -181,7 +181,7 @@ async function storeChoice(input: FlagsInput, name: string, value: unknown, from
  * Store the user's own choice for a flag with `userChoice: true`; `null` clears it. Any other flag returns
  * `FLAGS_CHOICE_REFUSED`, so a route that forwards the name cannot turn on an internal flag.
  */
-export async function setFlagChoice<N extends FlagName>(input: FlagsInput, name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
+export async function setFlagChoice<N extends ChoiceFlagName>(input: FlagsInput, name: N, value: FlagValue<RegisteredFlags[N]> | null): Promise<Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>> {
   // SAFETY: storeChoice() stores only a value of the flag `name` and returns that name and value.
   return await storeChoice(input, name, value, false) as Result<{ flag: N, value: FlagValue<RegisteredFlags[N]> | null }>
 }
