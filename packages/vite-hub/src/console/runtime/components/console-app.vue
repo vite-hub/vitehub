@@ -297,7 +297,7 @@ const sessionsPanelError = computed(() =>
 );
 
 const invocationItems = computed<AgentInvocationListItem[]>(() =>
-  list.invocations.value.map((invocation) => ({
+  list.invocations.value.map<AgentInvocationListItem>((invocation) => ({
     agent: invocation.agentName,
     channel: invocation.channelId ? invocation.origin || invocation.channelId : undefined,
     context:

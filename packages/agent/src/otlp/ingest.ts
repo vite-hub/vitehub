@@ -44,8 +44,10 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
   const events = root ? rootEvents : eventsByKind[kind]
   const failed = span.status.code === "error"
   const usage = kind === "chat" ? otlpModelUsage(attributes) : undefined
+  const rootName = root && otlpAgentName(span)
   const common = {
     ...attributes,
+    ...(rootName ? { "gen_ai.agent.name": rootName.slice(0, 512) } : {}),
     "agent.invocation.id": runId,
     "agent.run.id": runId,
     ...(root ? {} : { "step.id": span.spanId }),

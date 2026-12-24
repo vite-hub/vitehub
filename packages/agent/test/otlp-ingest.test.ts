@@ -101,13 +101,14 @@ describe("ingestOtlpTraces", () => {
 
   it.each([true, false])("uses the full trace interval and keeps partial calls with root first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
-    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })])
+    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })], { "service.name": "writer" })
     const calls = payload([
       span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } }),
       span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b3", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 7 } }),
     ])
     for (const batch of rootFirst ? [root, calls] : [calls, root]) await ingestOtlpTraces(store, batch)
     const record = await readRun(store, `otlp_${traceId}`)
+    expect(record.agentName).toBe("writer")
     expect(record.startedAt).toBe(new Date(1_700_000_000_000).toISOString())
     expect(record.completedAt).toBe(new Date(1_700_000_005_000).toISOString())
     const row = agentUsageRow(record)
@@ -132,6 +133,14 @@ describe("ingestOtlpTraces", () => {
     if (!rootFirst) await ingestOtlpTraces(store, root)
     await ingestOtlpTraces(store, chat)
     expect(await read()).toMatchObject({ agentName: "writer", status: "failed", incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
+
+    const legacy = createMemoryAgentInvocationStore()
+    const record = await readRun(store, `otlp_${traceId}`)
+    await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed" })
+    await ingestOtlpTraces(legacy, root)
+    const replay = await readRun(legacy, record.id)
+    expect(replay).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "ai-sdk" }, status: "failed" })
+    expect(replay.observations).toHaveLength(record.observations.length)
   })
 
   it("normalizes GenAI semantic convention spans", async () => {

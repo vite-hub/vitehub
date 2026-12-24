@@ -1,3 +1,4 @@
+import { reconcileOtlpMetadata } from "./otlp/metadata.ts"
 import type { OtlpHarness } from "./otlp/dialects.ts"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
@@ -1688,6 +1689,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  const appended = input.appendObservation
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
@@ -1700,7 +1702,12 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) return record
+    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+      if (!otlpHarness) return record
+      const updated = { ...record }
+      reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness)
+      return updated
+    }
     if (record.observations.length >= limits.maxCount) {
       throw agentDiagnostics.AGENT_R0900({ message: "[vitehub] Agent Invocation observation capacity reached; evidence was not appended." })
     }
@@ -1833,26 +1840,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
-  if (otlpHarness) {
-    const current = record.annotations?.["otlp.harness"]
-    const priority = ["otlp", "pi", "ai-sdk", "claude-code"]
-    if (priority.indexOf(otlpHarness) > priority.indexOf(String(current))) {
-      updated.annotations = { ...updated.annotations, "otlp.harness": otlpHarness }
-    }
-    const rootName = incoming?.attributes?.["gen_ai.agent.name"]
-    if (incoming?.name === "agent.invocation.start" && typeof rootName === "string" && rootName) {
-      updated.agentName = rootName.slice(0, 512)
-    }
-    if (incoming?.name === "agent.invocation.error") {
-      updated.status = "failed"
-      updated.failedAt = incoming.timestamp
-    }
-    if (input.timestamp < updated.createdAt) {
-      updated.createdAt = input.timestamp
-      updated.startedAt = input.timestamp
-    }
-    updated.completedAt = updated.updatedAt
-  }
+  if (otlpHarness && appended) reconcileOtlpMetadata(updated, appended, otlpHarness)
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["channelId", "origin", "threadId"] as const) {
