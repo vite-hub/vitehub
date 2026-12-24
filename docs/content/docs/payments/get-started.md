@@ -152,6 +152,8 @@ STRIPE_WEBHOOK_SECRET=whsec_…
 
 In the Stripe Dashboard, add a webhook endpoint at `https://<your-domain>/_vitehub/payments/webhook`. Select `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `charge.refunded`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 
+Replace `successUrl` and `cancelUrl` in `server/api/buy.post.ts` with your app's public URLs, or buyers return to `localhost` after paying.
+
 A built app has no local pay page. Without `STRIPE_SECRET_KEY`, `checkout()` returns [`PAYMENTS_NOT_CONFIGURED`](/docs/payments/diagnostics/payments_not_configured).
 
 ::

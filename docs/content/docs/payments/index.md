@@ -34,7 +34,7 @@ Payments runs on every host with a ViteHub [Database](/docs/database). Read [Pay
 - [`payments.checkout()`](/docs/payments/server-api#checkout) opens one Checkout Session per order, even under concurrent requests.
 - Signed webhook at `/_vitehub/payments/webhook` runs [`onPaid`](/docs/payments/configure#onpaid) until it returns, then ignores repeats.
 - Local pay page in dev so you can pay with no Stripe account.
-- `vitehub payments` CLI, MCP tools, and a Console view to inspect orders and retry.
+- A Console view lists orders; the `vitehub payments` CLI and `payments.retry` MCP tool inspect and retry them.
 - [Diagnostics](/docs/payments/diagnostics) for each error.
 
 ## Limits
