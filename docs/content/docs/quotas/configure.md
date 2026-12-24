@@ -144,18 +144,21 @@ export default defineEventHandler(async (event) => {
   if (!id) throw new HTTPError({ status: 400, message: 'Missing page id.' })
   const { body, version } = await readBody<{ body: string, version: number }>(event) ?? { body: '', version: 1 }
   const userId = 'user-1'
+  const { db, schema } = useDatabase()
+  const [page] = await db.select().from(schema.pages)
+    .where(and(eq(schema.pages.id, id), eq(schema.pages.owner, userId)))
+  if (!page) throw new HTTPError({ status: 404, message: 'Page not found.' })
   const size = new TextEncoder().encode(body).byteLength
-  const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: size })
+  const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: Math.max(0, size - page.size) })
   if (error) throw error
   await using _ = hold
-  const { db, schema } = useDatabase()
   const writer = crypto.randomUUID()
   try {
     await db.batch([
       db.update(schema.pages)
         .set({ body, size, version: version + 1, writer })
-        .where(and(eq(schema.pages.id, id), eq(schema.pages.version, version))),
-      ...hold.statements({ when: sql`EXISTS (SELECT 1 FROM pages WHERE id = ${id} AND writer = ${writer})` }),
+        .where(and(eq(schema.pages.id, id), eq(schema.pages.owner, userId), eq(schema.pages.version, version))),
+      ...hold.statements({ when: sql`EXISTS (SELECT 1 FROM pages WHERE id = ${id} AND owner = ${userId} AND writer = ${writer})` }),
     ])
   }
   catch (cause) {
@@ -167,7 +170,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-The update changes no row when another request wrote first, so the condition is false. Put the hold statements after your writes so the condition reads them. `quotas.aborted()` returns [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`) for a false `when`. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
+The route reserves only the byte growth (`Math.max(0, size - page.size)`) because the stock meter's `current` query already includes the page's current size. The update changes no row when another request wrote first, so the `when` condition is false. Put the hold statements after your writes so the condition reads them. `quotas.aborted()` returns [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`) for a false `when`. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
 
 ## Commit the real amount
 
