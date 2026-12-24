@@ -1,30 +1,24 @@
 ---
 title: Add a flag
-description: Add a feature flag to a ViteHub app, read it on a page, and turn it on for one user from the CLI with no deploy.
+description: Add a feature flag to a ViteHub app, read it on a page and in a server route, and turn it on for one user from the CLI with no deploy.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-Add a flag, read it on a page, and turn it on for one user with no deploy. You need a ViteHub app with [Auth](/docs/auth/get-started). Run all commands from the app root.
+Add a flag, read it in server code and in Vue, and turn it on for one signed-in user with no deploy. You need a ViteHub app with [Auth](/docs/auth/get-started) using [`authDatabase()`](/docs/auth/configure#keep-users-in-the-app-database). Run all commands from the app root.
 
-::tutorial-step{title="Install Flags"}
-## Install Flags
+::tutorial-step{title="Add Flags"}
+## Add Flags
 
-Install Flags and the Database packages:
+Run `vitehub add flags`:
 
-```bash pm [commands/install]
-pnpm add @vite-hub/flags @vite-hub/database drizzle-orm@1.0.0-rc.6
-pnpm add -D drizzle-kit@1.0.0-rc.6
+```bash [commands/add]
+pnpm vitehub add flags
 ```
 
-::
-
-::tutorial-step{title="Define the flags"}
-## Define the flags
-
-Create `server/flags.ts`. This file turns on Flags and the default Database:
+It installs `@vite-hub/flags` and the Database packages (`@vite-hub/database`, `drizzle-orm`, and `drizzle-kit`), edits no config file, and creates `server/flags.ts`. ViteHub finds `server/flags.ts` and turns on Flags and the default Database:
 
 ```ts [server/flags.ts]
 import { defineFlags } from 'vite-hub/flags'
@@ -36,27 +30,34 @@ export default defineFlags({
     public: true,
     userChoice: true,
   },
-  listLayout: {
-    values: ['list', 'grid'],
-    default: 'list',
-    public: true,
-  },
 })
 ```
 
-Write and apply the migration for the Flags tables:
+Generate and apply the migration for the Flags tables (`vitehub_flags` and `vitehub_flag_users`):
 
-```bash
-vitehub database generate
-vitehub database migrate
+```bash [commands/migrate]
+pnpm vitehub database generate
+pnpm vitehub database migrate
 ```
 
 ::
 
-::tutorial-step{title="Read a flag"}
-## Read a flag
+::tutorial-step{title="Read the flag"}
+## Read the flag
 
-In Vue, `useFlags()` returns the values of the `public` flags for the current user:
+Create a server route that reads `newEditor` for the request:
+
+```ts [server/api/editor.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useFlags } from 'vite-hub/flags'
+
+export default defineEventHandler(async (event) => {
+  const flags = await useFlags(event)
+  return { newEditor: flags.newEditor }
+})
+```
+
+In Vue, `useFlags()` returns the `public` flags for the current visitor. Create `app/pages/editor.vue` (or use `useFlags()` in a component in a Vite Vue app):
 
 ```vue [app/pages/editor.vue]
 <script setup lang="ts">
@@ -66,40 +67,78 @@ const flags = useFlags()
 </script>
 
 <template>
-  <NewEditor v-if="flags.newEditor" />
-  <OldEditor v-else />
+  <p v-if="flags.newEditor">New editor</p>
+  <p v-else>Old editor</p>
 </template>
 ```
 
-In server code, pass the event:
+::
 
-```ts [server/api/documents.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useFlags } from 'vite-hub/flags'
+::tutorial-step{title="Sign up and check the default"}
+## Sign up and check the default
 
-export default defineEventHandler(async (event) => {
-  const flags = await useFlags(event)
-  return { layout: flags.listLayout }
-})
+Start the dev server:
+
+```bash [commands/start]
+pnpm dev
 ```
+
+Leave it running. In a second terminal, sign up a user and save their session cookie to `cookies.txt`:
+
+```bash [commands/sign-up]
+curl -s -c cookies.txt -X POST http://localhost:3000/api/auth/sign-up/email \
+  -H 'content-type: application/json' \
+  -d '{"name":"Ada Lovelace","email":"ada@example.com","password":"correct-horse-battery-staple"}'
+```
+
+The JSON response includes `user.id`. Copy that id for the next step. If you already signed up in the Auth guide, run `curl -s -b cookies.txt http://localhost:3000/api/auth/get-session` to read `user.id`.
+
+Check the route as the signed-in user and as an anonymous visitor:
+
+```bash [commands/check-default]
+curl -s -b cookies.txt http://localhost:3000/api/editor
+curl -s http://localhost:3000/api/editor
+```
+
+Both return `{"newEditor":false}`. Opening `/editor` shows `Old editor`.
 
 ::
 
 ::tutorial-step{title="Turn it on for one user"}
 ## Turn it on for one user
 
-Run the dev server, then turn the flag on for one user. The page changes on the next request, with no build:
+Replace `<USER_ID>` with the `user.id` from the sign-up response, then turn `newEditor` on for that user:
 
-```bash
-vitehub flags set newEditor true --users user_123
-vitehub flags explain newEditor user_123
+```bash [commands/enable]
+pnpm vitehub flags set newEditor true --users <USER_ID>
+pnpm vitehub flags explain newEditor <USER_ID>
 ```
 
-`explain` prints the value and why the user gets it. Turn the flag off for everyone, also for users that chose it:
+`explain` prints the value, the stored rule, and why the user gets it:
 
-```bash
-vitehub flags set newEditor false
+```text [output/explain.txt]
+newEditor is true from the stored rule, which names the user.
+Rule: {"value":true,"users":["<USER_ID>"]}
+Choice: -
+Role: not given, so a rule or default that reads a role sees none. Pass --role to check it.
 ```
+
+Check both visitors again, with no build and no restart:
+
+```bash [commands/check-rule]
+curl -s -b cookies.txt http://localhost:3000/api/editor
+curl -s http://localhost:3000/api/editor
+```
+
+The signed-in user gets `{"newEditor":true}` (and `New editor` on `/editor`). The anonymous visitor still gets `{"newEditor":false}` (and `Old editor`), because a rule with `--users` matches only signed-in users.
+
+Now turn the flag off for everyone, including users who chose it:
+
+```bash [commands/kill-switch]
+pnpm vitehub flags set newEditor false
+```
+
+Both requests return `{"newEditor":false}` again.
 
 ::
 

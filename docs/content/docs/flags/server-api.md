@@ -35,16 +35,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-Stores the signed-in user's value for a flag with `userChoice: true`. `null` clears it. It returns `[error, data]`:
-
-| Code | When |
-| --- | --- |
-| `FLAGS_UNKNOWN` | `server/flags.ts` has no flag with this name. |
-| `FLAGS_CHOICE_REFUSED` | The flag has no `userChoice: true`. |
-| `FLAGS_CHOICE_INVALID` | The value is not one of the flag's values. |
-| `FLAGS_SIGNED_OUT` | No user is signed in. |
-| `FLAGS_USER_FAILED` | Flags could not read the signed-in user. |
-| `FLAGS_DATABASE_FAILED` | The Database did not store the value. |
+Stores the signed-in user's value for a flag with `userChoice: true`, or clears it when `value` is `null`. Returns `[error, data]`. See [Flags diagnostics](/docs/flags/diagnostics) for every error code.
 
 ## Vue
 
@@ -52,15 +43,15 @@ Stores the signed-in user's value for a flag with `userChoice: true`. `null` cle
 import { refreshFlags, setFlagChoice, useFlags } from 'vite-hub/flags/vue'
 ```
 
-- `useFlags()` returns a reactive object with the values of the `public` flags.
-- `refreshFlags()` asks the server again.
-- `setFlagChoice(name, value)` stores the user's choice and refreshes the values. It returns `[error, data]` with the codes of the server function, or `FLAGS_REQUEST_FAILED` when the route gives no answer of Flags. The browser can choose only flags with `public: true` and `userChoice: true`.
+- `useFlags()` returns a reactive readonly object with the values of the `public` flags. A value is `undefined` until the first read completes; on uncached Nuxt pages, the server populates it during rendering.
+- `refreshFlags()` asks the server again. Call it after sign-in or sign-out in a plain Vite app, or after a server route calls `setFlagChoice()`.
+- `setFlagChoice(name, value)` stores the user's choice for a flag with `public: true` and `userChoice: true`, refreshes the values, and returns `[error, data]`. See [Flags diagnostics](/docs/flags/diagnostics) for every error code.
 
-Nuxt auto-imports `useFlags` and `refreshFlags`.
+Nuxt auto-imports `useFlags` and `refreshFlags` in Vue, and `useFlags` and `setFlagChoice` in server routes.
 
 ## HTTP route
 
-`GET /_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT /_vitehub/flags/<name>` with `{ "value": true }` sets a choice. Both answer `Cache-Control: private, no-store`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin answers `403`. A `PUT` for a flag that is not both `public` and `userChoice` answers `403` with the same `FLAGS_CHOICE_REFUSED` for every name, so the browser learns no flag names.
+`GET <base>_vitehub/flags` answers `{ flags, signedIn }` with the `public` flags of the current user. `PUT <base>_vitehub/flags/<name>` with `{ "value": true }` (or `null` to clear) stores a choice and answers `200` with the updated `{ flags, signedIn }`. Both answer `Cache-Control: private, no-store` and `Vary: cookie`. A `PUT` without a signed-in user answers `401`. A `PUT` from another origin answers `403`. A `PUT` for a flag that is not both `public` and `userChoice` answers `403` with [`FLAGS_CHOICE_REFUSED`](/docs/flags/diagnostics/flags_choice_refused) for every name, so the browser learns no flag names.
 
 ## Operations
 
@@ -71,8 +62,14 @@ Nuxt auto-imports `useFlags` and `refreshFlags`.
 | `flags.clear` | `vitehub flags clear <flag>` | Removes the stored rule. |
 | `flags.explain` | `vitehub flags explain <flag> [user] [--role]` | Shows the value for one user and where it comes from. |
 
-The Console and the app's MCP server run the same operations.
+`vitehub flags explain` does not look up a user's role. Pass `--role` to check a rule or `default` that reads `user.role`:
+
+```bash
+vitehub flags explain newEditor <user-id> --role admin
+```
+
+The app's MCP server exposes all four operations. The Console **Flags** view lists flags and lets you clear stored rules.
 
 ## Tables
 
-Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When a user is deleted through Auth, their choices are deleted too.
+Flags stores rules in `vitehub_flags` and user choices in `vitehub_flag_users`. When a user is deleted through Auth, their choices are deleted and their id is removed from `users` in stored rules.
