@@ -19,6 +19,7 @@ import docsSite from "./specs/docs-site";
 import email from "./specs/email";
 import env from "./specs/env";
 import forge from "./specs/forge";
+import flags from "./specs/flags";
 import forms from "./specs/forms";
 import gateways from "./specs/gateways";
 import i18n from "./specs/i18n";
@@ -60,6 +61,7 @@ export const landingDemos = {
   email,
   env,
   forge,
+  flags,
   forms,
   gateways,
   i18n,

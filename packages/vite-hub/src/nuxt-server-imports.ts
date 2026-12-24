@@ -23,6 +23,7 @@ interface ServerImportEntries {
   "vite-hub/database": typeof import("./database.ts")
   "vite-hub/email": typeof import("./email.ts")
   "vite-hub/env": typeof import("./env.ts")
+  "vite-hub/flags": typeof import("./flags.ts")
   "vite-hub/i18n/server": typeof import("./i18n/server.ts")
   "vite-hub/kv": typeof import("./kv.ts")
   "vite-hub/push": typeof import("./push.ts")

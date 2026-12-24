@@ -15,6 +15,7 @@ export const serverPrimitiveSections = [
   "device",
   "email",
   "env",
+  "flags",
   "forge",
   "forms",
   "gateways",

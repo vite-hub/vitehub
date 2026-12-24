@@ -23,6 +23,7 @@ export const diagnosticSections: Record<string, string> = {
   "docs": "docs-site",
   "email": "email",
   "env": "env",
+  "flags": "flags",
   "forms": "forms",
   "forge": "forge",
   "gateways": "gateways",
