@@ -3,6 +3,7 @@ import { type Component, computed, defineComponent, h, nextTick, type PropType, 
 import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
@@ -17,8 +18,7 @@ import { ViteHubButton } from "../ui-sdk/components.ts";
 
 export type CommentPanelVariant = "docked" | "floating";
 
-/** Turns files into attachment keys, such as Blob keys, before a comment or a reply is sent. */
-export type CommentUpload = (files: File[]) => Promise<string[]>;
+export type { CommentUpload };
 
 /** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
 export interface CommentGroupSlotScope {
