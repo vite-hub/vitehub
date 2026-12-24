@@ -965,9 +965,11 @@ describe("ViteHub Nuxt integration", () => {
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
     nuxt.options.build.transpile.push("vite-hub")
     runModulesDoneHook()
-    const patterns = nuxt.options.build.transpile.map(entry => typeof entry === "string" ? new RegExp(RegExp.escape(entry)) : entry)
-    expect(patterns.some(pattern => pattern.test("vite-hub/nuxt"))).toBe(true)
-    expect(patterns.some(pattern => pattern.test("@vite-hub/ui"))).toBe(false)
+    const transpiles = (path: string) => nuxt.options.build.transpile.some(entry =>
+      typeof entry === "string" ? path.includes(entry) : entry.test(path),
+    )
+    expect(transpiles("vite-hub/nuxt")).toBe(true)
+    expect(transpiles("@vite-hub/ui")).toBe(false)
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
     expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")
