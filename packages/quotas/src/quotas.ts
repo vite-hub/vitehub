@@ -8,10 +8,10 @@
  * - A count also deletes the older windows of the same subject and meter, so each counter keeps one row. A late commit
  *   into an old window deletes only the windows before it.
  * - A commit adds literal amounts to the counter rows and deletes the hold. It counts only while the hold row exists,
- *   so a second run of the same statements, a commit after the user was deleted, or a commit more than 24 hours after
- *   expiry counts nothing. An expired hold no longer counts as pending, but its row stays for 24 hours, so a late
- *   commit counts once. The commit first updates the hold row, so on Postgres a batch and a commit of one hold at the
- *   same time wait for each other.
+ *   so a second run of the same statements or a commit after the user was deleted counts nothing. An expired hold no
+ *   longer counts as pending, but its row stays until a reserve of the same subject deletes the holds that expired at
+ *   least 24 hours ago, so a late commit counts once while the row exists. The commit first updates the hold row, so
+ *   on Postgres a batch and a commit of one hold at the same time wait for each other.
  * - A `when` condition becomes an insert that the `vitehub_quota_holds_when` CHECK refuses, so the whole batch rolls
  *   back. The same batch deletes the inserted row when the condition is true.
  * - A stock meter counts only in pending holds. After the commit, the rows of the app are the truth. A `per` meter counts
@@ -123,11 +123,14 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     }
   }
 
-  /** A copy of valid amounts, so a change of the caller's object after the call changes nothing. */
+  /**
+   * A copy of valid amounts, so a change of the caller's object after the call changes nothing. The copy has the meter
+   * names in sorted order, so two Postgres transactions lock the same counter rows in the same order and cannot deadlock.
+   */
   function check(amounts: unknown, allowed: (meter: string) => string | undefined): Result<Amounts> {
     if (!amounts || typeof amounts !== "object") return [quotasInvalid("The amounts must be an object, such as `{ publishes: 1 }`."), undefined]
     const copy: Amounts = {}
-    for (const [name, amount] of Object.entries(amounts)) {
+    for (const [name, amount] of Object.entries(amounts).sort(([left], [right]) => left < right ? -1 : 1)) {
       const issue = allowed(name)
       if (issue) return [quotasInvalid(issue), undefined]
       if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0) return [quotasInvalid(`The amount of \`${name}\` is ${JSON.stringify(amount)}. Use a whole number of 0 or more.`), undefined]
