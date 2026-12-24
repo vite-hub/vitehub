@@ -219,7 +219,7 @@ async function resolveGlobPaths(rootDir: string, cwd = "."): Promise<ResolvedGlo
     : normalizeSafeSourcePath(cwd === "." ? "" : cwd, { allowEmpty: true })
   const resolvedCwdPath = isAbsolute(normalizedCwd) ? resolve(normalizedCwd) : resolve(resolvedRoot, normalizedCwd)
   const resolvedCwd = await realpath(resolvedCwdPath).catch((error: unknown) => {
-    if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") throw sourceErrorDiagnostics.SOURCE_GLOB_CWD_MISSING({ cwd, path: resolvedCwdPath, cause: error })
+    if (Reflect.get(Object(error), "code") === "ENOENT") throw sourceErrorDiagnostics.SOURCE_GLOB_CWD_MISSING({ cwd, path: resolvedCwdPath, cause: error })
     throw error
   })
   const rel = relative(resolvedRoot, resolvedCwd)
