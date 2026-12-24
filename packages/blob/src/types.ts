@@ -678,13 +678,28 @@ export interface GcsBlobStoreConfig extends HostedBlobStoreConfig {
 export interface AzureBlobStoreConfig extends HostedBlobStoreConfig {
   accountKey?: string
   accountName?: string
+  /**
+   * With `managedIdentity`, the client ID of a user-assigned identity. With `tenantId`, the client ID of the app
+   * registration that trusts the Vercel OIDC issuer.
+   */
+  clientId?: string
   connectionString?: string
   container: string
   defaultUrlExpiresIn?: number
   driver: "azure"
   endpoint?: string
+  /**
+   * On an Azure host, use its managed identity instead of a stored key. The identity needs the Storage Blob Data
+   * Contributor role. Without `clientId`, the store uses the system-assigned identity.
+   */
+  managedIdentity?: boolean
   publicBaseUrl?: string
   sasToken?: string
+  /**
+   * On Vercel, the Microsoft Entra tenant of the app registration in `clientId`. ViteHub exchanges the OIDC token of
+   * the Function for an access token.
+   */
+  tenantId?: string
 }
 
 export interface NetlifyBlobsStoreConfig extends HostedBlobStoreConfig {

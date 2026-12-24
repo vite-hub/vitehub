@@ -153,6 +153,51 @@
       "import": "./dist/agent/vue.js",
       "default": "./dist/agent/vue.js"
     },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "import": "./dist/analytics.js",
+      "default": "./dist/analytics.js"
+    },
+    "./analytics/client": {
+      "types": "./dist/analytics/client.d.ts",
+      "import": "./dist/analytics/client.js",
+      "default": "./dist/analytics/client.js"
+    },
+    "./analytics/database": {
+      "types": "./dist/analytics/database.d.ts",
+      "import": "./dist/analytics/database.js",
+      "default": "./dist/analytics/database.js"
+    },
+    "./analytics/drivers/database": {
+      "types": "./dist/analytics/drivers/database.d.ts",
+      "import": "./dist/analytics/drivers/database.js",
+      "default": "./dist/analytics/drivers/database.js"
+    },
+    "./analytics/drivers/kv": {
+      "types": "./dist/analytics/drivers/kv.d.ts",
+      "import": "./dist/analytics/drivers/kv.js",
+      "default": "./dist/analytics/drivers/kv.js"
+    },
+    "./analytics/drivers/memory": {
+      "types": "./dist/analytics/drivers/memory.d.ts",
+      "import": "./dist/analytics/drivers/memory.js",
+      "default": "./dist/analytics/drivers/memory.js"
+    },
+    "./analytics/drivers/posthog": {
+      "types": "./dist/analytics/drivers/posthog.d.ts",
+      "import": "./dist/analytics/drivers/posthog.js",
+      "default": "./dist/analytics/drivers/posthog.js"
+    },
+    "./analytics/operations": {
+      "types": "./dist/analytics/operations.d.ts",
+      "import": "./dist/analytics/operations.js",
+      "default": "./dist/analytics/operations.js"
+    },
+    "./analytics/runtime": {
+      "types": "./dist/analytics/runtime.d.ts",
+      "import": "./dist/analytics/runtime.js",
+      "default": "./dist/analytics/runtime.js"
+    },
     "./auth": {
       "types": "./dist/auth.d.ts",
       "import": "./dist/auth.js",
@@ -626,6 +671,31 @@
       "types": "./dist/forge.d.ts",
       "import": "./dist/forge.js",
       "default": "./dist/forge.js"
+    },
+    "./flags": {
+      "types": "./dist/flags.d.ts",
+      "import": "./dist/flags.js",
+      "default": "./dist/flags.js"
+    },
+    "./flags/database": {
+      "types": "./dist/flags/database.d.ts",
+      "import": "./dist/flags/database.js",
+      "default": "./dist/flags/database.js"
+    },
+    "./flags/operations": {
+      "types": "./dist/flags/operations.d.ts",
+      "import": "./dist/flags/operations.js",
+      "default": "./dist/flags/operations.js"
+    },
+    "./flags/runtime": {
+      "types": "./dist/flags/runtime.d.ts",
+      "import": "./dist/flags/runtime.js",
+      "default": "./dist/flags/runtime.js"
+    },
+    "./flags/vue": {
+      "types": "./dist/flags/vue.d.ts",
+      "import": "./dist/flags/vue.js",
+      "default": "./dist/flags/vue.js"
     },
     "./forms": {
       "types": "./dist/forms.d.ts",
@@ -1252,6 +1322,7 @@
     "@ui-sdk/vue": "0.1.0-beta.25",
     "@vercel/sandbox": "catalog:sandbox",
     "@vite-hub/agent": "workspace:*",
+    "@vite-hub/analytics": "workspace:*",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/browser": "workspace:*",
@@ -1267,6 +1338,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1345,6 +1417,7 @@
     "@modelcontextprotocol/sdk": "catalog:ai",
     "@vercel/functions": "^3.11.3 || ^4.0.0",
     "@vite-hub/agent": "workspace:*",
+    "@vite-hub/analytics": "workspace:*",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/browser": "workspace:*",
@@ -1360,6 +1433,7 @@
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
@@ -1452,6 +1526,9 @@
     "@vite-hub/agent": {
       "optional": true
     },
+    "@vite-hub/analytics": {
+      "optional": true
+    },
     "@vite-hub/auth": {
       "optional": true
     },
@@ -1495,6 +1572,9 @@
       "optional": true
     },
     "@vite-hub/email": {
+      "optional": true
+    },
+    "@vite-hub/flags": {
       "optional": true
     },
     "@vite-hub/forge": {
