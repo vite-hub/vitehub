@@ -1,3 +1,4 @@
+import type { ViteHubConsoleDocumentComponent } from "@vite-hub/internal/console"
 import { isConsoleComponentEntry, parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
 export interface ConsoleViewerBundle {
@@ -113,6 +114,7 @@ export type ConsoleSectionView =
   | { kind: "console-app", notice: string }
   | { kind: "auth-management"; notice: string }
   | { kind: "webhooks", notice: string, personalOnly?: boolean, personalReadOnly?: boolean }
+  | { kind: "analytics", notice: string }
   | { kind: "definition-catalog", notice: string }
   | { kind: "workspace-browser", notice: string }
   | { columns: readonly ConsoleRecordColumn[], kind: "record-table", notice: string }
@@ -153,15 +155,8 @@ export interface ConsoleDocumentCollection {
   locales?: readonly string[]
 }
 
-/** A Comark component that document bodies may use. It mirrors `ViteHubConsoleDocumentComponent`. */
-export interface ConsoleDocumentComponent {
-  description?: string
-  kind: "block" | "inline"
-  label: string
-  name: string
-  template?: string
-  props: Record<string, { default?: unknown, description?: string, options?: readonly string[], store?: string, type: "boolean" | "file" | "image" | "json" | "number" | "string" }>
-}
+/** A Comark component that document bodies may use, as the project's Console connection describes it. */
+export type ConsoleDocumentComponent = ViteHubConsoleDocumentComponent
 
 const componentPropTypes = ["boolean", "file", "image", "json", "number", "string"] as const
 
@@ -229,6 +224,7 @@ export type ConsoleSectionContent =
   | { kind: "operation-view" }
   | { kind: "auth-management" }
   | { kind: "webhooks" }
+  | { kind: "analytics" }
   | { definitions: readonly ConsoleDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ConsoleRecord[] }
   | { collections: readonly ConsoleDocumentCollection[], kind: "document-editor", setup?: ConsoleDocumentSetup }
@@ -371,6 +367,7 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
   }
   if (
     view.kind === "console-app" ||
+    view.kind === "analytics" ||
     view.kind === "auth-management" ||
     view.kind === "definition-catalog" ||
     view.kind === "document-editor" ||
@@ -537,6 +534,7 @@ export function parseConsoleSectionContent(value: unknown, section: string): Con
   if (source?.section !== section) return undefined
   if (source.kind === "auth-management") return { kind: "auth-management" };
   if (source.kind === "webhooks") return { kind: "webhooks" }
+  if (source.kind === "analytics") return { kind: "analytics" }
   if (source.kind === "document-editor") {
     if (!Array.isArray(source.collections)) return undefined
     const setup = parseConsoleDocumentSetup(source.setup)

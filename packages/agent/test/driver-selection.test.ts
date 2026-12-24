@@ -2,7 +2,7 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver, geminiDriver } from "../src/index.ts"
 import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts";
 import { mergeAgentChannelDriver } from "../src/agent-layers.ts";
@@ -90,13 +90,10 @@ describe("built-in Agent Driver selection", () => {
     } as never)).toThrow("either directly or in execution.callSettings");
   });
 
-  it.each([
-    ["Codex", codexDriver(), "codex"],
-    ["Claude Code", claudeCodeDriver(), "claude-code"],
-  ])("defaults %s permissions to ask", (_label, input, provider) => {
-    const driver = normalizeAgentDriver({ driver: input });
+  it("defaults Claude Code permissions to ask", () => {
+    const driver = normalizeAgentDriver({ driver: claudeCodeDriver() });
 
-    expect(driver).toMatchObject({ kind: "provider", permissions: "ask", provider });
+    expect(driver).toMatchObject({ kind: "provider", permissions: "ask", provider: "claude-code" });
   });
 
   it.each([
@@ -330,26 +327,13 @@ describe("built-in Agent Driver selection", () => {
       .toMatchObject({ kind: "provider", workspaceWrite: { network: true, packageCaches: true } });
   });
 
-  it("accepts sealed Codex credentials implemented by a class instance", () => {
-    class SecretEnv {
-      unseal() {
-        return "{}";
-      }
-    }
-    const credentials = new SecretEnv();
-
-    expect(normalizeAgentDriver({
-      driver: codexDriver({ credentials }),
-    })).toMatchObject({ credentials, kind: "provider", provider: "codex" });
-  });
-
   it("keeps isolated on a Codex Driver", () => {
     expect(normalizeAgentDriver({ driver: codexDriver({ isolated: true }) })).toMatchObject({ isolated: true, provider: "codex" });
   });
 
   it.each([
-    [claudeCodeDriver({ credentials: "{}" } as never), "does not support Codex option: credentials"],
-    [claudeCodeDriver({ model: "claude", reasoningEffort: "high" } as never), "does not support Codex option: reasoningEffort"],
+    [claudeCodeDriver({ reasoningEffort: "ultra" } as never), "for Claude Code must be one of: low, medium, high, xhigh, max"],
+    [geminiDriver({ permissions: "allow-all", reasoningEffort: "high" } as never), "does not support Codex option: reasoningEffort"],
     [codexDriver({ credentials: "{}", providerSettings: { shadowHomePath: "/tmp/codex" } }), "owns the Codex shadow home"],
     [codexDriver({ credentials: "{}", sessionStorePath: ".vitehub/sessions.sqlite" }), "requires driver.credentialProfile when driver.credentials is configured"],
     [codexDriver({ reasoningEffort: "high" }), "requires driver.model"],

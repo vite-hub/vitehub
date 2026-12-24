@@ -84,6 +84,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ agent }: { agent: string }) => `Queue is off, so the Vercel build has no Agent turn queue. A turn of the Agent "${agent}" runs in the function that accepted it, and it stops when that function stops.`,
       fix: "Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share. An Agent with `runtime: false` always runs in the function that accepted it.",
     },
+    VITE_HUB_ANALYTICS_STORE_OFF: {
+      why: (p: { driver: string }) => `[vitehub] Analytics keeps its events in \`${p.driver}\`, but \`${p.driver}\` is false.`,
+      fix: (p: { driver: string }) => `Remove \`${p.driver}: false\` from \`vitehub()\`, or choose another \`analytics.driver\`.`,
+    },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
       why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
       fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
@@ -177,6 +181,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The MCP server needs Auth, so that only signed-in MCP clients call its tools.",
       fix: "Set `auth` in `vitehub()` and add `mcpOAuth()` from `vite-hub/auth/mcp` to server/auth.ts, or set `mcp: { auth: false }` to let anyone call every tool.",
     },
+    VITE_HUB_OTLP_INGEST_INVALID: {
+      why: ({ reason }: { reason: string }) => `[vitehub] observability.otlp.ingest is not valid: ${reason}`,
+      fix: "Set `observability.otlp.ingest` to `true`, or to an object with `path`, `token`, `authorize`, `content`, `maxBytes`, and `maxSpans`.",
+    },
+    VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE: {
+      why: "[vitehub] observability.otlp.ingest stores traces in the Console invocation journal.",
+      fix: "Set `agent` and `console` in `vitehub()`, or remove `observability.otlp.ingest`.",
+    },
     VITE_HUB_PACKAGE_VERSION_UNSUPPORTED: {
       why: ({ installed }: { installed: string }) => `${installed} ViteHub packages of another release do not work with this vite-hub. The app can build and then fail at runtime, or run the code of the other release.`,
       fix: ({ install }: { install: string }) => `Install the ViteHub packages of the same release as vite-hub: \`pnpm add ${install}\`. When pnpm \`overrides\`, \`resolutions\`, or the lockfile pin a @vite-hub package, change them to the same release too, then install again.`,
@@ -250,7 +262,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_R0076: withFix("Set `vitehub({ name })` to a name that has at least one letter or digit, such as `name: \"shop\"`."),
     VITE_HUB_R0077: withFix("Set `WRANGLER_CI_OVERRIDE_NAME` to a name that has at least one letter or digit, or unset it."),
     VITE_HUB_R0078: withFix("Make `vitehub({ name })` and `WRANGLER_CI_OVERRIDE_NAME` the same name, or remove one of them."),
-    VITE_HUB_R0079: withFix("Set `blob: true` in `vitehub()`, or remove the Blob import that the message names."),
+    VITE_HUB_R0079: withFix("Set the key that the message names in `vitehub()`, such as `kv: true` or `blob: true`, or remove the import that the message names."),
     VITE_HUB_R0080: withFix("Make `vitehub({ host })` and the `VITEHUB_HOST` variable name the same host, or remove one of them."),
     VITE_HUB_R0081: withFix("Remove `nitro.preset` from the config. ViteHub sets the Nitro preset from `vitehub({ host })`."),
     VITE_HUB_R0082: withFix("Unset the `NITRO_PRESET` or `SERVER_PRESET` variable that the message names, or set `vitehub({ host })` to the host that it selects."),

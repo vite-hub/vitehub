@@ -10,11 +10,12 @@ import {
   CodeBlockTitle,
   type CodeBlockLineKind,
 } from "../code-block/index.ts";
+import { codeLineKind } from "./content.ts";
 import type { MarkdownCodeBlockProps } from "./types.ts";
 
 defineOptions({ name: "MarkdownCodeBlock", inheritAttrs: false });
 const { language, filename, numbers, wrap = false, frame } = defineProps<MarkdownCodeBlockProps>();
-const slots = defineSlots<{ default?: () => VNode[] }>();
+defineSlots<{ default?: () => VNode[] }>();
 
 type Child = VNode | string;
 
@@ -52,12 +53,7 @@ function isText(child: Child): boolean {
 }
 
 function kindOf(line: VNode): CodeBlockLineKind | undefined {
-  const classes = classesOf(line);
-  const diff = classes.includes("diff");
-  if (classes.includes("ck-del") || (diff && classes.includes("remove"))) return "removed";
-  if (classes.includes("ck-ins") || (diff && classes.includes("add"))) return "added";
-  if (classes.includes("highlight") || classes.includes("ck-mark")) return "highlighted";
-  return undefined;
+  return codeLineKind(classesOf(line));
 }
 
 function vnodeOf(child: Child): VNodeChild {
@@ -97,7 +93,7 @@ function firstLine(children: Child[]): VNode | undefined {
   return undefined;
 }
 
-function Body() {
+function Body(_props: Record<string, never>, { slots }: { slots: { default?: () => VNode[] } }) {
   const nodes = flatten(slots.default?.() ?? []);
   const code = nodes.find((node): node is VNode => typeof node !== "string" && node.type === "code");
   const children = code ? flatten(code.children) : nodes;
@@ -119,6 +115,6 @@ function Body() {
     <CodeBlockActions v-else>
       <CodeBlockCopyButton :value="() => copied" copy-label="Copy code" />
     </CodeBlockActions>
-    <Body />
+    <Body><slot /></Body>
   </CodeBlock>
 </template>
