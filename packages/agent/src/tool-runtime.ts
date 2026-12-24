@@ -442,7 +442,7 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
  * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
  * has no completed result, so it gets no `after`.
  */
-export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(tools: TTools, hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined): TTools {
+export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(tools: TTools, hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined, signal?: AbortSignal): TTools {
   if (!hooks || !tools) return tools
 
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool.
@@ -455,6 +455,8 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(too
     const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
       const call = { context, id: context?.toolCallId || crypto.randomUUID(), input, name, tool }
       await hooks.beforeTool(call)
+      signal?.throwIfAborted()
+      context?.abortSignal?.throwIfAborted()
       let output: unknown
       try {
         output = await execute.call(tool, input, context)

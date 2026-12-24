@@ -2718,7 +2718,7 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
-          nextResult = await includeReminderUsage(previousUsage, nextResult)
+          if (!customRun) nextResult = await includeReminderUsage(previousUsage, nextResult)
         }
       }
       return nextResult

@@ -621,7 +621,7 @@ export function sumCallUsage(usages: unknown[]) {
   return usages.reduce(add)
 }
 
-export function combineCallRecords(records: AgentUsageRecord[], usage: unknown = sumCallUsage(records.map(record => record.usage))): AgentUsageRecord | undefined {
+export function combineCallRecords(records: AgentUsageRecord[], usage: unknown): AgentUsageRecord | undefined {
   if (!records.length) return
   if (records.length === 1) return records[0]
   const shared = <K extends "credentialSource" | "model" | "provider" | "transport">(key: K): AgentUsageRecord[K] | undefined => {

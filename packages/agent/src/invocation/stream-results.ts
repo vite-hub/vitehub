@@ -17,6 +17,7 @@ import {
   appendLatestFinalText,
   usageRecordFromStreamChunk,
 } from "../agent-output.ts"
+import { completeUsageTotals } from "../internal/auxiliary-usage.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { cancellableAsyncIterableSource } from "../stream-output.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
@@ -529,8 +530,10 @@ export function withStreamedResult(
 }
 
 export async function includeReminderUsage(previous: AgentUsageRecord | undefined, current: unknown) {
-  if (!previous) return current
   const latest = await resolveAgentUsageRecord(current)
-  const calls = [previous, ...(latest ? [latest] : [])].flatMap(record => record.calls?.length ? record.calls : [record])
-  return resultWithResolvedUsageRecord(current, combineCallRecords(calls))
+  if (!previous && !latest) return current
+  const runs: AgentUsageRecord[] = [previous ?? {}, latest ?? {}]
+  const combined = combineCallRecords(runs, completeUsageTotals(runs))
+  if (combined) combined.calls = runs.flatMap(record => record.calls?.length ? record.calls : [record])
+  return resultWithResolvedUsageRecord(current, combined)
 }

@@ -1444,7 +1444,7 @@ async function createAgent(
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
   const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
-  const resolvedTools = prepareAiSdkTools(withPluginToolHooks(combinedTools, plugins), fallbackCapture, jsonSchema)
+  const resolvedTools = prepareAiSdkTools(withPluginToolHooks(combinedTools, plugins, context.input.abortSignal), fallbackCapture, jsonSchema)
   const emulatorTools = languageModelRoute(model)?.gateway === emulatedGateway
     ? createEmulatorToolFilter(context, isModelEmulationRequested(modelContext) ? "switch" : "gateway")
     : undefined

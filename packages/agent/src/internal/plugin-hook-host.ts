@@ -13,6 +13,7 @@ import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: PluginHooks["report"]): PluginHooks | undefined {
   const byKey = new Map(plugins.filter(plugin => plugin.hooks).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
+  let sessionStarted = false
   let host: ReturnType<typeof openPluginHostSession> | undefined
   const report = async (plugin: string, entry: PluginReport) => {
     byKey.get(plugin)?.reports.push(entry)
@@ -20,6 +21,10 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
   }
   return {
     async run(event, fields, signal) {
+      if (event === "SessionStart") {
+        if (sessionStarted) return
+        sessionStarted = true
+      }
       const targets = [...byKey.values()].flatMap((plugin) => {
         const handlers = Object.hasOwn(plugin.hooks!.hooks, event) ? plugin.hooks!.hooks[event] : undefined
         return handlers?.length ? [{ handlers, plugin }] : []
