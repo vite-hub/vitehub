@@ -597,8 +597,9 @@ export function useComments(options: UseCommentsOptions): CommentsState {
         savedGuest.value = guest;
       }));
     }
-    document.addEventListener("keydown", onKeydown);
-    stops.push(() => document.removeEventListener("keydown", onKeydown));
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener("keydown", onKeydown, { signal });
 
     let frame = 0;
     const schedule = (): void => {
@@ -608,15 +609,15 @@ export function useComments(options: UseCommentsOptions): CommentsState {
         measure();
       });
     };
-    window.addEventListener("scroll", schedule, { capture: true, passive: true });
-    window.addEventListener("resize", schedule);
-    window.addEventListener("load", schedule, { capture: true });
-    document.fonts?.addEventListener("loadingdone", schedule);
+    window.addEventListener("scroll", schedule, { capture: true, passive: true, signal });
+    window.addEventListener("resize", schedule, { signal });
+    window.addEventListener("load", schedule, { capture: true, signal });
+    document.fonts?.addEventListener("loadingdone", schedule, { signal });
     const onPopstate = (): void => {
       deepLinked = false;
       applyDeepLink();
     };
-    window.addEventListener("popstate", onPopstate);
+    window.addEventListener("popstate", onPopstate, { signal });
     stops.push(watch(() => options.location?.().search, onPopstate));
     const observer = new MutationObserver(records => {
       if (records.every(record => record.target instanceof Element && defaultIgnore(record.target))) return;
@@ -653,11 +654,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       }
     };
     stops.push(() => {
-      window.removeEventListener("scroll", schedule, { capture: true });
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("load", schedule, { capture: true });
-      window.removeEventListener("popstate", onPopstate);
-      document.fonts?.removeEventListener("loadingdone", schedule);
+      listeners.abort();
       observer.disconnect();
       resizes?.disconnect();
       clearTimeout(revealTimer);
