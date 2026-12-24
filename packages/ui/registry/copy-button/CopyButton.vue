@@ -7,7 +7,8 @@ import { computed, onMounted, ref, useSlots, useTemplateRef, watch } from "vue";
 import { announce, prepareAnnouncer } from "../core/announce.ts";
 import { MorphText, SwapIcon } from "../motion/index.ts";
 import type { CopyButtonEmits, CopyButtonProps, CopyButtonSlots } from "./types.ts";
-import { type CopyValue, useCopy } from "./use-copy.ts";
+import { type CopyValue, createCopyPreload } from "./core.ts";
+import { useCopy } from "./use-copy.ts";
 
 const {
   value,
@@ -30,29 +31,17 @@ const root = useTemplateRef<{ $el?: Element }>("root");
 const element = () => (root.value?.$el instanceof Element ? root.value.$el : undefined);
 onMounted(() => prepareAnnouncer(element()));
 
-let preloaded: { text: string | Promise<string> } | undefined;
-watch(() => value, () => (preloaded = undefined));
+const preloaded = createCopyPreload();
+watch(() => value, preloaded.reset);
 function startPreload() {
-  if (!preload || preloaded || typeof value !== "function") return;
-  const entry = { text: callValue(value) };
-  preloaded = entry;
-  if (typeof entry.text === "string") return;
-  entry.text.then(
-    (text) => {
-      if (preloaded === entry) entry.text = text;
-    },
-    () => {
-      if (preloaded === entry) preloaded = undefined;
-    },
-  );
+  if (preload) preloaded.start(value);
 }
 
 const loading = ref(false);
 async function onClick() {
   let text: CopyValue = value;
   if (typeof text === "function") {
-    const pending = preloaded?.text ?? callValue(text);
-    preloaded = undefined;
+    const pending = preloaded.take(text);
     text = typeof pending === "string" ? pending : () => pending;
     loading.value = typeof pending !== "string";
   }
@@ -65,15 +54,6 @@ async function onClick() {
 
 const name = computed(() => (label || slots.default ? undefined : copyLabel));
 const icon = computed(() => (loading.value ? "loading" : copied.value ? "copied" : "copy"));
-
-function callValue(read: () => string | Promise<string>): string | Promise<string> {
-  try {
-    return read();
-  }
-  catch (error) {
-    return Promise.reject(error);
-  }
-}
 </script>
 
 <template>

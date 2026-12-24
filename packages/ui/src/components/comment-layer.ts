@@ -15,7 +15,7 @@ import { CommentCard } from "./comment-card.ts";
 import { CommentCardComposer } from "./comment-card-composer.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSubmit } from "./comment-composer.ts";
 import { CommentList, CommentPin, CommentToolbar } from "../../registry/comments/index.ts";
-import type { CommentUpload } from "./comment-panel.ts";
+import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { type CommentAttachmentUrl, CommentThread } from "./comment-thread.ts";
 
 const pinShape = (kind: CommentThreadModel["anchor"]["kind"]) => (kind === "area" || kind === "image" ? "round" : "point");

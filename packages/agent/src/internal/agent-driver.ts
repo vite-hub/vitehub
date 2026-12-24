@@ -37,7 +37,7 @@ import type {
   CodexWorkspaceWriteAccess,
 } from "../types.ts"
 import type { SandboxToolchain } from "@vite-hub/sandbox"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { getMessageText } from "../messages.ts"
 
 export type NormalizedAgentDriver<
