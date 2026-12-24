@@ -275,15 +275,31 @@ describe("vite dev for a framework that owns its server", () => {
     expect(await baseOf({})).toBeUndefined()
   })
 
-  it("gives Nitro the base path that Waku sets after the app's plugins", { timeout: 120_000 }, async () => {
+  it.each([
+    { waku: "/docs/", env: undefined, nitro: {}, expected: "/docs/" },
+    { waku: "/", env: "/portal/", nitro: {}, expected: "/portal/" },
+    { waku: "/docs/", env: "/portal/", nitro: { baseURL: "/site/" }, expected: "/site/" },
+  ])("serves Waku and Nitro under $expected", { timeout: 120_000 }, async ({ waku, env, nitro, expected }) => {
+    vi.stubEnv("NITRO_APP_BASE_URL", env)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
     const server = await createServer({
-      appType: "custom", root: await app(), configFile: false, logLevel: "silent",
-      plugins: [wakuVitehub(options), { name: "waku:vite-plugins:environments", config: () => ({ base: "/docs/" }) }],
+      appType: "custom", root: await app(), configFile: false, logLevel: "silent", nitro,
+      plugins: [
+        wakuVitehub(options),
+        { name: "waku:vite-plugins:environments", config: () => ({ base: waku, define: { [key]: JSON.stringify(waku) } }) },
+        standIn({ "GET /page": () => ({ text: "page" }) }),
+      ],
       server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
     })
-    const baseURL = Reflect.get(Reflect.get(server.config, "nitro") ?? {}, "baseURL")
-    await server.close()
-    expect(baseURL, "Nitro must serve below Waku's `basePath`. Waku sets the Vite `base` after the app's plugins, so the host has to ask for it.").toBe("/docs/")
+    onTestFinished(() => server.close())
+    await server.listen()
+    expect(server.config.nitro?.baseURL).toBe(expected)
+    expect(server.config.base).toBe(expected)
+    expect(server.config.define?.[key]).toBe(JSON.stringify(expected))
+    const page = await fetch(new URL(`${expected}page`, server.resolvedUrls?.local[0]))
+    expect(page.headers.get("x-from-nitro")).toBe("yes")
+    expect(await page.text()).toBe("page")
   })
 
   it("stops a second dev server of another app in one process, and lets the same app restart", { timeout: 120_000 }, async () => {

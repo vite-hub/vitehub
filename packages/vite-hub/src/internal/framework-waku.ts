@@ -21,6 +21,8 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
+import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
+
 import type { Plugin, PluginOption, UserConfig } from "vite"
 
 import type { ViteHubOptions } from "../index.ts"
@@ -36,6 +38,7 @@ function listThatHolds(target: PluginOption, list: PluginOption[]): PluginOption
 }
 
 async function basePathOfWaku(config: UserConfig): Promise<string | undefined> {
+  if (config.nitro?.baseURL || process.env.NITRO_APP_BASE_URL) return `${viteHubNitroBase(config)}/`
   const environments = (await flattenPlugins(config.plugins ?? [])).find(plugin => plugin.name === "waku:vite-plugins:environments")
   const hook = environments?.config
   // SAFETY: the config hook of Waku's environments plugin reads only its two arguments and uses no plugin context.
@@ -53,6 +56,10 @@ export function vitehub(options: ViteHubOptions = {}): PluginOption {
       order: "post",
       handler(config) {
         written = listThatHolds(own, config.plugins ?? []) ?? []
+        const base = `${viteHubNitroBase(config)}/`
+        if (base === config.base) return
+        const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
+        return { base, ...config.define?.[key] !== undefined ? { define: { [key]: JSON.stringify(base) } } : {} }
       },
     },
     resolveId: {
