@@ -1707,6 +1707,11 @@ export function applyAgentInvocationStoreUpdateWithBudget(
       if (!otlpHarness) return record
       const updated = { ...record }
       reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
+      if (updated.agentName === record.agentName && updated.status === record.status
+        && updated.annotations?.["otlp.harness"] === record.annotations?.["otlp.harness"]
+        && updated.createdAt === record.createdAt && updated.startedAt === record.startedAt
+        && updated.updatedAt === record.updatedAt && updated.completedAt === record.completedAt
+        && updated.failedAt === record.failedAt) return record
       return updated
     }
     if (record.observations.length >= limits.maxCount) {

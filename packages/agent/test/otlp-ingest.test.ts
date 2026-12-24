@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
+import { applyAgentInvocationStoreUpdate } from "../src/invocations.ts"
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { agentUsageRow, invocationUsage } from "../src/usage.ts"
@@ -151,6 +152,9 @@ describe("ingestOtlpTraces", () => {
 
     const legacy = createMemoryAgentInvocationStore()
     const record = await readRun(store, `otlp_${traceId}`)
+    for (const appendObservation of record.observations) {
+      expect(applyAgentInvocationStoreUpdate(record, { appendObservation, otlpHarness: "ai-sdk", timestamp: appendObservation.timestamp })).toBe(record)
+    }
     await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed", updatedAt: "2099-01-01T00:00:00.000Z" })
     await ingestOtlpTraces(legacy, root)
     const replay = await readRun(legacy, record.id)

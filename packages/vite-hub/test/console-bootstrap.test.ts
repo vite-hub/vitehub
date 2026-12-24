@@ -232,3 +232,24 @@ it("restores session scope on back and forward navigation", async () => {
   expect(scope()).toBeUndefined();
   expect(sessionFilterGroups([], []).map(group => group.id)).toEqual(["origin"]);
 });
+
+it("keeps a copied invocation link when a late OTLP root changes the Agent", async () => {
+  const start = consolePage.indexOf("watch(\n  [selectedAgentName, () => detail.invocation.value");
+  const source = consolePage.slice(start, consolePage.indexOf("watch(selectedInvocationId", start));
+  const invocation = ref({ id: "otlp_trace", agentName: "demo", origin: "otlp" });
+  const selected = ref(invocation.value.id);
+  const route = { name: "vitehub-console-invocation", query: { scope: "all", origin: "otlp" } };
+  const router = { replace: vi.fn() };
+  const scope = effectScope();
+  try {
+    scope.run(() => new Function("watch", "selectedAgentName", "detail", "isUsageRoute", "selectedInvocationId", "router", "route", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", source)(
+      watch, ref("demo"), { invocation }, ref(false), selected, router, route, (_name: unknown, target: string) => target, (name: string) => name, () => route.query,
+    ));
+    invocation.value = { ...invocation.value, agentName: "writer" };
+    await nextTick();
+    expect(selected.value).toBe("otlp_trace");
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith({ ...route, params: { agent: "writer", invocation: "otlp_trace" } });
+  } finally {
+    scope.stop();
+  }
+});

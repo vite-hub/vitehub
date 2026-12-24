@@ -991,14 +991,16 @@ watch([() => list.isLoading.value, () => list.error.value], ([loading, error]) =
 watch(
   [selectedAgentName, () => detail.invocation.value, isUsageRoute],
   async ([agentName, invocation, usageRoute]) => {
-    if (
-      usageRoute ||
-      !agentName ||
-      !invocation ||
-      invocation.id !== selectedInvocationId.value ||
-      invocation.agentName === agentName
-    )
+    if (usageRoute || !agentName || !invocation || invocation.id !== selectedInvocationId.value) return;
+    if (invocation.agentName === agentName) return;
+    if (invocation.origin === "otlp" && invocation.agentName) {
+      await router.replace({
+        name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"),
+        params: { agent: encodeAgentRouteParam(invocation.agentName), invocation: invocation.id },
+        query: route.query,
+      });
       return;
+    }
     selectedInvocationId.value = undefined;
     await router.replace({
       name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
