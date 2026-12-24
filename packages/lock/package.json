@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/lock",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Coordinate Node.js processes with an exclusive SQLite lock on a local path.",
   "keywords": [
     "file-lock",
