@@ -15,6 +15,7 @@ To see which host runs which driver, read the [support matrix](/docs/hosts/suppo
 
 | Primitive | Page | The table lists |
 | --- | --- | --- |
+| Analytics | [Analytics hosts](/docs/analytics/hosts#compare-the-drivers) | Capabilities of each driver |
 | Blob | [Blob hosts](/docs/blob/hosts#what-each-host-can-do) | What each host can do |
 | Browser | [Browser hosts](/docs/browser/hosts#capabilities) | Capabilities of each driver |
 | Channels | [Channels platforms](/docs/channels/hosts#capabilities) | Operations of each adapter |

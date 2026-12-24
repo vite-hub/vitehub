@@ -14,8 +14,10 @@ The `webChat()` Channel connects a browser chat to an Agent. For a complete app 
 
 `webChat()` adds a chat route at `/_vitehub/agents/[agent]/chat`. Set `route: false` to keep the Agent off this shared route. Turn on `agent: true` in your config (see [Enable Agents](/docs/getting-started/first-agent#enable-agents)).
 
-Use the Vue client from the application:
+Use the client of your framework from the application. The three have the same functions, options, routes, and streamed parts:
 
+::tabs{sync="ui-framework"}
+:::tabs-item{label="Vue"}
 ```vue [app/components/SupportChat.vue]
 <script setup lang="ts">
 import { useAgent, useChat } from 'vite-hub/agent/vue'
@@ -24,6 +26,36 @@ const agent = useAgent('support')
 const { messages, status, sendMessage, stop } = useChat(agent)
 </script>
 ```
+:::
+
+:::tabs-item{label="React"}
+```tsx [app/routes/support.tsx] fragment
+import { useAgent, useChat } from 'vite-hub/agent/react'
+
+export default function SupportChat() {
+  const { messages, status, sendMessage, stop } = useChat(useAgent('support'))
+  return <button disabled={status !== 'ready'} onClick={() => sendMessage({ text: 'Hello' })}>Ask</button>
+}
+```
+:::
+
+:::tabs-item{label="Svelte"}
+```svelte [src/routes/support/+page.svelte]
+<script lang="ts">
+  import { useAgent, useChat } from 'vite-hub/agent/svelte'
+
+  const chat = useChat(useAgent('support'))
+</script>
+
+<button disabled={chat.status !== 'ready'} onclick={() => chat.sendMessage({ text: 'Hello' })}>Ask</button>
+```
+:::
+::
+
+- Vue ships with ViteHub. For React, install `react` and `@ai-sdk/react`. For Svelte 5, install `svelte` and `@ai-sdk/svelte`.
+- In React, `useChat()` reads `api`, `transport`, and the callbacks when it uses them, so a new function on each render does not start a new chat. A new `id` starts one, with the `messages` of that render.
+- In Svelte, read each value from the object, as in `chat.messages`: a destructured value does not update. Pass the options as a function to follow `$state` and `$props`, as in `useChat(agent, () => ({ id }))`.
+- React and Svelte load when the component mounts in the browser, so a server render makes no request.
 
 - `useAgent()` takes the name of a discovered Agent. ViteHub writes the names from `server/agents` and `*.agent.ts` files to `.vitehub/types/agents.d.ts` during `nuxt prepare`, `vitehub types prepare`, dev, and build, so `useAgent('suport')` fails the type check. Before the first of these runs, any name type checks.
 - If the Agent name comes from runtime configuration and not from a literal, pass it to `useChat({ name })`.

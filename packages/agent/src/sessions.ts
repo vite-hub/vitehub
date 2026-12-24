@@ -10,7 +10,7 @@
 import { isRecord } from "@vite-hub/internal/object"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 import {
   addedFileDiff,
   applyPatchChanges,
@@ -39,7 +39,7 @@ import {
   unifiedDiffChanges,
 } from "./internal/session-parsing.ts"
 import type { FileChange, JsonLineCursor, JsonRecord } from "./internal/session-parsing.ts"
-import { agentInvocationId, boundedIdentity } from "./invocations.ts"
+import { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 import type { AgentInvocationAnnotationValue, AgentInvocationStore, AgentInvocationStoreCreateInput } from "./invocations.ts"
 
 /** Built-in harness IDs. `acp` is the fallback for an ACP agent without a recorded id. */
@@ -604,7 +604,7 @@ function readProviderRuntimeSessionLines(
 ): AgentSession {
   const cursor: JsonLineCursor = { offset }
   const meta = initialMeta ?? runtimeMeta(nextJsonRecord(text, cursor))
-  if (!meta) throw agentDiagnostics.AGENT_R1040({ provider, known: true })
+  if (!meta) throw journalDiagnostics.AGENT_R1040({ provider, known: true })
   const session: AgentSession = {
     provider: provider ?? runtimeProvider(meta),
     id: string(meta.threadId),
@@ -663,7 +663,7 @@ function readProviderRuntimeSessionLines(
 
   for (let line = nextJsonRecord(text, cursor); line !== undefined; line = nextJsonRecord(text, cursor)) {
     const threadId = string(line.threadId)
-    if (line.type === "meta" || (threadId && session.id && threadId !== session.id)) throw agentDiagnostics.AGENT_SESSION_LOG_MULTIPLE_SESSIONS()
+    if (line.type === "meta" || (threadId && session.id && threadId !== session.id)) throw journalDiagnostics.AGENT_SESSION_LOG_MULTIPLE_SESSIONS()
     session.id ??= threadId
     const timestamp = string(line.createdAt) ?? session.completedAt ?? session.startedAt ?? EPOCH_TIMESTAMP
     session.startedAt ??= timestamp
@@ -836,7 +836,7 @@ export function readAgentSession(provider: AgentSessionProvider, text: string): 
   }
   if (provider === "codex") return readCodexSession(text)
   if (provider === "claude-code") return readClaudeCodeSession(text)
-  throw agentDiagnostics.AGENT_R1040({ provider, known: agentSessionProviders.some(known => known === provider) })
+  throw journalDiagnostics.AGENT_R1040({ provider, known: agentSessionProviders.some(known => known === provider) })
 }
 
 function durationMs(from: string, to: string): number | undefined {
@@ -851,7 +851,7 @@ function durationMs(from: string, to: string): number | undefined {
  */
 export async function agentSessionInvocation(session: AgentSession, options: AgentSessionImportOptions): Promise<AgentInvocationStoreCreateInput> {
   const { agentName, runId } = options
-  if (!agentName?.trim() || !runId?.trim()) throw agentDiagnostics.AGENT_R1041()
+  if (!agentName?.trim() || !runId?.trim()) throw journalDiagnostics.AGENT_R1041()
   const id = await agentInvocationId(runId, agentName)
   const traceId = await boundedIdentity(JSON.stringify(["trace", agentName, runId]))
   const startedAt = session.startedAt ?? new Date().toISOString()
@@ -1001,9 +1001,9 @@ export async function importAgentSession(store: AgentInvocationStore, session: A
   await store.open?.()
   const existing = await store.getSummary(record.id)
   if (existing) {
-    if (!store.delete) throw agentDiagnostics.AGENT_R1042()
+    if (!store.delete) throw journalDiagnostics.AGENT_R1042()
     const outcome = await store.delete(record.id)
-    if (outcome === "not-terminal") throw agentDiagnostics.AGENT_R1043({ id: record.id })
+    if (outcome === "not-terminal") throw journalDiagnostics.AGENT_R1043({ id: record.id })
   }
   const { created } = await store.create(record)
   return { id: record.id, created, replaced: Boolean(existing) }

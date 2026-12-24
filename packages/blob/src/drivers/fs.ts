@@ -514,7 +514,7 @@ async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | 
       const cached = await readHash(sidecars)
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
-        const hashed = await sha256File(path).catch(ignoreNotFound)
+        const hashed = await sha256File(path, Number(stats.size)).catch(ignoreNotFound)
         if (!hashed || version !== await currentVersion(path)) continue
         contentHash = hashed
         await writeHash(root, pathname, { contentHash, fileVersion: version }).catch((error) => {
