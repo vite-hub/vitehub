@@ -27,9 +27,12 @@ describe("CI job selection", () => {
     ["packages/queue/src/providers/postgres.ts", ["service-tests"]],
     ["test/service-tests.mjs", ["service-tests"]],
     ["packages/ui/src/composables/theme.ts", ["registry=compare"]],
-    ["packages/ui/registry/items.ts", ["registry"]],
-    ["packages/kit/src/styles/tokens.css", ["console-pixels", "registry=compare", "ui-sdk"]],
-    ["patches/@ui-sdk__vue.patch", ["registry", "ui-sdk"]],
+    ["packages/ui/registry/items.ts", ["registry", "ui-frameworks"]],
+    ["packages/ui/registry/button/react/button.tsx", ["registry=compare", "ui-frameworks"]],
+    ["packages/ui/registry/button/svelte/Button.svelte", ["registry=compare", "ui-frameworks"]],
+    ["packages/ui/frameworks/parity.mjs", ["ui-frameworks"]],
+    ["packages/kit/src/styles/tokens.css", ["console-pixels", "registry=compare", "ui-frameworks", "ui-sdk"]],
+    ["patches/@ui-sdk__vue.patch", ["registry", "ui-frameworks", "ui-sdk"]],
     ["playground/console/vite.config.ts", ["console-pixels"]],
   ])("selects for %s: %j", (file, jobs) => {
     expect(selected([file])).toEqual(jobs)
@@ -42,13 +45,13 @@ describe("CI job selection", () => {
   })
 
   it("selects ui-sdk for a lockfile-only version bump and TLC for a changed spec", () => {
-    expect(selected(["pnpm-lock.yaml"], { lockfileDiff: "+  '@ui-sdk/core@0.1.0-beta.26':\n" })).toEqual(["ui-sdk"])
+    expect(selected(["pnpm-lock.yaml"], { lockfileDiff: "+  '@ui-sdk/core@0.1.0-beta.26':\n" })).toEqual(["ui-frameworks", "ui-sdk"])
     expect(selected(["pnpm-lock.yaml"], { lockfileDiff: "   '@ui-sdk/core@0.1.0-beta.26':\n" })).toEqual([])
     expect(selected([], { formalSpecs: "queue\n" })).toEqual(["formal"])
   })
 
   it("selects every job of the full suite, which has the package exports in its consumer contracts", () => {
-    const suite = ["formal", "registry", "schedule-os", "service-tests", "ui-sdk", "workflow-lint"]
+    const suite = ["formal", "registry", "schedule-os", "service-tests", "ui-frameworks", "ui-sdk", "workflow-lint"]
     expect(selected([], { event: "push", fullSuite: true })).toEqual(suite)
     expect(selected(["packages/ui/src/theme.ts", "packages/kv/package.json", "playground/console/app.vue"], { fullSuite: true })).toEqual(["console-pixels", ...suite])
   })
