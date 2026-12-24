@@ -1,5 +1,8 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "allowImportingTsExtensions": false },
+  "compilerOptions": {
+    "allowImportingTsExtensions": false,
+    "paths": { "@vite-hub/ui/motion": ["./.generated/motion-types/src/motion.d.ts"] }
+  },
   "include": [".generated/react"]
 }

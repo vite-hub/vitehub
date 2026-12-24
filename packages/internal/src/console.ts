@@ -173,7 +173,19 @@ export interface ViteHubConsoleWebhooksView {
 
 export interface ViteHubConsoleWebhooksSection extends ViteHubConsoleSectionDescriptor<ViteHubConsoleWebhooksView> {}
 
+/**
+ * The visitors, page views, and events of the app. The Console calls the `analytics.*` operations of
+ * `@vite-hub/analytics` with the Console user. It has no build-time data.
+ */
+export interface ViteHubConsoleAnalyticsView {
+  kind: "analytics"
+  notice: string
+}
+
+export interface ViteHubConsoleAnalyticsSection extends ViteHubConsoleSectionDescriptor<ViteHubConsoleAnalyticsView> {}
+
 export type ViteHubConsoleSectionView =
+  | ViteHubConsoleAnalyticsView
   | ViteHubConsoleOperationView
   | ViteHubConsoleAuthView
   | ViteHubConsoleWebhooksView
@@ -361,6 +373,7 @@ export interface ViteHubConsoleDocumentEditorSection<TOptions = void> extends Vi
 export type ViteHubConsoleSectionContribution<TOptions = void> =
   | ViteHubConsoleAuthSection
   | ViteHubConsoleWebhooksSection
+  | ViteHubConsoleAnalyticsSection
   | ViteHubConsoleDefinitionCatalogSection<TOptions>
   | ViteHubConsoleRecordTableSection<TOptions>
   | ViteHubConsoleRuntimeRecordTableSection<TOptions>
@@ -371,6 +384,7 @@ export type ViteHubConsoleSectionContent =
   | { kind: "operation-view" }
   | { kind: "auth-management" }
   | { kind: "webhooks" }
+  | { kind: "analytics" }
   | { definitions: readonly ViteHubDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ViteHubConsoleRecord[] }
   | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup, tenants?: readonly string[] }
@@ -1161,6 +1175,7 @@ export async function readViteHubConsoleSection<TOptions>(
 ): Promise<ViteHubConsoleSectionContent> {
   if (section.view.kind === "auth-management") return { kind: "auth-management" };
   if (section.view.kind === "webhooks") return { kind: "webhooks" }
+  if (section.view.kind === "analytics") return { kind: "analytics" }
   if (isViteHubConsoleDocumentEditorSection(section)) return { collections: [], kind: "document-editor" }
   if (isViteHubConsoleRuntimeSection(section)) {
     return { kind: "record-table", records: section.read ? [...await section.read(options)] : [] }

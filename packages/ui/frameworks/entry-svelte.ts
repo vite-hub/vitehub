@@ -4,8 +4,8 @@ import type { Component } from "svelte";
 import { componentName } from "./entries.ts";
 import type { FrameworkEntry } from "./entries.ts";
 
-const modules = import.meta.glob<{ default: Component }>("./.generated/svelte/components/vitehub/example-*/*.svelte");
-const load = async (example: string) => (await modules[`./.generated/svelte/components/vitehub/example-${example}/${componentName(example)}.svelte`]!()).default;
+const modules = import.meta.glob<{ default: Component }>(["./.generated/svelte/components/vitehub/example-*/*.svelte", "./fixtures/*/*.svelte"]);
+const load = async (example: string) => (await (modules[`./.generated/svelte/components/vitehub/example-${example}/${componentName(example)}.svelte`] ?? modules[`./fixtures/${example}/${componentName(example)}.svelte`])!()).default;
 
 export const entry: FrameworkEntry = {
   async render(example) {

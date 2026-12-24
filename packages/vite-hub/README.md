@@ -35,6 +35,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
