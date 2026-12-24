@@ -12,6 +12,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, status, url }: { plugin: string, status: number, url: string }) => `[vitehub] The archive of plugin "${plugin}" at ${url} answered ${status}.`,
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
+    AGENT_PLUGIN_COMMAND_INVALID: {
+      why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
+      fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",
+    },
     AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",
@@ -19,6 +23,22 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
+    },
+    AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE: {
+      why: "[vitehub] A plugin MCP server wrote more than 16 Mi UTF-16 code units on one line.",
+      fix: "Send one JSON-RPC message per line and reduce the size of each response.",
+    },
+    AGENT_PLUGIN_MCP_ORIGIN_REFUSED: {
+      why: ({ from, kind, to }: { from: string, kind: string, to: string }) => `[vitehub] Refused a cross-origin ${kind} from ${from} to ${to}: configured headers stay on the origin of the server URL.`,
+      fix: "Set the `url` of the MCP server in the `mcp.json` of the plugin to the origin that serves it, so that no request or redirect leaves that origin.",
+    },
+    AGENT_PLUGIN_MCP_PROCESS_STOPPED: {
+      why: "[vitehub] The MCP server process is not running.",
+      fix: "Read the report of the MCP server for how its process exited, then fix its `command` in the `mcp.json` of the plugin.",
+    },
+    AGENT_PLUGIN_MCP_REDIRECT_LIMIT: {
+      why: ({ max, url }: { max: number, url: string }) => `[vitehub] Refused to follow more than ${max} redirects from ${url}.`,
+      fix: "Set the `url` of the MCP server in the `mcp.json` of the plugin to the address that answers without a redirect.",
     },
     AGENT_PLUGIN_PATH_ESCAPES_ROOT: {
       why: ({ path, plugin }: { path: string, plugin: string }) => `[vitehub] The path "${path}" of plugin "${plugin}" resolves outside the plugin root.`,

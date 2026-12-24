@@ -1,4 +1,6 @@
 import { failureStatus, operationRpcBase, type Result } from "@vite-hub/internal/operations"
+import { vi } from "vitest"
+
 import { operationRpcResponse as resultResponse } from "../../../internal/test-utils/operation-rpc.ts"
 
 export type OperationTestAnswer =
@@ -9,7 +11,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-const consoleServerRpcBases = ["/api/mcp-client"]
+const consoleServerRpcBases = ["/api/mcp-client", "/api/operations"]
 
 function rpcBase(pathname: string): string | undefined {
   return operationRpcBase(pathname) ?? consoleServerRpcBases.find(base => pathname.startsWith(`${base}/`) && !pathname.slice(base.length + 1).includes("/"))
@@ -70,18 +72,27 @@ function isTestAnswer(value: unknown): value is OperationTestAnswer {
   return body?.ok === false && typeof body.code === "string" && typeof body.message === "string"
 }
 
+function completeResult(url: string, value: unknown): Record<string, unknown> | undefined {
+  const body = record(value)
+  return typeof body?.ok === "boolean" ? { changed: "no", durationMs: 0, operation: operationOf(url), ...body } : undefined
+}
+
 function rpcUrl(input: unknown): string | undefined {
   const url = input instanceof Request ? input.url : input instanceof URL || typeof input === "string" ? String(input) : undefined
   return url !== undefined && rpcBase(new URL(url, "http://localhost").pathname) ? url : undefined
 }
 
-export function operationRpcFetch<Input, Init extends RequestInit | undefined>(fetch: (input: Input, init: Init) => Promise<Response>): (input: Input, init: Init) => Promise<Response> {
+export function operationRpcFetch<Input, Init extends RequestInit | undefined>(fetch: (input: Input, init: Init) => Promise<Response> | Response): (input: Input, init: Init) => Promise<Response> {
   return async (input, init) => {
     const response = await fetch(input, init)
     const url = rpcUrl(input)
     if (!url) return response
     const body: unknown = await response.clone().json().catch(() => undefined)
-    if (!isTestAnswer(body)) return response
-    return Response.json(operationRpcReply(url, body), { headers: response.headers, status: response.status })
+    const result = isTestAnswer(body) ? operationRpcReply(url, body) : completeResult(url, body)
+    return result ? Response.json(result, { headers: response.headers, status: response.status }) : response
   }
+}
+
+export function stubOperationFetch<Input, Init extends RequestInit | undefined>(fetch: (input: Input, init: Init) => Promise<Response> | Response): void {
+  vi.stubGlobal("fetch", vi.fn(operationRpcFetch(fetch)))
 }
