@@ -161,6 +161,18 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`node.eventLoopWarning.afterMs\` is ${value}, and must be a whole number of milliseconds of 100 or more.`,
       fix: "Set `afterMs` to a whole number of milliseconds of 100 or more, such as 10000, or set `node.eventLoopWarning` to `false`.",
     },
+    VITE_HUB_FRAMEWORK_BUILD_CONCURRENT: {
+      why: "Another build of a framework that owns its server, such as SvelteKit or Astro, is running in this process and has not reached its second phase. The framework prerenders in plain Node, and ViteHub passes the store options of the app to that prerender in `process.env`. Two builds would share them, and the second would prerender with the options of the first.",
+      fix: "Build one app at a time in a process: wait for the first build to end, or run each build in its own process. If the first build failed in the middle of its prerender, start a new process.",
+    },
+    VITE_HUB_FRAMEWORK_DEV_ONE_SERVER: {
+      why: ({ root, other }: { root: string, other: string }) => `A dev server of another app (${other}) already runs ViteHub for a framework that owns its server in this process, and ${root} asks for a second one. Nitro keeps the module instances of its dev environments by name in one global of the process, so the second server would answer with the code of the first.`,
+      fix: "Run each app in its own process, or close the first dev server before you start the second one. A restart of the same app, such as a config edit, works.",
+    },
+    VITE_HUB_FRAMEWORK_DEV_RUNNER: {
+      why: ({ runner, source }: { runner: string, source: string }) => `${source} asks for the Nitro dev runner "${runner}". A framework that owns its server, such as SvelteKit or Astro, runs its server code in the Vite process, so ViteHub runs Nitro there too, with the "self" runner.`,
+      fix: "Remove `nitro.devServer.runner` from the Vite config and unset `NITRO_DEV_RUNNER`. In dev, the local drivers of ViteHub stand in for the Cloudflare bindings. To run the app in workerd, build it and run `wrangler dev` on the output.",
+    },
     VITE_HUB_HEALTH_CHECK_DISABLED: {
       why: ({ check }: { check: string }) => `\`health.checks\` lists "${check}", but the app does not turn on \`${check}\` in \`vitehub()\`, so the health route has nothing to check.`,
       fix: ({ check }: { check: string }) => `Remove "${check}" from \`health.checks\`, or turn on \`${check}\` in \`vitehub()\`.`,

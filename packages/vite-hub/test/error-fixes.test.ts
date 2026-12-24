@@ -26,6 +26,9 @@ const setupCodes = [
   "VITE_HUB_C0003",
   "VITE_HUB_C0004",
   "VITE_HUB_DATABASE_PLUGIN_CONFLICT",
+  "VITE_HUB_FRAMEWORK_BUILD_CONCURRENT",
+  "VITE_HUB_FRAMEWORK_DEV_ONE_SERVER",
+  "VITE_HUB_FRAMEWORK_DEV_RUNNER",
   "VITE_HUB_HOST_PRESET_CONFLICT",
   "VITE_HUB_HOST_PROVIDER_CONFLICT",
   "VITE_HUB_INVALID_OPTION",
@@ -68,7 +71,7 @@ const setupCodes = [
 describe("vitehub() setup errors", () => {
   it("give each setup code a fix and its own docs page", () => {
     for (const code of setupCodes) {
-      const error = viteHubErrorDiagnostics[code]({ binding: "CACHE", detected: "vercel", driver: "fs-lite", existing: "a", form: "feature", host: "cloudflare", key: "k", message: "m", preset: "cloudflare-module", requested: "b", required: "node", suggestion: "", where: "w", value: "\"x\"", variable: "VERCEL" })
+      const error = viteHubErrorDiagnostics[code]({ binding: "CACHE", detected: "vercel", driver: "fs-lite", existing: "a", form: "feature", host: "cloudflare", key: "k", message: "m", other: "/other", preset: "cloudflare-module", requested: "b", required: "node", root: "/root", runner: "miniflare", source: "s", suggestion: "", where: "w", value: "\"x\"", variable: "VERCEL" })
       expect(error.fix, code).toMatch(/\S/)
       expect(error.docs, code).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
     }

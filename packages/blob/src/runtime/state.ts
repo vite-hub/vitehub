@@ -1,4 +1,6 @@
 import { readEnv } from "@vite-hub/internal/env"
+import { invariant } from "@vite-hub/internal/invariant"
+import { isRecord } from "@vite-hub/internal/object"
 import {
   clearActiveCloudflareEnv,
   getActiveCloudflareBinding,
@@ -71,8 +73,18 @@ export function getRequestCloudflareEnv(event: ViteHubContext): Record<string, u
   return getStandardContext(event).runtime?.cloudflare?.env
 }
 
+function isPrerenderConfig(value: unknown): value is false | ResolvedBlobModuleOptions {
+  return value === false || (isRecord(value) && isRecord(value.store) && typeof value.store.driver === "string")
+}
+
 function envBlobRuntimeConfig(): false | ResolvedBlobModuleOptions {
   const env = typeof process !== "undefined" ? process.env : {}
+  const prerender = readEnv(env, "VITEHUB_PRERENDER_BLOB")
+  if (prerender) {
+    const blob: unknown = JSON.parse(prerender)
+    invariant(isPrerenderConfig(blob), "VITEHUB_PRERENDER_BLOB holds the Blob stores that the ViteHub build resolved")
+    return blob
+  }
   const hosting = getActiveCloudflareEnv()
     ? "cloudflare"
     : readEnv(env, "VITEHUB_HOST")
