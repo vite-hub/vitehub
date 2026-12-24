@@ -1252,6 +1252,12 @@ function withoutReplacedCredentials<TOptions extends ProviderAgentAdapterOptions
   return { ...options, credentialProfile: undefined, credentials: undefined }
 }
 
+function claudePluginLaunchTokens(args: unknown) {
+  if (args === undefined) return []
+  if (typeof args !== "string") throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "launchArgs must be a string." })
+  return shellArgTokens(args)
+}
+
 export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeConfig>(
   configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig>,
   context: AgentProviderCredentialContext<TRuntimeConfig>,
@@ -1308,7 +1314,8 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     signal?.throwIfAborted()
     const resolvedGateway = options.gateway === undefined ? undefined : await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, context, { ...options, peek: true }), signal)
     signal?.throwIfAborted()
-    if (resolvedGateway?.home) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
+    const privateClaudeConfig = options.provider === "claude-code" && Boolean(options.plugins?.length)
+    if (resolvedGateway?.home || privateClaudeConfig) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
     const gateway = resolvedGateway && root ? await materializeAgentDriverGatewayHome(resolvedGateway, join(root, "gateway-home")) : resolvedGateway
     const overrides = withAgentDriverGatewayEnvironment(gateway, configuredOverrides)
     if (home && overrides?.CODEX_HOME !== undefined) throw agentDiagnostics.AGENT_R0906({ message: "[vitehub] driver.credentials owns CODEX_HOME." })
@@ -1316,10 +1323,17 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
+    let claudeConfig
+    if (privateClaudeConfig && root) {
+      if (options.sandbox) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
+      if (overrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
+      claudeConfig = await stageClaudePlugins([], join(root, "claude-plugins"), claudePluginLaunchTokens(options.providerSettings?.launchArgs), environment.CLAUDE_CODE_PLUGIN_DIRS)
+      environment.CLAUDE_CONFIG_DIR = claudeConfig.configDir
+    }
     if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
-    const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
+    const launchArgs = [options.providerSettings?.launchArgs, claudeConfig?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
     const binary = options.providerSettings?.binaryPath ?? resolveInstalledProviderExecutable(options.provider)
     let binaryPath = binary
     let launchDiagnosticPath: string | undefined
@@ -1329,9 +1343,10 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
       const command = typeof binary === "string" && binary.trim() ? binary : providerHarnessProfile(options.provider).command
       const launch = normalizedProviderLaunch(await waitForProviderOperation(resolveRuntimeValue(options.launch, {
-        ...context, command: requirements.length ? "sh" : command, providerCommand: command, cwd: root, environment: Object.freeze({ ...environment }), requiredEnvironment: [...(home ? ["CODEX_HOME"] : []), ...Object.keys(gateway?.environment || {})],
+        ...context, command: requirements.length ? "sh" : command, providerCommand: command, cwd: root, environment: Object.freeze({ ...environment }), requiredEnvironment: [...(home ? ["CODEX_HOME"] : []), ...(claudeConfig ? ["CLAUDE_CONFIG_DIR"] : []), ...Object.keys(gateway?.environment || {})],
       }), signal))
       signal?.throwIfAborted()
+      if (claudeConfig) validateClaudePluginArgs(launch.args)
       if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: signal })), signal)
       signal?.throwIfAborted()
       launchDiagnosticSecrets = [...providerLaunchSecretValues(launch), ...shellArgTokens(launchArgs)]
@@ -1366,7 +1381,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const sessionModel = agentDriverSessionModel(gateway, options.model)
     const snapshot = await driverHarness(options.provider).inspect({
       environment, signal,
-      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
+      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(claudeConfig ? { homePath: claudeConfig.configDir } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
     })
     const launchFailure = snapshot.status === "error"
       ? await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
@@ -3029,7 +3044,7 @@ async function startProviderDriver<
       return plugin
     })
     const callerArgs = options.providerSettings?.launchArgs
-    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), typeof callerArgs === "string" ? shellArgTokens(callerArgs) : [], state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), claudePluginLaunchTokens(callerArgs), state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
     state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
     claudePluginArgs = staged.launchArgs
   }

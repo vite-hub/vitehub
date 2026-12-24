@@ -41,6 +41,23 @@ afterEach(() => {
 })
 
 describe("provider inspection", () => {
+  it("checks native Claude plugins with a temporary home and no Invocation plugins", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "/host")
+    inspectProvider.mockResolvedValue(ready())
+    await inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { homePath: "/host" } }, context())
+    const { environment, settings } = inspectProvider.mock.calls[0]![0]
+    expect(environment.CLAUDE_CONFIG_DIR).toContain("vitehub-provider-inspection-")
+    expect(settings.homePath).toBe(environment.CLAUDE_CONFIG_DIR)
+    expect(settings.launchArgs).toContain("--settings")
+    expect(settings.launchArgs).not.toContain("--plugin-dir")
+    await expect(access(settings.homePath)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("rejects non-string launch arguments before probing Claude", async () => {
+    await expect(inspectAgentProvider({ provider: "claude-code", plugins: ["release"], providerSettings: { launchArgs: ["--plugin-dir=/extra"] } }, context())).rejects.toThrow("launchArgs must be a string")
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
   it.each([
     [google({ apiKey: "probe-key" }), "https://generativelanguage.googleapis.com"],
     [cliproxy({ url: "https://proxy.example", apiKey: "probe-key" }), "https://proxy.example"],
