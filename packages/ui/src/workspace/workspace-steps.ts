@@ -1,12 +1,8 @@
 import { computed, defineComponent, h, nextTick, type PropType, ref, type Ref } from "vue";
+import { clampStep, type WorkspaceStep } from "../internal/workspace-core.ts";
 import { ViteHubButton, ViteHubDropdownMenu } from "../ui-sdk/components.ts";
 
-/** One step of a lesson. The guide shows its title over the step's text, and the steps menu lists it. */
-export interface WorkspaceStep {
-  title: string;
-  /** A short line under the title in the steps menu. */
-  description?: string;
-}
+export type { WorkspaceStep };
 
 /**
  * The current step of `v-model:step`, from 0, kept inside the steps. Without a `step` prop the part keeps its own.
@@ -17,10 +13,7 @@ export function useStepModel(
   emit: (event: "update:step", step: number) => void,
 ) {
   const local: Ref<number> = ref(0);
-  const current = computed(() => {
-    const last = Math.max(0, props.steps.length - 1);
-    return Math.min(last, Math.max(0, Math.trunc(props.step ?? local.value)));
-  });
+  const current = computed(() => clampStep(Math.trunc(props.step ?? local.value), props.steps.length));
   function go(index: number) {
     if (!Number.isInteger(index) || index < 0 || index >= props.steps.length || index === current.value) return;
     local.value = index;

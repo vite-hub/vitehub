@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
-import { defineContent, defineContentHandler, defineContentLlmsHandler, defineContentSitemapHandler } from "../src/index.ts"
+import { contentPreviewFrameParameter, defineContent, defineContentHandler, defineContentLlmsHandler, defineContentPreviewPlugin, defineContentSitemapHandler } from "../src/index.ts"
 import { contentRefGrant, signContentRefToken } from "../src/preview.ts"
 import { defineContentTenantsPlugin } from "../src/tenant-plugin.ts"
 import { historyWorkspace } from "./history-workspace.ts"
@@ -13,6 +13,7 @@ import type { ContentAuthorize } from "../src/index.ts"
 const cleanup: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
@@ -79,6 +80,32 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await title("b", cookie)).toMatchObject({ data: { title: "In b" } })
     expect(await title(null, cookie)).toMatchObject({ data: { title: "Base" } })
     expect(await title("a", await previewCookie(content, null))).toMatchObject({ data: { title: "In a" } })
+  })
+
+  it("shows a preview frame only in the tenant that signed it, not in another tenant or the base that the page also reads", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", Buffer.alloc(32, 7).toString("base64"))
+    const content = await setup()
+    for (const runtime of [content.tenant("a"), content.tenant("b"), content.base]) await runtime.collection("posts").save("hello", { data: { title: "Secret draft" } })
+    const read = async (runtime: Pick<typeof content.base, "collection">) => [
+      (await runtime.collection("posts").get("hello"))?.data.title,
+      (await runtime.collection("posts").list()).items.map(item => item.data.title).join(),
+    ]
+    const nitroApp = { fetch: async (_request: Request) => Response.json({ a: await read(content.tenant("a")), b: await read(content.tenant("b")), base: await read(content.base) }) }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const frame = async (tenant: string | null) => {
+      const url = `/blog/hello?${contentPreviewFrameParameter}`
+      const { token } = await content.tenants.run(at(tenant, url), () => content.preview.sign({ collection: "posts", id: "hello" }))
+      const request = new Request(at(tenant, url), {
+        method: "POST",
+        headers: { ...(tenant === null ? {} : { "x-site": tenant }), "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
+        body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token, document: { collection: "posts", id: "hello", data: { title: "On screen" } } }) }),
+      })
+      return await (await content.tenants.run(request, () => nitroApp.fetch(request))).json()
+    }
+    const all = (title: string) => [title, title]
+
+    expect(await frame("a")).toEqual({ a: all("On screen"), b: all("In b"), base: all("Base") })
+    expect(await frame(null)).toEqual({ a: all("In a"), b: all("In b"), base: all("On screen") })
   })
 
   it("ignores a preview or link cookie of another tenant on a github() ref, but refuses a link of another tenant in the URL", async () => {

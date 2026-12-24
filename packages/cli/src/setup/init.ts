@@ -13,11 +13,11 @@ import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
-import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
+import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateDeclinedBuilds, templateManifest, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
-import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject, setupServerDirs } from "./project.ts"
+import { declaresNuxt5, detectPackageManager, nuxtReleases, readSetupProject, setupServerDirs } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
 
@@ -751,12 +751,11 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     }
     else {
       await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root), version))
-      if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
-        await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
-      }
     }
     await mkdir(plan.root, { recursive: true })
     for (const entry of await readdir(target)) await cp(join(target, entry), join(plan.root, entry), { errorOnExist: true, force: false, recursive: true })
+    const builds = isRepositoryTemplate(plan.template) || existsSync(join(target, "pnpm-workspace.yaml")) ? undefined : planPnpmBuilds(plan, templateDeclinedBuilds[plan.template])
+    if (builds) await writePnpmBuilds(builds)
   }
   finally {
     await rm(work, { force: true, recursive: true })

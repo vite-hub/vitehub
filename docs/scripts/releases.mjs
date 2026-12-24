@@ -4,6 +4,7 @@ import { parse, stringify } from "yaml"
 
 export const VALID_PRIMITIVES = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -24,6 +25,7 @@ export const VALID_PRIMITIVES = [
   "docs",
   "email",
   "env",
+  "flags",
   "forge",
   "forms",
   "gateways",

@@ -10,6 +10,7 @@ import type { HostCliRun } from "./host-credentials.ts"
 import type { ProvisionProvider, ProvisionStep } from "./provision.ts"
 
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { isLoopbackHostname } from "./loopback.ts"
 import { isPlainObject } from "./object.ts"
 
 const missingCliVite = Symbol.for("vitehub.cli.missing-vite")
@@ -34,7 +35,7 @@ export function appUrlError(url: string): string | undefined {
   catch {
     return "--url must be a URL."
   }
-  const local = base.hostname === "localhost" || base.hostname === "127.0.0.1" || base.hostname === "[::1]"
+  const local = isLoopbackHostname(base.hostname)
   if (base.protocol !== "https:" && !(local && base.protocol === "http:")) return "--url must use HTTPS, except for localhost."
   if (base.username || base.password || base.search || base.hash) return "--url must not contain credentials, a query, or a fragment."
   const consolePath = /(?:^|\/)_vitehub(?:\/|$)/.exec(base.pathname)

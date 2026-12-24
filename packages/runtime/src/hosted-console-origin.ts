@@ -1,4 +1,5 @@
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -8,13 +9,12 @@ declare const __VITEHUB_CONSOLE_URL__: string | undefined
 export const hostedConsoleOrigin = "https://console.vitehub.dev"
 
 const consoleUrlEnv = "VITEHUB_CONSOLE_URL"
-const loopbackConsoleHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
 
 /** The origin of a Console URL, or `undefined` when it is not an `https:` origin or a loopback `http:` origin. */
 export function parseConsoleOrigin(value: unknown): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return undefined
   const url = new URL(value)
-  const secure = url.protocol === "https:" || (url.protocol === "http:" && loopbackConsoleHosts.has(url.hostname))
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname))
   if (!secure || url.username || url.password || url.pathname !== "/" || url.search || url.hash || value.includes("@")) return undefined
   return url.origin
 }

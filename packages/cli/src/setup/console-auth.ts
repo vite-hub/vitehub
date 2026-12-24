@@ -4,6 +4,7 @@ import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -80,7 +81,7 @@ export function consoleOrigin(value: string): string {
   catch {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be a URL, such as ${defaultConsoleUrl}. Got ${JSON.stringify(value)}.` })
   }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  const local = isLoopbackHostname(url.hostname)
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be an https:// URL. Plain http:// is only for a Console on localhost. Got ${url.origin}.` })
   }

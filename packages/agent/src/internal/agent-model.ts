@@ -6,7 +6,7 @@ import type {
   AgentRuntimeConfig,
 } from "../types.ts"
 import type { LanguageModel } from "ai"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { emulatedLanguageModel, emulatedModelApi, emulatedModelObject, missingKeyEmulatorUrl, resolveModelEmulation } from "./agent-emulation.ts"
 
 function isLanguageModel(value: Record<string, unknown>): boolean {
@@ -68,7 +68,7 @@ export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeC
     return id ? await emulatedLanguageModel(id, emulatedModelApi(id), context) : await emulatedModelObject(model, context)
   }
   if (!descriptor || !id) return model as LanguageModel
-  const { createGateway } = await import("ai")
+  const { createGateway } = await import("./ai-sdk-bindings.ts")
   const apiKey = gatewayApiKey(descriptor.apiKey, context)
   const fallbackUrl = !apiKey && missingKeyEmulatorUrl(context)
   if (fallbackUrl) return await emulatedLanguageModel(id, emulatedModelApi(id), context, fallbackUrl)
