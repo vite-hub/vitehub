@@ -1928,11 +1928,12 @@ async function resolveInstructions<
   const configured = await resolveAgentInstructions(options.instructions, metadataContext)
   const content = [
     configured,
-    context.instructions,
+    context.instructionParts?.template ?? context.instructions,
     resolveMessageChannelInstructions(context.context, context),
     agentOutputInstructions(context.output),
   ].map(value => value?.trim()).filter((value): value is string => Boolean(value)).join("\n\n")
-  return content ? await composeInstructionDocument(content, {
+  return content || context.instructionParts ? await composeInstructionDocument(content, {
+    literal: context.instructionParts?.literal,
     context: context.context.toJSON(),
     workspace: context.workspaceInstructionBindings,
   }) : undefined

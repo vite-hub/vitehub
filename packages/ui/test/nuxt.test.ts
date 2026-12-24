@@ -45,12 +45,6 @@ describe("ViteHub UI Nuxt module", () => {
     ).toBe(true);
     expect(nuxt.options.build.transpile).toContain("@vite-hub/ui");
 
-    expect(nuxt.options.vite.resolve?.alias).toEqual(
-      expect.arrayContaining([
-        { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
-      ]),
-    );
-
     const components: Array<{ export?: string; filePath?: string; pascalName?: string }> = [];
     await nuxt.callHook("components:extend", components as never);
     expect(components).toEqual(

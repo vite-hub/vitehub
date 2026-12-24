@@ -47,12 +47,7 @@ export const useUserSession = () => stubs.session
   expect(state.refresh).not.toHaveBeenCalled()
 })
 
-it.each([
-  { name: "a route with no shared cache", routeRules: {}, personal: true },
-  { name: "a swr route", routeRules: { cache: { swr: true, maxAge: 60 } }, personal: false },
-  { name: "an isr route", routeRules: { isr: 60 }, personal: false },
-  { name: "a request without route rules", routeRules: undefined, personal: false },
-])("renders the server flags as personal only when the route rules allow it: $name", async ({ routeRules, personal }) => {
+async function renderServerFlags(routeRules: object | undefined, options: { userReadFails?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "vitehub-flags-plugin-"))
   roots.push(root)
   await addFlagsPlugins({ options: {} }, root, { auth: true })
@@ -62,15 +57,29 @@ export const defineNuxtPlugin = plugin => plugin
 export const useRequestEvent = () => stubs.event
 export const useRuntimeConfig = () => ({ app: { baseURL: "/" } })
 export const useState = (_key, init) => ({ value: init() })
-export const readPublicFlags = async input => ({ flags: { newEditor: input === stubs.event } })
+export const readPublicFlags = async input => ({ flags: { newEditor: input === stubs.event }, signedIn: input === stubs.event })
+export const readBrowserFlags = async input => stubs.userReadFails ? [new Error("Auth is down."), undefined] : [undefined, await readPublicFlags(input)]
 export const createFlagsState = options => options.initial
 export const flagsStateKey = "flags"
 `)
   const server = join(root, ".vitehub/flags/nuxt-plugin.server.mjs")
   const source = readFileSync(server, "utf8").replace(/from "(?:#imports|vite-hub\/flags\/runtime|vite-hub\/flags\/vue)"/g, `from ${JSON.stringify(pathToFileURL(stub).href)}`)
   writeFileSync(server, source)
-  Reflect.set(globalThis, stubs, { event: { context: { routeRules } } })
+  Reflect.set(globalThis, stubs, { event: { context: { routeRules } }, userReadFails: options.userReadFails })
   const provide = vi.fn()
   await (await import(pathToFileURL(server).href)).default.setup({ vueApp: { provide } })
-  expect(provide).toHaveBeenCalledWith("flags", { values: { newEditor: personal }, personal })
+  return provide.mock.calls[0]
+}
+
+it.each([
+  { name: "a route with no shared cache", routeRules: {}, personal: true },
+  { name: "a swr route", routeRules: { cache: { swr: true, maxAge: 60 } }, personal: false },
+  { name: "an isr route", routeRules: { isr: 60 }, personal: false },
+  { name: "a request without route rules", routeRules: undefined, personal: false },
+])("renders the server flags as personal only when the route rules allow it: $name", async ({ routeRules, personal }) => {
+  expect(await renderServerFlags(routeRules)).toEqual(["flags", { values: { newEditor: personal }, personal }])
+})
+
+it("server render with a failing Auth read lets the client refresh", async () => {
+  expect(await renderServerFlags({}, { userReadFails: true })).toEqual(["flags", { values: { newEditor: false }, personal: false }])
 })

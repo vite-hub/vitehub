@@ -144,7 +144,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0060: {
-      fix: "Fix the file that the finding names so it parses, then run `vitehub content check` again.",
+      fix: "Fix the file that the message names so it parses. Run `vitehub content check` to check for more parse errors.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0061: {
@@ -545,6 +545,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_TENANTS_STORE_UNSUPPORTED: {
       fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
       why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
+    },
+    CONTENT_TENANTS_UNDEFINED: {
+      fix: "Add `tenants` to `defineContent()` to keep content per tenant. Or call it without a tenant, on the base content.",
+      why: () => "[vitehub] A Content call asked for a tenant, but defineContent() has no `tenants`.",
     },
     CONTENT_TENANT_ID_INVALID: {
       fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",

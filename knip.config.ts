@@ -121,7 +121,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
@@ -154,6 +154,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  "onmax-lock": { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
@@ -164,6 +165,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",
