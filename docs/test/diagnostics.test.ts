@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
@@ -234,6 +235,14 @@ describe("diagnostic pages", () => {
     const all = pages.get("docs/reference/diagnostics.md")!
     expect(all).toContain("[Queue](/docs/queue/diagnostics)")
     expect(all).toContain(`ViteHub has ${codes.length} error codes.`)
+  })
+
+  it("writes every page to a path that git ignores, so a build leaves the checkout clean", () => {
+    const files = [...pages.keys()].map(file => `docs/content/${file}`)
+    const ignored = execFileSync("git", ["check-ignore", "--no-index", "--stdin"], { cwd: root, input: files.join("\n"), encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\n")
+    expect(files.filter(file => !ignored.includes(file))).toEqual([])
+    const tracked = execFileSync("git", ["ls-files", "--", "docs/content/docs/*/diagnostics/*", "docs/content/docs/development/runtime-diagnostics", "docs/content/docs/reference/diagnostics.md"], { cwd: root, encoding: "utf8" })
+    expect(tracked).toBe("")
   })
 
   it("stops on a guide for a code that no catalog defines", () => {

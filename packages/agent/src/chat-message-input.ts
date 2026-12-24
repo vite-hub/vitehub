@@ -17,7 +17,7 @@ import type {
   AgentRuntimeConfig,
 } from "./types.ts"
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "./messages.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 const retainedQueueMetadataSchema = v.object({
   chat: v.object({ skippedCount: v.pipe(v.number(), v.safeInteger(), v.minValue(1)) }),
@@ -161,7 +161,7 @@ function uiAttachmentPartToAgentPart(part: Record<string, unknown>): MessagePart
 
 function uiMessagePartsToAgentParts(message: UIMessageLike): Array<MessagePart | string> {
   const parts = Array.isArray(message.parts) ? message.parts : []
-  return parts.flatMap((part, index): Array<MessagePart | string> => {
+  const converted = parts.map((part, index): Array<MessagePart | string> => {
     if (!part || typeof part !== "object") return []
     const record = part as Record<string, unknown>
     if (record.type === "text" && typeof record.text === "string") return [record.text]
@@ -240,6 +240,20 @@ function uiMessagePartsToAgentParts(message: UIMessageLike): Array<MessagePart |
     }
     return []
   })
+  const ordered: Array<MessagePart | string> = []
+  let stepAnswers: MessagePart[] = []
+  for (const [index, agentParts] of converted.entries()) {
+    if (isRuntimeRecord(parts[index]) && parts[index].type === "step-start") {
+      ordered.push(...stepAnswers)
+      stepAnswers = []
+    }
+    for (const part of agentParts) {
+      const answersApproval = typeof part !== "string" && (part.type === "approval-decision" || (part.type === "tool-result" && stepAnswers.length > 0))
+      if (answersApproval) stepAnswers.push(part)
+      else ordered.push(part)
+    }
+  }
+  return [...ordered, ...stepAnswers]
 }
 
 export function uiMessagesToAgentMessages(messages: UIMessageLike[]): Message[] {

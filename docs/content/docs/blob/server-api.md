@@ -320,7 +320,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-When the condition does not hold, `put()` writes nothing and returns `BLOB_CONFLICT`. Read the file again and retry. The provider checks the condition and writes in one step on the `cloudflare` store with its R2 binding, `vercel`, `netlify-blobs`, and `s3` on AWS. The `fs` driver checks it in the process, so two processes that write the same folder can still overwrite each other. The other drivers, and `cloudflare` without its binding, return `BLOB_OPERATION_UNSUPPORTED`.
+When the condition does not hold, `put()` writes nothing and returns `BLOB_CONFLICT`. Read the file again and retry. After a network failure, the conflict can come from your own earlier write, so compare the content first. The provider checks the condition and writes in one step on the `cloudflare` store with its R2 binding, `vercel`, `netlify-blobs`, `s3` on AWS, `gcs`, and `azure`. The `fs` driver checks it in the process, so two processes that write the same folder can still overwrite each other. The other drivers, and `cloudflare` without its binding, return `BLOB_OPERATION_UNSUPPORTED`.
 
 ## Upload files
 

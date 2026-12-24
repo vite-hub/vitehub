@@ -35,13 +35,14 @@ export function sourcePathAt(doc: ProseMirrorNode, pos: number): string | undefi
 
 export function sourcePathOfText(doc: ProseMirrorNode, text: string): string | undefined {
   const wanted = normalize(text);
-  let found: string | undefined;
+  if (!wanted) return undefined;
+  const found: (string | undefined)[] = [];
   doc.descendants((node, pos) => {
-    if (found || !wanted) return false;
-    if (node.isTextblock && normalize(node.textContent) === wanted) found = sourcePathAt(doc, pos + 1);
+    if (found.length > 1) return false;
+    if (node.isTextblock && normalize(node.textContent) === wanted) found.push(sourcePathAt(doc, pos + 1));
     return !node.isTextblock;
   });
-  return found;
+  return found.length === 1 ? found[0] : undefined;
 }
 
 export function sourceElement(root: ParentNode, path: string, text?: string): HTMLElement | undefined {
@@ -49,8 +50,8 @@ export function sourceElement(root: ParentNode, path: string, text?: string): HT
   if (exact) return exact;
   if (text && normalize(text)) {
     const same = Array.from(root.querySelectorAll<HTMLElement>("[data-source-text]"))
-      .find(element => normalize(element.getAttribute("data-source-text") || element.textContent) === normalize(text));
-    if (same) return same;
+      .filter(element => normalize(element.getAttribute("data-source-text") || element.textContent) === normalize(text));
+    if (same.length === 1) return same[0];
   }
   const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")));
   return parent ? sourceElement(root, parent) : undefined;
