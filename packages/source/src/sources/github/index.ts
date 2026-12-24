@@ -177,13 +177,14 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   }
 
   function resolveIncludedKey(key: string): string | undefined {
+    let normalized: string
     try {
-      const normalized = normalizeSafeSourcePath(key)
-      return normalized && keyFilter()(normalized) ? normalized : undefined
+      normalized = normalizeSafeSourcePath(key)
     }
     catch {
       return
     }
+    return normalized && keyFilter()(normalized) ? normalized : undefined
   }
 
   async function loadFileMetadata(key: string, token: string | undefined, resolvedRef?: string): Promise<GitHubFile<string> | undefined> {

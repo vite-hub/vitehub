@@ -542,7 +542,7 @@ export function defineCollection<
       // SAFETY: CollectionRequestQuery is the owned default contract when no custom query schema is supplied.
       return input as TQuery
     },
-    query(input = {} as object) {
+    query(input = {}) {
       const project = (item: TItem, keys?: string[]) => keys ? Object.fromEntries(keys.map(key => [key, (item as Record<string, unknown>)[key]])) as TItem : item
       const build = (keys?: string[]): CollectionQueryBuilder<TItem> => ({
         select(...selected) { return build(selected) },

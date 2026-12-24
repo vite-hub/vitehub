@@ -26,6 +26,13 @@ afterEach(() => {
 })
 
 describe("@vite-hub/source GitHub source", () => {
+  it("propagates invalid ignore patterns for metadata and item reads", async () => {
+    const docs = github({ repo: "acme/app", ignore: [""] })
+    const ctx = { rootDir: process.cwd(), signal: new AbortController().signal }
+    await expect(docs.getMeta?.("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+    await expect(docs.getItem("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+  })
+
   it.each([
     {
       action: async (source: ReturnType<typeof github>) => await source.getKeys({ rootDir: process.cwd() }),
