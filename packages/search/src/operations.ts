@@ -36,7 +36,7 @@ function reportRebuild(row: SearchRebuildResult): string {
 function formatTest(rows: SearchTestRow[]): string {
   if (!rows.length) return "No rows match.\n"
   const marked = (snippet: string) => snippetParts(snippet).map(part => part.match ? `[${part.text}]` : part.text).join("").replaceAll(/\s+/g, " ")
-  return `${table([["ID", "SCORE", "SNIPPET"], ...rows.map(row => [row.id, row.score.toFixed(3), marked(row.snippet)])])}\n`
+  return `${table([["ID", "SCORE", "SNIPPET"], ...rows.map(row => [row.id, row.score.toPrecision(3), marked(row.snippet)])])}\n`
 }
 
 const list = defineSearchOperation<Record<string, never>, SearchIndexSummary[]>({

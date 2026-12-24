@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { toMigrationSql } from "../../database/src/internal/contributed-migrations.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/index.ts"
+import { searchOperations } from "../src/operations.ts"
 import { installSearch, listSearchIndexes, rebuildSearch, testSearch } from "../src/runtime.ts"
 import { postgresFoldTable } from "../src/text.ts"
 
@@ -208,6 +209,10 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await harness.find("editor", "ana")).map(row => row.id)).toEqual(["1", "4"])
     const rows = await harness.find("editor", "ana")
     expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score)
+    const output = searchOperations.find(operation => operation.name === "search-index.test")?.cli?.format?.((await testSearch("drops", "editor"))[1])
+    const scores = String(output).split("\n").slice(1, 3).map(line => line.split(/\s+/)[1])
+    expect(scores).toEqual(rows.map(row => row.score.toPrecision(3)))
+    expect(scores[0]).not.toBe(scores[1])
   })
 
   it("leaves no index row when a statement of the batch fails", async () => {
