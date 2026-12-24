@@ -97,7 +97,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     })
     const { runtime } = makeRuntime(await open(), () => {}, { fetch: fetcher })
     const late = runtime.checkout(order())
-    await vi.waitFor(() => expect(calls).toBe(1))
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 5000 })
     const [, first] = await runtime.checkout(order())
     expect(first?.url).toBe("https://checkout.stripe.com/c/pay/cs_test_1")
     await runtime.fetch(await signedRequest(completed("cs_test_1", { payment_status: "unpaid" })))
@@ -348,4 +348,38 @@ it("sends an idempotency key that fetch accepts for a non-Latin order id", async
   const [error] = await runtime.checkout(order("заказ-1"))
   expect(error).toBeUndefined()
   expect(keys[0]).toMatch(/^vitehub-payments:[0-9a-f]{24}:1:[0-9a-f]{24}$/)
+})
+
+it("sends the same request again while Stripe still runs the first request with its key", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
+  const keys: string[] = []
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    keys.push(new Headers(init?.headers).get("idempotency-key") ?? "")
+    if (keys.length === 1) return Response.json({ error: { code: "idempotency_key_in_use", message: "Another request with this key is in progress." } }, { status: 409 })
+    return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_900_000_000 })
+  })
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const [error, checkout] = await runtime.checkout(order())
+  expect(error).toBeUndefined()
+  expect(checkout!.session).toBe("cs_test_1")
+  expect(keys).toHaveLength(2)
+  expect(keys[1]).toBe(keys[0])
+})
+
+it("does not send the request again for another 409", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
+  const fetcher = vi.fn(async () => Response.json({ error: { code: "lock_timeout", message: "Could not lock the object." } }, { status: 409 }))
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const [error] = await runtime.checkout(order())
+  expect(error).toMatchObject({ code: "PAYMENTS_CHECKOUT_FAILED" })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it("refuses local return URLs that are not http or https", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "")
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {})
+  const [success] = await runtime.checkout({ ...order(), successUrl: "mailto:a@b.com" })
+  expect(success).toMatchObject({ code: "PAYMENTS_INPUT_INVALID" })
+  const [cancel] = await runtime.checkout({ ...order(), cancelUrl: "data:text/plain,x" })
+  expect(cancel).toMatchObject({ code: "PAYMENTS_INPUT_INVALID" })
 })

@@ -71,6 +71,7 @@ function failed(error: unknown): [ResultError, undefined] {
 
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
+const webProtocols = new Set(["http:", "https:"])
 
 function json(status: number, body: Record<string, unknown>): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } })
@@ -122,6 +123,9 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       return await createStripeSession(secretKey, { ...row, ...payer, attempt: row.checkoutAttempt, successUrl: input.successUrl, cancelUrl: input.cancelUrl, params: input.stripe }, options.fetch)
     }
     if (!options.local) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable: secretKeyEnv })
+    for (const key of ["successUrl", "cancelUrl"] as const) {
+      if (!webProtocols.has(new URL(input[key]).protocol)) throw paymentsErrors.PAYMENTS_INPUT_INVALID({ message: `\`${key}\` must be an http or https URL for a local payment.` })
+    }
     const id = `cs_local_${await sessionHash(`${row.order}:${row.checkoutAttempt}`)}`
     const returns = new URLSearchParams({ success: input.successUrl.replaceAll("{CHECKOUT_SESSION_ID}", id), cancel: input.cancelUrl })
     return { id, url: new URL(`${route}/local/${id}?${returns}`, input.successUrl).href, expiresAt: now() + 86_400_000 }
