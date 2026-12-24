@@ -12,35 +12,7 @@ The `fs`, `cloudflare` (R2 binding and R2 over HTTP), `vercel`, `s3`, `minio`,
 and `azure` drivers support it. The `gcs` driver takes chunks in order only, so
 it returns `BLOB_OPERATION_UNSUPPORTED`, like `netlify-blobs`.
 
-Create one route with `action` and `pathname` params:
-
-```ts [server/api/files/multipart/[action]/[...pathname].ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { blob } from 'vite-hub/blob'
-
-export default defineEventHandler(async (event) => {
-  // Authorize the request here. The client chooses the pathname.
-  const [error, result] = await blob.handleMultipartUpload(event)
-  if (error) throw error
-  return result
-})
-```
-
-The route answers four requests:
-
-| Action | Method | Request | Result |
-| --- | --- | --- | --- |
-| `create` | `POST` | JSON `{ contentType?, size? }` | `{ action, pathname, uploadId }` |
-| `upload` | `PUT` | `?uploadId=…&partNumber=…`, part bytes | `{ action, part }` |
-| `complete` | `POST` | `?uploadId=…`, JSON `{ parts }` | `{ action, object }` |
-| `abort` | `DELETE` | `?uploadId=…` | `{ action }` |
-
-Pass `{ create: { contentType, prefix, addRandomSuffix } }` to set create
-options on the server. This `contentType` replaces the one the client sends.
-
-Pass `ensure` to limit the upload, with the same options as
-[`ensureBlob()`](/docs/blob/server-api#ensureblobblob-options). The client chooses the pathname and
-the content type, so set it when users who are not fully trusted can upload:
+Create one route with `action` and `pathname` params. Pass `ensure` (with the same options as [`ensureBlob()`](/docs/blob/server-api#ensureblobblob-options)) when users who are not fully trusted can upload, because the client chooses the pathname and the content type:
 
 ```ts [server/api/files/multipart/[action]/[...pathname].ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -55,6 +27,17 @@ export default defineEventHandler(async (event) => {
   return result
 })
 ```
+
+The route answers four requests:
+
+| Action | Method | Request | Result |
+| --- | --- | --- | --- |
+| `create` | `POST` | JSON `{ contentType?, size? }` | `{ action, pathname, uploadId }` |
+| `upload` | `PUT` | `?uploadId=…&partNumber=…`, part bytes | `{ action, part }` |
+| `complete` | `POST` | `?uploadId=…`, JSON `{ parts }` | `{ action, object }` |
+| `abort` | `DELETE` | `?uploadId=…` | `{ action }` |
+
+Pass `{ create: { contentType, prefix, addRandomSuffix } }` to set create options on the server; this `contentType` replaces the one the client sends. With `ensure`:
 
 - `create` checks `types` against the content type. It also checks `maxSize`
   against the `size` that the client declares.

@@ -1,25 +1,16 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { PGlite } from "@electric-sql/pglite"
 
 import { findDataLoss, migrationParts } from "../src/internal/migration-sql.ts"
 import { migrateOnStart, readMigrationStatus } from "../src/runtime/migrate-on-start.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { StartMigration } from "../src/runtime/migrate-on-start.ts"
-
-const clients: Array<ReturnType<typeof createClient>> = []
-const roots: string[] = []
-
-afterEach(async () => {
-  for (const client of clients.splice(0)) client.close()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 function migration(tag: string, when: number, sql: string, before = new Map<string, string[]>()): StartMigration {
   const statements = migrationParts(sql, "sqlite")
@@ -31,10 +22,9 @@ const addPosts = migration("20231114221321_posts", 1_700_000_001_000, "CREATE TA
 const dropNickname = migration("20231114221322_drop_nickname", 1_700_000_002_000, "ALTER TABLE `users` DROP COLUMN `nickname`;", new Map([["users", ["id", "nickname"]]]))
 
 async function openFile() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-migration-status-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-migration-status-")
   const client = createClient({ url: `file:${join(root, "app.sqlite")}` })
-  clients.push(client)
+  onTestFinished(() => client.close())
   return { client, db: drizzle({ client }) }
 }
 
@@ -107,17 +97,13 @@ describe("readMigrationStatus on SQLite", () => {
 describe("readMigrationStatus on Postgres", () => {
   it.each(["NuxtHub", "Drizzle Kit 0.x"])("reads a %s ledger without upgrading it", { timeout: 30_000 }, async (kind) => {
     const client = new PGlite()
-    try {
-      if (kind === "NuxtHub") await client.exec(`CREATE TABLE _hub_migrations (name text); INSERT INTO _hub_migrations VALUES ('${init.name}');`)
-      else await client.exec(`CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (id integer, hash text, created_at bigint); INSERT INTO drizzle.__drizzle_migrations VALUES (1, '${init.hash}', ${init.when});`)
-      const before = await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")
-      const load = async () => ({ allowDataLoss: false, databases: { default: { dialect: "postgresql" as const, migrations: [init, addPosts] } } })
-      const [status] = await readMigrationStatus({ databases: { default: { db: { $client: client } } }, load })
-      expect(status).toEqual({ allowDataLoss: false, database: "default", dialect: "postgresql", migrations: [{ name: init.name, state: "applied" }, { name: addPosts.name, state: "pending" }] })
-      expect(await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")).toEqual(before)
-    }
-    finally {
-      await client.close()
-    }
+    onTestFinished(() => client.close())
+    if (kind === "NuxtHub") await client.exec(`CREATE TABLE _hub_migrations (name text); INSERT INTO _hub_migrations VALUES ('${init.name}');`)
+    else await client.exec(`CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (id integer, hash text, created_at bigint); INSERT INTO drizzle.__drizzle_migrations VALUES (1, '${init.hash}', ${init.when});`)
+    const before = await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")
+    const load = async () => ({ allowDataLoss: false, databases: { default: { dialect: "postgresql" as const, migrations: [init, addPosts] } } })
+    const [status] = await readMigrationStatus({ databases: { default: { db: { $client: client } } }, load })
+    expect(status).toEqual({ allowDataLoss: false, database: "default", dialect: "postgresql", migrations: [{ name: init.name, state: "applied" }, { name: addPosts.name, state: "pending" }] })
+    expect(await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")).toEqual(before)
   })
 })

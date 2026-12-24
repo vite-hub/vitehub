@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const store = vi.hoisted(() => ({
   delete: vi.fn(),
@@ -356,16 +356,14 @@ describe("Netlify Blobs driver", () => {
       .mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ blobs: [], directories: [] }), { status: 200 })))
 
-    try {
-      const listing = createDriver(options).list()
-      await vi.advanceTimersByTimeAsync(5_000)
-      await listing
-      expect(fetch).toHaveBeenCalledTimes(2)
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
       vi.useRealTimers()
-    }
+    })
+    const listing = createDriver(options).list()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await listing
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it("does not read protected Deno environment variables with explicit credentials", async () => {

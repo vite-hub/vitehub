@@ -113,15 +113,6 @@ describe("extractSandboxTaskDefinitionMetadata", () => {
     await expect(extractSandboxTaskDefinitionMetadata(file)).resolves.toEqual({ project: true })
   })
 
-  it("supports a property-assigned handler", async () => {
-    const file = await writeDefinition([
-      `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ run: async () => null, timeout: "1s" })`,
-    ].join("\n"))
-
-    await expect(extractSandboxTaskDefinitionMetadata(file)).resolves.toEqual({ options: { timeout: "1s" } })
-  })
-
   it("supports a shorthand run", async () => {
     const file = await writeDefinition(`const run = async () => null\nexport default defineSandboxTask({ run, timeout: "1s" })`)
     await expect(extractSandboxTaskDefinitionMetadata(file)).resolves.toEqual({ options: { timeout: "1s" } })

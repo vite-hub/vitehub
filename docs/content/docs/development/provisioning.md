@@ -71,12 +71,7 @@ exists  cloudflare-r2-bucket     uploads
 
 Apply uses the same credentials as the plan. Without them, `provision run` exits with code 1 before it plans. Cloudflare and Vercel need different credentials.
 
-Apply also needs a checked plan. When a step cannot look up its resources, such as Vercel Blob without `VERCEL_PROJECT_ID`, `provision run` applies nothing and exits with code 1. Fix the warning, then run it again. With `--json`, the result has `checked: false`.
-
-```bash [Terminal]
-CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --host cloudflare
-VERCEL_TOKEN=... VERCEL_PROJECT_ID=... VERCEL_TEAM_ID=... pnpm vitehub provision run --host vercel
-```
+Apply also needs a checked plan. When a step cannot look up its resources, such as Vercel Blob without `VERCEL_PROJECT_ID`, `provision run` applies nothing and exits with code 1. Fix the warning, then run it again. With `--json`, the result has `checked: false`. Drop `--dry-run` from the preview command above to apply, and pass `VERCEL_TEAM_ID=...` on Vercel when needed.
 
 Vercel Blob needs `VERCEL_PROJECT_ID` to connect the store to the project. The
 connection adds `BLOB_STORE_ID`, which the driver uses for OIDC on Vercel.
@@ -154,19 +149,12 @@ Status defers deletion guidance when it cannot verify a current Definition's rec
 
 R2 shared-resource checks include the bucket's jurisdiction, and deletion hints include `--jurisdiction` when needed. Older R2 entries containing only a bucket name have an unknown jurisdiction, so status never assumes they share a resource and defers their deletion guidance while any R2 Store remains declared. Check the jurisdiction before following deletion hints when no R2 Stores remain declared.
 
-The plan is also not checked when an applicable Provision Step skips its lookup. For example, Vercel Blob requires both `VERCEL_TOKEN` and `VERCEL_PROJECT_ID`.
-
 ## JSON output
 
-Add `--json` when CI or an Agent reads the result. The command writes one JSON
-document to stdout. Step messages and warnings stay out of stdout, and warnings
-go in the `warnings` array. Output never has credentials. Saved ids are not
-secret.
-
-```bash [Terminal]
-pnpm vitehub provision run --host cloudflare --dry-run --json
-pnpm vitehub provision status --host cloudflare --json
-```
+Add `--json` to `provision run` or `provision status` when CI or an Agent reads
+the result. The command writes one JSON document to stdout. Step messages and
+warnings stay out of stdout, and warnings go in the `warnings` array. Output
+never has credentials. Saved ids are not secret.
 
 ```json [provision status --json]
 {
@@ -281,10 +269,7 @@ ids. Run it in its own CI job or checkout, and check the ids with
 `vitehub provision status` before you deploy.
 ::
 
-`provision run --host vercel` expects one store connected in all three
-environments. After you split stores by environment, planning fails with
-`BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING`. Manage the connections in the Vercel dashboard, and do not run
-Vercel provisioning for that project.
+After you split Vercel Blob stores by environment, `provision run --host vercel` fails with `BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING`; manage connections in the Vercel dashboard instead.
 
 ## Resources without provisioning
 
@@ -323,8 +308,4 @@ non-secret provider ids belong in source control. The root repository ignores
 `.vitehub/**` by default.
 ::
 
-## Next steps
-
-- [Provider output](/docs/reference/provider-output): generated host files.
-- [Cloudflare](/docs/hosts/cloudflare) or [Vercel](/docs/hosts/vercel): host details.
-- [Troubleshooting](/docs/development/troubleshooting): credential and output failures.
+See [Provider output](/docs/reference/provider-output) for generated host files, [Cloudflare](/docs/hosts/cloudflare) or [Vercel](/docs/hosts/vercel) for host details, and [Troubleshooting](/docs/development/troubleshooting) for credential and output failures.

@@ -12,31 +12,7 @@ The `webChat()` Channel connects a browser chat to an Agent. For a complete app 
 
 ## Connect a web chat
 
-`webChat()` adds a chat route at `/_vitehub/agents/[agent]/chat`. Set `route: false` to keep the Agent off this shared route. Turn on Agents in the config:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true }),
-  ],
-})
-```
-:::
-::
+`webChat()` adds a chat route at `/_vitehub/agents/[agent]/chat`. Set `route: false` to keep the Agent off this shared route. Turn on `agent: true` in your config (see [Enable Agents](/docs/getting-started/first-agent#enable-agents)).
 
 Use the Vue client from the application:
 
@@ -140,20 +116,4 @@ With D1, use Workers Paid. Turn on shared streams only when the writer and each 
 
 ## Next steps
 
-::card-group
-:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
-Add Channels for Slack, Discord, Teams, Telegram, and GitHub.
-:::
-
-:::card{title="Build a chat app" icon="i-lucide-messages-square" to="/docs/agents/build-a-chat-app"}
-Build a Nuxt chat app with sign-in, streaming, and saved chats.
-:::
-
-:::card{title="Chat History and sessions" icon="i-lucide-history" to="/docs/agents/chat-history-sessions"}
-Choose which prior messages reach the model.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
-Choose which messages start the Agent and how replies return.
-:::
-::
+See [Agent Channels](/docs/channels/agent-channels), [Build a chat app](/docs/agents/build-a-chat-app), [Chat History and sessions](/docs/agents/chat-history-sessions), and [Admission and delivery](/docs/channels/messages).

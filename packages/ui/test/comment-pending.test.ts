@@ -5,81 +5,22 @@ import {
   createMemoryOutboxStore,
   type CommentCreateInput,
   type CommentFiles,
-  type CommentsOutboxEnvironment,
   type CommentsTransport,
-  type CommentUser,
 } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { flushPromises } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
+import { h } from "vue";
 import { CommentLayer } from "../src/components/comment-layer.ts";
 import { CommentPin } from "../registry/comments/index.ts";
-import { CommentPanel, CommentThread, provideComments, useComments, type CommentStatusSlotScope, type CommentsState } from "../src/index.ts";
-
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
-const pricing = { id: "/pricing", kind: "page" };
-
-const ButtonStub = defineComponent({
-  setup(_props, { attrs }) {
-    return () => h("button", { ...attrs, type: "button" }, typeof attrs.label === "string" ? attrs.label : undefined);
-  },
-});
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
-
-const mounted: VueWrapper[] = [];
-afterEach(() => {
-  for (const wrapper of mounted.splice(0)) wrapper.unmount();
-  document.body.innerHTML = "";
-});
-
-function offlineBrowser() {
-  let online = false;
-  const listeners = new Set<(event: "online" | "offline" | "visible" | "hidden") => void>();
-  const environment: CommentsOutboxEnvironment = {
-    listen(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    isVisible: () => true,
-    isOnline: () => online,
-    lock: (_name, task) => task(),
-    lead(_name, task) {
-      const controller = new AbortController();
-      void task(controller.signal);
-      return () => controller.abort();
-    },
-    post: () => undefined,
-    receive: () => () => undefined,
-    schedule: () => () => undefined,
-    random: () => 0,
-  };
-  return {
-    environment,
-    goOnline() {
-      online = true;
-      for (const listener of listeners) listener("online");
-    },
-  };
-}
+import { CommentPanel, CommentThread, type CommentStatusSlotScope } from "../src/index.ts";
+import { commentAuthor as ana, commentSubject as pricing, createOfflineOutboxEnvironment, makeCommentThread, mountCommentsState } from "./support/comments.ts";
+import { mountTest, selectInputFiles } from "./support/dom.ts";
 
 function setup(transport: CommentsTransport = createMemoryTransport({ user: ana, users: [ana] })) {
-  const browser = offlineBrowser();
+  const browser = createOfflineOutboxEnvironment();
   const client = createCommentsClient({ transport, user: ana, outbox: { account: ana.id, store: createMemoryOutboxStore(), environment: browser.environment } });
   return { browser, client };
-}
-
-function mountWithState(client: ReturnType<typeof setup>["client"], render: (state: CommentsState) => ReturnType<typeof h>) {
-  let state!: CommentsState;
-  const wrapper = mount(defineComponent({
-    setup() {
-      state = useComments({ client, subject: pricing });
-      provideComments(state);
-      return () => render(state);
-    },
-  }), { attachTo: document.body, global });
-  mounted.push(wrapper);
-  return { wrapper, state: () => state };
 }
 
 describe("comments that wait in the outbox", () => {
@@ -88,7 +29,7 @@ describe("comments that wait in the outbox", () => {
     const thread = await client.create({ subject: pricing, anchor: { kind: "page" }, body: "The price is wrong" });
     await client.reply({ threadId: thread.id, body: "On the yearly plan too" });
     const seen: CommentStatusSlotScope[] = [];
-    const { wrapper } = mountWithState(client, state => h(CommentThread, { thread: state.threads.value.find(item => item.id === thread.id) ?? thread }, {
+    const { wrapper } = mountCommentsState(client, state => h(CommentThread, { thread: state.threads.value.find(item => item.id === thread.id) ?? thread }, {
       status: (scope: CommentStatusSlotScope) => {
         seen.push(scope);
         return [h("span", { class: "waiting" }, `Waiting: ${scope.message.body}`)];
@@ -108,11 +49,8 @@ describe("comments that wait in the outbox", () => {
 
   it("draws nothing without the status slot, and nothing for a message that the server has", async () => {
     const { client } = setup();
-    const { wrapper } = mountWithState(client, () => h(CommentThread, {
-      thread: {
-        anchor: { kind: "page" }, author: ana, createdAt: 1, id: "thread-1", n: 4, scope: "site", status: "open", subject: pricing, updatedAt: 1,
-        messages: [{ attachments: [], author: ana, body: "Sent", createdAt: 1, id: "message-1", mentions: [], threadId: "thread-1" }],
-      },
+    const { wrapper } = mountCommentsState(client, () => h(CommentThread, {
+      thread: makeCommentThread(4, { id: "thread-1", createdAt: 1, updatedAt: 1, messages: [{ attachments: [], author: ana, body: "Sent", createdAt: 1, id: "message-1", mentions: [], threadId: "thread-1" }] }),
     }, { status: () => [h("span", "never")] }));
     await flushPromises();
     expect(wrapper.get("[data-slot='comment-thread']").attributes("data-pending")).toBeUndefined();
@@ -135,7 +73,7 @@ describe("comments that wait in the outbox", () => {
     const { browser, client } = setup(transport);
     const created = await client.create({ subject: pricing, anchor: { kind: "page" }, body: "A very long comment" });
     let retry: CommentStatusSlotScope["retry"];
-    const { wrapper, state } = mountWithState(client, current => {
+    const { wrapper, state } = mountCommentsState(client, current => {
       const thread = current.threads.value.find(item => item.id === created.id || item.requestId === created.requestId);
       return thread
         ? h(CommentThread, { thread }, { status: (scope: CommentStatusSlotScope) => {
@@ -165,7 +103,7 @@ describe("comments that wait in the outbox", () => {
   it("lists a waiting thread with no number, marked as the thread is", async () => {
     const { client } = setup();
     await client.create({ subject: pricing, anchor: { kind: "page" }, body: "Waiting row" });
-    const { wrapper } = mountWithState(client, state => h(CommentPanel, { comments: state }));
+    const { wrapper } = mountCommentsState(client, state => h(CommentPanel, { comments: state }));
     await flushPromises();
     const row = wrapper.get("[data-slot='comment-panel-item']");
     expect(row.attributes("data-pending")).toBe("true");
@@ -175,8 +113,7 @@ describe("comments that wait in the outbox", () => {
   });
 
   it("names an unnumbered pin without saying undefined", () => {
-    const wrapper = mount(CommentPin, { props: { author: ana, excerpt: "Waiting" } });
-    mounted.push(wrapper);
+    const wrapper = mountTest(CommentPin, { props: { author: ana, excerpt: "Waiting" } });
     expect(wrapper.attributes("aria-label")).toBe("Comment by Ana Ruiz: Waiting");
   });
 
@@ -184,7 +121,7 @@ describe("comments that wait in the outbox", () => {
     const { client } = setup();
     const thread = await client.create({ subject: pricing, anchor: { kind: "page" }, body: "Waiting" });
     const status = vi.fn((scope: CommentStatusSlotScope) => [h("span", scope.delivery.status)]);
-    const { wrapper } = mountWithState(client, () => h(CommentThread, { thread, ...restrictions }, { status }));
+    const { wrapper } = mountCommentsState(client, () => h(CommentThread, { thread, ...restrictions }, { status }));
     await flushPromises();
     expect(wrapper.get("[data-slot='comment-reply-status']").text()).toBe("pending");
     expect(status.mock.lastCall?.[0]).toMatchObject({ retry: undefined, dismiss: undefined, edit: undefined });
@@ -192,7 +129,7 @@ describe("comments that wait in the outbox", () => {
 
   it("keeps a new pin visible when the server confirms it while comments are hidden", async () => {
     const { browser, client } = setup();
-    const { state } = mountWithState(client, comments => h(CommentLayer, { comments }));
+    const { state } = mountCommentsState(client, comments => h(CommentLayer, { comments }));
     state().visibility.value = "hidden";
     const pending = await state().create({ anchor: { kind: "element", selector: "main", x: 0, y: 0 }, body: "Check here" });
     expect(state().isShown(pending.id)).toBe(true);
@@ -209,7 +146,7 @@ describe("comments that wait in the outbox", () => {
     const reply = vi.fn(memory.reply);
     const { browser, client } = setup({ ...memory, reply });
     const thread = await client.create({ subject: pricing, anchor: { kind: "page" }, body: "Waiting" });
-    const { wrapper, state } = mountWithState(client, current => view === "panel"
+    const { wrapper, state } = mountCommentsState(client, current => view === "panel"
       ? h(CommentPanel, { comments: current, thread: thread.id })
       : h(CommentLayer, { comments: current }));
     if (view === "layer") state().open(thread);
@@ -229,7 +166,7 @@ describe("comments that wait in the outbox", () => {
   it("does not offer files for a text-only outbox and still sends comments", async () => {
     const memory = createMemoryTransport({ user: ana, users: [ana] });
     const { browser, client } = setup(memory);
-    const { wrapper } = mountWithState(client, state => h(CommentPanel, { comments: state }));
+    const { wrapper } = mountCommentsState(client, state => h(CommentPanel, { comments: state }));
     expect(wrapper.find("input[type=file]").exists()).toBe(false);
     await wrapper.get("textarea").setValue("Just text");
     await wrapper.get("form").trigger("submit");
@@ -242,11 +179,9 @@ describe("comments that wait in the outbox", () => {
     const create = vi.fn(memory.create);
     const { browser, client } = setup({ ...memory, create });
     const upload = vi.fn(async (_files: File[]) => ["uploaded-key"]);
-    const { wrapper } = mountWithState(client, state => h(CommentPanel, { comments: state, upload, queueFiles: true }));
+    const { wrapper } = mountCommentsState(client, state => h(CommentPanel, { comments: state, upload, queueFiles: true }));
     const shot = new File(["png"], "shot.png", { type: "image/png" });
-    const input = wrapper.get<HTMLInputElement>("input[type=file]").element;
-    Object.defineProperty(input, "files", { configurable: true, value: [shot] });
-    input.dispatchEvent(new Event("change"));
+    selectInputFiles(wrapper.get<HTMLInputElement>("input[type=file]").element, [shot]);
     await wrapper.get("textarea").setValue("File by key");
     await wrapper.get("form").trigger("submit");
     expect(upload).toHaveBeenCalledWith([shot]);
@@ -260,12 +195,10 @@ describe("comments that wait in the outbox", () => {
     const create = vi.fn((_input: CommentCreateInput & CommentFiles) => new Promise<never>(() => undefined));
     const { browser, client } = setup({ ...memory, create });
     browser.goOnline();
-    const { wrapper } = mountWithState(client, state => h(CommentPanel, { comments: state, queueFiles: true }));
+    const { wrapper } = mountCommentsState(client, state => h(CommentPanel, { comments: state, queueFiles: true }));
     await flushPromises();
     const shot = new File(["png"], "shot.png", { type: "image/png" });
-    const input = wrapper.get("input[type=file]").element as HTMLInputElement;
-    Object.defineProperty(input, "files", { configurable: true, value: [shot] });
-    input.dispatchEvent(new Event("change"));
+    selectInputFiles(wrapper.get<HTMLInputElement>("input[type=file]").element, [shot]);
     await wrapper.get("textarea").setValue("Sent with no answer yet");
     await wrapper.get("form").trigger("submit");
     await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());

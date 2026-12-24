@@ -1,31 +1,21 @@
-import { createHmac } from "node:crypto"
-import { fileURLToPath } from "node:url"
-
 import { passkey } from "@better-auth/passkey"
-import { createClient } from "@libsql/client"
 import { authSqliteSchema } from "@vite-hub/auth/schema"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { createAuthMiddleware } from "better-auth/api"
 import { organization } from "better-auth/plugins"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { passkeySignUp, sessionTeam } from "../src/accounts.ts"
 import { keepConsoleSignInMethod } from "../src/sign-in-methods.ts"
+import { jsonPost, signedSessionCookie } from "./support/auth.ts"
+import { openConsoleDatabase } from "./support/database.ts"
 
 const origin = "http://localhost:3000"
 const secret = "console-sign-in-method-tests-secret-1234567890"
-const clients: ReturnType<typeof createClient>[] = []
-afterEach(() => { clients.splice(0).forEach(client => client.close()) })
 
 async function setup(concurrent = false) {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { client, db } = await openConsoleDatabase()
   let arrivals = 0
   let release = () => {}
   const barrier = new Promise<void>((resolve) => { release = resolve })
@@ -56,11 +46,8 @@ async function setup(concurrent = false) {
     id, userId: user.id, name: id, publicKey: "unused-for-deletion", credentialID: id, counter: 0, deviceType: "singleDevice", backedUp: false,
   }, forceAllowId: true })
   const session = await context.internalAdapter.createSession(user.id)
-  const signed = `${session.token}.${createHmac("sha256", secret).update(session.token).digest("base64")}`
-  const cookie = `better-auth.session_token=${encodeURIComponent(signed)}`
-  const remove = (id: string) => auth.handler(new Request(`${origin}/api/auth/passkey/delete-passkey`, {
-    method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({ id }),
-  }))
+  const cookie = signedSessionCookie(session.token, secret)
+  const remove = (id: string) => auth.handler(jsonPost(`${origin}/api/auth/passkey/delete-passkey`, { id }, { origin, cookie }))
   const keys = () => context.adapter.findMany<{ id: string }>({ model: "passkey", where: [{ field: "userId", value: user.id }] })
   const github = () => context.adapter.create({ model: "account", data: { userId: user.id, providerId: "github", accountId: "github-ada", createdAt: new Date(), updatedAt: new Date() } })
   return { auth, client, context, user, cookie, remove, keys, github }

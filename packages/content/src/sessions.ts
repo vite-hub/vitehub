@@ -167,6 +167,8 @@ function readSession(options: unknown): string {
 /** Create `content.sessions` over the Database of the Workspace's Store target: the Blob + Database Store, or the GitHub Store with a `database`. */
 export function createContentSessions(options: {
   workspace: string
+  /** The tenant whose sessions these are. Its rows use the key `<workspace>:<tenant>`, so tenants share one table. */
+  tenant?: string
   collection: (name: unknown) => SessionCollection
 }): ContentSessions & {
   /** The live lease another session holds on a document, for writes. Undefined when there is none or no sessions table. */
@@ -191,7 +193,7 @@ export function createContentSessions(options: {
       const postgres = declared === undefined ? typeof Reflect.get(Object(database), "execute") === "function" : declared === "postgresql"
       const { createSessionStore } = await import("./sessions-store.ts")
       // SAFETY: A Store target with a database carries a Drizzle Database of the dialect read above, as the Blob + Database Store target does.
-      return createSessionStore({ dialect: postgres ? "postgresql" : "sqlite", database } as SessionDatabase, options.workspace, contentSessionTimeouts)
+      return createSessionStore({ dialect: postgres ? "postgresql" : "sqlite", database } as SessionDatabase, options.tenant === undefined ? options.workspace : `${options.workspace}:${options.tenant}`, contentSessionTimeouts)
     })()
     storePromise.catch(() => {
       storePromise = undefined

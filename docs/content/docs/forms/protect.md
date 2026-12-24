@@ -39,17 +39,7 @@ A browser HTML form (`application/x-www-form-urlencoded` or `multipart/form-data
 
 ## Require sign-in
 
-Set [`authorize: true`](/docs/forms/server-api#defineform) to require a signed-in [Auth](/docs/auth) user. If the app has no Auth, the forms handler throws [`FORMS_C0001`](/docs/forms/diagnostics/forms_c0001) when it loads.
-
-```ts [server/forms/feedback.ts]
-import { defineForm } from 'vite-hub/forms'
-import { ContactSchema } from '../../shared/schemas'
-
-export default defineForm({
-  schema: ContactSchema,
-  authorize: true,
-})
-```
+Set [`authorize: true`](/docs/forms/server-api#defineform) in `defineForm()` to require a signed-in [Auth](/docs/auth) user (see [Share options between forms](/docs/forms/configure#share-options-between-forms) for an example). If the app has no Auth, the forms handler throws [`FORMS_C0001`](/docs/forms/diagnostics/forms_c0001) when it loads.
 
 ### Check a role
 
@@ -86,7 +76,7 @@ export default defineForm({
 })
 ```
 
-Returning `false` answers `403`, or `401` when signed out. Returning a `Response` sends it as is, also to HTML forms. See [`authorize` context](/docs/forms/server-api#authorize-context).
+See [`authorize` context](/docs/forms/server-api#authorize-context) for all return values.
 
 ### Guard every form with one rule
 
@@ -162,17 +152,7 @@ Behind a TLS proxy, Forms reads the app origin from `X-Forwarded-Proto` and `X-F
 
 ## Raise the body size
 
-Set [`maxBytes`](/docs/forms/server-api#defineform) to change the largest accepted body size. See [Limits](/docs/forms/limits-and-errors#limits) for the default and minimum.
-
-```ts [server/forms/brief.ts]
-import { defineForm } from 'vite-hub/forms'
-import { ContactSchema } from '../../shared/schemas'
-
-export default defineForm({
-  schema: ContactSchema,
-  maxBytes: 256 * 1024,
-})
-```
+Set [`maxBytes`](/docs/forms/server-api#defineform) in `defineForm()` to change the largest accepted body size, as in [Share options between forms](/docs/forms/configure#share-options-between-forms). See [Limits](/docs/forms/limits-and-errors#limits) for the default and minimum.
 
 ## Guard another route
 
@@ -190,4 +170,4 @@ if (stopped) return stopped
 guarded.body
 ```
 
-`check` runs after origin and `maxBytes` and before rate limiting and body parsing, so a refused request uses no rate budget. It receives a request copy with the bounded body and returns `{ status, message }` or a `Response` to stop the request.
+See [`guardRequest()`](/docs/forms/server-api#guardrequest) for `check` and all options.

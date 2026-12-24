@@ -246,6 +246,7 @@ export type {
   BuiltInAgentDriverName,
   ClaudeCodeDriver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriver,
   CodexDriverOptions,
   CodexReasoningEffort,

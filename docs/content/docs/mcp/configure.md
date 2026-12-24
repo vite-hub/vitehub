@@ -15,6 +15,8 @@ Set `mcp: true` and `auth` in the ViteHub options, or pass an object with these 
 | `publicRoute` | none | A second path that serves the tools, prompts, and resources with `access: 'public'` without sign-in. Needs `auth: true`. |
 | `instructions` | A short generic text | What `initialize` tells the Agent about the server. |
 | `serverInfo` | The app name, version `"1"` | The `name`, `title`, `version`, `description`, `websiteUrl`, and `icons` that MCP clients show. |
+| `allowedOrigins` | none | Other origins, such as `['https://docs.example.com']`, that may call the server from a browser. A request whose `Origin` header names another origin than the server's own gets `403`. |
+| `cache` | none | `{ ttlMs }`: how long MCP `2026-07-28` clients may keep `server/discover`, the lists, and `resources/read`. A route without sign-in (`auth: false`, `publicRoute`) marks them public, and a route that checks tokens or has a `resolveCaller` or `resolveTools` hook marks them private. A `ttlMs` that is not a whole number of 0 or more fails the build with [`MCP_CACHE_TTL_INVALID`](/docs/mcp/diagnostics/mcp_cache_ttl_invalid). |
 
 A `route` that is not a path, such as one with a query or `//`, fails the build with [`MCP_B0001`](/docs/mcp/limits-and-errors#mcp_b0001).
 
@@ -58,7 +60,7 @@ An icon `src` or a `websiteUrl` that starts with `/` is a path on the origin of 
 
 ## Sign in with MCP OAuth
 
-The MCP server needs an access token, so set `auth` in `vitehub()`. Without `auth`, the build fails with `VITE_HUB_MCP_AUTH_MISSING`. Install `@better-auth/oauth-provider` at the same version as ViteHub's `better-auth`. Then add `mcpOAuth()` to the Auth, with the URL of the server as its resource:
+The MCP server needs an access token, so set `auth` in `vitehub()`. Install `@better-auth/oauth-provider` at the same version as ViteHub's `better-auth`. Then add `mcpOAuth()` to the Auth, with the URL of the server as its resource:
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -148,40 +150,8 @@ export default defineMcpTool({
 
 ### A second address for other clients
 
-To give some tools to anyone and all tools to people who sign in, in every MCP client, serve two addresses:
+To give some tools to anyone and all tools to people who sign in, in every MCP client, set `mcp: { route: '/mcp/account', publicRoute: '/mcp' }` alongside `auth: true` in your ViteHub config, and mark public tools with `access: 'public'` as above.
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { auth: true, mcp: { route: '/mcp/account', publicRoute: '/mcp' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ auth: true, mcp: { route: '/mcp/account', publicRoute: '/mcp' } })],
-})
-```
-:::
-::
-
-```ts [server/mcp/tools/search.ts]
-import { defineMcpTool } from 'vite-hub/mcp'
-
-export default defineMcpTool({
-  description: 'Search the public pages.',
-  access: 'public',
-  handler: () => 'results',
-})
-```
-
-`/mcp` lists only the tools with `access: 'public'`. Prompts and resources with `access: 'public'` are on it too. It answers without a token and never sends an OAuth challenge, and the protected resource metadata names only `/mcp/account`. `/mcp/account` lists every tool and needs a token, so set the `mcpOAuth()` resource to `${requestOrigin}/mcp/account`. On `/mcp`, `caller` is `undefined`.
+`/mcp` lists only the tools, prompts, and resources with `access: 'public'`. It answers without a token and never sends an OAuth challenge, and the protected resource metadata names only `/mcp/account`. `/mcp/account` lists every tool and needs a token, so set the `mcpOAuth()` resource to `${requestOrigin}/mcp/account`. On `/mcp`, `caller` is `undefined`.
 
 Set `access` on a tool only with `publicRoute` or `auth: 'optional'`. Without one of them, a tool with `access` fails the server with [`MCP_R0001`](/docs/mcp/limits-and-errors#mcp_r0001), because the option would do nothing.

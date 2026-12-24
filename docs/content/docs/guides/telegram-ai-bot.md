@@ -36,35 +36,7 @@ Start with the app from [Installation](/docs/getting-started/installation). `vit
 
 ### Enable Agents
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: true,
-    }),
-  ],
-})
-```
-:::
-::
-
-The Agent runs each reply inline in the server process. If a reply must survive a restart, see [Workflow](/docs/workflow).
+Set `agent: true` in your ViteHub config. The Agent runs each reply inline in the server process. If a reply must survive a restart, see [Workflow](/docs/workflow).
 
 ### Define the Agent
 
@@ -113,51 +85,7 @@ Do not commit `.env`. Options passed to `telegram()`, such as `botToken`, win ov
 
 ## Test the bot locally
 
-Telegram must reach the webhook over public HTTPS on port 443, 80, 88, or 8443, so open a tunnel to the dev server. This example uses a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/). Run the dev server:
-
-```bash [Terminal 1]
-pnpm dev
-```
-
-Then open the tunnel in a second terminal:
-
-```bash [Terminal 2]
-cloudflared tunnel --url http://localhost:3000
-```
-
-Vite blocks unknown host names, so add the tunnel domain to `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: true,
-  },
-  vite: {
-    server: { allowedHosts: ['.trycloudflare.com'] },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  server: { allowedHosts: ['.trycloudflare.com'] },
-  plugins: [
-    vitehub({
-      agent: true,
-    }),
-  ],
-})
-```
-:::
-::
+Telegram must reach the webhook over public HTTPS on port 443, 80, 88, or 8443, so run `pnpm dev` in one terminal and open a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) (`cloudflared tunnel --url http://localhost:3000`) in a second terminal. Vite blocks unknown host names, so add `'.trycloudflare.com'` to `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt).
 
 Check the webhook route. A `HEAD` request returns `204` and names the provider:
 
@@ -167,13 +95,9 @@ curl -I https://your-tunnel.trycloudflare.com/_vitehub/agents/assistant/webhooks
 # x-vitehub-channel-provider: telegram
 ```
 
-Then register the webhook with Telegram. The first command only prints the plan. The second applies it.
+Then register the webhook with Telegram. Omit `--apply --confirm-origin` first to print the plan without applying:
 
 ```bash [Terminal]
-pnpm vitehub channels sync --stage development \
-  --url https://your-tunnel.trycloudflare.com \
-  --agent assistant --channel telegram
-
 pnpm vitehub channels sync --stage development \
   --url https://your-tunnel.trycloudflare.com \
   --agent assistant --channel telegram \
@@ -226,9 +150,4 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 - **Polling.** The generated routes serve webhook mode. With `mode: 'polling'`, `channels sync` plans to remove the webhook, and your app must start the listener itself with `createTelegramPollingRouteHandler()` from `vite-hub/agent/server`.
 - **Proof.** ViteHub has contract tests for the Telegram Channel and its webhook route. It does not run a deployed Telegram bot in CI.
 
-## Next steps
-
-- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
-- [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
-- [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
-- [Build an AI Slack bot](/docs/guides/slack-ai-bot) and [Build an AI Discord bot](/docs/guides/discord-ai-bot) with the same Agent file.
+Next, read [Learn to build with Agents](/docs/agents/get-started) to add tools and Workspaces, or reuse the same Agent file with [Slack](/docs/guides/slack-ai-bot) and [Discord](/docs/guides/discord-ai-bot).

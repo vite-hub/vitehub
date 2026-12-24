@@ -21,27 +21,13 @@ import { DropField, HoldToDelete, MorphText, MotionList, Progress, RollNumber, S
 
 ## Usage
 
-The label of a `UButton` already morphs when it changes. Use `MorphText` for a label outside a button:
+The label of a `UButton` already morphs when it changes. Use `MorphText` for a label outside a button, `RollNumber` for a count (only changed digits roll, up when growing and down when shrinking), and `SwapIcon` for an icon that says what happened (`name` keys the swap, the default slot draws the icon, and `exit`/`enter` set direction or stroke draw):
 
 ```vue
 <template>
   <MorphText :text="copied ? 'Copied' : 'Copy link'" />
-</template>
-```
-
-Use `RollNumber` for a count. Only the digits that change roll, up when the count grows and down when it shrinks:
-
-```vue
-<template>
   <RollNumber :value="comments.length" />
   <RollNumber :value="cents" :text="formatPrice(cents)" />
-</template>
-```
-
-Use `SwapIcon` for an icon that says what happened. `name` is the key of the swap, and the default slot draws the icon for each name. Set `exit` and `enter` with the new name: an arrow can leave the way it points, and a check or a spinner draws its stroke:
-
-```vue
-<template>
   <SwapIcon :name="saved ? 'i-lucide-check' : 'i-lucide-save'" :enter="saved ? 'draw' : undefined" v-slot="{ name }">
     <UIcon :name="name" />
   </SwapIcon>
@@ -75,7 +61,7 @@ Use `Progress` for work that runs, `DropField` for files that a person drags in,
 
 Some motion comes from attributes, with no part:
 
-- `data-motion-press` enables press squash on any element; `"icon"` squashes only its icon, and `"none"` disables squash on an element or subtree.
+- `data-motion-press` opts any element into press squash; `"icon"` squashes only its icon, and `"none"` disables squash on an element or subtree (an element's own `data-motion-press` beats `"none"` on an ancestor, and an opt-in does not pass down to children). `data-motion="none"` turns off all motion in a subtree.
 - `data-motion-appear="<trigger>"` animates an element out of the matching nearby trigger (like a tooltip).
 - `data-motion-chevron` springs an element inside `<summary>` or an `aria-expanded` control on open/close; set each state's angle in CSS without a transition.
 - `data-leaving="true"` folds away a departing mark.
@@ -85,8 +71,6 @@ Some motion comes from attributes, with no part:
 By default, only compact native buttons squash on a pointer press: a `<button>` or an `<input>` of type `button`, `submit`, or `reset`. The control must have no `role` or `role="button"`, be under 48px high, and be at most four times as wide as it is high. Links, tabs, radios, options, menu items, `<summary>`, checkboxes, wide buttons, and `[role="button"]` on other elements stay still.
 
 At its settled pressed scale, the control shrinks by at most 6px along its longer side in untransformed layout. The spring can briefly squash farther. An icon-only control squashes its icon by 15% and keeps its background still. Space and Enter do not squash controls; a switch still grows its knob on a key press.
-
-Use `data-motion-press` to opt another element in, `data-motion-press="icon"` to squash only its icon, or `data-motion-press="none"` to keep a button or a subtree still. An element's own `data-motion-press` beats `"none"` on an ancestor, and an opt-in does not pass down to children. `data-motion="none"` turns off all motion in a subtree.
 
 ```vue
 <template>
@@ -102,19 +86,11 @@ Use `data-motion-press` to opt another element in, `data-motion-press="icon"` to
 </template>
 ```
 
-To change which controls squash across the page, pass `motion.press` to `createViteHubUI()`. `"buttons"` is the default, `"opt-in"` squashes only elements with `data-motion-press`, and `"all"` squashes every control role. An app that omits `motion.press` leaves the page's current mode unchanged. Pass `motion: false` to skip installing the motion layer.
-
-```ts
-import { createApp } from "vue";
-import { createViteHubUI } from "vite-hub/ui";
-
-const app = createApp({});
-app.use(createViteHubUI({ motion: { press: "opt-in" } }));
-```
+To change which controls squash across the page, pass `motion.press` to `createViteHubUI()`, such as `app.use(createViteHubUI({ motion: { press: "opt-in" } }))`. `"buttons"` is the default, `"opt-in"` squashes only elements with `data-motion-press`, and `"all"` squashes every control role. Omitting `motion.press` leaves the page's current mode unchanged. Pass `motion: false` to skip installing the motion layer.
 
 ## Animation
 
-Each part retargets mid-animation when its value changes, keeps final text exposed to screen readers, and restores plain text on completion. Under `prefers-reduced-motion`, parts crossfade in 150ms; inside `data-motion="none"`, updates apply immediately.
+Each part retargets mid-animation when its value changes and restores plain text on completion. Inside `data-motion="none"`, updates apply immediately.
 
 ## Without Vue
 
@@ -238,4 +214,4 @@ Renders a `button` with `data-slot="hold-to-delete"`. Hold it to delete. A click
 
 ## Related
 
-- [Copy Button](/docs/ui/copy-button) uses `SwapIcon`, `MorphText`, and `ring`.
+See [Copy Button](/docs/ui/copy-button), which uses `SwapIcon`, `MorphText`, and `ring`.

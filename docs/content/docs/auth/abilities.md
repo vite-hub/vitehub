@@ -95,14 +95,6 @@ const { data: post } = await useFetch(`/api/posts/${route.params.id}`)
 
 Pass rule arguments in `args`, in the same order as on the server. For one argument, use `:args="[post]"`; for two, use `:args="[from, to]"`. Omit `args` when the rule takes no arguments or all its arguments are optional. The types check the rule name and its argument tuple. Use `v-if` to wait for data, or set `:pending="!post"` to show nothing while it loads.
 
-For the allowed case alone, use default content:
-
-```vue fragment
-<AuthPermission check="posts.edit" :args="[post]">
-  <button>Edit</button>
-</AuthPermission>
-```
-
 In Nuxt, the server reads the session for the page, so server rendering shows the right slot. In a Vue app without server rendering, the component shows nothing until Better Auth answers.
 
 Nuxt registers `<AuthPermission>` only when the app or a layer has `shared/abilities.ts`. Adding or removing that file in development restarts Nuxt. An app component with the same name wins. To rename it, set `components.prefix` in the Auth Definition. This one registers `<CustomAuthPermission>` with the same types:

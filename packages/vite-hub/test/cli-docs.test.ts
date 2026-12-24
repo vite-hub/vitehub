@@ -12,6 +12,7 @@ import { hubBundle } from "@vite-hub/bundle/vite";
 import { hubChannels } from "@vite-hub/channels/vite";
 import { hubDaemon } from "@vite-hub/daemon/vite";
 import { createAgentCliContributor } from "@vite-hub/agent/cli";
+import { hubAnalytics } from "@vite-hub/analytics/vite";
 import { runViteHubCli } from "@vite-hub/cli";
 import { createCmsCliContributor } from "@vite-hub/cms/vite";
 import { createContentCliContributor } from "@vite-hub/content/cli";
@@ -113,6 +114,7 @@ describe("CLI documentation contract", () => {
     const workflowPlugin: unknown = hubWorkflow();
     const typesPlugin: unknown = viteHubTypesPlugin();
     const plugins: unknown[] = [
+      hubAnalytics(),
       blobPlugin,
       await channelsPlugin(),
       { vitehub: { cli: agent } },

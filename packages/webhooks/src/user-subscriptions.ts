@@ -111,27 +111,33 @@ async function authorizeDelivery(policy: UserSubscriptionPolicy, request: Member
   return { action: "allow", url: opened.url, secret: opened.secret }
 }
 
+async function listAllSubscriptions(endpoints: ReturnType<typeof requireMemberEndpoints>["endpoints"], owner?: string): Promise<StoredMemberEndpoint[]> {
+  const rows: StoredMemberEndpoint[] = []
+  let after: { createdAt: number, id: string } | undefined
+  for (;;) {
+    const page = await endpoints.list({ agent: subscriptionAgent, ...owner === undefined ? {} : { owner }, ...after ? { after } : {} })
+    rows.push(...page)
+    const last = page.at(-1)
+    if (page.length < 500 || !last) return rows
+    after = { createdAt: last.createdAt, id: last.id }
+  }
+}
+
 async function subscriptionIds(policy: UserSubscriptionPolicy, event: HubPackageEvent): Promise<string[]> {
   const installed = installedWebhooks()
   if (!installed?.endpoints || !policy.events.includes(event.name)) return []
   const subject = await policy.subject?.({ name: event.name, data: event.data })
   const ids: string[] = []
-  let after: { createdAt: number, id: string } | undefined
-  for (;;) {
-    const page = await installed.endpoints.list({ agent: subscriptionAgent, ...after ? { after } : {} })
-    for (const row of page) {
-      if (row.disabledAt !== null || !row.sealed || row.agent !== subscriptionAgent) continue
-      const [error, opened] = await unsealSubscription({ ...row, sealed: row.sealed }, installed.developmentKey)
-      if (error) continue
-      const { subscription } = opened
-      if (!acceptsEvent(subscription, event.name, event.emittedAt)) continue
-      if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) continue
-      ids.push(row.id)
-    }
-    const last = page.at(-1)
-    if (page.length < 500 || !last) return ids
-    after = { createdAt: last.createdAt, id: last.id }
+  for (const row of await listAllSubscriptions(installed.endpoints)) {
+    if (row.disabledAt !== null || !row.sealed || row.agent !== subscriptionAgent) continue
+    const [error, opened] = await unsealSubscription({ ...row, sealed: row.sealed }, installed.developmentKey)
+    if (error) continue
+    const { subscription } = opened
+    if (!acceptsEvent(subscription, event.name, event.emittedAt)) continue
+    if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) continue
+    ids.push(row.id)
   }
+  return ids
 }
 
 /**
@@ -239,12 +245,8 @@ async function checkUrl(policy: UserSubscriptionPolicy, url: string): Promise<UR
   return checked
 }
 
-function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
-}
-
 function randomToken(bytes: number): string {
-  return base64url(crypto.getRandomValues(new Uint8Array(bytes)))
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
 }
 
 interface Opened {
@@ -263,8 +265,10 @@ async function openOwned(caller: MemberCaller, id: string): Promise<Opened> {
   return { stored: { ...stored, sealed: stored.sealed }, url: opened.url, secret: opened.secret, meta: opened.subscription }
 }
 
-function notDisabled(opened: Opened): void {
+async function openActiveOwned(caller: MemberCaller | undefined, id: string): Promise<Opened> {
+  const opened = await openOwned(requireCaller(caller), id)
   if (opened.stored.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: opened.stored.id })
+  return opened
 }
 
 async function write(opened: Opened, change: { name?: string, url?: string, secret?: string, meta: SubscriptionMeta }): Promise<Opened> {
@@ -294,25 +298,13 @@ function view(stored: StoredMemberEndpoint, meta: SubscriptionMeta, last: Member
   return { id: stored.id, name: stored.name, host: stored.host ?? "", events: meta.events, scope: meta.scope, state: meta.state, verifiedAt: meta.verifiedAt ?? null, disabled: stored.disabledAt !== null, createdAt: stored.createdAt, updatedAt: stored.updatedAt, last }
 }
 
-async function ownerRows(caller: MemberCaller): Promise<StoredMemberEndpoint[]> {
-  const { endpoints } = requireMemberEndpoints()
-  const rows: StoredMemberEndpoint[] = []
-  let after: { createdAt: number, id: string } | undefined
-  for (;;) {
-    const page = await endpoints.list({ owner: caller.id, agent: subscriptionAgent, ...after ? { after } : {} })
-    rows.push(...page.filter(row => row.owner === caller.id && row.agent === subscriptionAgent && ownsMemberEndpoint(row, caller)))
-    const last = page.at(-1)
-    if (page.length < 500 || !last) return rows
-    after = { createdAt: last.createdAt, id: last.id }
-  }
-}
-
 /** The subscriptions of the caller, oldest first, and what the app lets them choose. */
 export async function listUserSubscriptions(caller: MemberCaller | undefined): Promise<{ options: UserSubscriptionOptions, subscriptions: UserSubscription[] }> {
   const options = userSubscriptionOptions()
   if (!options.enabled || !caller) return { options, subscriptions: [] }
   const installed = requireMemberEndpoints()
-  const rows = await ownerRows(caller)
+  const rows = (await listAllSubscriptions(installed.endpoints, caller.id))
+    .filter(row => row.owner === caller.id && row.agent === subscriptionAgent && ownsMemberEndpoint(row, caller))
   const results = await installed.store.memberResults(rows.map(row => `${memberWebhookPrefix}${row.id}`))
   const subscriptions: UserSubscription[] = []
   for (const row of rows) {
@@ -370,8 +362,7 @@ export interface UpdateUserSubscriptionInput {
 
 export async function updateUserSubscription(caller: MemberCaller | undefined, input: UpdateUserSubscriptionInput): Promise<{ subscription: UserSubscription, secret?: string }> {
   const policy = requirePolicy()
-  const opened = await openOwned(requireCaller(caller), input.id)
-  notDisabled(opened)
+  const opened = await openActiveOwned(caller, input.id)
   const fields: Fields = { name: input.name?.trim() ?? opened.stored.name, url: input.url ?? opened.url, events: input.events ? [...new Set(input.events)] : opened.meta.events, scope: input.scope ?? opened.meta.scope }
   checkFields(policy, fields)
   const url = await checkUrl(policy, fields.url)
@@ -420,8 +411,7 @@ export interface UserSubscriptionTest {
  */
 export async function testUserSubscription(caller: MemberCaller | undefined, id: string): Promise<UserSubscriptionTest> {
   const policy = requirePolicy()
-  const opened = await openOwned(requireCaller(caller), id)
-  notDisabled(opened)
+  const opened = await openActiveOwned(caller, id)
   const now = Date.now()
   if (opened.meta.testedAt !== undefined && now - opened.meta.testedAt < challengeGapMs) invalid("wait a few seconds between tests")
   await permitted(policy, { owner: opened.stored.owner, phase: "test", ...opened.meta.scope.subject ? { subject: opened.meta.scope.subject } : {} })
@@ -451,8 +441,7 @@ export async function testUserSubscription(caller: MemberCaller | undefined, id:
 
 async function move(caller: MemberCaller | undefined, id: string, from: SubscriptionMeta["state"], to: SubscriptionMeta["state"], phase: UserSubscriptionPhase | undefined, problem: string): Promise<UserSubscription> {
   const policy = requirePolicy()
-  const opened = await openOwned(requireCaller(caller), id)
-  notDisabled(opened)
+  const opened = await openActiveOwned(caller, id)
   if (opened.meta.state !== from) invalid(problem)
   if (phase) await permitted(policy, { owner: opened.stored.owner, phase, ...opened.meta.scope.subject ? { subject: opened.meta.scope.subject } : {} })
   return await save(opened, { meta: { ...opened.meta, state: to, ...to === "active" ? { activeSince: Date.now() } : {} } })

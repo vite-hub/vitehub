@@ -1,19 +1,17 @@
-import { it, afterEach } from 'vitest'
+import { it } from 'vitest'
 import assert from 'node:assert/strict'
-import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
 import type { GitHubEvidence } from '../src/babysitter/inbox/types.ts'
 import { hydrateFailedCiEvidence } from '../src/babysitter/inbox/ci-evidence.ts'
 import { compactCiLog, diagnosticExcerpt } from '../src/github/ci-logs.ts'
 import { rerunFailedActions } from '../src/babysitter/ci-recovery.ts'
 import type { Claim } from '../src/babysitter/inbox/store.ts'
 import { githubError, githubForge, type GitHubTestRequest } from './fixtures/github-forge.ts'
+import { memoryMetaStore, openInbox } from './support/inbox.ts'
 import type { GitHubProvider } from '@vite-hub/forge'
 const repository = 'vite-hub/vitehub'
 const pr = { number: 7, state: 'open', user: { login: 'onmax' }, head: { sha: 'head', ref: 'fix' }, base: { ref: 'main' } }
 const check = (patch: GitHubEvidence = {}) => ({ id: 11, name: 'types', app: { slug: 'github-actions' }, head_sha: 'head', status: 'completed', conclusion: 'failure', completed_at: '2026-09-13T10:00:00Z', html_url: `https://github.com/${repository}/actions/runs/1/job/11`, ...patch })
 const job = (patch: GitHubEvidence = {}) => ({ id: 11, run_id: 1, run_attempt: 1, name: 'types', head_sha: 'head', status: 'completed', conclusion: 'failure', completed_at: '2026-09-13T10:00:00Z', steps: [{ number: 2, name: 'Typecheck', conclusion: 'failure' }], ...patch })
-const inboxes: PullRequestInbox[] = []
-afterEach(async () => { await Promise.all(inboxes.splice(0).map(inbox => inbox.close())) })
 type Command = (args: string[]) => Promise<{ stdout: string, stderr: string }>
 async function forgeFor(command: Command): Promise<GitHubProvider> {
  const { provider } = await githubForge(async (request: GitHubTestRequest) => {
@@ -30,7 +28,8 @@ async function forgeFor(command: Command): Promise<GitHubProvider> {
  return provider
 }
 async function fixture(checks: GitHubEvidence[] = [check()]) {
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repository]}); inboxes.push(inbox); await inbox.seed(repository, pr)
+ const inbox = openInbox({ repositories: [repository] })
+ await inbox.seed(repository, pr)
  const claim = (await inbox.claim(1))[0]!; await inbox.hydrate(claim, { checks: Object.fromEntries(checks.map(c => [`check_run:${c.id}`, c])) })
  return { inbox, claim }
 }
@@ -196,9 +195,8 @@ it('keeps the diagnostic anchor before oversized trailing context', () => {
 const workflowRun = (patch = {}) => ({ head_sha: 'head', run_attempt: 1, status: 'completed', conclusion: 'failure', run_started_at: '2026-09-13T09:00:00Z', ...patch })
 
 it('waits for a completed rerun and fresh failed evidence without check run_attempt', async () => {
- const metadata = new Map<string, unknown>(); const commands: string[][] = []
+ const inbox = memoryMetaStore(); const commands: string[][] = []
  const { claim } = await fixture()
- const inbox = { meta: async (key: string) => metadata.get(key), setMeta: async (key: string, value: unknown) => { metadata.set(key, value) } }
  let workflow = workflowRun()
  const command = async (args: string[]) => { commands.push(args); return { stdout: args.includes('POST') ? '' : JSON.stringify(workflow), stderr: '' } }
  const provider = await forgeFor(command)
@@ -216,9 +214,8 @@ it('waits for a completed rerun and fresh failed evidence without check run_atte
 })
 
 it('keeps independent reruns waiting and visits later runs beyond the batch limit', async () => {
- const metadata = new Map<string, unknown>(); const posts: string[] = []
+ const inbox = memoryMetaStore(); const posts: string[] = []
  const { claim } = await fixture([1, 2, 3, 4].map(id => check({ id, html_url: `https://github.com/${repository}/actions/runs/${id}/job/${id}` })))
- const inbox = { meta: async (key: string) => metadata.get(key), setMeta: async (key: string, value: unknown) => { metadata.set(key, value) } }
  let completed = false
  const command = async (args: string[]) => {
    if (args.includes('POST')) { posts.push(args[3]!); return { stdout: '', stderr: '' } }
@@ -237,25 +234,24 @@ it('keeps independent reruns waiting and visits later runs beyond the batch limi
 
 it('keeps successful rerun metadata when workflow reconciliation fails', async () => {
  const { claim } = await fixture()
- const metadata = new Map<string, unknown>(); const inbox = { meta: async (key: string) => metadata.get(key), setMeta: async (key: string, value: unknown) => { metadata.set(key, value) } }
+ const inbox = memoryMetaStore()
  const first = async () => ({ stdout: JSON.stringify(workflowRun()), stderr: '' })
  await rerunFailedActions(inbox, claim, await forgeFor(first))
- const saved = [...metadata.values()]
+ const saved = [...inbox.values.values()]
  const second = async () => { throw new Error('HTTP 500') }
  assert.equal((await rerunFailedActions(inbox, claim, await forgeFor(second)))?.state, 'blocked')
- assert.deepEqual([...metadata.values()], saved)
+ assert.deepEqual([...inbox.values.values()], saved)
 })
 
 it('turns Actions rerun permission failures into a durable external blocker', async () => {
- const metadata = new Map<string, unknown>()
+ const inbox = memoryMetaStore()
  const claim = { snapshot: { repository, pr: { head: { sha: 'head' } }, checks: {
    first: check({ html_url: `https://github.com/${repository}/actions/runs/42/job/11` }),
  } } } as unknown as Claim
- const inbox = { meta: async (key: string) => metadata.get(key), setMeta: async (key: string, value: unknown) => { metadata.set(key, value) } }
  const permission = async () => { throw new Error('HTTP 403: Resource not accessible by integration') }
  const result = await rerunFailedActions(inbox, claim, await forgeFor(permission), 1_000)
  assert.equal(result?.state, 'blocked'); assert.match((result as { reason: string }).reason, /Actions run 42/)
- assert.equal((([...metadata.values()][0] as { status: string }).status), 'blocked')
+ assert.equal((([...inbox.values.values()][0] as { status: string }).status), 'blocked')
 })
 
 it('uses a full rerun for canceled workflows', async () => {

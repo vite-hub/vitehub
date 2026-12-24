@@ -1,14 +1,14 @@
 /**
  * Local listeners get the new revision of the ref they follow after a draft or publish commit.
  * The durable events of a publish stay separate: the `onPublish()` listeners, then one `content.publish` event for each
- * published document, with its path only. If a callback fails, we still save the events before
+ * published document, with its path, tenant, collection, and id. If a callback fails, we still save the events before
  * publish() reports the callback error. The documents are already published.
  */
 import { emitCommittedHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
 
 import type { ContentPublishedDocument, ContentPublishResult, ContentRef } from "./collections-runtime.ts"
 
-export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, { documents, revision }: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string): Promise<void> {
+export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, { documents, revision }: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string, tenant: string | null): Promise<void> {
   if (!revision) return
   const collections = [...new Set(documents.map(document => document.collection))]
   try {
@@ -18,7 +18,7 @@ export async function publishedDocuments(listeners: ReadonlyArray<(collections: 
     if (hasHubEventListeners("content.publish")) {
       for (const document of documents) {
         const path = pathFor(document)
-        await emitCommittedHubEvent("content.publish", { path }, `${revision.id}:${path}`)
+        await emitCommittedHubEvent("content.publish", { path, tenant, collection: document.collection, id: document.id }, `${revision.id}:${path}`)
       }
     }
   }
@@ -32,7 +32,7 @@ export interface ContentEvents {
   clear(): void
 }
 
-export function createContentEvents(): ContentEvents {
+export function createContentEvents(tenant: string | null): ContentEvents {
   const draftListeners = new Set<(revision: string) => void>()
   const publishedListeners = new Set<(revision: string) => void>()
   function listenersFor(ref: ContentRef) {
@@ -60,7 +60,7 @@ export function createContentEvents(): ContentEvents {
     },
     async published(result, pathFor) {
       if (result.revision) notify("published", result.revision.id)
-      await publishedDocuments(publishListeners, result, pathFor)
+      await publishedDocuments(publishListeners, result, pathFor, tenant)
     },
     clear() {
       draftListeners.clear()

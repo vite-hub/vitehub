@@ -6,7 +6,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
 import { allowFrameAncestor, frameSource, isResponseLike, privateHeaders, privateResponse } from "./preview-response.ts"
 import { contentDraftTag, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
-import { isPlainRecord } from "@vite-hub/internal/object"
+import { isPlainRecord, isRecordOrFunction as isObjectOrFunction } from "@vite-hub/internal/object"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -19,7 +19,7 @@ const minimumMaxAge = 60
 const maximumMaxAge = 24 * 60 * 60
 const tokenVersion = "v1"
 const tokenPurpose = "vitehub.content.preview"
-const tokenPattern = /^v1\.(\d{1,12})\.([\w-]{43})$/
+const tokenPattern = /^v1\.(\d{1,12})\.([\w-]{43})(?:\.([a-z0-9.-]{1,63}))?$/
 const frameTokenVersion = "f1"
 const frameTokenPurpose = "vitehub.content.preview.frame"
 const frameTokenPattern = /^f1\.(\d{1,12})\.([\w-]{1,1400})\.([\w-]{43})$/
@@ -127,10 +127,6 @@ export interface ContentPreview {
 }
 
 type HeaderBag = { get?: unknown, append?: unknown, set?: unknown, [name: string]: unknown }
-
-function isObjectOrFunction(value: unknown): value is Record<string, unknown> {
-  return value !== null && Object(value) === value
-}
 
 function readHeader(headers: unknown, name: string): string | undefined {
   if (!isObjectOrFunction(headers)) return
@@ -258,24 +254,29 @@ async function signingKey(): Promise<HmacKey | undefined> {
   return await importKey("development", developmentKey)
 }
 
-function tokenMessage(expires: number): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${tokenPurpose}.${tokenVersion}.${expires}`)
+function tokenMessage(expires: number, tenant: string | null): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`${tokenPurpose}.${tokenVersion}.${expires}${tenant === null ? "" : `.${tenant}`}`)
 }
 
-function frameTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${frameTokenPurpose}.${frameTokenVersion}.${expires}.${scope}`)
+function sameTenant(grant: string | null, request: string | null | undefined): void {
+  if (grant !== (request ?? null)) throw contentErrorDiagnostics.CONTENT_TENANT_MISMATCH({ grant, request: request ?? null })
 }
 
-function encodeScope(collection: string, id: string): string {
-  return base64url(new TextEncoder().encode(JSON.stringify([collection, id])).buffer)
+function scopedTokenMessage(purpose: string, version: string, expires: number, scope: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`${purpose}.${version}.${expires}.${scope}`)
 }
 
-function decodeScope(value: string): { collection: string, id: string } | undefined {
+function encodeScope(collection: string, id: string, tenant: string | null): string {
+  return base64url(new TextEncoder().encode(JSON.stringify(tenant === null ? [collection, id] : [collection, id, tenant])).buffer)
+}
+
+function decodeScope(value: string): { collection: string, id: string, tenant: string | null } | undefined {
   try {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(fromBase64url(value)))
-    if (!Array.isArray(parsed) || parsed.length !== 2) return
-    const [collection, id] = parsed
-    return String(collection) === collection && collection && String(id) === id && id ? { collection, id } : undefined
+    if (!Array.isArray(parsed) || (parsed.length !== 2 && parsed.length !== 3)) return
+    const [collection, id, tenant = null] = parsed
+    if (tenant !== null && (String(tenant) !== tenant || !tenant)) return
+    return String(collection) === collection && collection && String(id) === id && id ? { collection, id, tenant } : undefined
   }
   catch {
     return undefined
@@ -287,45 +288,50 @@ function unexpired(expires: number): boolean {
   return expires * 1000 > now && expires * 1000 <= now + (maximumMaxAge + 60) * 1000
 }
 
-async function verifyToken(key: HmacKey, token: string): Promise<number | undefined> {
+async function signExpires(maxAge: number, option: string): Promise<{ key: HmacKey, expires: number }> {
+  if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
+    throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option, min: minimumMaxAge, max: maximumMaxAge })
+  }
+  const key = await signingKey()
+  if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
+  return { key, expires: Math.floor(Date.now() / 1000) + maxAge }
+}
+
+async function signScopedToken(purpose: string, version: string, scope: string, maxAge: number, option: string): Promise<{ expires: number, token: string }> {
+  const { key, expires } = await signExpires(maxAge, option)
+  const signature = await globalThis.crypto.subtle.sign("HMAC", key, scopedTokenMessage(purpose, version, expires, scope))
+  return { expires, token: `${version}.${expires}.${scope}.${base64url(signature)}` }
+}
+
+async function verifyToken(key: HmacKey, token: string): Promise<{ expires: number, tenant: string | null } | undefined> {
   const match = tokenPattern.exec(token)
   if (!match) return
   const expires = Number(match[1])
+  const tenant = match[3] ?? null
   const signature = fromBase64url(match[2]!)
   if (signature.byteLength !== 32) return
-  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, tokenMessage(expires))) return
-  return unexpired(expires) ? expires : undefined
+  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, tokenMessage(expires, tenant))) return
+  return unexpired(expires) ? { expires, tenant } : undefined
 }
 
-async function verifyFrameToken(key: HmacKey, token: string): Promise<{ expires: number, collection: string, id: string } | undefined> {
-  const match = frameTokenPattern.exec(token)
+async function verifyScopedToken(key: HmacKey, token: string, pattern: RegExp, purpose: string, version: string): Promise<{ expires: number, collection: string, id: string, tenant: string | null } | undefined> {
+  const match = pattern.exec(token)
   if (!match) return
   const expires = Number(match[1])
   const signature = fromBase64url(match[3]!)
   if (signature.byteLength !== 32) return
-  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, frameTokenMessage(expires, match[2]!))) return
+  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, scopedTokenMessage(purpose, version, expires, match[2]!))) return
   const scope = decodeScope(match[2]!)
   return scope && unexpired(expires) ? { expires, ...scope } : undefined
-}
-
-function refTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${refTokenPurpose}.${refTokenVersion}.${expires}.${scope}`)
 }
 
 /**
  * Sign a token for one ref of one `github()` Source, for `content.sources.sign()`. It uses the key of
  * `content.preview`, `VITEHUB_CONTENT_KEY`.
  */
-export async function signContentRefToken(source: string, ref: string, maxAge: number = defaultMaxAge): Promise<ContentPreviewToken> {
-  if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
-    throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: "content.sources.sign() maxAge", min: minimumMaxAge, max: maximumMaxAge })
-  }
-  const key = await signingKey()
-  if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
-  const scope = encodeScope(source, ref)
-  const expires = Math.floor(Date.now() / 1000) + maxAge
-  const signature = await globalThis.crypto.subtle.sign("HMAC", key, refTokenMessage(expires, scope))
-  return { token: `${refTokenVersion}.${expires}.${scope}.${base64url(signature)}`, expiresAt: new Date(expires * 1000) }
+export async function signContentRefToken(source: string, ref: string, maxAge: number = defaultMaxAge, tenant: string | null = null): Promise<ContentPreviewToken> {
+  const { expires, token } = await signScopedToken(refTokenPurpose, refTokenVersion, encodeScope(source, ref, tenant), maxAge, "content.sources.sign() maxAge")
+  return { token, expiresAt: new Date(expires * 1000) }
 }
 
 /**
@@ -344,15 +350,17 @@ export function contentRefTokenCookie(token: string, path: string, secure: boole
  * How a request may read a ref of a `github()` Source without the public rule: `console` with a valid preview cookie
  * from `content.preview.enable()`, `token` with a valid `?vitehub-content-token`, or a `vitehub-content-token` cookie
  * from `contentRefTokenCookie()`, for this Source and ref. Undefined otherwise, and when the signing key is missing or
- * invalid.
+ * invalid. A cookie of another tenant counts as no cookie, since cookies follow the host and not the tenant; a link
+ * token of another tenant in the URL throws `CONTENT_TENANT_MISMATCH`.
  */
-export async function contentRefGrant(request: Request, source: string, ref: string): Promise<"console" | "token" | undefined> {
+export async function contentRefGrant(request: Request, source: string, ref: string, tenant: string | null = null): Promise<"console" | "token" | undefined> {
   const header = request.headers.get("cookie") ?? undefined
   const cookies = cookieValues(header, contentPreviewCookieName)
   const tokens = cookieValues(header, contentRefTokenParameter)
+  let link: string | null = null
   try {
-    const token = new URL(request.url).searchParams.get(contentRefTokenParameter)
-    if (token) tokens.unshift(token)
+    link = new URL(request.url).searchParams.get(contentRefTokenParameter)
+    if (link) tokens.unshift(link)
   }
   catch {
     // A request without an absolute URL carries no link token.
@@ -367,17 +375,13 @@ export async function contentRefGrant(request: Request, source: string, ref: str
   }
   if (!key) return
   for (const value of cookies) {
-    if (await verifyToken(key, value) !== undefined) return "console"
+    if ((await verifyToken(key, value))?.tenant === tenant) return "console"
   }
   for (const token of tokens) {
-    const match = refTokenPattern.exec(token)
-    if (!match) continue
-    const expires = Number(match[1])
-    const signature = fromBase64url(match[3]!)
-    if (signature.byteLength !== 32) continue
-    if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, refTokenMessage(expires, match[2]!))) continue
-    const scope = decodeScope(match[2]!)
-    if (scope?.collection === source && scope.id === ref && unexpired(expires)) return "token"
+    const verified = await verifyScopedToken(key, token, refTokenPattern, refTokenPurpose, refTokenVersion)
+    if (verified?.collection !== source || verified.id !== ref) continue
+    if (verified.tenant === tenant) return "token"
+    if (token === link) sameTenant(verified.tenant, tenant)
   }
 }
 
@@ -409,7 +413,8 @@ function createScope<T>(enabled: boolean): Scope<T> {
 }
 
 /** Create the preview grant and request scope for one Content runtime. */
-export function createContentPreview(options: { enabled: boolean, draftDigest?: (collection: string, id: string) => Promise<string | null> }): ContentPreview {
+export function createContentPreview(options: { enabled: boolean, draftDigest?: (collection: string, id: string) => Promise<string | null>, tenant?: () => string | null | undefined }): ContentPreview {
+  const tenantOf = () => options.tenant?.() ?? null
   const tagFor = (collection: string, id: string) => draftTag(options.draftDigest, collection, id)
   const previewGrant = defineGrant("vitehub.content.preview", (expires: number) => expires)
   type Grant = ReturnType<typeof previewGrant.issue>
@@ -429,21 +434,15 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
   async function sign(signOptions: ContentPreviewOptions, method: string, scope?: string): Promise<{ maxAge: number, expires: number, token: string }> {
     requireEnabled(method)
     const maxAge = signOptions.maxAge ?? defaultMaxAge
-    if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
-      throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: `content.preview.${method}({ maxAge })`, min: minimumMaxAge, max: maximumMaxAge })
-    }
-    const key = await signingKey()
-    if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
-    const expires = Math.floor(Date.now() / 1000) + maxAge
-    if (scope === undefined) {
-      const signature = await globalThis.crypto.subtle.sign("HMAC", key, tokenMessage(expires))
-      return { maxAge, expires, token: `${tokenVersion}.${expires}.${base64url(signature)}` }
-    }
-    const signature = await globalThis.crypto.subtle.sign("HMAC", key, frameTokenMessage(expires, scope))
-    return { maxAge, expires, token: `${frameTokenVersion}.${expires}.${scope}.${base64url(signature)}` }
+    const option = `content.preview.${method}({ maxAge })`
+    if (scope !== undefined) return { maxAge, ...await signScopedToken(frameTokenPurpose, frameTokenVersion, scope, maxAge, option) }
+    const { key, expires } = await signExpires(maxAge, option)
+    const tenant = tenantOf()
+    const signature = await globalThis.crypto.subtle.sign("HMAC", key, tokenMessage(expires, tenant))
+    return { maxAge, expires, token: `${tokenVersion}.${expires}.${base64url(signature)}${tenant === null ? "" : `.${tenant}`}` }
   }
 
-  async function frameForToken(token: string): Promise<{ grant: Grant, collection: string, id: string } | undefined> {
+  async function frameForToken(token: string): Promise<{ grant: Grant, collection: string, id: string, tenant: string | null } | undefined> {
     let key: HmacKey | undefined
     try {
       key = await signingKey()
@@ -452,8 +451,8 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return
     }
     if (!key) return
-    const verified = await verifyFrameToken(key, token)
-    return verified && { grant: previewGrant.issue(verified.expires), collection: verified.collection, id: verified.id }
+    const verified = await verifyScopedToken(key, token, frameTokenPattern, frameTokenPurpose, frameTokenVersion)
+    return verified && { grant: previewGrant.issue(verified.expires), collection: verified.collection, id: verified.id, tenant: verified.tenant }
   }
 
   function requireEnabled(method: string): void {
@@ -477,10 +476,18 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return
     }
     if (!key) return
+    const tenant = tenantOf()
     for (const token of tokens) {
-      const expires = await verifyToken(key, token)
-      if (expires !== undefined) return previewGrant.issue(expires)
+      const verified = await verifyToken(key, token)
+      if (verified?.tenant === tenant) return previewGrant.issue(verified.expires)
     }
+  }
+
+  function setPreviewCookie(event: ContentPreviewEvent, value: string, maxAge: number): string {
+    const setCookie = cookie(value, maxAge, secureRequest(event))
+    appendResponseHeader(event, "set-cookie", setCookie, "append")
+    appendResponseHeader(event, "cache-control", "private, no-store", "set")
+    return setCookie
   }
 
   const preview: ContentPreview = {
@@ -488,17 +495,14 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       requireEnabled("enable")
       assertEvent(event, "enable")
       const { maxAge, expires, token } = await sign(enableOptions, "enable")
-      const setCookie = cookie(token, maxAge, secureRequest(event))
-      appendResponseHeader(event, "set-cookie", setCookie, "append")
-      appendResponseHeader(event, "cache-control", "private, no-store", "set")
-      return { setCookie, expiresAt: new Date(expires * 1000) }
+      return { setCookie: setPreviewCookie(event, token, maxAge), expiresAt: new Date(expires * 1000) }
     },
     async sign(signOptions) {
       const { collection, id } = isObjectOrFunction(signOptions) ? signOptions : {}
       if (String(collection) !== collection || !collection || String(id) !== id || !id) {
         throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: false })
       }
-      const scope = encodeScope(collection, id)
+      const scope = encodeScope(collection, id, tenantOf())
       if (!frameTokenPattern.test(`${frameTokenVersion}.0.${scope}.${"A".repeat(43)}`)) {
         throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: true })
       }
@@ -507,10 +511,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
     },
     disable(event) {
       assertEvent(event, "disable")
-      const setCookie = cookie("", 0, secureRequest(event))
-      appendResponseHeader(event, "set-cookie", setCookie, "append")
-      appendResponseHeader(event, "cache-control", "private, no-store", "set")
-      return { setCookie, expiresAt: null }
+      return { setCookie: setPreviewCookie(event, "", 0), expiresAt: null }
     },
     async run(event, callback) {
       if (!options.enabled || !isObjectOrFunction(event)) return await callback()
@@ -562,6 +563,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       const verified = await frameForToken(form.token)
       if (!verified) return
       const { grant, collection, id } = verified
+      sameTenant(verified.tenant, tenantOf())
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
       const tag = form.document ? undefined : await tagFor(collection, id)
       if (!form.document && ifNoneMatch !== null) {

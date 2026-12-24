@@ -9,3 +9,12 @@ it.each(["-1000", "invalid", "7777777"])("rejects a tar entry with size %s", asy
   bytes.set(new TextEncoder().encode(size.padEnd(12, "\0")), 124)
   await expect(readTarGzip(new Uint8Array(gzipSync(bytes)))).rejects.toThrow("Invalid tar entry size.")
 })
+
+it.each(["L", "x"])("reads a %s path for only the next file", async (type) => {
+  const path = "skills/" + "a".repeat(120) + "/SKILL.md"
+  const header = type === "L" ? path + "\0" : `${path.length + 10} path=${path}\n`
+  const bytes = tar(["header", "short", "plugin.json"].map(name => tarEntry(name, new TextEncoder().encode(name === "header" ? header : ""))!))
+  bytes[156] = type.charCodeAt(0)
+  const files = await readTarGzip(new Uint8Array(gzipSync(bytes)))
+  expect(files.map(file => file.path)).toEqual([path, "plugin.json"])
+})

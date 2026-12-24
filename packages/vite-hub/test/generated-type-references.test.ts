@@ -1,14 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join, posix, win32 } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
-const directories: string[] = []
+import { tempDir } from "./support/temp-dir.ts"
 
-afterEach(async () => {
+afterEach(() => {
   vi.doUnmock("node:path")
   vi.resetModules()
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
 it.each([
@@ -48,19 +46,10 @@ it.each([
     paths: posix,
   },
 ])("writes normalized aggregate references across $name roots", async ({ from, to, expected, paths }) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-reference-root-"))
-  const extraRoot = await mkdtemp(join(tmpdir(), "vitehub-reference-extra-"))
-  directories.push(root, extraRoot)
+  const root = await tempDir("vitehub-reference-root-", { ".vitehub/env/env.d.ts": "interface ImportMetaEnv {}\n" })
+  const extraRoot = await tempDir("vitehub-reference-extra-", { ".vitehub/types/connections.d.ts": "export {}\n" })
   const defaultDirectory = join(root, ".vitehub")
   const extraDeclaration = join(extraRoot, ".vitehub/types/connections.d.ts")
-  await Promise.all([
-    mkdir(join(defaultDirectory, "env"), { recursive: true }),
-    mkdir(join(extraRoot, ".vitehub/types"), { recursive: true }),
-  ])
-  await Promise.all([
-    writeFile(join(defaultDirectory, "env/env.d.ts"), "interface ImportMetaEnv {}\n"),
-    writeFile(extraDeclaration, "export {}\n"),
-  ])
   vi.doMock("node:path", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:path")>()
     return {

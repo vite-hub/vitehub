@@ -86,18 +86,4 @@ Rules for answers:
 - With more than one server process, use shared Chat State. In-memory State cannot accept a submission on a different process from the one that opened the modal.
 - The tool calls show in the Invocation trace as `ask_<name>`.
 
-## Next steps
-
-::card-group
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
-Choose which messages start the Agent and how replies return.
-:::
-
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
-See, export, and keep Channel conversations.
-:::
-
-:::card{title="Chat History and sessions" icon="i-lucide-messages-square" to="/docs/agents/chat-history-sessions"}
-Choose which prior messages and photos reach the model.
-:::
-::
+See [Admission and delivery](/docs/channels/messages) for admission rules and delivery custody.

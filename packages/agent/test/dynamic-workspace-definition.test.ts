@@ -1,26 +1,19 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { custom } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
+import { tempDir } from "./support/temp.ts"
 
 import type { WritableWorkspaceFacade } from "@vite-hub/workspace"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 it("keeps colocated Workspace Definitions invocation-local when agent names repeat", async () => {
-  const firstRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-first-"))
-  const secondRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-second-"))
-  roots.push(firstRoot, secondRoot)
+  const firstRoot = await tempDir("vitehub-agent-workspace-first-")
+  const secondRoot = await tempDir("vitehub-agent-workspace-second-")
   await writeFile(join(firstRoot, "checkout.txt"), "first")
   await writeFile(join(secondRoot, "checkout.txt"), "second")
   const name = `dynamic-workspace-${Math.random().toString(36).slice(2)}`
@@ -62,9 +55,8 @@ it("keeps colocated Workspace Definitions invocation-local when agent names repe
 })
 
 it("keeps concurrent colocated Workspace Definitions invocation-local when agent names repeat", async () => {
-  const firstRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-first-"))
-  const secondRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-second-"))
-  roots.push(firstRoot, secondRoot)
+  const firstRoot = await tempDir("vitehub-agent-workspace-first-")
+  const secondRoot = await tempDir("vitehub-agent-workspace-second-")
   await writeFile(join(firstRoot, "checkout.txt"), "first")
   await writeFile(join(secondRoot, "checkout.txt"), "second")
   const name = `concurrent-workspace-${Math.random().toString(36).slice(2)}`
@@ -100,9 +92,8 @@ it("keeps concurrent colocated Workspace Definitions invocation-local when agent
 })
 
 it("does not replace a registered Workspace used by named references", async () => {
-  const registeredRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-registered-"))
-  const inlineRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-inline-"))
-  roots.push(registeredRoot, inlineRoot)
+  const registeredRoot = await tempDir("vitehub-agent-workspace-registered-")
+  const inlineRoot = await tempDir("vitehub-agent-workspace-inline-")
   await writeFile(join(registeredRoot, "checkout.txt"), "registered")
   await writeFile(join(inlineRoot, "checkout.txt"), "inline")
   const name = `registered-workspace-${Math.random().toString(36).slice(2)}`

@@ -9,11 +9,6 @@ icon: i-lucide-terminal-square
 
 The `vitehub` CLI is one entry point for developers and coding agents. It loads your Vite config and collects the commands and Provision Steps that each active ViteHub package contributes. The [`vite-hub` npm package](https://www.npmjs.com/package/vite-hub) ships one binary, `vitehub`, powered by `@vite-hub/cli`.
 
-```bash [Terminal]
-pnpm add vite-hub
-pnpm vitehub --help
-```
-
 ## Pages in this section
 
 - [Command index](/docs/cli/commands): install help, available namespaces, and the complete table of every `vitehub` command.

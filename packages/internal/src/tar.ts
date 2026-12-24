@@ -67,26 +67,43 @@ export interface TarFile {
 }
 
 /**
- * The regular files of a `.tar.gz`, in archive order, with web APIs only. The path joins the ustar `prefix` and `name`
- * as they are: the caller checks it. Directories, links and extended headers are skipped.
+ * The regular files of a `.tar.gz`, in archive order, with web APIs only. GNU and PAX paths override the ustar path.
+ * The caller checks each path. Directories and links are skipped.
  */
 export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<TarFile[]> {
   const bytes = new Uint8Array(await new Response(new Response(archive).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
   const decoder = new TextDecoder()
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
+  let longPath: string | undefined
   for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
     const field = text(offset + 124, 12).trim()
     const size = Number.parseInt(field, 8)
     if (!/^[0-7]+$/.test(field) || size > bytes.length - offset - blockSize) throw new RangeError("Invalid tar entry size.")
     const type = text(offset + 156, 1)
-    if (type === "" || type === "0") {
+    const start = offset + blockSize
+    const end = start + size
+    if (type === "L") longPath = text(start, size)
+    else if (type === "x") {
+      for (let record = start; record < end;) {
+        const space = bytes.indexOf(32, record)
+        if (space < record || space >= end) throw new RangeError("Invalid tar extended header.")
+        const length = Number(text(record, space - record))
+        const next = record + length
+        if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || bytes[next - 1] !== 10) throw new RangeError("Invalid tar extended header.")
+        const field = text(space + 1, next - space - 2)
+        if (field.startsWith("path=")) longPath = field.slice(5)
+        record = next
+      }
+    }
+    else if (type === "" || type === "0") {
       files.push({
-        bytes: bytes.slice(offset + blockSize, offset + blockSize + size),
+        bytes: bytes.slice(start, end),
         mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8),
-        path: [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
+        path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
       })
     }
+    if (type !== "x" && type !== "L") longPath = undefined
     offset += blockSize + Math.ceil(size / blockSize) * blockSize
   }
   return files

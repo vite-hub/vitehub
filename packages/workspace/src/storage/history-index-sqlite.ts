@@ -6,7 +6,7 @@ import { workspaceHistorySchema } from "./history-schema.ts"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 import type { HistoryIndex } from "./history-index.ts"
 
-const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
+const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata, workspaceHistoryPartitions: partitions } = workspaceHistorySchema
 const revisionSummaryColumns = {
   id: revisions.id,
   ref: revisions.ref,
@@ -31,11 +31,11 @@ function active(workspace: string) {
   return sql`exists (select 1 from ${workspaces} where ${workspaces.workspace} = ${workspace} and ${workspaces.deleted} = 0)`
 }
 
-function missingTable(error: unknown): boolean {
+function schemaError(error: unknown): unknown {
   for (let value = error; value instanceof Error; value = value.cause) {
-    if (/no such table/i.test(value.message)) return true
+    if (/no such table/i.test(value.message)) return workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
   }
-  return false
+  return error
 }
 
 /** Each write is one atomic batch. */
@@ -60,8 +60,33 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
         return currentRows[0]?.workspace ?? legacyRows[0]?.workspace ?? current
       }
       catch (error) {
-        if (missingTable(error)) throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
-        throw error
+        throw schemaError(error)
+      }
+    },
+
+    async claimPartition(parent, partition, workspace) {
+      try {
+        await db.batch([
+          db.insert(workspaces).values({ workspace }).onConflictDoNothing(),
+          db.insert(partitions).values({ parent, partition, workspace }).onConflictDoNothing(),
+        ])
+        return workspace
+      }
+      catch (error) {
+        throw schemaError(error)
+      }
+    },
+
+    async partitions(parent, options) {
+      const { ref, deleted = false } = options ?? {}
+      try {
+        const rows = await db.select({ partition: partitions.partition }).from(partitions)
+          .innerJoin(workspaces, and(eq(workspaces.workspace, partitions.workspace), deleted ? undefined : eq(workspaces.deleted, false)))
+          .where(and(eq(partitions.parent, parent), ref === undefined ? undefined : sql`exists (select 1 from ${refs} where ${refs.workspace} = ${partitions.workspace} and ${refs.ref} = ${ref} and ${refs.head} is not null)`))
+        return rows.map(row => row.partition)
+      }
+      catch (error) {
+        throw schemaError(error)
       }
     },
 

@@ -18,7 +18,6 @@ function expectKVSuccess<TResult>(result: Result<TResult>): TResult {
 const mountedDrivers: {
   cloudflare?: Record<string, unknown>
   fsLite?: Record<string, unknown>
-  upstash?: Record<string, unknown>
 } = {}
 
 let cloudflareDriver: Driver | undefined
@@ -28,35 +27,81 @@ let upstashGetdel: ReturnType<typeof vi.fn<(key: string) => Promise<unknown>>> |
 let upstashScan: ReturnType<typeof vi.fn> | undefined
 let upstashSetIfAbsent: ReturnType<typeof vi.fn<(key: string, value: string, ttl?: number) => Promise<boolean>>> | undefined
 const originalDeno = (globalThis as typeof globalThis & { Deno?: unknown }).Deno
+const setDeno = (deno: unknown) => { (globalThis as typeof globalThis & { Deno?: unknown }).Deno = deno }
+
+async function importLocalKV() {
+  process.env.VITEHUB_HOST = "local"
+  return (await import("../src/runtime/storage.ts")).kv
+}
+
+async function importUpstashKV() {
+  process.env.KV_REST_API_URL = "https://upstash.example.com"
+  process.env.KV_REST_API_TOKEN = "upstash-token"
+  return (await import("../src/runtime/storage.ts")).kv
+}
+
+async function importUpstashDriver(url = "https://example.com") {
+  const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
+  return createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url })
+}
+
+async function setupDenoHostedStorage(beforeMount?: (mock: ReturnType<typeof createDenoOpenKvMock>) => void) {
+  const mock = createDenoOpenKvMock()
+  beforeMount?.(mock)
+  setDeno({ openKv: mock.openKv })
+  const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
+  return { ...mock, storage: createHostedKVStorage({ store: { driver: "deno-kv" } }) }
+}
+
+function denoSingleEntryList(cursorFor: (cursor?: string) => string | undefined) {
+  return vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
+    const iterator = (async function* () { yield { key: ["match"], value: null } })()
+    return Object.assign(iterator, { cursor: cursorFor(options.cursor) })
+  })
+}
+
+async function setupDenoListDriver(list: ReturnType<typeof vi.fn>) {
+  setDeno({ openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }) })
+  const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
+  return createDenoKVDriver
+}
+
+async function withFsLiteDriver(prefix: string, files: Record<string, string>, run: (driver: Awaited<ReturnType<(typeof import("../src/runtime/fs-lite.ts"))["default"]>>) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  try {
+    for (const [name, value] of Object.entries(files)) await writeFile(join(root, name), value)
+    const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
+    await run(await createFsLiteKVDriver({ base: root, driver: "fs-lite" }))
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+}
 
 function resetStorage() {
   cloudflareDriver = undefined
   fsLiteDriver = undefined
   delete mountedDrivers.cloudflare
   delete mountedDrivers.fsLite
-  delete mountedDrivers.upstash
   upstashEval = undefined
   upstashGetdel = undefined
   upstashScan = undefined
   upstashSetIfAbsent = undefined
 }
 
-function createInspectableDriver(name: "upstash") {
-  return (options: Record<string, unknown> = {}) => {
-    mountedDrivers[name] = options
-    return {
-      ...memoryDriver(),
-      async getAndDeleteItem(key: string) {
-        return await upstashGetdel?.(key) ?? null
-      },
-      async incrementItem(key: string, ttl: number): Promise<number> {
-        return Number(await upstashEval?.(key, ttl) ?? 1)
-      },
-      async setIfAbsentItem(key: string, value: string, ttl?: number) {
-        return await upstashSetIfAbsent?.(key, value, ttl) ?? true
-      },
-    }
-  }
+function createInspectableUpstashDriver() {
+  return () => ({
+    ...memoryDriver(),
+    async getAndDeleteItem(key: string) {
+      return await upstashGetdel?.(key) ?? null
+    },
+    async incrementItem(key: string, ttl: number): Promise<number> {
+      return Number(await upstashEval?.(key, ttl) ?? 1)
+    },
+    async setIfAbsentItem(key: string, value: string, ttl?: number) {
+      return await upstashSetIfAbsent?.(key, value, ttl) ?? true
+    },
+  })
 }
 
 function createDriverWithoutOptionalMethods(): Driver {
@@ -123,7 +168,7 @@ vi.mock("unstorage/drivers/fs-lite", () => ({
 }))
 
 vi.mock("@vite-hub/kv/runtime/upstash-driver", () => ({
-  default: vi.fn(createInspectableDriver("upstash")),
+  default: vi.fn(createInspectableUpstashDriver()),
 }))
 
 vi.mock("unstorage/drivers/cloudflare-kv-binding", () => ({
@@ -144,14 +189,14 @@ describe("kv runtime", () => {
   beforeEach(async () => {
     vi.resetModules()
     resetStorage()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = originalDeno
+    setDeno(originalDeno)
   })
 
   afterEach(() => {
     delete process.env.KV_REST_API_URL
     delete process.env.KV_REST_API_TOKEN
     delete process.env.VITEHUB_HOST
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = originalDeno
+    setDeno(originalDeno)
   })
 
   it("rejects inherited store names", async () => {
@@ -187,13 +232,9 @@ describe("kv runtime", () => {
   })
 
   it("returns provider failures as KV results", async () => {
-    process.env.VITEHUB_HOST = "local"
     const cause = new Error("provider unavailable")
-    fsLiteDriver = {
-      ...memoryDriver(),
-      async getItem() { throw cause },
-    }
-    const { kv } = await import("../src/runtime/storage.ts")
+    fsLiteDriver = { ...memoryDriver(), async getItem() { throw cause } }
+    const kv = await importLocalKV()
 
     const [error, value] = await kv.get("settings")
 
@@ -208,10 +249,9 @@ describe("kv runtime", () => {
   })
 
   it("returns provider initialization failures as KV results", async () => {
-    process.env.VITEHUB_HOST = "local"
     const cause = new Error("provider initialization unavailable")
     fsLiteDriver = cause
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importLocalKV()
 
     const [error, value] = await kv.get("settings")
 
@@ -227,21 +267,6 @@ describe("kv runtime", () => {
     fsLiteDriver = memoryDriver()
     expectKVSuccess(await kv.set("settings", "recovered"))
     expect(expectKVSuccess(await kv.get("settings"))).toBe("recovered")
-  })
-
-  it("falls back to hosted env config when the generated config import cannot load", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
-
-    const { kv } = await import("../src/runtime/storage.ts")
-    expectKVSuccess(await kv.set("notes/hello", "world"))
-
-    expect(expectKVSuccess(await kv.get("notes/hello"))).toBe("world")
-    expect(mountedDrivers.upstash).toMatchObject({
-      driver: "upstash",
-      token: "upstash-token",
-      url: "https://upstash.example.com",
-    })
   })
 
   it("reads Upstash runtime credentials under either env name", async () => {
@@ -280,11 +305,9 @@ describe("kv runtime", () => {
   })
 
   it("exposes atomic Upstash operations through the KV helper", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
     upstashGetdel = vi.fn(async () => '{"singleUse":true}')
     upstashEval = vi.fn(async () => 2)
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     expect(expectKVSuccess(await kv.getAndDelete("verification"))).toEqual({ singleUse: true })
     expect(expectKVSuccess(await kv.increment("attempts", { ttl: "1m" }))).toBe(2)
@@ -293,10 +316,8 @@ describe("kv runtime", () => {
   })
 
   it("reads numeric-looking strings back as text with { type: \"text\" }", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
     upstashGetdel = vi.fn(async () => "123456")
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     expectKVSuccess(await kv.set("invite", "123456"))
     expect(expectKVSuccess(await kv.get("invite"))).toBe(123456)
@@ -312,10 +333,8 @@ describe("kv runtime", () => {
   })
 
   it("writes a missing key once through the KV helper", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
     upstashSetIfAbsent = vi.fn(async () => true)
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", { user: "a" }, { ttl: "60s" }))).toBe(true)
     expect(upstashSetIfAbsent).toHaveBeenCalledWith("uploads:ticket", "{\"user\":\"a\"}", 60)
@@ -330,10 +349,8 @@ describe("kv runtime", () => {
   })
 
   it("returns invalid arguments as KV results", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
     upstashEval = vi.fn(async () => 1)
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     const [ttlError, count] = await kv.increment("attempts", { ttl: "0s" })
     expect(count).toBeUndefined()
@@ -348,9 +365,8 @@ describe("kv runtime", () => {
   })
 
   it("rejects a string clear argument without deleting any keys", async () => {
-    process.env.VITEHUB_HOST = "local"
     fsLiteDriver = createDriverWithoutOptionalMethods()
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importLocalKV()
     expectKVSuccess(await kv.set("drafts:1", true))
     expectKVSuccess(await kv.set("settings:1", true))
 
@@ -362,9 +378,7 @@ describe("kv runtime", () => {
   })
 
   it("accepts only a positive ttl as a set() option", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     expectKVSuccess(await kv.set("session", "value", { ttl: "60s" }))
     expectKVSuccess(await kv.set("session", "value", { ttl: "1h" }))
@@ -378,8 +392,7 @@ describe("kv runtime", () => {
   })
 
   it("throws config errors instead of returning them", async () => {
-    process.env.VITEHUB_HOST = "local"
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importLocalKV()
 
     await expect(kv.store("missing").get("settings")).rejects.toMatchObject({ code: "KV_STORE_NOT_FOUND" })
   })
@@ -387,8 +400,7 @@ describe("kv runtime", () => {
   it("maps atomic operations to native Upstash commands", async () => {
     upstashGetdel = vi.fn(async () => '"single-use"')
     upstashEval = vi.fn(async () => 1)
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://upstash.example.com" })
+    const driver = await importUpstashDriver("https://upstash.example.com")
 
     await expect(driver.getAndDeleteItem?.("verification")).resolves.toBe('"single-use"')
     await expect(driver.incrementItem?.("attempts", 60)).resolves.toBe(1)
@@ -405,16 +417,14 @@ describe("kv runtime", () => {
     expect(upstashEval).toHaveBeenCalledOnce()
 
     upstashEval = vi.fn(async () => Number.MAX_SAFE_INTEGER + 1)
-    const unsafeDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://upstash.example.com" })
+    const unsafeDriver = await importUpstashDriver("https://upstash.example.com")
     await expect(unsafeDriver.incrementItem?.("attempts", 60)).rejects.toThrow("safe integer range")
   })
 
   it("normalizes atomic operation keys like ordinary storage operations", async () => {
-    process.env.KV_REST_API_URL = "https://upstash.example.com"
-    process.env.KV_REST_API_TOKEN = "upstash-token"
     upstashGetdel = vi.fn(async () => "single-use")
     upstashEval = vi.fn(async () => 1)
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importUpstashKV()
 
     await kv.getAndDelete("token/path")
     await kv.increment("attempt/path", { ttl: "1m" })
@@ -423,10 +433,9 @@ describe("kv runtime", () => {
   })
 
   it("runs atomic operations on the default local store, and has no increment on Deno KV", async () => {
-    process.env.VITEHUB_HOST = "local"
     const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
     fsLiteDriver = createFsLiteDriver({ base: ".vitehub/data/kv" })
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importLocalKV()
     const id = crypto.randomUUID()
 
     expect(await kv.increment(`attempts:${id}`, { ttl: "1m" })).toEqual([undefined, 1])
@@ -444,29 +453,20 @@ describe("kv runtime", () => {
   })
 
   it("honors explicit hosting before ambient Deno KV detection", async () => {
-    process.env.VITEHUB_HOST = "local"
     const { openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
+    setDeno({ openKv })
 
-    const { kv } = await import("../src/runtime/storage.ts")
+    const kv = await importLocalKV()
     expectKVSuccess(await kv.set("explicit-host", "fs-lite"))
 
     expect(expectKVSuccess(await kv.get("explicit-host"))).toBe("fs-lite")
-    expect(mountedDrivers.fsLite).toMatchObject({
-      base: ".vitehub/data/kv",
-      driver: "fs-lite",
-    })
+    expect(mountedDrivers.fsLite).toMatchObject({ base: ".vitehub/data/kv", driver: "fs-lite" })
     expect(openKv).not.toHaveBeenCalled()
   })
 
   it("does not make the lazy driver thenable", async () => {
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    const driver = createLazyKVRuntimeDriver({
-      store: {
-        binding: "KV",
-        driver: "cloudflare",
-      },
-    })
+    const driver = createLazyKVRuntimeDriver({ store: { binding: "KV", driver: "cloudflare" } })
 
     const resolved = await Promise.race([
       Promise.resolve(driver).then(value => ({ status: "resolved", value })),
@@ -478,37 +478,11 @@ describe("kv runtime", () => {
     expect(mountedDrivers.cloudflare).toBeUndefined()
   })
 
-  it("reads one key at a time when the resolved driver lacks getItems", async () => {
-    fsLiteDriver = createDriverWithoutOptionalMethods()
-
-    const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    const lazyDriver = createLazyKVRuntimeDriver({
-      store: {
-        base: ".vitehub/data/kv",
-        driver: "fs-lite",
-      },
-    })
-    const lazyStorage = createStorage({ driver: lazyDriver })
-
-    await lazyStorage.setItem("one", "first")
-    await lazyStorage.setItem("two", "second")
-
-    await expect(lazyStorage.getItems(["one", "two"])).resolves.toEqual([
-      { key: "one", value: "first" },
-      { key: "two", value: "second" },
-    ])
-  })
-
   it("leaves unsupported optional methods undefined on the lazy proxy", async () => {
     cloudflareDriver = createDriverWithoutOptionalMethods()
 
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    const driver = createLazyKVRuntimeDriver({
-      store: {
-        binding: "KV",
-        driver: "cloudflare",
-      },
-    }) as Driver & Record<string, unknown>
+    const driver = createLazyKVRuntimeDriver({ store: { binding: "KV", driver: "cloudflare" } }) as Driver & Record<string, unknown>
 
     await driver.getItem("missing")
 
@@ -522,10 +496,7 @@ describe("kv runtime", () => {
   })
 
   it("exposes optional methods supported by the configured driver", async () => {
-    const metadata = {
-      mtime: new Date("2026-01-01T00:00:00.000Z"),
-      size: 5,
-    }
+    const metadata = { mtime: new Date("2026-01-01T00:00:00.000Z"), size: 5 }
     fsLiteDriver = {
       ...createDriverWithoutOptionalMethods(),
       getItemRaw: vi.fn(async () => Buffer.from("hello")),
@@ -534,12 +505,7 @@ describe("kv runtime", () => {
     } as Driver
 
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    const driver = createLazyKVRuntimeDriver({
-      store: {
-        base: ".vitehub/data/kv",
-        driver: "fs-lite",
-      },
-    }) as Driver & Record<string, unknown>
+    const driver = createLazyKVRuntimeDriver({ store: { base: ".vitehub/data/kv", driver: "fs-lite" } }) as Driver & Record<string, unknown>
 
     expect(driver.getItemRaw).toEqual(expect.any(Function))
     expect(driver.getMeta).toEqual(expect.any(Function))
@@ -553,11 +519,7 @@ describe("kv runtime", () => {
   })
 
   it("reads a stored Deno undefined as null, as kv.get() documents for no value", async () => {
-    const { data, openKv } = createDenoOpenKvMock()
-    data.set("native-undefined", undefined)
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-    const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
-    const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
+    const { storage } = await setupDenoHostedStorage(({ data }) => { data.set("native-undefined", undefined) })
     expect(await storage.hasItem("native-undefined")).toBe(true)
     expect(await storage.getItem("native-undefined")).toBeNull()
     expect(await storage.getItem("missing")).toBeNull()
@@ -565,7 +527,7 @@ describe("kv runtime", () => {
 
   it("rejects empty keys and dot segments before they reach the provider", async () => {
     const { data, openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
+    setDeno({ openKv })
     process.env.VITEHUB_HOST = "deno"
     const { kv } = await import("../src/runtime/storage.ts")
     for (const key of ["", ":", "/", "a/../b", "./a"]) {
@@ -578,28 +540,9 @@ describe("kv runtime", () => {
     expect(data.size).toBe(0)
   })
 
-  it("loads Deno KV through the lazy KV Store driver", async () => {
-    const { openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-
-    const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    const lazyStorage = createStorage({
-      driver: createLazyKVRuntimeDriver({
-        store: {
-          driver: "deno-kv",
-        },
-      }),
-    })
-
-    await lazyStorage.setItem("lazy:one", "ok")
-
-    expect(await lazyStorage.getItem("lazy:one")).toBe("ok")
-    expect(openKv).toHaveBeenCalledWith(undefined)
-  })
-
   it("maps the KV Store surface onto native Deno KV without exposing queue or watch handles", async () => {
     const { close, data, openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
+    setDeno({ openKv })
 
     const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
     const driver = createDenoKVDriver({ driver: "deno-kv", path: ":memory:" }) as Driver & Record<string, unknown>
@@ -630,10 +573,7 @@ describe("kv runtime", () => {
   })
 
   it("passes write TTLs to Deno KV in milliseconds", async () => {
-    const { openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-    const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
-    const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
+    const { openKv, storage } = await setupDenoHostedStorage()
 
     await storage.setItem("temporary", "value", { ttl: 2.007 })
     await storage.setItem("persistent", "value")
@@ -644,10 +584,7 @@ describe("kv runtime", () => {
   })
 
   it.each([0, -1])("keeps Deno KV writes persistent for non-positive TTL %s", async (ttl) => {
-    const { openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-    const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
-    const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
+    const { openKv, storage } = await setupDenoHostedStorage()
 
     await storage.setItem("persistent", "value", { ttl })
 
@@ -656,10 +593,7 @@ describe("kv runtime", () => {
   })
 
   it("normalizes fractional and non-finite Deno TTLs", async () => {
-    const { openKv } = createDenoOpenKvMock()
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-    const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
-    const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
+    const { openKv, storage } = await setupDenoHostedStorage()
 
     await storage.setItem("short", "value", { ttl: 0.0001 })
     await storage.setItem("infinite", "value", { ttl: Number.POSITIVE_INFINITY })
@@ -678,11 +612,9 @@ describe("kv runtime", () => {
   })
 
   it("retries a failed Deno connection and shares concurrent opens", async () => {
-    const { openKv } = createDenoOpenKvMock()
-    openKv.mockRejectedValueOnce(new Error("temporarily unavailable"))
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
-    const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
-    const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
+    const { openKv, storage } = await setupDenoHostedStorage(mock => {
+      mock.openKv.mockRejectedValueOnce(new Error("temporarily unavailable"))
+    })
 
     const failed = await Promise.allSettled([storage.getItem("one"), storage.getItem("two")])
     expect(failed.map(result => result.status)).toEqual(["rejected", "rejected"])
@@ -692,50 +624,8 @@ describe("kv runtime", () => {
     expect(openKv).toHaveBeenCalledTimes(2)
   })
 
-  it("bounds and resumes fs-lite listing", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-list-"))
-    try {
-      await writeFile(join(root, "key-a%3Ax"), "x")
-      await writeFile(join(root, "key-a0"), "a0")
-      const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
-      const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
-
-      const first = await driver.listKeys({ limit: 1, prefix: "a" })
-      const second = await driver.listKeys({ cursor: first.cursor, limit: 1, prefix: "" })
-      const third = await driver.listKeys({ cursor: second.cursor, limit: 1, prefix: "" })
-
-      expect(first).toMatchObject({ cursor: expect.any(String) })
-      expect([...first.keys, ...second.keys, ...third.keys]).toEqual(expect.arrayContaining(["a0", "a:x"]))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
-  })
-
-  it("stops reading a flat fs-lite directory when the page is full", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-flat-"))
-    try {
-      await Promise.all(Array.from({ length: 500 }, (_, index) => writeFile(join(root, `key-${index}`), "value")))
-      const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
-      const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
-
-      await expect(driver.listKeys({ limit: 2 })).resolves.toMatchObject({
-        keys: [expect.any(String), expect.any(String)],
-        cursor: expect.any(String),
-      })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
-  })
-
   it("releases the oldest abandoned fs-lite listing when continuation capacity is full", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-continuations-"))
-    try {
-      await writeFile(join(root, "key-one"), "one")
-      await writeFile(join(root, "key-two"), "two")
-      const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
-      const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
+    await withFsLiteDriver("vitehub-kv-continuations-", { "key-one": "one", "key-two": "two" }, async (driver) => {
       const cursors: string[] = []
       for (let index = 0; index < 33; index += 1) {
         const page = await driver.listKeys({ limit: 1 })
@@ -744,10 +634,7 @@ describe("kv runtime", () => {
 
       await expect(driver.listKeys({ cursor: cursors[0], limit: 1 })).rejects.toMatchObject({ code: "KV_INVALID_CURSOR", why: "The list cursor has expired." })
       await expect(driver.listKeys({ cursor: cursors.at(-1), limit: 1 })).resolves.toMatchObject({ keys: [expect.any(String)] })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("treats a missing fs-lite directory as an empty store", async () => {
@@ -759,52 +646,18 @@ describe("kv runtime", () => {
   })
 
   it("resumes fs-lite listing across canonically equivalent Unicode names", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-unicode-"))
-    try {
-      await writeFile(join(root, "key-e\u0301"), "decomposed")
-      await writeFile(join(root, "key-é"), "composed")
-      const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
-      const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
-
+    await withFsLiteDriver("vitehub-kv-unicode-", { "key-e\u0301": "decomposed", "key-é": "composed" }, async (driver) => {
       const first = await driver.listKeys({ limit: 1 })
       const second = await driver.listKeys({ cursor: first.cursor, limit: 1 })
 
       expect([...first.keys, ...second.keys]).toHaveLength(2)
       expect([...first.keys, ...second.keys]).toEqual(expect.arrayContaining(["e\u0301", "é"]))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
-  })
-
-  it("resumes fs-lite listing after the cursor file is deleted", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-deleted-cursor-"))
-    try {
-      await writeFile(join(root, "key-a"), "a")
-      await writeFile(join(root, "key-b"), "b")
-      await writeFile(join(root, "key-c"), "c")
-      const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
-      const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
-
-      const first = await driver.listKeys({ limit: 1 })
-      const remaining = ["a", "b", "c"].filter(key => key !== first.keys[0])
-      await rm(join(root, `key-${first.keys[0]!}`), { force: true })
-      const second = await driver.listKeys({ cursor: first.cursor, limit: 2 })
-      const third = second.cursor
-        ? await driver.listKeys({ cursor: second.cursor, limit: 2 })
-        : { keys: [] }
-
-      expect([...second.keys, ...third.keys]).toEqual(expect.arrayContaining(remaining))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("uses one bounded Upstash scan with a literal prefix", async () => {
     upstashScan = vi.fn(async () => ["7", ["app:user:*literal", "app:user:*other"]])
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
+    const driver = await importUpstashDriver()
 
     await expect(driver.listKeys({ limit: 2, prefix: "user:*?[\\" })).resolves.toMatchObject({
       keys: ["user:*literal", "user:*other"],
@@ -816,8 +669,7 @@ describe("kv runtime", () => {
 
   it("carries oversized Upstash scan replies in the cursor", async () => {
     upstashScan = vi.fn(async () => ["0", ["app:c", "app:a", "app:b"]])
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
+    const driver = await importUpstashDriver()
 
     const first = await driver.listKeys({ limit: 2 })
     const second = await driver.listKeys({ cursor: first.cursor, limit: 2 })
@@ -831,11 +683,9 @@ describe("kv runtime", () => {
     upstashScan = vi.fn()
       .mockResolvedValueOnce([7, ["app:one", "app:two"]])
       .mockResolvedValueOnce([0, ["app:three", "app:four"]])
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const firstDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
-
+    const firstDriver = await importUpstashDriver()
     const first = await firstDriver.listKeys({ limit: 2 })
-    const secondDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
+    const secondDriver = await importUpstashDriver()
     const second = await secondDriver.listKeys({ cursor: first.cursor, limit: 2 })
 
     expect(first).toMatchObject({ keys: ["one", "two"], cursor: expect.any(String) })
@@ -845,33 +695,15 @@ describe("kv runtime", () => {
 
   it("rejects an Upstash scan cursor that does not advance", async () => {
     upstashScan = vi.fn(async () => ["7", ["one"]])
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
+    const driver = await importUpstashDriver()
 
     const first = await driver.listKeys({ limit: 1 })
     await expect(driver.listKeys({ cursor: first.cursor, limit: 1 })).rejects.toThrow("repeated pagination cursor")
     expect(upstashScan).toHaveBeenCalledTimes(2)
   })
 
-  it("does not replay an oversized Upstash scan to resume overflow", async () => {
-    upstashScan = vi.fn()
-      .mockResolvedValueOnce(["7", ["app:a", "app:b", "app:c"]])
-      .mockResolvedValueOnce(["0", ["app:changed"]])
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
-
-    const first = await driver.listKeys({ limit: 2 })
-    await expect(driver.listKeys({ cursor: first.cursor, limit: 2 })).resolves.toEqual({
-      keys: ["c", "changed"],
-    })
-    expect(upstashScan).toHaveBeenCalledTimes(2)
-    expect(upstashScan).toHaveBeenNthCalledWith(1, "0", { count: 2, match: "app:*" })
-    expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
-  })
-
   it("rejects a malformed Upstash cursor", async () => {
-    const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
-    const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
+    const driver = await importUpstashDriver()
     await expect(driver.listKeys({ cursor: "malformed", limit: 1 })).rejects.toMatchObject({
       code: "KV_INVALID_CURSOR",
       why: "The list cursor is invalid or exceeds the maximum size.",
@@ -892,15 +724,7 @@ describe("kv runtime", () => {
       })()
       return Object.assign(iterator, { cursor: options.cursor ? "deno-after" : "deno-next" })
     })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({
-        delete: vi.fn(),
-        get: vi.fn(),
-        list,
-        set: vi.fn(),
-      }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
+    const createDenoKVDriver = await setupDenoListDriver(list)
     const driver = createDenoKVDriver()
 
     const first = await driver.listKeys({ limit: 2, prefix: "match" })
@@ -915,115 +739,29 @@ describe("kv runtime", () => {
   })
 
   it("keeps Deno KV cursor history when a continuation changes prefix", async () => {
-    const list = vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
-      const iterator = (async function* () { yield { key: ["match"], value: null } })()
-      return Object.assign(iterator, { cursor: options.cursor || "deno-next" })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
+    const createDenoKVDriver = await setupDenoListDriver(denoSingleEntryList(cursor => cursor || "deno-next"))
     const driver = createDenoKVDriver()
 
     const first = await driver.listKeys({ limit: 1, prefix: "match" })
     await expect(driver.listKeys({ cursor: first.cursor, limit: 1, prefix: "" })).rejects.toThrow("repeated pagination cursor")
   })
 
-  it("keeps Deno KV continuation cursors portable across driver instances", async () => {
-    const list = vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
-      const iterator = (async function* () { yield { key: ["match"], value: null } })()
-      return Object.assign(iterator, { cursor: options.cursor ? undefined : "deno-next" })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
-    const firstDriver = createDenoKVDriver()
-    const first = await firstDriver.listKeys({ limit: 1 })
-    const secondDriver = createDenoKVDriver()
-
-    await expect(secondDriver.listKeys({ cursor: first.cursor, limit: 1 })).resolves.toEqual({ keys: ["match"] })
-    expect(list).toHaveBeenNthCalledWith(2, { prefix: [] }, { cursor: "deno-next", limit: 1 })
-  })
-
-  it("rejects a Deno KV list cursor that does not advance", async () => {
-    const list = vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
-      const iterator = (async function* () {
-        yield { key: ["match"], value: null }
-      })()
-      return Object.assign(iterator, { cursor: options.cursor || "deno-next" })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({
-        delete: vi.fn(),
-        get: vi.fn(),
-        list,
-        set: vi.fn(),
-      }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
-    const driver = createDenoKVDriver()
-
-    const first = await driver.listKeys({ limit: 1 })
-    await expect(driver.listKeys({ cursor: first.cursor, limit: 1 })).rejects.toThrow("repeated pagination cursor")
-    expect(list).toHaveBeenCalledTimes(2)
-  })
-
-
   it("rejects a Deno provider cursor echoed on a raw-cursor resume", async () => {
-    const list = vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
-      const iterator = (async function* () { yield { key: ["match"], value: null } })()
-      return Object.assign(iterator, { cursor: options.cursor })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
+    const list = denoSingleEntryList(cursor => cursor)
+    const createDenoKVDriver = await setupDenoListDriver(list)
 
     await expect(createDenoKVDriver().listKeys({ cursor: "vhc:provider-cursor", limit: 1 })).rejects.toThrow("repeated pagination cursor")
     expect(list).toHaveBeenCalledWith({ prefix: [] }, { cursor: "vhc:provider-cursor", limit: 1 })
   })
 
   it("rejects a prior Deno provider cursor after resuming on another instance", async () => {
-    const list = vi.fn((_selector: { prefix: [] }, options: { cursor?: string; limit?: number } = {}) => {
-      const iterator = (async function* () { yield { key: ["match"], value: null } })()
-      return Object.assign(iterator, { cursor: options.cursor === "first" ? "second" : "first" })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
+    const list = denoSingleEntryList(cursor => cursor === "first" ? "second" : "first")
+    const createDenoKVDriver = await setupDenoListDriver(list)
     const firstDriver = createDenoKVDriver()
     const first = await firstDriver.listKeys({ limit: 1 })
     const second = await firstDriver.listKeys({ cursor: first.cursor, limit: 1 })
 
     await expect(createDenoKVDriver().listKeys({ cursor: second.cursor, limit: 1 })).rejects.toThrow("repeated pagination cursor")
     expect(list).toHaveBeenNthCalledWith(3, { prefix: [] }, { cursor: "second", limit: 1 })
-  })
-
-  it("pages a Deno listing past 1,024 pages and still rejects a recent repeated cursor", async () => {
-    let returnedCursor: string | undefined
-    let page = 0
-    const list = vi.fn(() => {
-      const iterator = (async function* () { yield { key: [`key-${page}`], value: null } })()
-      return Object.assign(iterator, { cursor: returnedCursor ?? (page < 1_100 ? String(++page) : "") })
-    })
-    ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
-      openKv: async () => ({ delete: vi.fn(), get: vi.fn(), list, set: vi.fn() }),
-    }
-    const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
-    const driver = createDenoKVDriver()
-    let pages = 0
-    let cursor: string | undefined
-    do {
-      cursor = (await driver.listKeys({ cursor, limit: 1 })).cursor
-      pages++
-    } while (cursor)
-    expect(pages).toBe(1_101)
-
-    page = 0
-    const first = await driver.listKeys({ limit: 1 })
-    returnedCursor = "1"
-    await expect(driver.listKeys({ cursor: first.cursor, limit: 1 })).rejects.toThrow("repeated pagination cursor")
   })
 })

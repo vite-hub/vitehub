@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { agentInvocationId } from "@vite-hub/agent";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createGitHubPullRequestRun,
   createGitHubPullRequests,
@@ -35,7 +36,6 @@ async function host(node: unknown = feedback(), pullRequest: unknown = snapshot,
 
 describe("GitHub pull request snapshots", () => {
   it("links non-slug Agent names to the Console invocation", async () => {
-    const { agentInvocationId } = await import("@vite-hub/agent")
     const run = await createGitHubPullRequestRun("acme/app", snapshot, {
       agentName: "team/support",
       publicUrl: "https://agent.example.test",
@@ -49,20 +49,15 @@ describe("GitHub pull request snapshots", () => {
   })
 
   it("defaults the session link to vitehub({ publicUrl })", async () => {
-    const { agentInvocationId } = await import("@vite-hub/agent")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { babysitter: "https://agents.example.test" } })
-    try {
-      const linked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "babysitter", runId: "delivery-2" })
-      expect(linked.activity?.links).toEqual([{
-        label: "Current session",
-        url: hostedConsoleLink("https://agents.example.test", `/agents/babysitter/invocations/${await agentInvocationId("delivery-2", "babysitter")}`),
-      }])
-      const unlinked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "other", runId: "delivery-2" })
-      expect(unlinked.activity?.links).toEqual([])
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const linked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "babysitter", runId: "delivery-2" })
+    expect(linked.activity?.links).toEqual([{
+      label: "Current session",
+      url: hostedConsoleLink("https://agents.example.test", `/agents/babysitter/invocations/${await agentInvocationId("delivery-2", "babysitter")}`),
+    }])
+    const unlinked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "other", runId: "delivery-2" })
+    expect(unlinked.activity?.links).toEqual([])
   })
 
   it("keeps failures actionable when another check is pending", () => {

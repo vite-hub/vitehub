@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
@@ -11,39 +11,43 @@ import { discoverAgentChannelEnv, discoverBuiltInChannelUses } from "../src/chan
 
 const kinds = Object.keys(builtInChannelEnv)
 
+async function tempRoot() {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  return root
+}
+
+async function writeSource(root: string, path: string, content: string) {
+  await mkdir(dirname(join(root, path)), { recursive: true })
+  await writeFile(join(root, path), content)
+}
+
+async function discoverAgentFile(path: string, source: string) {
+  const root = await tempRoot()
+  await writeSource(root, path, source)
+  return discoverAgentChannelEnv({ rootDir: root })
+}
+
 function uses(source: string) {
   return discoverBuiltInChannelUses(source, kinds).map(({ kind, optionKeys }) => ({ kind, keys: optionKeys && [...optionKeys].sort() }))
 }
 
+function usesTelegram(source: string) {
+  return uses(`import { telegram } from "vite-hub/channels/adapters"\n${source}`)
+}
+
 describe("built-in Channel discovery", () => {
-  it("keeps Teams Env required for the runtime-supported adapter true value", () => {
+  it.each([
+    ["keeps Teams Env required for the runtime-supported adapter true value", "teams({ adapter: true })", []],
+    ["keeps Teams Env required for plain adapter options", `teams({ adapter: { userName: "support" } })`, []],
+    ["keeps Teams Env required for upstream adapter options", `teams({ adapter: { federated: { clientId: "managed-identity" }, token: () => "token" } })`, []],
+    ["omits Teams Env for custom adapter objects", `teams({ adapter: { name: "custom" } })`, ["adapter"]],
+  ])("%s", (_title, source, keys) => {
     expect(uses(`
       import { teams } from "vite-hub/channels/adapters"
-      teams({ adapter: true })
-    `)).toEqual([{ kind: "teams", keys: [] }])
+      ${source}
+    `)).toEqual([{ kind: "teams", keys }])
   })
-
-  it("keeps Teams Env required for plain adapter options", () => {
-    expect(uses(`
-      import { teams } from "vite-hub/channels/adapters"
-      teams({ adapter: { userName: "support" } })
-    `)).toEqual([{ kind: "teams", keys: [] }])
-  })
-
-  it("keeps Teams Env required for upstream adapter options", () => {
-    expect(uses(`
-      import { teams } from "vite-hub/channels/adapters"
-      teams({ adapter: { federated: { clientId: "managed-identity" }, token: () => "token" } })
-    `)).toEqual([{ kind: "teams", keys: [] }])
-  })
-
-  it("omits Teams Env for custom adapter objects", () => {
-    expect(uses(`
-      import { teams } from "vite-hub/channels/adapters"
-      teams({ adapter: { name: "custom" } })
-    `)).toEqual([{ kind: "teams", keys: ["adapter"] }])
-  })
-
 
   it.each(["as AgentOptions && actual", "satisfies AgentOptions || actual", "as AgentOptions ?? actual", "as AgentOptions ? actual : selected", "satisfies AgentOptions ? actual : selected"])("rejects runtime operations after unparenthesized settings assertions: %s", (expression) => {
     expect(uses(`
@@ -55,25 +59,18 @@ describe("built-in Channel discovery", () => {
     `)).toEqual([])
   })
 
-  it("keeps conditional types in assertions", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
-      telegram(({} as T extends U ? A : B))
-    `)).toEqual([{ kind: "telegram", keys: [] }])
-  })
-
-  it("rejects runtime conditionals after a completed conditional type assertion", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
-      telegram({ botToken: token } as T extends U ? A : B ? dynamicOptions : fallback)
-    `)).toEqual([{ kind: "telegram", keys: undefined }])
+  it.each([
+    ["keeps conditional types in assertions", "telegram(({} as T extends U ? A : B))", []],
+    ["rejects runtime conditionals after a completed conditional type assertion", "telegram({ botToken: token } as T extends U ? A : B ? dynamicOptions : fallback)", undefined],
+    ["treats undefined Channel options as empty options", "telegram(undefined)", []],
+  ])("%s", (_title, source, keys) => {
+    expect(usesTelegram(source)).toEqual([{ kind: "telegram", keys }])
   })
 
   it.each(["-", "+", "*", "/", "%", "**", "<", "<=", ">", ">=", "==", "===", "!=", "!==", "<<", ">>", ">>>", "^", "in", "instanceof", "&&", "||", "??"])("rejects runtime %s after Channel option assertions", (operator) => {
     for (const assertion of ["as", "satisfies"]) {
       for (const type of operator.startsWith("<") ? ["Options<Runtime>"] : ["TelegramChannelOptions", "Options<Runtime>"]) {
-        expect(uses(`
-          import { telegram } from "vite-hub/channels/adapters"
+        expect(usesTelegram(`
           telegram({} ${assertion} ${type} ${operator} dynamicOptions)
         `)).toEqual([{ kind: "telegram", keys: undefined }])
       }
@@ -81,15 +78,13 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["TelegramChannelOptions", "Options<Runtime>"])("rejects subtraction of a numeric literal after assertion to %s", (type) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({} as ${type} - 1)
     `)).toEqual([{ kind: "telegram", keys: undefined }])
   })
 
   it.each(["Options<Runtime>", "Options<() => Runtime>", "A | B", "A & B", "-1 | -2", "() => -1", "{ [K in keyof T]-?: T[K] }", "{ [K in keyof T]+?: T[K] }"])("preserves assertion type syntax: %s", (type) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({} as ${type})
     `)).toEqual([{ kind: "telegram", keys: [] }])
   })
@@ -267,8 +262,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["override", "public override"])("ignores %s method declarations but preserves calls in their bodies", (modifier) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       class Base { telegram() {} }
       class Derived extends Base {
         ${modifier} telegram() { telegram({ botToken: token }) }
@@ -277,8 +271,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["@memo()", "@cache.memo({ enabled: true })", "@memo", "@memo() @trace()", "@memo<Options>()", "@memo<Map<string, () => void>>()"])("ignores decorated method declarations: %s", (decorator) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       class Helper {
         ${decorator} telegram() { telegram({ botToken: token }) }
       }
@@ -286,8 +279,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("ignores method declarations while keeping calls inside method bodies", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       interface Tools { telegram(): void; telegram<T>(options: T): void }
       interface MoreTools {
         other(): void
@@ -318,8 +310,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["private", "protected", "public", "readonly", "private readonly", "public override readonly"])("treats %s constructor parameter properties as local bindings", (modifier) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       class Runner {
         constructor(${modifier} telegram: () => void) { telegram() }
         run() { telegram() }
@@ -345,15 +336,13 @@ describe("built-in Channel discovery", () => {
     "void +configuredToken",
     "void new Token()",
   ])("requires Env when botToken can be undefined: %s", (token) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: ${token} })
     `)).toEqual([{ kind: "telegram", keys: [] }])
   })
 
   it("preserves supplied tokens with undefined inside call arguments", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: getToken(undefined) })
       telegram({ botToken: config?.token ?? configuredToken })
       telegram({ botToken: config?.token ? configuredToken : fallback })
@@ -362,8 +351,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["(undefined) + 'suffix'", "(config?.token) + '-suffix'", "(undefined) * 2", "!(config?.token)", "void configuredToken + 'suffix'"])("preserves defined values around grouped or void operands: %s", (token) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: ${token} })
     `)).toEqual([{ kind: "telegram", keys: ["botToken"] }])
   })
@@ -378,17 +366,14 @@ describe("built-in Channel discovery", () => {
   })
 
   it("recognizes static computed option keys", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ ["botToken"]: token })
       telegram({ get ["botToken"]() { return undefined } })
     `)).toEqual([{ kind: "telegram", keys: ["botToken"] }, { kind: "telegram", keys: [] }])
   })
 
-
   it("treats method and constructor parameters as shadowing imports", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       const helpers = {
         run(telegram: () => void): { result: string } { return telegram() },
       }
@@ -401,8 +386,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("keeps method parameter shadows through arrow-function return types", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       const helpers = {
         run(telegram: () => void): () => { ready: boolean } { telegram() },
         nested(telegram: () => void): () => () => { ready: boolean } { telegram() },
@@ -415,8 +399,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("ignores methods after nested class heritage expressions", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       class Tools extends mixin({ feature: true }) {
         telegram() {}
       }
@@ -426,8 +409,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("treats bare arrow parameters as shadowing imports", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       const inspect = telegram => telegram()
       const inspectBlock = telegram => { telegram() }
       telegram({ botToken: token })
@@ -435,8 +417,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("requires imported, unshadowed Agent factories for bare factory references", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       const defineAgent = (options) => options
       export default defineAgent({ channels: { support: telegram } })
     `)).toEqual([])
@@ -459,8 +440,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("keeps calls followed by standalone blocks while ignoring multiline methods", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       function run() { telegram()
         {} }
       const callback = () => { telegram()
@@ -500,8 +480,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("reads parenthesized static options without treating comma expressions as literals", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(({}))
       telegram((({ botToken: token })))
       telegram((undefined))
@@ -522,28 +501,19 @@ describe("built-in Channel discovery", () => {
     "(({} as Record<string, { value?: string }>))",
     "(({}) satisfies TelegramChannelOptions)",
   ])("preserves required Telegram Env for grouped asserted options: %s", async (options) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(${options})
     `)).toEqual([{ kind: "telegram", keys: [] }])
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { telegram: telegram(${options}) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(true)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { telegram: telegram(${options}) } })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(true)
   })
 
   it("preserves explicit credentials in grouped asserted options", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(({ botToken: token } as TelegramChannelOptions))
       telegram((({ botToken: token }) satisfies TelegramChannelOptions))
     `)).toEqual([
@@ -557,15 +527,13 @@ describe("built-in Channel discovery", () => {
     "({} as TelegramChannelOptions || options)",
     "({} satisfies TelegramChannelOptions && options)",
   ])("keeps grouped asserted runtime expressions unknown: %s", (options) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(${options})
     `)).toEqual([{ kind: "telegram", keys: undefined }])
   })
 
   it("marks spread, computed, and variable options as unknown", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ ...shared })
       telegram({ [key]: value })
       telegram(options)
@@ -626,8 +594,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("distinguishes destructured parameter keys, bindings, types, and defaults", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       function build({ telegram: configured }: { telegram?: string }) { return telegram() }
       const buildArrow = ({ telegram: configured }: { telegram?: string }) => telegram()
       function typed(configured: telegram) { return telegram() }
@@ -638,8 +605,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("treats asserted undefined options as omitted", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: undefined as string | undefined })
       telegram({ botToken: undefined satisfies string | undefined })
       telegram({ botToken: (undefined) })
@@ -659,8 +625,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("treats void zero options as omitted without accepting operations on them", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: void 0, adapter: (void 0) })
       telegram({ botToken: ((void 0)) })
       telegram(void 0)
@@ -677,8 +642,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["as TelegramChannelOptions", "satisfies TelegramChannelOptions", "as Options<Runtime>"])("rejects runtime expressions after grouped asserted Channel options with %s", (assertion) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(({} ${assertion}) || dynamicOptions)
       telegram(({} ${assertion}) && dynamicOptions)
       telegram(({} ${assertion}) ?? dynamicOptions)
@@ -717,8 +681,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("unwraps TypeScript angle assertions on Channel options", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram(<TelegramOptions>{})
       telegram((<TelegramOptions>{}))
       telegram(<Options<Runtime>><TelegramOptions>{ botToken: token })
@@ -730,8 +693,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("keeps calls in labeled and case statement blocks", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       label: { telegram()
         {} }
       switch (value) { case "ready": { telegram()
@@ -895,17 +857,9 @@ describe("built-in Channel discovery", () => {
   })
 
   it("treats options set to undefined as omitted", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       telegram({ botToken: undefined, adapter: undefined, mode: "webhook" })
     `)).toEqual([{ kind: "telegram", keys: ["mode"] }])
-  })
-
-  it("treats undefined Channel options as empty options", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
-      telegram(undefined)
-    `)).toEqual([{ kind: "telegram", keys: [] }])
   })
 
   it("recognizes async option methods and asserted local maps", () => {
@@ -966,8 +920,7 @@ describe("built-in Channel discovery", () => {
   })
 
   it("distinguishes destructuring keys and defaults from binding names", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       function computed() { const { [telegram]: value } = source; telegram() }
       function defaultValue() { const { value = fallback || telegram() } = source }
       function nested() { const { nested: { telegram } } = source; telegram() }
@@ -976,16 +929,14 @@ describe("built-in Channel discovery", () => {
   })
 
   it("keeps imported factories visible after module-level computed destructuring", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       const { [telegram]: value } = source;
       telegram()
     `)).toEqual([{ kind: "telegram", keys: [] }])
   })
 
   it("respects function, class, and catch bindings in their lexical scopes", () => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       function local() { function telegram() {}; telegram() }
       if (enabled) { class telegram {}; new telegram() }
       try {} catch (telegram) { telegram() }
@@ -1001,8 +952,7 @@ describe("built-in Channel discovery", () => {
     "const callbacks = [(telegram) => telegram(), telegram()]",
     "const format = wrap((telegram) => telegram()); telegram()",
   ])("ends expression-bodied arrow scopes at the expression boundary: %s", (source) => {
-    expect(uses(`
-      import { telegram } from "vite-hub/channels/adapters"
+    expect(usesTelegram(`
       ${source}
     `)).toEqual([{ kind: "telegram", keys: [] }])
   })
@@ -1020,47 +970,33 @@ describe("built-in Channel discovery", () => {
   })
 
   it.each(["server/channels/support/index.ts", "server/channels/support.ts", "support.channel.ts", "backend/channels/support.ts"])("declares the Env of Channel adapters in %s", async (handler) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      const directory = handler.includes("/") ? handler.slice(0, handler.lastIndexOf("/")) : ""
-      if (directory) await mkdir(join(root, directory), { recursive: true })
-      await writeFile(join(root, handler), `
-        import { defineChannel } from "vite-hub/channels"
-        import { teams, discord, telegram } from "vite-hub/channels/adapters"
-        export const others = [discord(), telegram()]
-        export default defineChannel({ adapter: teams() })
-      `)
-      const declared = discoverAgentChannelEnv({ rootDir: root, ...(handler.startsWith("backend/") ? { serverDirs: [join(root, "backend")] } : {}) })
-      for (const kind of ["teams", "discord", "telegram"] as const) {
-        expect(Object.keys(declared[kind] ?? {}).sort()).toEqual(Object.keys(builtInChannelEnv[kind]).sort())
-      }
-      expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
-      expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
-      expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
+    const root = await tempRoot()
+    await writeSource(root, handler, `
+      import { defineChannel } from "vite-hub/channels"
+      import { teams, discord, telegram } from "vite-hub/channels/adapters"
+      export const others = [discord(), telegram()]
+      export default defineChannel({ adapter: teams() })
+    `)
+    const declared = discoverAgentChannelEnv({ rootDir: root, ...(handler.startsWith("backend/") ? { serverDirs: [join(root, "backend")] } : {}) })
+    for (const kind of ["teams", "discord", "telegram"] as const) {
+      expect(Object.keys(declared[kind] ?? {}).sort()).toEqual(Object.keys(builtInChannelEnv[kind]).sort())
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
+    expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
+    expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
   })
 
   it.each(["createSlackAdapter()", "() => createSlackAdapter()"])("declares the Slack Env that the adapter %s reads", async (adapter) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server/agents"), { recursive: true })
-      await writeFile(join(root, "server/agents/support.ts"), `
-        import { createSlackAdapter } from "@chat-adapter/slack"
-        import { defineAgent } from "vite-hub/agent"
-        import { slack } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).slack).toEqual({
-        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false, description: expect.any(String) },
-        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false, description: expect.any(String) },
-      })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { createSlackAdapter } from "@chat-adapter/slack"
+      import { defineAgent } from "vite-hub/agent"
+      import { slack } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
+    `)
+    expect(env.slack).toEqual({
+      botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false, description: expect.any(String) },
+      signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false, description: expect.any(String) },
+    })
   })
 
   it.each([
@@ -1068,116 +1004,82 @@ describe("built-in Channel discovery", () => {
     { options: "{ botToken: 'explicit-token' }", required: false },
     { options: "{ botToken: undefined }", required: true },
   ])("declares Telegram adapter credentials for $options", async ({ options, required }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "channels"), { recursive: true })
-      await writeFile(join(root, "server", "channels", "support.ts"), `
-        import { defineChannel } from "vite-hub/channels"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineChannel({ adapter: telegram(${options}) })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(required)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/channels/support.ts", `
+      import { defineChannel } from "vite-hub/channels"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineChannel({ adapter: telegram(${options}) })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(required)
   })
 
   it("declares Channel Env for discovered Agents", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), [
-        `import { defineAgent } from "vite-hub/agent"`,
-        `import { telegram } from "vite-hub/channels/adapters"`,
-        `export default defineAgent({ channels: { telegram: telegram(({})) } })`,
-      ].join("\n"))
-      await writeFile(join(root, "server", "agents", "calories.ts"), [
-        `import { defineAgent } from "vite-hub/agent"`,
-        `import { telegram } from "vite-hub/channels/adapters"`,
-        `interface Helpers { telegram(): void }`,
-        `const helpers = { telegram() {} }`,
-        `class Tools { telegram() {} }`,
-        `export default defineAgent({ channels: { telegram: telegram({ botToken: () => "token" }) } })`,
-      ].join("\n"))
-      await writeFile(join(root, "server", "agents", "unrelated.ts"), [
-        `const defineAgent = (options) => options`,
-        `export default defineAgent({ channels: { discord: {}, telegram: {} } })`,
-      ].join("\n"))
+    const root = await tempRoot()
+    await writeSource(root, "server/agents/support.ts", [
+      `import { defineAgent } from "vite-hub/agent"`,
+      `import { telegram } from "vite-hub/channels/adapters"`,
+      `export default defineAgent({ channels: { telegram: telegram(({})) } })`,
+    ].join("\n"))
+    await writeSource(root, "server/agents/calories.ts", [
+      `import { defineAgent } from "vite-hub/agent"`,
+      `import { telegram } from "vite-hub/channels/adapters"`,
+      `interface Helpers { telegram(): void }`,
+      `const helpers = { telegram() {} }`,
+      `class Tools { telegram() {} }`,
+      `export default defineAgent({ channels: { telegram: telegram({ botToken: () => "token" }) } })`,
+    ].join("\n"))
+    await writeSource(root, "server/agents/unrelated.ts", [
+      `const defineAgent = (options) => options`,
+      `export default defineAgent({ channels: { discord: {}, telegram: {} } })`,
+    ].join("\n"))
 
-      expect(discoverAgentChannelEnv({ rootDir: root })).toEqual({
-        telegram: {
-          apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false, description: expect.any(String) },
-          botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) },
-          webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true, description: expect.any(String) },
-        },
-      })
+    expect(discoverAgentChannelEnv({ rootDir: root })).toEqual({
+      telegram: {
+        apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false, description: expect.any(String) },
+        botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) },
+        webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true, description: expect.any(String) },
+      },
+    })
 
-      await rm(join(root, "server", "agents", "support.ts"))
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(false)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await rm(join(root, "server", "agents", "support.ts"))
+    expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(false)
   })
 
   it.each(["(telegram)", "((telegram))", "telegram<Runtime>", "channels?.[\"telegram\"]()", "channels?.[\"telegram\"]", "support", "destructured", "support()", "destructured()", "defaulted"])("requires Telegram Env for %s", async (factory) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        import * as channels from "vite-hub/channels/adapters"
-        const support = telegram
-        const { telegram: destructured } = channels
-        const { telegram: defaulted = fallback } = channels
-        export default defineAgent({ channels: { support: ${factory} } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
-      })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      import * as channels from "vite-hub/channels/adapters"
+      const support = telegram
+      const { telegram: destructured } = channels
+      const { telegram: defaulted = fallback } = channels
+      export default defineAgent({ channels: { support: ${factory} } })
+    `)
+    expect(env.telegram?.botToken).toEqual({
+      names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
+    })
   })
 
   it("requires Telegram Env for shorthand namespace destructuring with a default", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import * as channels from "vite-hub/channels/adapters"
-        const { telegram = fallback } = channels
-        export default defineAgent({ channels: { telegram } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
-      })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import * as channels from "vite-hub/channels/adapters"
+      const { telegram = fallback } = channels
+      export default defineAgent({ channels: { telegram } })
+    `)
+    expect(env.telegram?.botToken).toEqual({
+      names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
+    })
   })
 })
 
 describe("Telegram adapter Env requirements", () => {
   it("discovers the required token in source that imports vite-hub/channels/adapters", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { telegram: telegram({ mode: "webhook" }) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(true)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { telegram: telegram({ mode: "webhook" }) } })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(true)
   })
 
   it.each([
@@ -1188,19 +1090,12 @@ describe("Telegram adapter Env requirements", () => {
     ['async *["adapter"]() { yield customAdapter }', false],
     ['get ["adapter"]() { return undefined }', true],
   ])("classifies computed option methods: %s", async (property, required) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { telegram: telegram({ ${property} }) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(required)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { telegram: telegram({ ${property} }) } })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(required)
   })
 
   it.each([
@@ -1214,19 +1109,12 @@ describe("Telegram adapter Env requirements", () => {
     ["*adapter() { yield customAdapter }", false],
     ["get adapter() { return undefined }", true],
   ])("classifies adapter methods: %s", async (property, required) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { telegram: telegram({ ${property} }) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(required)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { telegram: telegram({ ${property} }) } })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(required)
   })
 
   it.each([
@@ -1242,38 +1130,24 @@ describe("Telegram adapter Env requirements", () => {
     ["(enabled ? {} : undefined)", true],
     ["({}) && customAdapter", true],
   ])("declares botToken required=%s for adapter %s", async (adapter, required) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        export default defineAgent({ channels: { support: telegram({ adapter: ${adapter} }) } })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(required)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/support.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      export default defineAgent({ channels: { support: telegram({ adapter: ${adapter} }) } })
+    `)
+    expect(env.telegram?.botToken?.required).toBe(required)
   })
 })
 
 describe("JavaScript Channel Env discovery", () => {
   it.each(["js", "mjs", "cjs"])("does not declare Env for comparisons in %s Agent files", async (extension) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", `support.${extension}`), `
-        import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "vite-hub/channels/adapters"
-        const compared = telegram < Runtime > ({ botToken: token })
-        export default defineAgent({ channels: {} })
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root })).toEqual({})
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile(`server/agents/support.${extension}`, `
+      import { defineAgent } from "vite-hub/agent"
+      import { telegram } from "vite-hub/channels/adapters"
+      const compared = telegram < Runtime > ({ botToken: token })
+      export default defineAgent({ channels: {} })
+    `)
+    expect(env).toEqual({})
   })
 })
 
@@ -1309,7 +1183,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     `], { encoding: "utf8", timeout: 10_000 })
     expect(JSON.parse(stdout)).toEqual(missing ? { value: "host-token" } : { code, message })
   })
-
 })
 
 describe("Forge Server Env discovery", () => {
@@ -1326,22 +1199,16 @@ describe("Forge Server Env discovery", () => {
     ["forge({ forge: 'gitlab', ...options })", ["github", "gitlab", "forgejo"]],
     ["forge(({ forge: 'gitlab' }))", ["gitlab"]],
   ])("declares optional Forge fields for %s", async (expression, hosts) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-forge-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "reviewer.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        import { forge } from "vite-hub/agent/capabilities"
-        export default defineAgent({ capabilities: [${expression}] })
-      `)
-      const env = discoverAgentChannelEnv({ rootDir: root })
-      expect(Object.keys(env)).toEqual(hosts)
-      for (const host of hosts) {
-        expect(env[host]?.token?.secret).toBe(true)
-        expect(Object.values(env[host]!).every(field => !field.required)).toBe(true)
-      }
+    const env = await discoverAgentFile("server/agents/reviewer.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      import { forge } from "vite-hub/agent/capabilities"
+      export default defineAgent({ capabilities: [${expression}] })
+    `)
+    expect(Object.keys(env)).toEqual(hosts)
+    for (const host of hosts) {
+      expect(env[host]?.token?.secret).toBe(true)
+      expect(Object.values(env[host]!).every(field => !field.required)).toBe(true)
     }
-    finally { await rm(root, { recursive: true, force: true }) }
   })
 
   it.each(["vite-hub/agent/capabilities", "@vite-hub/agent/capabilities"])("reads static strings from aliases and namespaces in %s", (module) => {
@@ -1371,17 +1238,9 @@ describe("Gmail Channel Env", () => {
     ["an Agent that extends the labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller } from /* presets */ "vite-hub/presets/labeller"\nexport default defineAgent({ extends: labeller, options: { labels: {} } })`],
     ["an Agent that extends the scoped labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller as base } from "@vite-hub/presets/labeller"\nexport default defineAgent({ extends: base })`],
   ])("declares the optional Gmail keys for %s", async (_name, source) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "mail.ts"), source)
-      const gmail = discoverAgentChannelEnv({ rootDir: root }).gmail
-      expect(Object.keys(gmail ?? {}).sort()).toEqual(["clientId", "clientSecret", "pubsubAudience", "pubsubServiceAccount", "pubsubSubscription", "pubsubTopic", "refreshToken"])
-      expect(gmail?.refreshToken).toEqual({ names: ["GMAIL_REFRESH_TOKEN"], required: false, secret: true, description: expect.any(String) })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const { gmail } = await discoverAgentFile("server/agents/mail.ts", source)
+    expect(Object.keys(gmail ?? {}).sort()).toEqual(["clientId", "clientSecret", "pubsubAudience", "pubsubServiceAccount", "pubsubSubscription", "pubsubTopic", "refreshToken"])
+    expect(gmail?.refreshToken).toEqual({ names: ["GMAIL_REFRESH_TOKEN"], required: false, secret: true, description: expect.any(String) })
   })
 
   it.each([
@@ -1389,19 +1248,12 @@ describe("Gmail Channel Env", () => {
     `import { type LabellerOptions } from "@vite-hub/presets/labeller"`,
     `const text = 'import { labeller } from "vite-hub/presets/labeller"'`,
   ])("does not declare Gmail keys for %s", async (source) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-env-"))
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "mail.ts"), `
-        import { defineAgent } from "vite-hub/agent"
-        ${source}
-        export default defineAgent({})
-      `)
-      expect(discoverAgentChannelEnv({ rootDir: root }).gmail).toBeUndefined()
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const env = await discoverAgentFile("server/agents/mail.ts", `
+      import { defineAgent } from "vite-hub/agent"
+      ${source}
+      export default defineAgent({})
+    `)
+    expect(env.gmail).toBeUndefined()
   })
 
   it("names the same variables as the Gmail Channel runtime", async () => {

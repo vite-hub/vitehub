@@ -1,18 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 
-const cleanups: Array<() => Promise<void>> = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 function deliveryEvents(...spies: Array<{ mock: { calls: unknown[][] } }>) {
@@ -27,12 +21,7 @@ it("records why a trigger result made the webhook route answer with a 5xx", asyn
   const info = vi.spyOn(console, "info").mockImplementation(() => {})
   const error = vi.spyOn(console, "error").mockImplementation(() => {})
   const log = vi.spyOn(console, "log").mockImplementation(() => {})
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-terminal-error-"))
-  const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-  cleanups.push(async () => {
-    await state.disconnect()
-    await rm(stateDir, { force: true, recursive: true })
-  })
+  const state = await tempState("vitehub-terminal-error-")
   const agent = defineAgent({
     channels: {
       hook: channelAdapter("hook", {

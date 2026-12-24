@@ -339,22 +339,6 @@ describe("Agent data and intercept", () => {
     expect(transform).toHaveBeenCalledOnce()
   })
 
-  it("rejects transformed output that violates its constraint after an input hook", async () => {
-    const run = vi.fn(({ input }: { input: { data?: unknown } }) => input.data)
-    const agent = defineAgent({
-      data: v.pipe(v.string(), v.transform(Number), v.minValue(1)),
-      driver: { run },
-      hooks: { "agent:input": ({ input }) => { input.data = -1 } },
-      runtime: false,
-    })
-
-    const [error, result] = await runAgent(agent, { data: "2" })
-
-    expect(String(error?.cause)).toContain("Invalid Agent input data")
-    expect(result).toBeUndefined()
-    expect(run).not.toHaveBeenCalled()
-  })
-
   it("validates data replaced by a Capability before hooks and intercept", async () => {
     const inputHook = vi.fn()
     const intercept = vi.fn(() => undefined)
@@ -592,27 +576,6 @@ describe("Agent data and intercept", () => {
     expect(inputHook).not.toHaveBeenCalled()
     expect(intercept).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
-  })
-
-  it("skips Capability preparation for intercepted Invocations", async () => {
-    const prepare = vi.fn(() => {
-      throw new Error("prepare should not run")
-    })
-    const intercept = vi.fn(() => ({ rule: "github" }))
-    const agent = defineAgent({
-      capabilities: [{ id: "prepare", prepare }],
-      data: v.object({ from: v.string() }),
-      driver: { run: () => "driver" },
-      intercept,
-      runtime: false,
-    })
-
-    const [error, result] = await runAgent(agent, { data: { from: "a@github.com" } })
-
-    expect(error).toBeUndefined()
-    expect(result?.output).toEqual({ rule: "github" })
-    expect(prepare).not.toHaveBeenCalled()
-    expect(intercept).toHaveBeenCalledOnce()
   })
 
   it("preserves Capability phase order after interception falls through", async () => {

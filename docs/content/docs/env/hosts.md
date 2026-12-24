@@ -24,12 +24,4 @@ Env runs on every Nitro host (`cloudflare`, `vercel`, `netlify`, `deno`, `node`)
 
 `vitehub deploy` on Cloudflare always re-supplies the stage's local values, including existing Worker secrets, to prevent inheriting stale secrets from preview uploads. If an existing Worker secret has no local stage value, deploy stops with `SETUP_DEPLOY_ENV_STAGE_UNSAFE`. A generated `VITEHUB_SECRET` is stored in the stage's local env file with mode `600` on Unix.
 
-## Pre-deploy check
-
-Run `vitehub env check --stage production` before deploying to verify every required Server Env declaration is set for the target stage.
-
-## Related pages
-
-- [Env configuration](/docs/env/configure)
-- [Env limits and errors](/docs/env/limits-and-errors)
-- [App secret](/docs/env/app-secret)
+See [Env configuration](/docs/env/configure), [Env limits and errors](/docs/env/limits-and-errors#production-checks), and [App secret](/docs/env/app-secret) for pre-deploy checks and root secrets.

@@ -6,26 +6,20 @@ navigation.group: Agent work
 icon: i-lucide-code
 ---
 
-`CodeView` renders files and diffs in order in one virtualized scroll container (only visible rows render). `FileView` renders one highlighted file without a diff. Both use Pierre's `@pierre/diffs` views with the Nuxt UI theme. Use them to show the files an Agent read or wrote next to its changes.
+`CodeView` renders files and diffs in order in one virtualized scroll container (only visible rows render). `FileView` renders one highlighted file without a diff. Both use Pierre's `@pierre/diffs` views with the Nuxt UI theme, loading syntax highlighting only when a code view first renders. Use them to show the files an Agent read or wrote next to its changes.
 
 ::example{name="CodeViewExample" height=24}
 ::
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the components. In Vue with Vite, import them from `vite-hub/ui`:
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the components. In Vue with Vite, import them (and helpers or types such as `getSingularPatch`, `CodeViewItem`, and `FileContents`) from `vite-hub/ui`:
 
 ```ts
-import { CodeView, FileView } from "vite-hub/ui";
+import { CodeView, FileView, getSingularPatch, type CodeViewItem, type FileContents } from "vite-hub/ui";
 ```
-
-Helpers and types, such as `getSingularPatch` and `FileContents`, come from `vite-hub/ui`.
 
 ## Usage
-
-```ts
-import { CodeView, getSingularPatch, type CodeViewItem } from "vite-hub/ui";
-```
 
 ```vue
 <template>
@@ -36,11 +30,6 @@ import { CodeView, getSingularPatch, type CodeViewItem } from "vite-hub/ui";
 Give `CodeView` a height. It scrolls inside it.
 
 Each item has an `id` and a `type`. A `file` item has a `file: FileContents`. A `diff` item has a `fileDiff: FileDiffMetadata`, such as from `getSingularPatch(patch)`.
-
-## Features
-
-- Pierre parses, highlights, and renders. ViteHub applies the Nuxt UI theme.
-- Syntax highlighting loads only when a code view first renders.
 
 ## One File
 
@@ -139,5 +128,4 @@ interface FileContents {
 
 ## Related
 
-- [Diff](/docs/ui/diff) renders patches and file comparisons.
-- [File tree](/docs/ui/file-tree) selects which file to show.
+See [Diff](/docs/ui/diff) and [File tree](/docs/ui/file-tree).

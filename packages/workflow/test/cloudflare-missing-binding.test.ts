@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { cloudflareCapabilities, inlineWorkflowCapabilities } from "../src/capabilities.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
@@ -70,20 +70,18 @@ it("runs the Workflow inline without the binding on a development server", async
 
 it("reports a failed dev run as failed after the inline run state expires", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
-  try {
-    enableWorkflowDevRuns()
-    const handler = cloudflareWorkerWithoutBinding(vi.fn(async () => {
-      throw new Error("boom")
-    }))
-    await unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))
-    await vi.waitFor(async () => expect((await unwrap(getRun("welcome", "run-1"))).status).toBe("failed"))
-
-    vi.setSystemTime(Date.now() + 6 * 60 * 1000)
-    await expect(unwrap(getRun("welcome", "run-1"))).resolves.toMatchObject({ error: { message: "boom" }, driver: "cloudflare", status: "failed" })
-    await expect(unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))).resolves.toMatchObject({ driver: "cloudflare", status: "failed" })
-    expect(handler).toHaveBeenCalledTimes(1)
-  }
-  finally {
+  onTestFinished(() => {
     vi.useRealTimers()
-  }
+  })
+  enableWorkflowDevRuns()
+  const handler = cloudflareWorkerWithoutBinding(vi.fn(async () => {
+    throw new Error("boom")
+  }))
+  await unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))
+  await vi.waitFor(async () => expect((await unwrap(getRun("welcome", "run-1"))).status).toBe("failed"))
+
+  vi.setSystemTime(Date.now() + 6 * 60 * 1000)
+  await expect(unwrap(getRun("welcome", "run-1"))).resolves.toMatchObject({ error: { message: "boom" }, driver: "cloudflare", status: "failed" })
+  await expect(unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))).resolves.toMatchObject({ driver: "cloudflare", status: "failed" })
+  expect(handler).toHaveBeenCalledTimes(1)
 })

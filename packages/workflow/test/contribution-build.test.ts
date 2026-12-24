@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot } from "@vite-hub/internal/build/deployment-output"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 import { build } from "vite"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName } from "../src/integrations/cloudflare.ts"
 import { workflowDevGeneratedDirectory } from "../src/internal/dev-registry.ts"
 import { getVercelWorkflowId } from "../src/internal/vite-build.ts"
@@ -15,18 +16,11 @@ import type { Plugin } from "vite"
 import type { WorkflowOptions } from "../src/types.ts"
 
 const playgroundDir = resolve(import.meta.dirname, "../../../playground/vite")
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 async function createProject() {
   const baseDir = join(playgroundDir, ".vitest-tmp")
   await mkdir(baseDir, { recursive: true })
   if (!existsSync(join(baseDir, "packages"))) await symlink(resolve(playgroundDir, "../../packages"), join(baseDir, "packages"), "dir")
-  const root = await mkdtemp(join(baseDir, "vitehub-workflow-contribution-build-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-workflow-contribution-build-", baseDir)
   await writeFile(join(root, "pnpm-workspace.yaml"), "packages: []\n")
   const app = join(root, "app")
   const packageDir = join(root, "fixture-package")

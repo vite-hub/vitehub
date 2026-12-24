@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 import { executionBudgetOverride, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import { inspectAgentTools } from "../src/tool-inspection.ts"
-import { applyAgentToolPolicies, copyToolWithOverrides, withAgentToolExecutionBudget, withAgentToolStepReporting, withJsonCompatibleToolOutputs } from "../src/tool-runtime.ts"
+import {
+  applyAgentToolPolicies,
+  approveAgentToolRequest,
+  copyToolWithOverrides,
+  executeApprovedAgentTool,
+  prepareAgentTools,
+  withAgentToolExecutionBudget,
+  withAgentToolStepReporting,
+  withJsonCompatibleToolOutputs,
+} from "../src/tool-runtime.ts"
+import { withAgentToolJsonSchema } from "../src/tool-schema.ts"
 import type { AgentToolExecutionContext } from "../src/types.ts"
 
 describe("tool execution budgets", () => {
@@ -138,5 +149,68 @@ describe("tool accessor receivers", () => {
     Reflect.set(copy, "__proto__", prototype)
     expect(Object.getPrototypeOf(copy)).toBe(prototype)
     expect(Object.getPrototypeOf(tool)).toBe(Object.prototype)
+  })
+
+  it("defines shadowed own properties and overrides without triggering inherited setters", () => {
+    const inheritedSetter = vi.fn(() => { throw new Error("inherited setter must not run") })
+    const prototype = Object.defineProperty({}, "label", { configurable: true, set: inheritedSetter })
+    const tool = Object.create(prototype, {
+      label: { configurable: true, enumerable: true, value: "own", writable: true },
+    })
+
+    const copied = copyToolWithOverrides(tool, { label: "updated" })
+    expect(copied.label).toBe("updated")
+    expect(Object.getOwnPropertyDescriptor(copied, "label")?.value).toBe("updated")
+    expect(inheritedSetter).not.toHaveBeenCalled()
+  })
+
+  it("prepares policy, output normalization, schema conversion, and step reporting in one pass", async () => {
+    const budget = createExecutionBudget({ maxToolCalls: 1 })
+    const reportToolStep = vi.fn(async () => undefined)
+    const execute = vi.fn(async (input: unknown) => ({ echoed: (input as { value: string }).value, dropped: undefined }))
+    const materializeExecute = vi.fn(async (_input: unknown) => ({ files: 1 }))
+    const emailTool = {
+      execute,
+      inputSchema: v.object({ value: v.string() }),
+      name: "email_send",
+      policy: "require-approval" as const,
+    }
+    markExecutionBudgetHandled(emailTool, budget)
+
+    const prepared = prepareAgentTools(
+      {
+        email_send: emailTool,
+        materialize_sources: { execute: materializeExecute, name: "materialize_sources" },
+      },
+      { normalizeSchema: withAgentToolJsonSchema, reportToolStep },
+    )
+
+    expect(inspectAgentTools(prepared)?.find(item => item.name === "email_send")?.inputSchema).toMatchObject({
+      properties: { value: { type: "string" } },
+      required: ["value"],
+      type: "object",
+    })
+
+    let request: unknown
+    try {
+      await prepared.email_send.execute!({ value: "hi" })
+    }
+    catch (error) {
+      expect(error).toMatchObject({ code: "APPROVAL_REQUIRED" })
+      request = (error as Error).cause
+    }
+    const grant = approveAgentToolRequest(request)!
+    const budgeted = withAgentToolExecutionBudget(prepared, budget)
+
+    await expect(executeApprovedAgentTool(budgeted.email_send, grant)).resolves.toEqual({ echoed: "hi" })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(budget.snapshot().usage.toolCalls).toBe(0)
+    expect(reportToolStep).toHaveBeenCalledWith(expect.objectContaining({
+      toolResults: [expect.objectContaining({ output: { echoed: "hi" }, toolName: "email_send" })],
+    }))
+
+    reportToolStep.mockClear()
+    await expect(prepared.materialize_sources.execute!({})).resolves.toEqual({ files: 1 })
+    expect(reportToolStep).not.toHaveBeenCalled()
   })
 })

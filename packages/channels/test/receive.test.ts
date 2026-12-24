@@ -1,14 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { runIdempotent } from "../../database/src/runtime/idempotency.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
-import { runChannelEvent, setChannelRuntimeRegistry, useChannel } from "../src/server.ts"
+import { runChannelEvent, useChannel } from "../src/server.ts"
+import { tempDir } from "./support/fs.ts"
+import { useRegistry } from "./support/runtime.ts"
 
 import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency.ts"
 import type { ChannelEventJob, ChannelHandler, ChannelStore } from "../src/index.ts"
@@ -25,10 +25,6 @@ function firehose(mention: ChannelHandler<Post>) {
     on: { mention },
   })
 }
-
-afterEach(() => {
-  setChannelRuntimeRegistry(undefined)
-})
 
 describe("receive()", () => {
   it("runs the handler once for the same event twice", async () => {
@@ -83,7 +79,7 @@ describe("receive()", () => {
       adapter: { kind: "billing", receive: (createdAt: Date | string) => ({ name: "paid", id, data: { createdAt } }) },
       on: { paid },
     })
-    setChannelRuntimeRegistry({ billing: async () => ({ default: definition }) }, undefined, queued ? { enqueue } : {})
+    useRegistry({ billing: async () => ({ default: definition }) }, undefined, queued ? { enqueue } : {})
     const channel = useChannel("billing" as string)
     const [error] = await channel.receive(new Date())
 
@@ -117,7 +113,7 @@ describe("receive()", () => {
       calls += 1
       if (calls === 1) throw new Error("model is down")
     })
-    setChannelRuntimeRegistry({ bluesky: async () => ({ default: definition }) }, undefined, {
+    useRegistry({ bluesky: async () => ({ default: definition }) }, undefined, {
       enqueue: async (job) => { jobs.push(structuredClone(job)) },
     })
     const post = newPost()
@@ -136,16 +132,11 @@ describe("receive()", () => {
   it("retries a handler that returns a failed Result", async () => {
     const failure = { code: "QUEUE_SEND_FAILED", message: "queue is down" }
     const definition = firehose(() => [failure, undefined])
-    setChannelRuntimeRegistry({ bluesky: async () => ({ default: definition }) })
+    useRegistry({ bluesky: async () => ({ default: definition }) })
     const post = newPost()
 
     await expect(runChannelEvent({ channel: "bluesky", event: { name: "mention", id: post.uri, data: post } })).rejects.toBe(failure)
   })
-})
-
-const directory = await mkdtemp(join(tmpdir(), "vitehub-channels-receive-"))
-afterAll(async () => {
-  await rm(directory, { force: true, recursive: true })
 })
 
 function databaseStore(db: IdempotencyDatabase): ChannelStore {
@@ -154,6 +145,7 @@ function databaseStore(db: IdempotencyDatabase): ChannelStore {
 
 describe("receive() across two servers", () => {
   it("runs the handler once when both servers get the same event", async () => {
+    const directory = await tempDir("vitehub-channels-receive-")
     const db = drizzleLibsql({ client: createClient({ url: `file:${join(directory, "keys.sqlite")}` }) })
     const mention = vi.fn<ChannelHandler>()
     const servers = [createChannel("bluesky", firehose(mention), { store: databaseStore(db) }), createChannel("bluesky", firehose(mention), { store: databaseStore(db) })]

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { runInNewContext } from "node:vm"
@@ -10,9 +10,10 @@ import { isSerializedResponse, serializeResponse } from "@vite-hub/runtime/inter
 
 import type { Result } from "@vite-hub/runtime"
 import { checkDurability } from "@vite-hub/runtime/durability"
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
 import type { WorkflowDefinition } from "../src/types.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import { normalizeWorkflowOptions } from "../src/config.ts"
 import { workflowDurability } from "../src/durability.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
@@ -199,6 +200,54 @@ function setOpenWorkflowMockImporter(): void {
     }
     return await import(specifier) as never
   })
+}
+
+function setOpenWorkflowClientImporter(loadClient: () => unknown): void {
+  setOpenWorkflowImporter(async (specifier) => {
+    if (specifier === "openworkflow") return loadClient() as never
+    if (specifier === "openworkflow/sqlite") {
+      return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
+    }
+    return await import(specifier) as never
+  })
+}
+
+function setPostgresWorkflowConfig(): void {
+  setWorkflowRuntimeConfig({
+    postgres: { url: "postgres://localhost/vitehub" },
+    driver: "openworkflow",
+  })
+}
+
+function enterCloudflareBinding(binding: unknown): void {
+  enterWorkflowRuntimeEvent({
+    req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: binding } } } },
+  })
+}
+
+function registerWelcomeWorkflow(): void {
+  setWorkflowRuntimeRegistry({
+    welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
+  })
+}
+
+function registerDurableWelcomeWorkflow(): void {
+  setWorkflowRuntimeRegistry(vercelRegistry({
+    welcome: async () => ({ default: { run: async () => "inline" } }),
+  }, { welcome: "durable-welcome" }))
+}
+
+function setVercelRuntime(overrides: Partial<VercelWorkflowRuntime> = {}): void {
+  setVercelWorkflowRuntimeLoader(async () => ({
+    getHookByToken: vi.fn(),
+    getRun: vi.fn(),
+    listEvents: async () => [],
+    listRuns: async () => ({ data: [], hasMore: false }),
+    listSteps: vi.fn(),
+    resumeHook: vi.fn(),
+    start: vi.fn(),
+    ...overrides,
+  }))
 }
 
 function interceptProcessSignals(): {
@@ -1087,9 +1136,7 @@ describe("workflow runtime", () => {
     process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/env"
     process.env.OPENWORKFLOW_SCHEMA = "workflow_schema"
     setWorkflowRuntimeConfig({ driver: "openworkflow" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1101,63 +1148,49 @@ describe("workflow runtime", () => {
 
   it.each(["postgres://localhost/app", "postgresql://localhost/app", "POSTGRES://localhost/app"])("rejects an implicit SQLite fallback for DATABASE_URL %s", async (url) => {
     process.env.DATABASE_URL = url
-    try {
-      const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
-      expect(() => describeOpenWorkflowStorage(config)).toThrow(/DATABASE_URL/)
-      await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED" })
-      expect(openWorkflowMock.connect).not.toHaveBeenCalled()
-      expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
-    }
-    finally {
-      delete process.env.DATABASE_URL
-    }
+    onTestFinished(() => void delete process.env.DATABASE_URL)
+    const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
+    expect(() => describeOpenWorkflowStorage(config)).toThrow(/DATABASE_URL/)
+    await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED" })
+    expect(openWorkflowMock.connect).not.toHaveBeenCalled()
+    expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
   })
 
   it.each(["libsql://db.turso.io", "file:.data/app.db"])("does not use DATABASE_URL %s without a Postgres Default Database", async (url) => {
     process.env.DATABASE_URL = url
-    try {
-      await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
-    }
-    finally {
-      delete process.env.DATABASE_URL
-    }
+    onTestFinished(() => void delete process.env.DATABASE_URL)
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
     expect(openWorkflowMock.connect).not.toHaveBeenCalled()
     expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(".vitehub/data/openworkflow.sqlite.db", expect.anything())
   })
 
   it("lets explicit storage override a legacy Postgres DATABASE_URL", () => {
     process.env.DATABASE_URL = "postgres://localhost/legacy"
-    try {
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow", sqlite: { path: ":memory:" } })).toMatchObject({ backend: "sqlite", source: "configured" })
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow", postgres: { url: "postgres://localhost/configured" } })).toMatchObject({ backend: "postgres", source: "configured" })
-      process.env.OPENWORKFLOW_SQLITE_PATH = ":memory:"
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow" })).toMatchObject({ backend: "sqlite", source: "configured" })
-    }
-    finally {
+    onTestFinished(() => {
       delete process.env.DATABASE_URL
       delete process.env.OPENWORKFLOW_SQLITE_PATH
-    }
+    })
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow", sqlite: { path: ":memory:" } })).toMatchObject({ backend: "sqlite", source: "configured" })
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow", postgres: { url: "postgres://localhost/configured" } })).toMatchObject({ backend: "postgres", source: "configured" })
+    process.env.OPENWORKFLOW_SQLITE_PATH = ":memory:"
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow" })).toMatchObject({ backend: "sqlite", source: "configured" })
   })
 
   it("uses the Postgres Default Database before DATABASE_URL, and the OpenWorkflow URL before both", async () => {
     process.env.DATABASE_URL = "postgres://localhost/ambient"
-    try {
-      setOpenWorkflowDatabaseUrl(() => "postgres://localhost/definition")
-      await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
-      expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/definition", expect.anything())
-      expect(describeOpenWorkflowStorage(normalizeWorkflowOptions({ driver: "openworkflow" })!)).toEqual({ backend: "postgres", location: "schema openworkflow", source: "database" })
+    onTestFinished(() => void delete process.env.DATABASE_URL)
+    setOpenWorkflowDatabaseUrl(() => "postgres://localhost/definition")
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/definition", expect.anything())
+    expect(describeOpenWorkflowStorage(normalizeWorkflowOptions({ driver: "openworkflow" })!)).toEqual({ backend: "postgres", location: "schema openworkflow", source: "database" })
 
-      process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/openworkflow"
-      await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
-      expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/openworkflow", expect.anything())
+    process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/openworkflow"
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/openworkflow", expect.anything())
 
-      delete process.env.OPENWORKFLOW_POSTGRES_URL
-      setOpenWorkflowDatabaseUrl(() => undefined)
-      await expect(getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING" })
-    }
-    finally {
-      delete process.env.DATABASE_URL
-    }
+    delete process.env.OPENWORKFLOW_POSTGRES_URL
+    setOpenWorkflowDatabaseUrl(() => undefined)
+    await expect(getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING" })
   })
 
   it.each([true, false])("passes runMigrations: %s to OpenWorkflow's Postgres backend", async (runMigrations) => {
@@ -1190,9 +1223,7 @@ describe("workflow runtime", () => {
         runMigrations: false,
       },
     })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1214,9 +1245,7 @@ describe("workflow runtime", () => {
         runMigrations: false,
       },
     })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1231,9 +1260,7 @@ describe("workflow runtime", () => {
     process.env.OPENWORKFLOW_NAMESPACE_ID = "local"
     process.env.OPENWORKFLOW_SQLITE_PATH = ".data/env-workflow.sqlite"
     setWorkflowRuntimeConfig({ driver: "openworkflow" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1243,21 +1270,16 @@ describe("workflow runtime", () => {
   })
 
   it("preserves a configured SQLite filename that ends with a space", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-spaced-path-"))
+    const root = await tempRoot("vitehub-workflow-spaced-path-", tmpdir())
     const path = join(root, " workflow.sqlite ")
-    try {
-      const config = normalizeWorkflowOptions({ driver: "openworkflow", sqlite: { path } })!
-      const spaced = await getOpenWorkflowRuntime(config)
-      const unspaced = await getOpenWorkflowRuntime({ driver: "openworkflow", sqlite: { path: path.trim() } })
+    const config = normalizeWorkflowOptions({ driver: "openworkflow", sqlite: { path } })!
+    const spaced = await getOpenWorkflowRuntime(config)
+    const unspaced = await getOpenWorkflowRuntime({ driver: "openworkflow", sqlite: { path: path.trim() } })
 
-      expect(spaced).not.toBe(unspaced)
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledTimes(2)
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path, { namespaceId: "production" })
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path.trim(), { namespaceId: "production" })
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    expect(spaced).not.toBe(unspaced)
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledTimes(2)
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path, { namespaceId: "production" })
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path.trim(), { namespaceId: "production" })
   })
 
   it("resolves OpenWorkflow SQLite connection options from runtime config env declarations", async () => {
@@ -1272,9 +1294,7 @@ describe("workflow runtime", () => {
         },
       },
     })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1285,9 +1305,7 @@ describe("workflow runtime", () => {
 
   it("uses local SQLite storage for the OpenWorkflow provider by default", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await unwrap(useWorkflow("welcome").start({}))
 
@@ -1352,17 +1370,11 @@ describe("workflow runtime", () => {
 
   it("narrows OpenWorkflow import failures at the public boundary", async () => {
     const cause = new Error("provider-secret:import")
-    setOpenWorkflowImporter(async (specifier) => {
-      if (specifier === "openworkflow") throw cause
-      if (specifier === "openworkflow/sqlite") {
-        return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-      }
-      return await import(specifier) as never
+    setOpenWorkflowClientImporter(() => {
+      throw cause
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "import",
@@ -1374,9 +1386,7 @@ describe("workflow runtime", () => {
     const cause = new Error("provider-secret:connect")
     openWorkflowMock.sqliteConnect.mockImplementationOnce(() => { throw cause })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "connect",
@@ -1391,17 +1401,9 @@ describe("workflow runtime", () => {
         throw cause
       }
     }
-    setOpenWorkflowImporter(async (specifier) => {
-      if (specifier === "openworkflow") return { OpenWorkflow: RejectingOpenWorkflow } as never
-      if (specifier === "openworkflow/sqlite") {
-        return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-      }
-      return await import(specifier) as never
-    })
+    setOpenWorkflowClientImporter(() => ({ OpenWorkflow: RejectingOpenWorkflow }))
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "connect",
@@ -1416,17 +1418,9 @@ describe("workflow runtime", () => {
         return { run: async () => { throw cause } }
       }
     }
-    setOpenWorkflowImporter(async (specifier) => {
-      if (specifier === "openworkflow") return { OpenWorkflow: RejectingOpenWorkflow } as never
-      if (specifier === "openworkflow/sqlite") {
-        return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-      }
-      return await import(specifier) as never
-    })
+    setOpenWorkflowClientImporter(() => ({ OpenWorkflow: RejectingOpenWorkflow }))
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       acknowledgement: "unknown",
@@ -1442,17 +1436,9 @@ describe("workflow runtime", () => {
         return { run: async () => { throw cause } }
       }
     }
-    setOpenWorkflowImporter(async (specifier) => {
-      if (specifier === "openworkflow") return { OpenWorkflow: RejectingOpenWorkflow } as never
-      if (specifier === "openworkflow/sqlite") {
-        return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-      }
-      return await import(specifier) as never
-    })
+    setOpenWorkflowClientImporter(() => ({ OpenWorkflow: RejectingOpenWorkflow }))
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "source-run" }), cause, {
       acknowledgement: "rejected",
@@ -1471,17 +1457,9 @@ describe("workflow runtime", () => {
         return { run }
       }
     }
-    setOpenWorkflowImporter(async (specifier) => {
-      if (specifier === "openworkflow") return { OpenWorkflow: RejectingOpenWorkflow } as never
-      if (specifier === "openworkflow/sqlite") {
-        return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-      }
-      return await import(specifier) as never
-    })
+    setOpenWorkflowClientImporter(() => ({ OpenWorkflow: RejectingOpenWorkflow }))
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "source-run" }), retry, {
       acknowledgement: "unknown",
@@ -1517,9 +1495,7 @@ describe("workflow runtime", () => {
       return await import(specifier) as never
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expect(unwrap(useWorkflow("welcome").start({}, { id: "source-run" }))).resolves.toMatchObject({
       id: "accepted-run",
@@ -1561,9 +1537,7 @@ describe("workflow runtime", () => {
       return await import(specifier) as never
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     const run = await unwrap(useWorkflow("welcome").start({}, { id: "existing-run" }))
 
@@ -1597,9 +1571,7 @@ describe("workflow runtime", () => {
       return await import(specifier) as never
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "run",
@@ -1625,9 +1597,7 @@ describe("workflow runtime", () => {
       return await import(specifier) as never
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
@@ -1657,9 +1627,7 @@ describe("workflow runtime", () => {
       return await import(specifier) as never
     })
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
@@ -1669,9 +1637,7 @@ describe("workflow runtime", () => {
 
   it("preserves OpenWorkflow configuration errors", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: "https://provider.example/workflow.db" } })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     const error = await unwrap(useWorkflow("welcome").start({})).catch(error => error)
 
@@ -1688,9 +1654,7 @@ describe("workflow runtime", () => {
       driver: "openworkflow",
       worker: { concurrency: 3 },
     })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
 
     const worker = await createOpenWorkflowWorker()
 
@@ -1702,7 +1666,7 @@ describe("workflow runtime", () => {
 
   it("runs 10 runs at once by default", async () => {
     setWorkflowRuntimeConfig({ postgres: { url: "postgres://localhost/vitehub" }, driver: "openworkflow" })
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { run: async () => ({ ok: true }) } }) })
+    registerWelcomeWorkflow()
 
     await createOpenWorkflowWorker()
 
@@ -1710,10 +1674,7 @@ describe("workflow runtime", () => {
   })
 
   it("registers OpenWorkflow handlers created in another JavaScript realm", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const handler = runInNewContext("(async () => ({ ok: true }))") as () => Promise<{ ok: boolean }>
     setWorkflowRuntimeRegistry({
       welcome: async () => ({ default: { run: handler } }),
@@ -1725,10 +1686,7 @@ describe("workflow runtime", () => {
   })
 
   it("closes a partially started OpenWorkflow worker and normalizes startup failures", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const cause = new Error("worker startup failed")
     const stop = vi.fn(async () => {})
     openWorkflowMock.newWorker.mockReturnValueOnce({
@@ -1746,10 +1704,7 @@ describe("workflow runtime", () => {
   })
 
   it("keeps startup and cleanup failures when an OpenWorkflow worker cannot start", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const startError = new Error("worker startup failed")
     const stopError = new Error("worker cleanup failed")
     openWorkflowMock.newWorker.mockReturnValueOnce({
@@ -1769,10 +1724,7 @@ describe("workflow runtime", () => {
   })
 
   it("does not start and cleans up an OpenWorkflow worker for a pre-aborted signal", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const controller = new AbortController()
     const reason = new DOMException("cancelled", "AbortError")
     controller.abort(reason)
@@ -1786,10 +1738,7 @@ describe("workflow runtime", () => {
   })
 
   it("preserves an arbitrary abort reason while an OpenWorkflow worker starts", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const controller = new AbortController()
     const reason = new Error("cancelled")
     const start = vi.fn(() => new Promise<void>(() => {}))
@@ -1805,10 +1754,7 @@ describe("workflow runtime", () => {
   })
 
   it("stops a partially started OpenWorkflow worker when startup is aborted", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const controller = new AbortController()
     const reason = new DOMException("cancelled", "AbortError")
     const start = vi.fn(() => new Promise<void>(() => {}))
@@ -1824,10 +1770,7 @@ describe("workflow runtime", () => {
   })
 
   it("stops an OpenWorkflow worker again when startup succeeds after abort cleanup", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const controller = new AbortController()
     const reason = new DOMException("cancelled", "AbortError")
     let finishStart: (() => void) | undefined
@@ -1846,10 +1789,7 @@ describe("workflow runtime", () => {
   })
 
   it("owns OpenWorkflow worker listeners until a cached public stop fails", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const controller = new AbortController()
     const addEventListener = vi.spyOn(controller.signal, "addEventListener")
     const removeEventListener = vi.spyOn(controller.signal, "removeEventListener")
@@ -1888,10 +1828,7 @@ describe("workflow runtime", () => {
   })
 
   it("reports abort-triggered OpenWorkflow worker stop failures after removing listeners", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const cause = new Error("stop failed")
     const stop = vi.fn(async () => { throw cause })
     openWorkflowMock.newWorker.mockReturnValueOnce({
@@ -1926,10 +1863,7 @@ describe("workflow runtime", () => {
   })
 
   it("reports process-triggered OpenWorkflow worker stop failures without returning a promise to the host", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const cause = new Error("stop failed")
     const stop = vi.fn(async () => { throw cause })
     openWorkflowMock.newWorker.mockReturnValueOnce({
@@ -1962,10 +1896,7 @@ describe("workflow runtime", () => {
   })
 
   it("registers only the registry definitions in OpenWorkflow workers", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     setWorkflowRuntimeRegistry({ discovered: async () => ({ default: { run: async () => "discovered" } }) })
     registerInlineWorkflowDefinition("inline-worker", { run: async () => ({ ok: true }) })
 
@@ -1975,10 +1906,7 @@ describe("workflow runtime", () => {
   })
 
   it("ignores OpenWorkflow definitions whose handler is inherited", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
+    setPostgresWorkflowConfig()
     const inherited = Object.create({ handler: async () => "inherited" })
     setWorkflowRuntimeRegistry({
       inherited: async () => inherited,
@@ -2195,21 +2123,13 @@ describe("workflow runtime", () => {
       status: Promise.resolve(runStatus),
       workflowName: Promise.resolve("durable-welcome"),
     }
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
+    setVercelRuntime({
       getRun: () => run,
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [{ attempt: 1, status: stepStatus, stepId: "step-unknown", stepName: "wait" }],
-      resumeHook: vi.fn(),
       start: vi.fn(async () => run),
-    }))
+    })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     await expect(unwrap(useWorkflow("welcome").get(run.runId))).resolves.toMatchObject({
       status: "unknown",
@@ -2224,21 +2144,14 @@ describe("workflow runtime", () => {
         throw new Error("missing run has no workflow name")
       },
     } as VercelRun
-    setVercelWorkflowRuntimeLoader(async () => ({
+    setVercelRuntime({
       getHookByToken: async () => {
         throw Object.assign(new Error("Hook not found"), { name: "HookNotFoundError" })
       },
       getRun: () => run,
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
-      listSteps: vi.fn(),
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }) as never)
+    })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({ default: { run: async () => "inline" } }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     await expect(unwrap(useWorkflow("welcome").get("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", name: "welcome", status: "unknown" })
     await expect(unwrap(useWorkflow("welcome").cancel("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", name: "welcome", status: "unknown" })
@@ -2258,11 +2171,7 @@ describe("workflow runtime", () => {
       ...overrides,
     }) as VercelRun
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     const invalidRuns: [Record<string, unknown>, string][] = [
       [{ exists: Promise.resolve("yes") }, "existence state"],
@@ -2273,15 +2182,10 @@ describe("workflow runtime", () => {
       [{ completedAt: Promise.resolve("today") }, "completion date"],
     ]
     for (const [overrides, field] of invalidRuns) {
-      setVercelWorkflowRuntimeLoader(async () => ({
-        getHookByToken: vi.fn(),
+      setVercelRuntime({
         getRun: () => createRun(overrides),
-        listEvents: async () => [],
-        listRuns: async () => ({ data: [], hasMore: false }),
         listSteps: async () => [],
-        resumeHook: vi.fn(),
-        start: vi.fn(),
-      }))
+      })
       await expectInvalidProviderResult(useWorkflow("welcome").get("wrun_wdk-malformed"), "get-run", field)
     }
 
@@ -2302,42 +2206,26 @@ describe("workflow runtime", () => {
       [[{ ...step, status: 42 }], "status"],
     ]
     for (const [steps, field] of invalidSteps) {
-      setVercelWorkflowRuntimeLoader(async () => ({
-        getHookByToken: vi.fn(),
+      setVercelRuntime({
         getRun: () => createRun(),
-        listEvents: async () => [],
-        listRuns: async () => ({ data: [], hasMore: false }),
         listSteps: async () => steps as never,
-        resumeHook: vi.fn(),
-        start: vi.fn(),
-      }))
+      })
       await expectInvalidProviderResult(useWorkflow("welcome").get("wrun_wdk-malformed"), "list-steps", field)
     }
 
     const stepCause = new Error("provider-secret:step-result")
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
+    setVercelRuntime({
       getRun: () => createRun(),
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [new Proxy({}, { get: () => { throw stepCause } })] as never,
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }))
+    })
     await expectProviderFailure(useWorkflow("welcome").get("wrun_wdk-malformed"), stepCause, {
       operation: "list-steps",
       driver: "vercel",
     })
 
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
-      getRun: vi.fn(),
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
-      listSteps: vi.fn(),
-      resumeHook: vi.fn(),
+    setVercelRuntime({
       start: async () => ({ runId: 42 }) as never,
-    }))
+    })
     await expectInvalidProviderResult(useWorkflow("welcome").start({}), "start", "run ID")
   })
 
@@ -2346,11 +2234,7 @@ describe("workflow runtime", () => {
       throw new Error("Cannot find package 'workflow'")
     })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     await expect(useWorkflow("welcome").get("missing-sdk")).rejects.toMatchObject({
       code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED",
@@ -2362,11 +2246,7 @@ describe("workflow runtime", () => {
     const custom = new ViteHubError("CUSTOM_RUNTIME_LOAD_FAILED", "Custom load failure.")
     const abort = new DOMException("cancelled", "AbortError")
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     setVercelWorkflowRuntimeLoader(async () => {
       throw custom
@@ -2392,22 +2272,12 @@ describe("workflow runtime", () => {
       workflowName: Promise.resolve("durable-welcome"),
     } satisfies VercelRun)
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
+    registerDurableWelcomeWorkflow()
 
     const getRunCause = Object.assign(new Error("provider-secret:get-run"), { status: 502 })
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
+    setVercelRuntime({
       getRun: () => { throw getRunCause },
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
-      listSteps: vi.fn(),
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }) as never)
+    })
     await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), getRunCause, {
       operation: "get-run",
       driver: "vercel",
@@ -2415,45 +2285,29 @@ describe("workflow runtime", () => {
     })
 
     const listCause = new Error("provider-secret:list-steps")
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
+    setVercelRuntime({
       getRun: () => createRun(),
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => { throw listCause },
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }))
+    })
     await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), listCause, {
       operation: "list-steps",
       driver: "vercel",
     })
 
     const startCause = new Error("provider-secret:start")
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
-      getRun: vi.fn(),
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
-      listSteps: vi.fn(),
-      resumeHook: vi.fn(),
+    setVercelRuntime({
       start: async () => { throw startCause },
-    }) as never)
+    })
     await expectProviderFailure(useWorkflow("welcome").start({}), startCause, {
       operation: "start",
       driver: "vercel",
     })
 
     const cancelCause = new Error("provider-secret:cancel")
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getHookByToken: vi.fn(),
+    setVercelRuntime({
       getRun: () => createRun(async () => { throw cancelCause }),
-      listEvents: async () => [],
-      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [],
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }))
+    })
     await expectProviderFailure(useWorkflow("welcome").cancel("wrun_private-run"), cancelCause, {
       operation: "cancel",
       driver: "vercel",
@@ -2462,22 +2316,17 @@ describe("workflow runtime", () => {
 
   it("narrows every Cloudflare provider operation at the public boundary", async () => {
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
-    const enterBinding = (binding: unknown) => enterWorkflowRuntimeEvent({
-      req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: binding } } } },
-    })
+    registerWelcomeWorkflow()
 
     const getCause = new Error("provider-secret:get")
-    enterBinding({ createBatch: vi.fn(), get: async () => { throw getCause } })
+    enterCloudflareBinding({ createBatch: vi.fn(), get: async () => { throw getCause } })
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), getCause, {
       operation: "get",
       driver: "cloudflare",
     })
 
     const statusCause = new Error("provider-secret:status")
-    enterBinding({
+    enterCloudflareBinding({
       createBatch: vi.fn(),
       get: async () => ({ id: "private-run", status: async () => { throw statusCause } }),
     })
@@ -2487,7 +2336,7 @@ describe("workflow runtime", () => {
     })
 
     const createCause = new Error("provider-secret:create")
-    enterBinding({ createBatch: async () => { throw createCause }, get: vi.fn() })
+    enterCloudflareBinding({ createBatch: async () => { throw createCause }, get: vi.fn() })
     await expectProviderFailure(useWorkflow("welcome").start({}), createCause, {
       acknowledgement: "unknown",
       operation: "create",
@@ -2498,15 +2347,8 @@ describe("workflow runtime", () => {
   it("rejects malformed Cloudflare workflow acknowledgements", async () => {
     const createBatch = vi.fn(async () => [{}])
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
-    enterWorkflowRuntimeEvent({
-      req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: {
-        createBatch,
-        get: vi.fn(),
-      } } } } },
-    })
+    registerWelcomeWorkflow()
+    enterCloudflareBinding({ createBatch, get: vi.fn() })
 
     const [error] = await useWorkflow("welcome").start({}, { id: "welcome-1" })
 
@@ -2520,15 +2362,8 @@ describe("workflow runtime", () => {
   it("rejects Cloudflare workflow acknowledgements for a different run", async () => {
     const createBatch = vi.fn(async () => [{ id: "other-run" }])
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
-    enterWorkflowRuntimeEvent({
-      req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: {
-        createBatch,
-        get: vi.fn(),
-      } } } } },
-    })
+    registerWelcomeWorkflow()
+    enterCloudflareBinding({ createBatch, get: vi.fn() })
 
     const [error] = await useWorkflow("welcome").start({}, { id: "welcome-1" })
 
@@ -2547,12 +2382,10 @@ describe("workflow runtime", () => {
       status: "complete",
     })
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { run: async () => ({ ok: true }) } }) })
-    enterWorkflowRuntimeEvent({
-      req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: {
-        createBatch: vi.fn(),
-        get: async () => ({ id: "run", status: async () => metadata }),
-      } } } } },
+    registerWelcomeWorkflow()
+    enterCloudflareBinding({
+      createBatch: vi.fn(),
+      get: async () => ({ id: "run", status: async () => metadata }),
     })
 
     const run = await unwrap(useWorkflow("welcome").get("run"))
@@ -2652,14 +2485,10 @@ describe("workflow runtime", () => {
   it("keeps an acknowledged Cloudflare start queued when status inspection is unavailable", async () => {
     const status = vi.fn(async () => { throw new Error("status unavailable") })
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
-    enterWorkflowRuntimeEvent({
-      req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: {
-        createBatch: async () => [{ id: "accepted-run", status }],
-        get: vi.fn(),
-      } } } } },
+    registerWelcomeWorkflow()
+    enterCloudflareBinding({
+      createBatch: async () => [{ id: "accepted-run", status }],
+      get: vi.fn(),
     })
 
     await expect(unwrap(useWorkflow("welcome").start({}, { id: "accepted-run" }))).resolves.toMatchObject({
@@ -2697,9 +2526,7 @@ describe("workflow runtime", () => {
   it("validates Cloudflare workflow names before binding dispatch", async () => {
     const createBatch = vi.fn()
     setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({
       req: {
         runtime: {
@@ -2752,9 +2579,7 @@ describe("workflow runtime", () => {
   it("uses waitUntil for deferred workflow dispatch", async () => {
     const waitUntil = vi.fn()
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({ waitUntil })
 
     expect(useWorkflow("welcome").defer({}, { id: "deferred-1" })).toBeUndefined()
@@ -2773,18 +2598,14 @@ describe("workflow runtime", () => {
     setWorkflowRuntimeRegistry({})
     enterWorkflowRuntimeEvent({ waitUntil })
 
-    try {
-      useWorkflow("missing").defer({})
-      useWorkflow("missing").defer()
-      await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
+    onTestFinished(() => log.mockRestore())
+    useWorkflow("missing").defer({})
+    useWorkflow("missing").defer()
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
 
-      expect(waitUntil).toHaveBeenCalledTimes(2)
-      expect(log).toHaveBeenCalledTimes(2)
-      expect(log).toHaveBeenCalledWith("[vitehub] Deferred Workflow start failed for \"missing\"", expect.objectContaining({ code: "WORKFLOW_DEFINITION_NOT_FOUND" }))
-    }
-    finally {
-      log.mockRestore()
-    }
+    expect(waitUntil).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledWith("[vitehub] Deferred Workflow start failed for \"missing\"", expect.objectContaining({ code: "WORKFLOW_DEFINITION_NOT_FOUND" }))
   })
 
   it("uses request waitUntil for deferred Cloudflare workflow dispatch", async () => {
@@ -2795,9 +2616,7 @@ describe("workflow runtime", () => {
     const waitUntil = vi.fn()
 
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({
       req: {
         runtime: {
@@ -2828,9 +2647,7 @@ describe("workflow runtime", () => {
       .mockResolvedValueOnce([])
     const get = vi.fn(async () => instance)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({
       req: {
         runtime: {
@@ -2856,9 +2673,7 @@ describe("workflow runtime", () => {
       .mockRejectedValueOnce(lostAcknowledgement)
       .mockRejectedValueOnce(retryFailure)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({
       req: { runtime: { cloudflare: { env: {
         [getCloudflareWorkflowBindingName("welcome")]: { createBatch, get: vi.fn() },
@@ -2880,9 +2695,7 @@ describe("workflow runtime", () => {
   ] as const)("reports a Cloudflare create that fails with \"$message\" as $acknowledgement", async ({ acknowledgement, message }) => {
     const cause = new Error(message)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    setWorkflowRuntimeRegistry({
-      welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
-    })
+    registerWelcomeWorkflow()
     enterWorkflowRuntimeEvent({
       req: { runtime: { cloudflare: { env: {
         [getCloudflareWorkflowBindingName("welcome")]: { createBatch: async () => { throw cause }, get: vi.fn() },

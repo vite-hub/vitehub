@@ -18,6 +18,7 @@ const githubSource = github
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
+import { contentOf, docsDefinition, keyedSource, keysOf } from "./support/sources.ts"
 
 const tempDirs: string[] = []
 
@@ -25,6 +26,26 @@ async function createRoot() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-lazy-sources-"))
   tempDirs.push(root)
   return root
+}
+
+type SourceView = ReturnType<typeof createWorkspaceSourceView>
+
+async function expectFileDelta(view: SourceView, status: "added" | "unchanged" | "updated") {
+  await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
+    sources: [{
+      counts: { added: 0, removed: 0, unchanged: 0, updated: 0, [status]: 1 },
+      paths: [{ path: "docs/a.md", status }],
+    }],
+  })
+}
+
+function registerMemoryWorkspace(name: string, sources: Parameters<typeof defineWorkspace>[0]["sources"]) {
+  registerWorkspace(name, defineWorkspace({ store: { driver: "memory" }, sources }))
+}
+
+function memoryView(definition: Parameters<typeof createWorkspaceSourceView>[0], options?: Parameters<typeof createWorkspaceSourceView>[2]) {
+  const store = createMemoryWorkspaceStore()
+  return { store, view: createWorkspaceSourceView(definition, store, options) }
 }
 
 afterEach(async () => {
@@ -38,17 +59,12 @@ describe("lazy sources", () => {
   it("refreshes nested startup files before the first directory listing", async () => {
     const store = createMemoryWorkspaceStore()
     let keys = ["stale.md"]
-    const definition = {
-      name: "nested-startup-list",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          sync: { stale: "remove" },
-          async getKeys() { return keys },
-          async getItem(key) { return { key, content: key } },
-        }),
-      },
-    }
+    const definition = docsDefinition("nested-startup-list", custom({
+      materialize: "startup",
+      sync: { stale: "remove" },
+      async getKeys() { return keys },
+      async getItem(key) { return { key, content: key } },
+    }))
     await createWorkspaceSourceView(definition, store).materializeSources()
     keys = ["current.md"]
     const view = createWorkspaceSourceView({ ...definition }, store)
@@ -135,7 +151,10 @@ describe("lazy sources", () => {
       probeKeys: ["guides/start.md"],
     })).toMatchObject({ probeKeys: ["guides/start.md"] })
 
-    const view = createWorkspaceSourceView({ name: "custom-files", sources: { docs: source } }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition("custom-files", source),
+      createMemoryWorkspaceStore(),
+    )
     await expect(view.materializeSources({
       path: "docs/guides/start.md",
       sources: ["docs"],
@@ -164,26 +183,14 @@ describe("lazy sources", () => {
   })
 
   it("exposes source-backed behavior through the source view seam", async () => {
-    const definition = {
-      name: "source-view",
-      sources: {
-        docs: custom({
-          materialize: "lazy" as const,
-          async getKeys() {
-            return ["foo.md"]
-          },
-          async getItem(key: string) {
-            return { key, path: key, content: "# Source view\n" }
-          },
-        }),
-      },
-    }
+    const definition = docsDefinition(
+      "source-view",
+      keyedSource(["foo.md"], "# Source view\n", { materialize: "lazy" }),
+    )
     const view = createWorkspaceSourceView(definition, createMemoryWorkspaceStore())
 
     await expect(view.list("", { exclude: ["docs"], recursive: true })).resolves.toEqual([])
-    await expect(view.list("docs")).resolves.toEqual([
-      expect.objectContaining({ path: "docs/foo.md", type: "file" }),
-    ])
+    await expect(view.list("docs")).resolves.toEqual([expect.objectContaining({ path: "docs/foo.md", type: "file" })])
     await expect(view.stat("docs/foo.md")).resolves.toMatchObject({ path: "docs/foo.md", type: "file" })
     await expect(view.readFile("docs/foo.md")).resolves.toBe("# Source view\n")
     await expect(view.writeFile("docs/foo.md", "nope")).rejects.toThrow("read-only")
@@ -305,12 +312,7 @@ describe("lazy sources", () => {
             getKeys: getLazyKeys,
             async getItem(key) { return { key, content: "lazy" } },
           }),
-          instructions: custom({
-            mount: "",
-            materialize: "startup" as const,
-            async getKeys() { return ["AGENTS.md"] },
-            async getItem(key) { return { key, content: "startup" } },
-          }),
+          instructions: keyedSource(["AGENTS.md"], "startup", { mount: "", materialize: "startup" }),
         },
       }
       if (reuseStartupSnapshots) {
@@ -378,12 +380,7 @@ describe("lazy sources", () => {
           getKeys: getLazyKeys,
           async getItem(key) { return { key, content: "lazy" } },
         }),
-        instructions: custom({
-          mount: "",
-          materialize: "startup" as const,
-          async getKeys() { return ["AGENTS.md"] },
-          async getItem(key) { return { key, content: "startup" } },
-        }),
+        instructions: keyedSource(["AGENTS.md"], "startup", { mount: "", materialize: "startup" }),
       },
     }
     const view = createWorkspaceSourceView(definition, store)
@@ -448,19 +445,14 @@ describe("lazy sources", () => {
   it.each(["prepare", "mkdir", "list"].flatMap(stage => [false, true].map(local => ({ stage, local }))))("claims a failed startup mount only after creation at $stage with local=$local", async ({ stage, local }) => {
     const root = await createRoot()
     const store = local ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
-    const definition = {
-      name: "failed-startup-mount",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          async prepare() {
-            if (stage === "prepare") throw new Error("prepare failed")
-          },
-          async getKeys() { throw new Error("list failed") },
-          async getItem(key) { return { key, content: key } },
-        }),
+    const definition = docsDefinition("failed-startup-mount", custom({
+      materialize: "startup",
+      async prepare() {
+        if (stage === "prepare") throw new Error("prepare failed")
       },
-    }
+      async getKeys() { throw new Error("list failed") },
+      async getItem(key) { return { key, content: key } },
+    }))
     if (stage === "mkdir") vi.spyOn(store, "mkdir").mockRejectedValueOnce(new Error("mkdir failed"))
     await expect(createWorkspaceSourceView(definition, store).materializeSources()).resolves.toMatchObject({
       sources: [{ status: "error", error: `${stage} failed` }],
@@ -480,19 +472,14 @@ describe("lazy sources", () => {
     const root = await createRoot()
     const store = local ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
     const abort = new AbortController()
-    const definition = {
-      name: "unwritten-startup-directory",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          async getKeys() { return ["child/file.md"] },
-          async getItem(key) { return { key, content: key } },
-          ...(local && stage === "abort" ? {
-            async getItems() { return [{ key: "child/file.md", content: "child/file.md" }] },
-          } : {}),
-        }),
-      },
-    }
+    const definition = docsDefinition("unwritten-startup-directory", custom({
+      materialize: "startup",
+      async getKeys() { return ["child/file.md"] },
+      async getItem(key) { return { key, content: key } },
+      ...(local && stage === "abort" ? {
+        async getItems() { return [{ key: "child/file.md", content: "child/file.md" }] },
+      } : {}),
+    }))
     if (stage === "abort") {
       const stat = store.stat.bind(store)
       vi.spyOn(store, "stat").mockImplementation(async (path) => {
@@ -566,19 +553,14 @@ describe("lazy sources", () => {
     const store = restart ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
     const path = (name: string) => mount ? `${mount}/${name}` : name
     await store.mkdir(path("kept"), { recursive: true })
-    const initial = {
-      name: "preexisting-startup-directories",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          mount,
-          files: [
-            { path: "kept/file.md", content: "generated" },
-            { path: "created/file.md", content: "generated" },
-          ],
-        }),
-      },
-    }
+    const initial = docsDefinition("preexisting-startup-directories", custom({
+      materialize: "startup",
+      mount,
+      files: [
+        { path: "kept/file.md", content: "generated" },
+        { path: "created/file.md", content: "generated" },
+      ],
+    }))
     await createWorkspaceSourceView(initial, store).materializeSources()
     await createWorkspaceSourceView(initial, store).materializeSources()
     await createWorkspaceSourceView({ name: initial.name, sources: {} }, restart ? createLocalWorkspaceStore(root) : store).materializeSources()
@@ -683,12 +665,7 @@ describe("lazy sources", () => {
 
   it.each([true, false])("restores shared empty startup mounts after removing their owner with snapshot reuse %s", async (reuseStartupSnapshots) => {
     const store = createMemoryWorkspaceStore()
-    const source = () => custom({
-      materialize: "startup",
-      mount: "docs/generated",
-      async getKeys() { return [] },
-      async getItem(key) { return { key, content: "" } },
-    })
+    const source = () => keyedSource([], "", { materialize: "startup", mount: "docs/generated" })
     const retained = source()
     const initial = { name: "shared-empty-startup-mount", sources: { removed: source(), retained } }
     await createWorkspaceSourceView(initial, store).materializeSources()
@@ -785,12 +762,7 @@ describe("lazy sources", () => {
       name: "overlapping-startup-sources",
       sources: {
         retained,
-        removed: custom({
-          materialize: "startup",
-          mount: "",
-          async getKeys() { return ["shared.md"] },
-          async getItem(key) { return { key, content: "removed" } },
-        }),
+        removed: keyedSource(["shared.md"], "removed", { materialize: "startup", mount: "" }),
       },
     }
     await createWorkspaceSourceView(initial, store).materializeSources()
@@ -975,25 +947,19 @@ describe("lazy sources", () => {
     const reachedFailure = new Promise<void>((resolve) => { markFailure = resolve })
     const failureReleased = new Promise<void>((resolve) => { releaseFailure = resolve })
     const getKeys = vi.fn(async () => ["a.md", "b.md"])
-    const definition = {
-      name: "startup-inspection-failed-refresh",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          getKeys,
-          async getItem(key: string) {
-            if (version === 2 && key === "b.md") {
-              markFailure()
-              await failureReleased
-              throw new Error("refresh failed")
-            }
-            return { key, content: `version ${version}\n` }
-          },
-        }),
+    const definition = docsDefinition("startup-inspection-failed-refresh", custom({
+      materialize: "startup",
+      getKeys,
+      async getItem(key: string) {
+        if (version === 2 && key === "b.md") {
+          markFailure()
+          await failureReleased
+          throw new Error("refresh failed")
+        }
+        return { key, content: `version ${version}\n` }
       },
-    }
-    const store = createMemoryWorkspaceStore()
-    const runtime = createWorkspaceSourceView(definition, store)
+    }))
+    const { store, view: runtime } = memoryView(definition)
     await runtime.materializeSources()
     await invalidateWorkspaceSourceMaterialization(definition, store, ["docs"])
     const inspections = Array.from({ length: count }, () => createWorkspaceSourceView(definition, store, { reuseStartupSnapshots: true }))
@@ -1017,24 +983,8 @@ describe("lazy sources", () => {
 
   it("normalizes keyed source mounts and cache defaults", () => {
     const resolved = normalizeWorkspaceSources({
-      docs: custom({
-        materialize: "lazy",
-        cache: { maxAge: 3600 },
-        async getKeys() {
-          return []
-        },
-        async getItem(key) {
-          return { key, path: key, content: "" }
-        },
-      }),
-      skills: custom({
-        async getKeys() {
-          return []
-        },
-        async getItem(key) {
-          return { key, path: key, content: "" }
-        },
-      }),
+      docs: keyedSource([], "", { materialize: "lazy", cache: { maxAge: 3600 } }),
+      skills: keyedSource([], ""),
     })
 
     expect(resolved).toEqual([
@@ -1070,12 +1020,8 @@ describe("lazy sources", () => {
         skills: custom({
           materialize: "build",
           mount: "skills",
-          async getKeys() {
-            return ["SKILL.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Skills\n", mediaType: "text/markdown" }
-          },
+          getKeys: keysOf("SKILL.md"),
+          async getItem(key) { return { key, path: key, content: "# Skills\n", mediaType: "text/markdown" } },
         }),
       },
     }, createMemoryWorkspaceStore())
@@ -1165,27 +1111,20 @@ describe("lazy sources", () => {
 
   it("keeps lazy source roots virtual until first access then materializes the whole source", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
-    registerWorkspace("lazy-docs", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["foo.md", "nested/bar.md"]
-          },
-          getItem,
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-docs", {
+      docs: custom({
+        materialize: "lazy",
+        getKeys: keysOf("foo.md", "nested/bar.md"),
+        getItem,
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-docs")
 
     await expect(workspace.diff()).resolves.toMatchObject({ entries: [] })
     expect(getItem).not.toHaveBeenCalled()
 
-    await expect(workspace.list("")).resolves.toEqual([
-      expect.objectContaining({ path: "docs", type: "directory" }),
-    ])
+    await expect(workspace.list("")).resolves.toEqual([expect.objectContaining({ path: "docs", type: "directory" })])
 
     await expect(workspace.glob("docs/**/*.md")).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "docs/foo.md", type: "file" }),
@@ -1222,21 +1161,14 @@ describe("lazy sources", () => {
       order.push(`write:${args[0]}`)
       return await writeFile(...args)
     }
-    const view = createWorkspaceSourceView({
-      name: "lazy-streaming",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md", "b.md"]
-          },
-          async getItem(key) {
-            order.push(`get:${key}`)
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("lazy-streaming", custom({
+      materialize: "lazy",
+      getKeys: keysOf("a.md", "b.md"),
+      async getItem(key) {
+        order.push(`get:${key}`)
+        return { key, path: key, content: `# ${key}\n` }
       },
-    }, store)
+    })), store)
 
     await view.materializeSources({ sources: ["docs"] })
 
@@ -1250,25 +1182,13 @@ describe("lazy sources", () => {
 
   it("reports source progress while materializing", async () => {
     const progress: unknown[] = []
-    const view = createWorkspaceSourceView({
-      name: "lazy-progress",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition("lazy-progress", keyedSource(["a.md"], "# A\n", { materialize: "lazy" })),
+      createMemoryWorkspaceStore(),
+    )
 
     await view.materializeSources({
-      onProgress(event) {
-        progress.push(event)
-      },
+      onProgress(event) { progress.push(event) },
       path: "docs",
       sources: ["docs"],
     })
@@ -1303,26 +1223,19 @@ describe("lazy sources", () => {
   it("resolves one immutable source revision for a materialization", async () => {
     const resolveRevision = vi.fn(async () => ({ id: "commit-123", immutable: true, ref: "main" }))
     const observedRevisions: unknown[] = []
-    const view = createWorkspaceSourceView({
-      name: "revision-pinned",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          resolveRevision,
-          async prepare(context) {
-            observedRevisions.push(context.revision)
-          },
-          async getKeys(context) {
-            observedRevisions.push(context.revision)
-            return ["a.md"]
-          },
-          async getItem(key, context) {
-            observedRevisions.push(context.revision)
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("revision-pinned", custom({
+      materialize: "lazy",
+      resolveRevision,
+      async prepare(context) { observedRevisions.push(context.revision) },
+      async getKeys(context) {
+        observedRevisions.push(context.revision)
+        return ["a.md"]
       },
-    }, createMemoryWorkspaceStore())
+      async getItem(key, context) {
+        observedRevisions.push(context.revision)
+        return { key, path: key, content: "# A\n" }
+      },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [{
@@ -1340,23 +1253,12 @@ describe("lazy sources", () => {
   })
 
   it("reports the pinned revision when materialization fails", async () => {
-    const view = createWorkspaceSourceView({
-      name: "failed-revision",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async resolveRevision() {
-            return { id: "commit-broken", immutable: true, ref: "main" }
-          },
-          async getKeys() {
-            return ["broken.md"]
-          },
-          async getItem() {
-            throw new Error("origin failed")
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("failed-revision", custom({
+      materialize: "lazy",
+      async resolveRevision() { return { id: "commit-broken", immutable: true, ref: "main" } },
+      getKeys: keysOf("broken.md"),
+      async getItem() { throw new Error("origin failed") },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [{
@@ -1376,17 +1278,12 @@ describe("lazy sources", () => {
     const getItems = vi.fn(async () => {
       throw new Error("full source expansion should not run")
     })
-    const view = createWorkspaceSourceView({
-      name: "lazy-direct-file",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          getKeys,
-          getItem,
-          getItems,
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-direct-file", custom({
+      materialize: "lazy",
+      getKeys,
+      getItem,
+      getItems,
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ path: "docs/a.md", sources: ["docs"] })).resolves.toMatchObject({
       files: 1,
@@ -1408,18 +1305,13 @@ describe("lazy sources", () => {
     const getMeta = vi.fn(async () => {
       throw new Error("bulk items already own their metadata")
     })
-    const view = createWorkspaceSourceView({
-      name: "bulk-item-metadata",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          getItem: async key => ({ content: "# Ready\n", key }),
-          getItems: async () => [{ content: "# Ready\n", key: "ready.md", metadata: { revision: "bulk" } }],
-          getKeys: async () => ["ready.md"],
-          getMeta,
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("bulk-item-metadata", custom({
+      materialize: "lazy",
+      getItem: async key => ({ content: "# Ready\n", key }),
+      getItems: async () => [{ content: "# Ready\n", key: "ready.md", metadata: { revision: "bulk" } }],
+      getKeys: async () => ["ready.md"],
+      getMeta,
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ source: "docs", status: "ready" })],
@@ -1430,18 +1322,13 @@ describe("lazy sources", () => {
 
   it("falls back to source metadata when a bulk item omits it", async () => {
     const getMeta = vi.fn(async () => ({ digest: "fallback" }))
-    const view = createWorkspaceSourceView({
-      name: "bulk-item-metadata-fallback",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          getItem: async key => ({ content: "# Ready\n", key }),
-          getItems: async () => [{ content: "# Ready\n", key: "ready.md" }],
-          getKeys: async () => ["ready.md"],
-          getMeta,
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("bulk-item-metadata-fallback", custom({
+      materialize: "lazy",
+      getItem: async key => ({ content: "# Ready\n", key }),
+      getItems: async () => [{ content: "# Ready\n", key: "ready.md" }],
+      getKeys: async () => ["ready.md"],
+      getMeta,
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ source: "docs", status: "ready" })],
@@ -1513,23 +1400,17 @@ describe("lazy sources", () => {
 
   it("materializes only requested lazy source paths", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
+    const { store, view } = memoryView({
       name: "lazy-scoped-materialization",
       sources: {
         ingestion: custom({
           materialize: "lazy",
           mount: "ingestion",
-          async getKeys() {
-            return [
-              "acme/models/orders.sql",
-              "globex/models/orders.sql",
-            ]
-          },
+          getKeys: keysOf("acme/models/orders.sql", "globex/models/orders.sql"),
           getItem,
         }),
       },
-    }, store)
+    })
 
     await view.materializeSources({ path: "ingestion/acme", sources: ["ingestion"] })
 
@@ -1571,21 +1452,10 @@ describe("lazy sources", () => {
   })
 
   it("rejects keyed lazy source items that escape the source mount", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "lazy-unsafe-keyed-path",
-      sources: {
-        docs: custom({
-          mount: { path: "docs", materialize: "lazy" },
-          async getKeys() {
-            return ["../outside.md"]
-          },
-          async getItem(key) {
-            return { key, content: "# Outside\n" }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "lazy-unsafe-keyed-path",
+      keyedSource(["../outside.md"], "# Outside\n", { mount: { path: "docs", materialize: "lazy" } }),
+    ))
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({
@@ -1597,8 +1467,7 @@ describe("lazy sources", () => {
   })
 
   it("rejects lazy source item paths that write reserved workspace roots", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
+    const { store, view } = memoryView({
       name: "lazy-unsafe-item-path",
       sources: {
         root: custom({
@@ -1610,15 +1479,11 @@ describe("lazy sources", () => {
               content: "{}",
             }]
           },
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            return { key, content: "" }
-          },
+          getKeys: keysOf(),
+          getItem: contentOf(""),
         }),
       },
-    }, store)
+    })
 
     await expect(view.materializeSources({ sources: ["root"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({
@@ -1634,30 +1499,23 @@ describe("lazy sources", () => {
     const store = createLocalWorkspaceStore(root)
     const writeFile = vi.spyOn(store, "writeFile")
     const writeFileStream = vi.spyOn(store, "writeFileStream")
-    const view = createWorkspaceSourceView({
-      name: "lazy-stream-content",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["asset.bin"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              contentStream: new ReadableStream({
-                start(controller) {
-                  controller.enqueue(new Uint8Array([0, 1, 2]))
-                  controller.enqueue(new Uint8Array([3, 4]))
-                  controller.close()
-                },
-              }),
-              mediaType: "application/octet-stream",
-            }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("lazy-stream-content", custom({
+      materialize: "lazy",
+      getKeys: keysOf("asset.bin"),
+      async getItem(key) {
+        return {
+          key,
+          contentStream: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([0, 1, 2]))
+              controller.enqueue(new Uint8Array([3, 4]))
+              controller.close()
+            },
+          }),
+          mediaType: "application/octet-stream",
+        }
       },
-    }, store)
+    })), store)
 
     await view.materializeSources({ sources: ["docs"] })
 
@@ -1669,21 +1527,12 @@ describe("lazy sources", () => {
   it("reuses keyed source items with unchanged upstream metadata", async () => {
     let ref = "one"
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${ref}\n` }))
-    const view = createWorkspaceSourceView({
-      name: "lazy-keyed-reuse",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          getItem,
-          async getMeta(_key) {
-            return { ref }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-keyed-reuse", custom({
+      materialize: "lazy",
+      getKeys: keysOf("a.md"),
+      getItem,
+      async getMeta(_key) { return { ref } },
+    })), createMemoryWorkspaceStore())
 
     await view.materializeSources({ sources: ["docs"] })
     await view.materializeSources({ sources: ["docs"] })
@@ -1704,21 +1553,12 @@ describe("lazy sources", () => {
       if (key === "b.md" && failSecond) throw new Error("temporary source failure")
       return { key, path: key, content: `# ${key}\n` }
     })
-    const view = createWorkspaceSourceView({
-      name: "lazy-keyed-resume",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md", "b.md"]
-          },
-          getItem,
-          async getMeta(key) {
-            return { ref: key }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-keyed-resume", custom({
+      materialize: "lazy",
+      getKeys: keysOf("a.md", "b.md"),
+      getItem,
+      async getMeta(key) { return { ref: key } },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ status: "error" })],
@@ -1736,21 +1576,15 @@ describe("lazy sources", () => {
   it("preserves complete aggregate totals after a partial refresh failure", async () => {
     let revision = "one"
     let failSecond = false
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "lazy-keyed-failed-aggregates",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() { return ["a.md", "b.md"] },
-          async getItem(key) {
-            if (key === "b.md" && failSecond) throw new Error("temporary source failure")
-            return { key, path: key, content: key === "a.md" ? revision : "b" }
-          },
-        }),
+    const { store, view } = memoryView(docsDefinition("lazy-keyed-failed-aggregates", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() { return ["a.md", "b.md"] },
+      async getItem(key) {
+        if (key === "b.md" && failSecond) throw new Error("temporary source failure")
+        return { key, path: key, content: key === "a.md" ? revision : "b" }
       },
-    }, store)
+    })))
 
     await view.materializeSources({ sources: ["docs"] })
     revision = "three"
@@ -1776,21 +1610,12 @@ describe("lazy sources", () => {
       }
       return { key, path: key, content: `# ${key}\n` }
     })
-    const view = createWorkspaceSourceView({
-      name: "lazy-keyed-cancel",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md", "b.md"]
-          },
-          getItem,
-          async getMeta(key) {
-            return { ref: key }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-keyed-cancel", custom({
+      materialize: "lazy",
+      getKeys: keysOf("a.md", "b.md"),
+      getItem,
+      async getMeta(key) { return { ref: key } },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ signal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
@@ -1803,28 +1628,18 @@ describe("lazy sources", () => {
   it("keeps a complete source ready when scoped materialization is canceled", async () => {
     const abort = new AbortController()
     let cancel = false
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "lazy-scoped-cancel",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md", "b.md"]
-          },
-          async getItem(key) {
-            if (key === "b.md" && cancel) {
-              abort.abort(new DOMException("Canceled", "AbortError"))
-              abort.signal.throwIfAborted()
-            }
-            return { key, path: key, content: `# ${key}\n` }
-          },
-          async getMeta(key) {
-            return { ref: key }
-          },
-        }),
+    const { store, view } = memoryView(docsDefinition("lazy-scoped-cancel", custom({
+      materialize: "lazy",
+      getKeys: keysOf("a.md", "b.md"),
+      async getItem(key) {
+        if (key === "b.md" && cancel) {
+          abort.abort(new DOMException("Canceled", "AbortError"))
+          abort.signal.throwIfAborted()
+        }
+        return { key, path: key, content: `# ${key}\n` }
       },
-    }, store)
+      async getMeta(key) { return { ref: key } },
+    })))
 
     await view.materializeSources({ sources: ["docs"] })
     cancel = true
@@ -1853,23 +1668,13 @@ describe("lazy sources", () => {
       await blocked
       return [{ key: "a.md", content: "# A\n" }]
     })
-    const definition = {
-      name: "lazy-queued-cancel",
-      sources: {
-        docs: custom({
-          materialize: "lazy" as const,
-          getItems,
-          async getItem(key) {
-            return { key, content: "# A\n" }
-          },
-          async getKeys() {
-            return ["a.md"]
-          },
-        }),
-      },
-    }
-    const store = createMemoryWorkspaceStore()
-    const first = createWorkspaceSourceView(definition, store)
+    const definition = docsDefinition("lazy-queued-cancel", custom({
+      materialize: "lazy" as const,
+      getItems,
+      getItem: contentOf("# A\n"),
+      getKeys: keysOf("a.md"),
+    }))
+    const { store, view: first } = memoryView(definition)
     const second = createWorkspaceSourceView(definition, store)
     const active = first.materializeSources({ sources: ["docs"] })
     await materializing
@@ -1900,19 +1705,13 @@ describe("lazy sources", () => {
       await blocked
       return [{ key: "a.md", content: "# A\n" }]
     })
-    const definition = {
-      name: "startup-mount-wide-coordination",
-      sources: {
-        docs: custom({
-          materialize: "startup" as const,
-          getItems,
-          async getItem(key: string) { return { key, content: "# A\n" } },
-          async getKeys() { return ["a.md"] },
-        }),
-      },
-    }
-    const store = createMemoryWorkspaceStore()
-    const first = createWorkspaceSourceView(definition, store)
+    const definition = docsDefinition("startup-mount-wide-coordination", custom({
+      materialize: "startup" as const,
+      getItems,
+      async getItem(key: string) { return { key, content: "# A\n" } },
+      async getKeys() { return ["a.md"] },
+    }))
+    const { store, view: first } = memoryView(definition)
     const second = createWorkspaceSourceView(definition, store)
     const active = first.materializeSources({ path: "docs" })
     await materializing
@@ -1956,15 +1755,12 @@ describe("lazy sources", () => {
         }),
         docs: custom({
           materialize: "lazy" as const,
-          async getKeys() {
-            return ["guide.md"]
-          },
+          getKeys: keysOf("guide.md"),
           getItem: docsItem,
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const first = createWorkspaceSourceView(definition, store)
+    const { store, view: first } = memoryView(definition)
     const second = createWorkspaceSourceView(definition, store)
     const assets = first.materializeSources({ path: "assets/logo.svg" })
     await assetsMaterializing
@@ -1993,16 +1789,11 @@ describe("lazy sources", () => {
       active--
       return { key, content: key }
     })
-    const definition = {
-      name: "build-path-coordination",
-      sources: {
-        docs: custom({
-          materialize: "build" as const,
-          async getKeys() { return ["a.md", "b.md"] },
-          getItem,
-        }),
-      },
-    }
+    const definition = docsDefinition("build-path-coordination", custom({
+      materialize: "build" as const,
+      async getKeys() { return ["a.md", "b.md"] },
+      getItem,
+    }))
     const store = createMemoryWorkspaceStore()
     const first = createWorkspaceSourceView(definition, store).materializeSources({ path: "docs/a.md" })
     await started
@@ -2024,42 +1815,24 @@ describe("lazy sources", () => {
     const firstStarted = new Promise<void>((resolve) => {
       started = resolve
     })
-    const store = createMemoryWorkspaceStore()
-    const first = createWorkspaceSourceView({
-      name: "first-shared-store",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getItem(key) {
-            return { key, content: "# First\n" }
-          },
-          async getItems() {
-            started()
-            await blocked
-            return [{ key: "first.md", content: "# First\n" }]
-          },
-          async getKeys() {
-            return ["first.md"]
-          },
-        }),
+    const { store, view: first } = memoryView(docsDefinition("first-shared-store", custom({
+      materialize: "lazy",
+      getItem: contentOf("# First\n"),
+      async getItems() {
+        started()
+        await blocked
+        return [{ key: "first.md", content: "# First\n" }]
       },
-    }, store)
+      getKeys: keysOf("first.md"),
+    })))
     const secondItems = vi.fn(async () => [{ key: "second.md", content: "# Second\n" }])
-    const second = createWorkspaceSourceView({
-      name: "second-shared-store",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getItem(key) {
-            return { key, content: "# Second\n" }
-          },
-          getItems: secondItems,
-          async getKeys() {
-            return ["second.md"]
-          },
-        }),
-      },
-    }, store)
+    const second = createWorkspaceSourceView(
+      docsDefinition(
+        "second-shared-store",
+        keyedSource(["second.md"], "# Second\n", { materialize: "lazy", getItems: secondItems }),
+      ),
+      store,
+    )
 
     const firstMaterialization = first.materializeSources({ sources: ["docs"] })
     await firstStarted
@@ -2087,18 +1860,11 @@ describe("lazy sources", () => {
       }
       return { key, content: `# ${key}\n` }
     })
-    const view = createWorkspaceSourceView({
-      name: "lazy-scoped-join",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          getItem,
-          async getKeys() {
-            return ["a.md", "b.md"]
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-scoped-join", custom({
+      materialize: "lazy",
+      getItem,
+      getKeys: keysOf("a.md", "b.md"),
+    })), createMemoryWorkspaceStore())
 
     const scoped = view.materializeSources({ path: "docs/a.md", sources: ["docs"] })
     await materializing
@@ -2120,20 +1886,11 @@ describe("lazy sources", () => {
       }
       await setMeta(key, value)
     }
-    const view = createWorkspaceSourceView({
-      name: "source-metadata-boundaries",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return Array.from({ length: 100 }, (_, index) => `${index}.md`)
-          },
-          async getItem(key) {
-            return { content: `# ${key}\n`, key, path: key }
-          },
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(docsDefinition("source-metadata-boundaries", custom({
+      materialize: "lazy",
+      async getKeys() { return Array.from({ length: 100 }, (_, index) => `${index}.md`) },
+      async getItem(key) { return { content: `# ${key}\n`, key, path: key } },
+    })), store)
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       files: 100,
@@ -2166,12 +1923,8 @@ describe("lazy sources", () => {
         root: custom({
           materialize: "lazy",
           mount: "",
-          async getKeys() {
-            return keys
-          },
-          async getItem(key) {
-            return { key, path: key, content: key }
-          },
+          async getKeys() { return keys },
+          async getItem(key) { return { key, path: key, content: key } },
         }),
       },
     }, store)
@@ -2190,19 +1943,14 @@ describe("lazy sources", () => {
   it.each(["memory", "local"])("cleans scoped startup writes after source removal on %s Stores", async (kind) => {
     const root = await createRoot()
     const store = kind === "local" ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
-    const definition = {
-      name: "scoped-startup-removal",
-      sources: {
-        docs: custom({
-          materialize: "startup" as const,
-          files: [
-            { path: "a.md", content: "A" },
-            { path: "b.md", content: "B" },
-            { path: "edited.md", content: "generated" },
-          ],
-        }),
-      },
-    }
+    const definition = docsDefinition("scoped-startup-removal", custom({
+      materialize: "startup" as const,
+      files: [
+        { path: "a.md", content: "A" },
+        { path: "b.md", content: "B" },
+        { path: "edited.md", content: "generated" },
+      ],
+    }))
     const view = createWorkspaceSourceView(definition, store)
     for (const path of ["a.md", "b.md", "edited.md"]) {
       await view.materializeSources({ path: `docs/${path}` })
@@ -2221,22 +1969,17 @@ describe("lazy sources", () => {
   it.each(["memory", "local"])("retains prior cleanup evidence after a scoped startup configuration change on %s Stores", async (kind) => {
     const root = await createRoot()
     const store = kind === "local" ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
-    const definition = {
-      name: "scoped-startup-config-change",
-      sources: {
-        docs: {
-          ...custom({
-            materialize: "startup",
-            files: [
-              { path: "old.md", content: "old" },
-              { path: "edited.md", content: "generated" },
-              { path: "current.md", content: "before" },
-            ],
-          }),
-          fingerprint: { version: 1 },
-        },
-      },
-    }
+    const definition = docsDefinition("scoped-startup-config-change", {
+      ...custom({
+        materialize: "startup",
+        files: [
+          { path: "old.md", content: "old" },
+          { path: "edited.md", content: "generated" },
+          { path: "current.md", content: "before" },
+        ],
+      }),
+      fingerprint: { version: 1 },
+    })
     await createWorkspaceSourceView(definition, store).materializeSources()
     await store.writeFile("docs/edited.md", { path: "docs/edited.md", content: "user edit" })
     const changed = {
@@ -2262,16 +2005,11 @@ describe("lazy sources", () => {
 
   it("does not reuse scoped startup evidence as a complete snapshot", async () => {
     const store = createMemoryWorkspaceStore()
-    const definition = {
-      name: "scoped-startup-reuse",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "startup" as const,
-          files: [{ path: "a.md", content: "A" }, { path: "b.md", content: "B" }],
-        }),
-      },
-    }
+    const definition = docsDefinition("scoped-startup-reuse", custom({
+      cache: { maxAge: 3600 },
+      materialize: "startup" as const,
+      files: [{ path: "a.md", content: "A" }, { path: "b.md", content: "B" }],
+    }))
     await createWorkspaceSourceView(definition, store).materializeSources({ path: "docs/a.md" })
     await expect(store.readFile("docs/b.md")).resolves.toBeUndefined()
 
@@ -2283,22 +2021,17 @@ describe("lazy sources", () => {
   it("cleans completed scoped startup writes after cancellation", async () => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
-    const view = createWorkspaceSourceView({
-      name: "scoped-startup-cancel",
-      sources: {
-        docs: custom({
-          materialize: "startup",
-          async getKeys() { return ["sub/a.md", "sub/b.md"] },
-          async getItem(key) {
-            if (key === "sub/b.md") {
-              abort.abort(new Error("Canceled"))
-              abort.signal.throwIfAborted()
-            }
-            return { key, content: key }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("scoped-startup-cancel", custom({
+      materialize: "startup",
+      async getKeys() { return ["sub/a.md", "sub/b.md"] },
+      async getItem(key) {
+        if (key === "sub/b.md") {
+          abort.abort(new Error("Canceled"))
+          abort.signal.throwIfAborted()
+        }
+        return { key, content: key }
       },
-    }, store)
+    })), store)
     await expect(view.materializeSources({ path: "docs/sub", signal: abort.signal })).rejects.toThrow("Canceled")
     await expect(store.readFile("docs/sub/a.md")).resolves.toMatchObject({ content: "sub/a.md" })
 
@@ -2308,17 +2041,12 @@ describe("lazy sources", () => {
 
   it("keeps cache-hit aggregates after scoped materialization", async () => {
     const files = new Map([["a.md", "# A\n"]])
-    const view = createWorkspaceSourceView({
-      name: "materialization-scoped-cache",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() { return [...files.keys()] },
-          async getItem(key) { return { key, path: key, content: files.get(key) || "" } },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("materialization-scoped-cache", custom({
+      cache: { maxAge: 3600 },
+      materialize: "lazy",
+      async getKeys() { return [...files.keys()] },
+      async getItem(key) { return { key, path: key, content: files.get(key) || "" } },
+    })), createMemoryWorkspaceStore())
 
     await view.materializeSources({ sources: ["docs"] })
     files.set("b.md", "# B\n")
@@ -2352,28 +2080,23 @@ describe("lazy sources", () => {
       const result = await writeFileStream(path, file)
       return { ...result, size: undefined }
     }
-    const view = createWorkspaceSourceView({
-      name: "lazy-stream-size",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() { return ["asset.bin"] },
-          async getItem(key) {
-            return {
-              key,
-              contentStream: new ReadableStream({
-                start(controller) {
-                  controller.enqueue(new Uint8Array([0, 1, 2]))
-                  controller.enqueue(new Uint8Array([3, 4]))
-                  controller.close()
-                },
-              }),
-            }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("lazy-stream-size", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() { return ["asset.bin"] },
+      async getItem(key) {
+        return {
+          key,
+          contentStream: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([0, 1, 2]))
+              controller.enqueue(new Uint8Array([3, 4]))
+              controller.close()
+            },
+          }),
+        }
       },
-    }, store)
+    })), store)
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       bytes: 5,
@@ -2398,19 +2121,12 @@ describe("lazy sources", () => {
       const { digest: _, ...result } = await writeFileStream(path, file)
       return result as Awaited<ReturnType<NonNullable<WorkspaceStore["writeFileStream"]>>>
     }
-    const view = createWorkspaceSourceView({
-      name: "lazy-stream-digest",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() { return ["asset.bin"] },
-          async getItem(key) {
-            return { key, contentStream: new Blob(["content"]).stream() }
-          },
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(docsDefinition("lazy-stream-digest", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() { return ["asset.bin"] },
+      async getItem(key) { return { key, contentStream: new Blob(["content"]).stream() } },
+    })), store)
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [{ error: "[vitehub] Workspace Store writeFileStream() must return a content digest.", status: "error" }],
@@ -2418,18 +2134,10 @@ describe("lazy sources", () => {
   })
 
   it("keeps scoped bytes aligned with the persisted snapshot after Store drift", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "materialization-scoped-byte-drift",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() { return ["a.md"] },
-          async getItem(key) { return { key, content: "# A\n" } },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "materialization-scoped-byte-drift",
+      keyedSource(["a.md"], "# A\n", { cache: { maxAge: 3600 }, materialize: "lazy" }),
+    ))
 
     await view.materializeSources({ sources: ["docs"] })
     await store.rm("docs/a.md")
@@ -2444,21 +2152,13 @@ describe("lazy sources", () => {
   it("reports materialized file attribute changes as updates", async () => {
     let mediaType: string | undefined
     let metadata = { category: "draft" }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "materialization-attribute-deltas",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getItems() {
-            return [{ key: "a.md", path: "a.md", content: "# Same\n", mediaType, metadata }]
-          },
-          async getKeys() { return ["a.md"] },
-          async getItem(key) { return { key, path: key, content: "# Same\n", mediaType, metadata } },
-        }),
-      },
-    }, store)
+    const { view } = memoryView(docsDefinition("materialization-attribute-deltas", custom({
+      cache: false,
+      materialize: "lazy",
+      async getItems() { return [{ key: "a.md", path: "a.md", content: "# Same\n", mediaType, metadata }] },
+      async getKeys() { return ["a.md"] },
+      async getItem(key) { return { key, path: key, content: "# Same\n", mediaType, metadata } },
+    })))
 
     await view.materializeSources({ sources: ["docs"] })
     mediaType = "text/markdown"
@@ -2501,20 +2201,9 @@ describe("lazy sources", () => {
   })
 
   it("keeps source-backed paths read-only while allowing normal store writes", async () => {
-    registerWorkspace("lazy-writes", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["foo.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Docs\n" }
-          },
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-writes", {
+      docs: keyedSource(["foo.md"], "# Docs\n", { materialize: "lazy" }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-writes")
 
@@ -2524,21 +2213,9 @@ describe("lazy sources", () => {
   })
 
   it("materializes root-mounted lazy source paths before reads and keeps them read-only", async () => {
-    registerWorkspace("lazy-root-files", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        rootFiles: custom({
-          materialize: "lazy",
-          mount: "",
-          async getKeys() {
-            return ["AGENTS.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Instructions\n" }
-          },
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-root-files", {
+      rootFiles: keyedSource(["AGENTS.md"], "# Instructions\n", { materialize: "lazy", mount: "" }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-root-files")
 
@@ -2551,21 +2228,14 @@ describe("lazy sources", () => {
   })
 
   it("rejects root-mounted lazy source mutations before materialization", async () => {
-    registerWorkspace("lazy-root-prewrite", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        rootFiles: custom({
-          materialize: "lazy",
-          mount: "",
-          async getKeys() {
-            return ["AGENTS.md", "docs/guide.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-root-prewrite", {
+      rootFiles: custom({
+        materialize: "lazy",
+        mount: "",
+        getKeys: keysOf("AGENTS.md", "docs/guide.md"),
+        async getItem(key) { return { key, path: key, content: `# ${key}\n` } },
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-root-prewrite")
 
@@ -2581,16 +2251,7 @@ describe("lazy sources", () => {
     const view = createWorkspaceSourceView({
       name: "lazy-root-shadow",
       sources: {
-        rootFiles: custom({
-          materialize: "lazy",
-          mount: "",
-          async getKeys() {
-            return ["AGENTS.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Source\n" }
-          },
-        }),
+        rootFiles: keyedSource(["AGENTS.md"], "# Source\n", { materialize: "lazy", mount: "" }),
       },
     }, store)
 
@@ -2681,21 +2342,14 @@ describe("lazy sources", () => {
 
   it("removes stale root-mounted lazy source files on refresh", async () => {
     let keys = ["AGENTS.md", "nested/stale.md"]
-    registerWorkspace("lazy-root-refresh", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        rootFiles: custom({
-          materialize: "lazy",
-          mount: "",
-          async getKeys() {
-            return keys
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-root-refresh", {
+      rootFiles: custom({
+        materialize: "lazy",
+        mount: "",
+        async getKeys() { return keys },
+        async getItem(key) { return { key, path: key, content: `# ${key}\n` } },
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-root-refresh")
     await workspace.mkdir("generated")
@@ -2743,19 +2397,14 @@ describe("lazy sources", () => {
 
   it("materializes root-mounted lazy sources for scoped paths", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
-    registerWorkspace("lazy-root-scoped", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        rootFiles: custom({
-          materialize: "lazy",
-          mount: "",
-          async getKeys() {
-            return ["docs/guide.md"]
-          },
-          getItem,
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-root-scoped", {
+      rootFiles: custom({
+        materialize: "lazy",
+        mount: "",
+        getKeys: keysOf("docs/guide.md"),
+        getItem,
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-root-scoped")
 
@@ -2769,17 +2418,12 @@ describe("lazy sources", () => {
     const store = createMemoryWorkspaceStore()
     let keys = ["deleted.md", "changed.md"]
     let content = "old needle"
-    const definition = {
-      name: "startup-search-refresh",
-      sources: {
-        docs: custom({
-          mount,
-          materialize: "startup" as const,
-          async getKeys() { return keys },
-          async getItem(key) { return { key, content } },
-        }),
-      },
-    }
+    const definition = docsDefinition("startup-search-refresh", custom({
+      mount,
+      materialize: "startup" as const,
+      async getKeys() { return keys },
+      async getItem(key) { return { key, content } },
+    }))
     await createWorkspaceSourceView(definition, store).materializeSources()
     keys = ["changed.md"]
     content = "new needle"
@@ -2803,16 +2447,11 @@ describe("lazy sources", () => {
     const store = createMemoryWorkspaceStore()
     await store.writeFile("a.txt", { path: "a.txt", content: "needle" })
     const sourcePath = "zdocs/source.txt"
-    const view = createWorkspaceSourceView({
-      name: "lazy-search-limit",
-      sources: {
-        docs: custom({
-          mount,
-          materialize: "lazy",
-          files: [{ path: mount ? "source.txt" : sourcePath, content: "needle needle" }],
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(docsDefinition("lazy-search-limit", custom({
+      mount,
+      materialize: "lazy",
+      files: [{ path: mount ? "source.txt" : sourcePath, content: "needle needle" }],
+    })), store)
 
     const storeHit = { path: "a.txt", line: 1, column: 1, text: "needle" }
     const sourceHit = { path: sourcePath, line: 1, column: 1, text: "needle needle" }
@@ -2824,18 +2463,13 @@ describe("lazy sources", () => {
   it("searches materialized source snapshots", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: "hello\n" }))
 
-    registerWorkspace("lazy-search", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["foo.md"]
-          },
-          getItem,
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-search", {
+      docs: custom({
+        materialize: "lazy",
+        getKeys: keysOf("foo.md"),
+        getItem,
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-search")
 
@@ -2855,18 +2489,13 @@ describe("lazy sources", () => {
       content: key === "foo.md" ? "hello world\n" : "goodbye\n",
     }))
 
-    registerWorkspace("lazy-fallback-search", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["foo.md", "bar.md"]
-          },
-          getItem,
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-fallback-search", {
+      docs: custom({
+        materialize: "lazy",
+        getKeys: keysOf("foo.md", "bar.md"),
+        getItem,
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-fallback-search")
 
@@ -2910,11 +2539,10 @@ describe("lazy sources", () => {
   })
 
   it.each(["missing", "inline-missing", "inline-own", "inline-stale", "inline-no-digest"])("revalidates startup snapshots with %s ownership", async (state) => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "first",
-      sources: { docs: custom({ materialize: "startup", files: [{ path: "shared.md", content: "first" }] }) },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "first",
+      custom({ materialize: "startup", files: [{ path: "shared.md", content: "first" }] }),
+    ))
     await view.materializeSources()
     const ownerKey = "workspace-file-owner:docs%2Fshared.md"
     if (state === "missing") {
@@ -2933,14 +2561,11 @@ describe("lazy sources", () => {
   it.each(["docs/nested", "docs"])("retries failed stale directory removal at %s after reopening", async (failedPath) => {
     const store = createMemoryWorkspaceStore()
     let keys = ["nested/old.md"]
-    const definition = {
-      name: "cleanup-retry",
-      sources: { docs: custom({
-        materialize: "startup",
-        async getKeys() { return keys },
-        async getItem(key) { return { key, content: key } },
-      }) },
-    }
+    const definition = docsDefinition("cleanup-retry", custom({
+      materialize: "startup",
+      async getKeys() { return keys },
+      async getItem(key) { return { key, content: key } },
+    }))
     await createWorkspaceSourceView(definition, store).materializeSources()
     keys = []
     const originalRm = store.removeEmptyDirectory!.bind(store)
@@ -2963,11 +2588,7 @@ describe("lazy sources", () => {
   })
 
   it("restores a missing empty mount before accepting a cached snapshot", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "empty-cache",
-      sources: { docs: custom({ materialize: "lazy", cache: { maxAge: 3600 }, files: [] }) },
-    }, store)
+    const { store, view } = memoryView(docsDefinition("empty-cache", custom({ materialize: "lazy", cache: { maxAge: 3600 }, files: [] })))
     await view.materializeSources()
     await store.rm("docs", { recursive: true })
     await view.materializeSources()
@@ -2983,19 +2604,14 @@ describe("lazy sources", () => {
       content: `version ${getItem.mock.calls.length}\n`,
     }))
 
-    registerWorkspace("lazy-cache", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() {
-            return ["foo.md"]
-          },
-          getItem,
-        }),
-      },
-    }))
+    registerMemoryWorkspace("lazy-cache", {
+      docs: custom({
+        cache: { maxAge: 3600 },
+        materialize: "lazy",
+        getKeys: keysOf("foo.md"),
+        getItem,
+      }),
+    })
 
     const workspace = await useRegisteredWorkspace("lazy-cache")
 
@@ -3007,19 +2623,14 @@ describe("lazy sources", () => {
 
   it("checks cached ownership from one mount listing", async () => {
     const store = createMemoryWorkspaceStore()
-    const definition = {
-      name: "cached-ownership-list",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "startup",
-          files: [
-            { path: "one.md", content: "one" },
-            { path: "two.md", content: "two" },
-          ],
-        }),
-      },
-    }
+    const definition = docsDefinition("cached-ownership-list", custom({
+      cache: { maxAge: 3600 },
+      materialize: "startup",
+      files: [
+        { path: "one.md", content: "one" },
+        { path: "two.md", content: "two" },
+      ],
+    }))
     const view = createWorkspaceSourceView(definition, store)
     await view.materializeSources()
     const list = vi.spyOn(store, "list")
@@ -3038,17 +2649,12 @@ describe("lazy sources", () => {
       key,
       content: `version ${getItem.mock.calls.length}\n`,
     }))
-    const definition = {
-      name: "lazy-cache-expiry",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 60 },
-          materialize: "lazy",
-          async getKeys() { return ["foo.md"] },
-          getItem,
-        }),
-      },
-    }
+    const definition = docsDefinition("lazy-cache-expiry", custom({
+      cache: { maxAge: 60 },
+      materialize: "lazy",
+      async getKeys() { return ["foo.md"] },
+      getItem,
+    }))
     const store = createMemoryWorkspaceStore()
 
     await expect(createWorkspaceSourceView(definition, store).readFile("docs/foo.md"))
@@ -3068,19 +2674,13 @@ describe("lazy sources", () => {
       if (key === "b.md" && failRefresh) throw new Error("refresh failed")
       return { key, content: `version ${version}\n` }
     })
-    const definition = {
-      name: "lazy-cache-failed-refresh",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 60 },
-          materialize: "lazy",
-          async getKeys() { return ["a.md", "b.md"] },
-          getItem,
-        }),
-      },
-    }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const definition = docsDefinition("lazy-cache-failed-refresh", custom({
+      cache: { maxAge: 60 },
+      materialize: "lazy",
+      async getKeys() { return ["a.md", "b.md"] },
+      getItem,
+    }))
+    const { view } = memoryView(definition)
 
     await expect(view.readFile("docs/a.md")).resolves.toBe("version 1\n")
     vi.setSystemTime(new Date("2026-05-05T12:02:00Z"))
@@ -3105,7 +2705,7 @@ describe("lazy sources", () => {
       async getKeys() { return ["guides/start.md"] },
       getItem,
     }), new Proxy(paths, { ownKeys }))
-    const view = createWorkspaceSourceView({ name: "live-stat", sources: { docs: source } }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("live-stat", source), createMemoryWorkspaceStore())
 
     await expect(view.stat("docs/guides/start.md")).resolves.toEqual({ path: "docs/guides/start.md", type: "file" })
     await expect(view.exists("docs/guides/start.md")).resolves.toBe(true)
@@ -3132,7 +2732,10 @@ describe("lazy sources", () => {
       async getKeys() { return ["ready.md"] },
       async getItem(key) { return { key, content: "unused" } },
     }), paths)
-    const view = createWorkspaceSourceView({ name: "prepared-live-stat", sources: { docs: source } }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition("prepared-live-stat", source),
+      createMemoryWorkspaceStore(),
+    )
     await expect(view.stat("docs/ready.md")).resolves.toEqual({ path: "docs/ready.md", type: "file" })
     await expect(view.stat("docs")).resolves.toEqual({ path: "docs", type: "directory" })
   })
@@ -3141,9 +2744,7 @@ describe("lazy sources", () => {
     const getItem = vi.fn(async (key: string) => ({ key, content: `version ${getItem.mock.calls.length}\n` }))
     const source = markLiveWorkspaceSource(custom({
       materialize: "startup",
-      async getKeys() {
-        return ["status.txt"]
-      },
+      getKeys: keysOf("status.txt"),
       getItem,
     }), { "status.txt": "status.txt" })
     const definition = { name: "startup-live-snapshot", sources: { status: source } }
@@ -3159,14 +2760,10 @@ describe("lazy sources", () => {
     const source = custom({
       materialize: "startup",
       prepare,
-      async getKeys() {
-        return ["ready.md"]
-      },
-      async getItem(key) {
-        return { key, content: "# Ready\n" }
-      },
+      getKeys: keysOf("ready.md"),
+      getItem: contentOf("# Ready\n"),
     })
-    const definition = { name: "startup-prepared-snapshot", sources: { docs: source } }
+    const definition = docsDefinition("startup-prepared-snapshot", source)
     const store = createMemoryWorkspaceStore()
 
     await createWorkspaceSourceView(definition, store).materializeSources({ sources: ["docs"] })
@@ -3178,16 +2775,11 @@ describe("lazy sources", () => {
 
   it("materializes startup Sources before stat and exists trust stored paths", async () => {
     const getKeys = vi.fn(async (): Promise<string[]> => ["stale.md"])
-    const definition = {
-      name: "startup-stale-stat",
-      sources: {
-        docs: custom({
-          materialize: "startup" as const,
-          getKeys,
-          async getItem(key) { return { key, content: "unused" } },
-        }),
-      },
-    }
+    const definition = docsDefinition("startup-stale-stat", custom({
+      materialize: "startup" as const,
+      getKeys,
+      async getItem(key) { return { key, content: "unused" } },
+    }))
     const store = createMemoryWorkspaceStore()
     await createWorkspaceSourceView(definition, store).materializeSources()
     getKeys.mockClear().mockResolvedValue([])
@@ -3213,15 +2805,12 @@ describe("lazy sources", () => {
         generated: custom({
           materialize: "startup" as const,
           mount: "docs/generated",
-          async getKeys() {
-            return ["result.md"]
-          },
+          getKeys: keysOf("result.md"),
           getItem,
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const { store, view } = memoryView(definition)
 
     await view.materializeSources({ sources: ["generated"] })
     await syncWorkspaceDefinition(definition, store, new AbortController().signal)
@@ -3249,8 +2838,7 @@ describe("lazy sources", () => {
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const { store, view } = memoryView(definition)
 
     await view.materializeSources({ sources: ["generated"] })
     await syncWorkspaceDefinition(definition, store)
@@ -3411,8 +2999,7 @@ describe("lazy sources", () => {
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const { store, view } = memoryView(definition)
     await view.materializeSources({ sources: ["generated"] })
     await store.writeFile("user.md", { path: "user.md", content: "user" })
     await syncWorkspaceDefinition(definition, store)
@@ -3448,44 +3035,26 @@ describe("lazy sources", () => {
     await expect(store.readFile("shared.md")).resolves.toMatchObject({ metadata: { source: "generated" } })
   })
 
-  it("preserves a disjoint root startup snapshot during root build cleanup", async () => {
-    const getItem = vi.fn(async (key: string) => ({ key, content: "# Startup\n" }))
-    const definition = {
+  it.each(Object.entries({
+    "preserves a disjoint root startup snapshot during root build cleanup": {
       name: "startup-disjoint-root-build-reset",
-      sources: {
-        docs: custom({
-          materialize: "build" as const,
-          mount: "",
-          files: [{ path: "build.md", content: "# Build\n" }],
-        }),
-        generated: custom({
-          materialize: "startup" as const,
-          mount: "",
-          async getKeys() { return ["startup.md"] },
-          getItem,
-        }),
-      },
-    }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
-
-    await view.materializeSources({ sources: ["generated"] })
-    getItem.mockRejectedValue(new Error("provider unavailable"))
-    await syncWorkspaceDefinition(definition, store)
-
-    await expect(view.readFile("startup.md")).resolves.toBe("# Startup\n")
-    expect(getItem).toHaveBeenCalledOnce()
-  })
-
-  it("preserves a disjoint root startup snapshot during nested build cleanup", async () => {
+      mount: "",
+      path: "build.md",
+    },
+    "preserves a disjoint root startup snapshot during nested build cleanup": {
+      name: "startup-disjoint-nested-build-reset",
+      mount: "docs",
+      path: "index.md",
+    },
+  }))("%s", async (_title, { name, mount, path }) => {
     const getItem = vi.fn(async (key: string) => ({ key, content: "# Startup\n" }))
     const definition = {
-      name: "startup-disjoint-nested-build-reset",
+      name,
       sources: {
         docs: custom({
           materialize: "build" as const,
-          mount: "docs",
-          files: [{ path: "index.md", content: "# Build\n" }],
+          mount,
+          files: [{ path, content: "# Build\n" }],
         }),
         generated: custom({
           materialize: "startup" as const,
@@ -3495,8 +3064,7 @@ describe("lazy sources", () => {
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const { store, view } = memoryView(definition)
 
     await view.materializeSources({ sources: ["generated"] })
     getItem.mockRejectedValue(new Error("provider unavailable"))
@@ -3534,8 +3102,7 @@ describe("lazy sources", () => {
         }),
       },
     }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const { store, view } = memoryView(definition)
 
     const materializing = view.materializeSources({ sources: ["generated"] })
     await started
@@ -3563,17 +3130,12 @@ describe("lazy sources", () => {
     })
     const source = custom({
       materialize: "startup",
-      async getKeys() {
-        return ["a.md", "b.md"]
-      },
+      getKeys: keysOf("a.md", "b.md"),
       getItem,
-      async getMeta() {
-        return { ref: String(version) }
-      },
+      async getMeta() { return { ref: String(version) } },
     })
-    const definition = { name: "startup-failed-refresh", sources: { docs: source } }
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView(definition, store)
+    const definition = docsDefinition("startup-failed-refresh", source)
+    const { view } = memoryView(definition)
 
     await view.materializeSources({ sources: ["docs"] })
     version = 2
@@ -3590,19 +3152,12 @@ describe("lazy sources", () => {
 
   it("refreshes uncached lazy Sources across Workspace views", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, content: `version ${getItem.mock.calls.length}\n` }))
-    const definition = {
-      name: "lazy-uncached-refresh",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy" as const,
-          async getKeys() {
-            return ["status.txt"]
-          },
-          getItem,
-        }),
-      },
-    }
+    const definition = docsDefinition("lazy-uncached-refresh", custom({
+      cache: false,
+      materialize: "lazy" as const,
+      getKeys: keysOf("status.txt"),
+      getItem,
+    }))
     const store = createMemoryWorkspaceStore()
 
     await createWorkspaceSourceView(definition, store).glob("docs/*.txt")
@@ -3616,25 +3171,19 @@ describe("lazy sources", () => {
     const secondFileStarted = new Promise<void>((resolve) => { markSecondFileStarted = resolve })
     const secondFileReleased = new Promise<void>((resolve) => { releaseSecondFile = resolve })
     let version = 1
-    const definition = {
-      name: "lazy-uncached-refresh-boundary",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy" as const,
-          async getKeys() { return ["a.md", "b.md"] },
-          async getItem(key) {
-            if (version === 2 && key === "b.md") {
-              markSecondFileStarted()
-              await secondFileReleased
-            }
-            return { key, content: `version ${version}\n` }
-          },
-        }),
+    const definition = docsDefinition("lazy-uncached-refresh-boundary", custom({
+      cache: false,
+      materialize: "lazy" as const,
+      async getKeys() { return ["a.md", "b.md"] },
+      async getItem(key) {
+        if (version === 2 && key === "b.md") {
+          markSecondFileStarted()
+          await secondFileReleased
+        }
+        return { key, content: `version ${version}\n` }
       },
-    }
-    const store = createMemoryWorkspaceStore()
-    const priorView = createWorkspaceSourceView(definition, store)
+    }))
+    const { store, view: priorView } = memoryView(definition)
     await priorView.glob("docs/*.md")
 
     version = 2
@@ -3668,20 +3217,12 @@ describe("lazy sources", () => {
       }
       return ["ready.txt"]
     })
-    const definition = {
-      name: "lazy-cancelled-join",
-      sources: {
-        docs: custom({
-          materialize: "startup" as const,
-          getKeys,
-          async getItem(key) {
-            return { key, content: "ready\n" }
-          },
-        }),
-      },
-    }
-    const store = createMemoryWorkspaceStore()
-    const preparing = createWorkspaceSourceView(definition, store)
+    const definition = docsDefinition("lazy-cancelled-join", custom({
+      materialize: "startup" as const,
+      getKeys,
+      getItem: contentOf("ready\n"),
+    }))
+    const { store, view: preparing } = memoryView(definition)
     const controller = new AbortController()
     const preparation = preparing.materializeSources({ signal: controller.signal, sources: ["docs"] })
     await started
@@ -3697,20 +3238,10 @@ describe("lazy sources", () => {
   it("allows progress observers to read the Source being materialized", async () => {
     let view: ReturnType<typeof createWorkspaceSourceView>
     const observed: string[] = []
-    view = createWorkspaceSourceView({
-      name: "lazy-progress-read",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    view = createWorkspaceSourceView(
+      docsDefinition("lazy-progress-read", keyedSource(["a.md"], "# A\n", { materialize: "lazy" })),
+      createMemoryWorkspaceStore(),
+    )
 
     await view.materializeSources({
       async onProgress(event) {
@@ -3722,121 +3253,49 @@ describe("lazy sources", () => {
     expect(observed).toEqual(["# A\n"])
   })
 
-  it("allows progress observers to read another Source in the same materialization", async () => {
-    let view: ReturnType<typeof createWorkspaceSourceView>
-    const observed: string[] = []
-    view = createWorkspaceSourceView({
+  it.each(Object.entries({
+    "allows progress observers to read another Source in the same materialization": {
       name: "lazy-progress-cross-source-read",
-      sources: {
-        reference: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["b.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# B\n" }
-          },
-        }),
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
-
-    await view.materializeSources({
-      async onProgress(event) {
-        if (event.source === "docs" && event.status === "updating") {
-          observed.push(await view.readFile("reference/b.md", { encoding: "utf8" }))
-        }
-      },
-      sources: ["reference", "docs"],
-    })
-
-    expect(observed).toEqual(["# B\n"])
-  })
-
-  it("materializes a later Source read by an earlier Source progress observer", async () => {
-    let view: ReturnType<typeof createWorkspaceSourceView>
-    const observed: string[] = []
-    view = createWorkspaceSourceView({
+      trigger: "docs",
+      read: "reference/b.md",
+      selected: ["reference", "docs"],
+      expected: "# B\n",
+    },
+    "materializes a later Source read by an earlier Source progress observer": {
       name: "lazy-progress-later-source-read",
-      sources: {
-        reference: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["b.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# B\n" }
-          },
-        }),
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
-
-    await view.materializeSources({
-      async onProgress(event) {
-        if (event.source === "reference" && event.status === "updating") {
-          observed.push(await view.readFile("docs/a.md", { encoding: "utf8" }))
-        }
-      },
-      sources: ["reference", "docs"],
-    })
-
-    expect(observed).toEqual(["# A\n"])
-  })
-
-  it("allows progress observers to materialize an unselected Source", async () => {
+      trigger: "reference",
+      read: "docs/a.md",
+      selected: ["reference", "docs"],
+      expected: "# A\n",
+    },
+    "allows progress observers to materialize an unselected Source": {
+      name: "lazy-progress-unselected-source-read",
+      trigger: "docs",
+      read: "reference/b.md",
+      selected: ["docs"],
+      expected: "# B\n",
+    },
+  }))("%s", async (_title, { name, trigger, read, selected, expected }) => {
     let view: ReturnType<typeof createWorkspaceSourceView>
     const observed: string[] = []
     view = createWorkspaceSourceView({
-      name: "lazy-progress-unselected-source-read",
+      name,
       sources: {
-        reference: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["b.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# B\n" }
-          },
-        }),
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
+        reference: keyedSource(["b.md"], "# B\n", { materialize: "lazy" }),
+        docs: keyedSource(["a.md"], "# A\n", { materialize: "lazy" }),
       },
     }, createMemoryWorkspaceStore())
 
     await view.materializeSources({
       async onProgress(event) {
-        if (event.source === "docs" && event.status === "updating") {
-          observed.push(await view.readFile("reference/b.md", { encoding: "utf8" }))
+        if (event.source === trigger && event.status === "updating") {
+          observed.push(await view.readFile(read, { encoding: "utf8" }))
         }
       },
-      sources: ["docs"],
+      sources: selected,
     })
 
-    expect(observed).toEqual(["# B\n"])
+    expect(observed).toEqual([expected])
   })
 
   it("reads a later Source from an observer without waiting for a queued successor", async () => {
@@ -3876,7 +3335,7 @@ describe("lazy sources", () => {
     const view = createWorkspaceSourceView({
       name: "ordered-progress-read",
       sources: {
-        aa: custom({ materialize: "lazy", async getKeys() { return ["input.md"] }, async getItem(key) { return { key, path: key, content: "ready" } } }),
+        aa: keyedSource(["input.md"], "ready", { materialize: "lazy" }),
         bb: custom({
           cache: { maxAge: 3600 },
           materialize: "lazy",
@@ -3907,30 +3366,15 @@ describe("lazy sources", () => {
 
   it("reports failures during source fingerprinting", async () => {
     const progress: unknown[] = []
-    const view = createWorkspaceSourceView({
-      name: "lazy-fingerprint-failure",
-      sources: {
-        docs: custom({
-          fingerprint: {
-            toJSON() {
-              throw new Error("fingerprint unavailable")
-            },
-          },
-          materialize: "lazy",
-          async getItem(key) {
-            return { content: "", key }
-          },
-          async getKeys() {
-            return []
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("lazy-fingerprint-failure", keyedSource([], "", {
+      fingerprint: {
+        toJSON() { throw new Error("fingerprint unavailable") },
       },
-    }, createMemoryWorkspaceStore())
+      materialize: "lazy",
+    })), createMemoryWorkspaceStore())
 
     const result = await view.materializeSources({
-      onProgress(event) {
-        progress.push(event)
-      },
+      onProgress(event) { progress.push(event) },
       sources: ["docs"],
     })
 
@@ -3950,20 +3394,10 @@ describe("lazy sources", () => {
       abort.abort(new DOMException("Canceled", "AbortError"))
       abort.signal.throwIfAborted()
     })
-    const view = createWorkspaceSourceView({
-      name: "snapshot-cancellation",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            return { content: "", key }
-          },
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(
+      docsDefinition("snapshot-cancellation", keyedSource([], "", { materialize: "lazy" })),
+      store,
+    )
 
     await expect(view.materializeSources({ signal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
   })
@@ -3978,24 +3412,17 @@ describe("lazy sources", () => {
       if (!file) throw new Error(`Missing ${key}`)
       return { key, path: key, content: file.content, metadata: { digest: file.digest } }
     })
-    const view = createWorkspaceSourceView({
-      name: "materialization-deltas",
-      sources: {
-        docs: custom({
-          cache: { maxAge: -1 },
-          materialize: "lazy",
-          name: "fixture",
-          async getKeys() {
-            return [...files.keys()]
-          },
-          getItem,
-          async getMeta(key) {
-            const file = files.get(key)
-            return file ? { digest: file.digest } : undefined
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("materialization-deltas", custom({
+      cache: { maxAge: -1 },
+      materialize: "lazy",
+      name: "fixture",
+      async getKeys() { return [...files.keys()] },
+      getItem,
+      async getMeta(key) {
+        const file = files.get(key)
+        return file ? { digest: file.digest } : undefined
       },
-    }, createMemoryWorkspaceStore())
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
       sources: [{
@@ -4028,19 +3455,12 @@ describe("lazy sources", () => {
 
   it("returns aggregate cache hits without exposing paths by default", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: "# Cached\n" }))
-    const view = createWorkspaceSourceView({
-      name: "materialization-cache",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() {
-            return ["cached.md"]
-          },
-          getItem,
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("materialization-cache", custom({
+      cache: { maxAge: 3600 },
+      materialize: "lazy",
+      getKeys: keysOf("cached.md"),
+      getItem,
+    })), createMemoryWorkspaceStore())
 
     const materialized = await view.materializeSources({ sources: ["docs"] })
     const cached = await view.materializeSources({ sources: ["docs"] })
@@ -4058,22 +3478,10 @@ describe("lazy sources", () => {
   })
 
   it("records one failed status when a cache-hit completion observer rejects", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "cache-completion-observer-failure",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "cache-completion-observer-failure",
+      keyedSource(["a.md"], "# A\n", { cache: { maxAge: 3600 }, materialize: "lazy" }),
+    ))
 
     await view.materializeSources({ sources: ["docs"] })
     const progress: WorkspaceMaterializeSourcesProgressEvent[] = []
@@ -4096,22 +3504,10 @@ describe("lazy sources", () => {
   })
 
   it("honors cancellation while resolving a cached source snapshot", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "materialization-cache-cancellation",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() {
-            return ["cached.md"]
-          },
-          async getItem(key) {
-            return { key, content: "# Cached\n" }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "materialization-cache-cancellation",
+      keyedSource(["cached.md"], "# Cached\n", { cache: { maxAge: 3600 }, materialize: "lazy" }),
+    ))
 
     await view.materializeSources({ sources: ["docs"] })
     const getMeta = store.getMeta!.bind(store)
@@ -4157,17 +3553,13 @@ describe("lazy sources", () => {
       cache: false,
       materialize: "lazy",
       prepare,
-      async getKeys() {
-        return ["guide.md"]
-      },
-      async getItem(key) {
-        return { key, path: key, content: "# Guide\n" }
-      },
+      getKeys: keysOf("guide.md"),
+      getItem: contentOf("# Guide\n"),
     })
-    const view = createWorkspaceSourceView({
-      name: "preparation-cancellation-isolation",
-      sources: { docs: source },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition("preparation-cancellation-isolation", source),
+      createMemoryWorkspaceStore(),
+    )
     const abort = new AbortController()
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => {
@@ -4183,9 +3575,7 @@ describe("lazy sources", () => {
       releasePreparation()
 
       await expect(materialization).rejects.toThrow("Canceled")
-      await expect(listing).resolves.toEqual([
-        expect.objectContaining({ path: "docs/guide.md", type: "file" }),
-      ])
+      await expect(listing).resolves.toEqual([expect.objectContaining({ path: "docs/guide.md", type: "file" })])
       await new Promise(resolve => setTimeout(resolve, 0))
     }
     finally {
@@ -4210,27 +3600,20 @@ describe("lazy sources", () => {
     })
     const store = createMemoryWorkspaceStore()
     await store.writeFile("docs/stale.md", { path: "docs/stale.md", content: "# Stale\n" })
-    const view = createWorkspaceSourceView({
-      name: "implicit-materialization-context-isolation",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          prepare,
-          async getKeys() {
-            getKeysCalls++
-            if (getKeysCalls === 1) {
-              observeListing()
-              await listingPending
-            }
-            return ["current.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Current\n" }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("implicit-materialization-context-isolation", custom({
+      cache: false,
+      materialize: "lazy",
+      prepare,
+      async getKeys() {
+        getKeysCalls++
+        if (getKeysCalls === 1) {
+          observeListing()
+          await listingPending
+        }
+        return ["current.md"]
       },
-    }, store)
+      getItem: contentOf("# Current\n"),
+    })), store)
 
     const listing = view.list("", { recursive: true })
     await listingObserved
@@ -4240,9 +3623,7 @@ describe("lazy sources", () => {
     expect(contexts[1]).not.toBe(contexts[0])
     expect(prepare).toHaveBeenCalledTimes(2)
     releaseListing()
-    await expect(listing).resolves.toEqual([
-      expect.objectContaining({ path: "docs", type: "directory" }),
-    ])
+    await expect(listing).resolves.toEqual([expect.objectContaining({ path: "docs", type: "directory" })])
   })
 
   it("retries a failed concurrent preparation before materializing the Source", async () => {
@@ -4265,22 +3646,13 @@ describe("lazy sources", () => {
       }
       clients.set(context, { keys: ["guide.md"] })
     })
-    const view = createWorkspaceSourceView({
-      name: "concurrent-preparation-retry",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          prepare,
-          async getKeys(context: SourceContext) {
-            return clients.get(context)?.keys || []
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Guide\n" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("concurrent-preparation-retry", custom({
+      cache: false,
+      materialize: "lazy",
+      prepare,
+      async getKeys(context: SourceContext) { return clients.get(context)?.keys || [] },
+      getItem: contentOf("# Guide\n"),
+    })), createMemoryWorkspaceStore())
 
     const listing = view.list("docs", { recursive: true })
     await preparationObserved
@@ -4299,17 +3671,12 @@ describe("lazy sources", () => {
       .mockRejectedValueOnce(new Error("revision unavailable"))
       .mockResolvedValueOnce({ id: "second", immutable: true })
       .mockResolvedValue({ id: "materialized", immutable: true })
-    const view = createWorkspaceSourceView({
-      name: "lazy-revision-retry",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          resolveRevision,
-          async getKeys() { return ["guide.md"] },
-          async getItem(key, context) { return { key, path: key, content: context.revision?.id || "missing revision" } },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("lazy-revision-retry", custom({
+      materialize: "lazy",
+      resolveRevision,
+      async getKeys() { return ["guide.md"] },
+      async getItem(key, context) { return { key, path: key, content: context.revision?.id || "missing revision" } },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.readFile("docs/guide.md", { encoding: "utf8" })).rejects.toThrow("revision unavailable")
     await expect(view.readFile("docs/guide.md", { encoding: "utf8" })).resolves.toBe("materialized")
@@ -4326,12 +3693,10 @@ describe("lazy sources", () => {
         return { contents: [{ text: "# Guide\n", uri: "resource://docs/guide" }] }
       },
     }
-    const definition = () => ({
-      name: "materialization-live-cache",
-      sources: {
-        docs: mcpResources({ cache: { maxAge: 3600 }, materialize: "lazy", mount: "docs", server: client }),
-      },
-    })
+    const definition = () => docsDefinition(
+      "materialization-live-cache",
+      mcpResources({ cache: { maxAge: 3600 }, materialize: "lazy", mount: "docs", server: client }),
+    )
 
     await createWorkspaceSourceView(definition(), store).materializeSources({ sources: ["docs"] })
     const freshView = createWorkspaceSourceView(definition(), store)
@@ -4353,15 +3718,10 @@ describe("lazy sources", () => {
       cache: false,
       materialize: "lazy",
       resolveRevision,
-      async getKeys() {
-        return ["current.md"]
-      },
-      async getItem(key, context) {
-        return { key, path: key, content: context.revision?.id || "missing revision" }
-      },
+      getKeys: keysOf("current.md"),
+      async getItem(key, context) { return { key, path: key, content: context.revision?.id || "missing revision" } },
     })
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({ name: "materialization-refreshed-revision", sources: { docs: source } }, store)
+    const { store, view } = memoryView(docsDefinition("materialization-refreshed-revision", source))
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [{ revision: { id: "commit-123" }, status: "ready" }],
@@ -4387,11 +3747,12 @@ describe("lazy sources", () => {
         if (failRefresh) throw new Error("temporary refresh failure")
         return clients.get(context)?.keys || []
       },
-      async getItem(key: string) {
-        return { key, path: key, content: "# Current\n" }
-      },
+      getItem: contentOf("# Current\n"),
     })
-    const view = createWorkspaceSourceView({ name: "failed-refresh-preparation", sources: { docs: source } }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition("failed-refresh-preparation", source),
+      createMemoryWorkspaceStore(),
+    )
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [{ status: "ready" }],
@@ -4409,24 +3770,13 @@ describe("lazy sources", () => {
   })
 
   it("composes concurrent scoped materialization snapshots", async () => {
-    const files = new Map([
-      ["a.md", "# A\n"],
-    ])
-    const view = createWorkspaceSourceView({
-      name: "materialization-concurrent-scoped-cache",
-      sources: {
-        docs: custom({
-          cache: { maxAge: 3600 },
-          materialize: "lazy",
-          async getKeys() {
-            return [...files.keys()]
-          },
-          async getItem(key) {
-            return { key, path: key, content: files.get(key) || "" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const files = new Map([["a.md", "# A\n"]])
+    const view = createWorkspaceSourceView(docsDefinition("materialization-concurrent-scoped-cache", custom({
+      cache: { maxAge: 3600 },
+      materialize: "lazy",
+      async getKeys() { return [...files.keys()] },
+      async getItem(key) { return { key, path: key, content: files.get(key) || "" } },
+    })), createMemoryWorkspaceStore())
 
     await view.materializeSources({ sources: ["docs"] })
     files.set("b.md", "# B\n")
@@ -4454,22 +3804,12 @@ describe("lazy sources", () => {
   it("reports completed removals before a later cleanup failure", async () => {
     let files = ["a.md", "b.md", "c.md"]
     const progress: unknown[] = []
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "materialization-removal-failure",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            return files
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition("materialization-removal-failure", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() { return files },
+      async getItem(key) { return { key, path: key, content: `# ${key}\n` } },
+    })))
 
     await view.materializeSources({ sources: ["docs"] })
     files = ["c.md"]
@@ -4481,9 +3821,7 @@ describe("lazy sources", () => {
 
     const result = await view.materializeSources({
       details: "paths",
-      onProgress(event) {
-        progress.push(event)
-      },
+      onProgress(event) { progress.push(event) },
       sources: ["docs"],
     })
 
@@ -4503,22 +3841,10 @@ describe("lazy sources", () => {
   })
 
   it("records one failed status when a completion observer rejects", async () => {
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "completion-observer-failure",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# A\n" }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition(
+      "completion-observer-failure",
+      keyedSource(["a.md"], "# A\n", { cache: false, materialize: "lazy" }),
+    ))
 
     const result = await view.materializeSources({
       async onProgress(event) {
@@ -4538,25 +3864,18 @@ describe("lazy sources", () => {
 
   it("retries a failed explicit scope for the path required by lazy access", async () => {
     let fail = true
-    const view = createWorkspaceSourceView({
-      name: "failed-scoped-materialization",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            if (fail) {
-              fail = false
-              throw new Error("temporary source failure")
-            }
-            return ["a.md", "b.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("failed-scoped-materialization", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() {
+        if (fail) {
+          fail = false
+          throw new Error("temporary source failure")
+        }
+        return ["a.md", "b.md"]
       },
-    }, createMemoryWorkspaceStore())
+      async getItem(key) { return { key, path: key, content: `# ${key}\n` } },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ path: "docs", sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ status: "error" })],
@@ -4567,25 +3886,18 @@ describe("lazy sources", () => {
   it("does not reuse failed materialization cancellation for a lazy retry", async () => {
     let fail = true
     const abort = new AbortController()
-    const view = createWorkspaceSourceView({
-      name: "failed-materialization-cancellation",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            if (fail) {
-              fail = false
-              throw new Error("temporary source failure")
-            }
-            return ["b.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n` }
-          },
-        }),
+    const view = createWorkspaceSourceView(docsDefinition("failed-materialization-cancellation", custom({
+      cache: false,
+      materialize: "lazy",
+      async getKeys() {
+        if (fail) {
+          fail = false
+          throw new Error("temporary source failure")
+        }
+        return ["b.md"]
       },
-    }, createMemoryWorkspaceStore())
+      async getItem(key) { return { key, path: key, content: `# ${key}\n` } },
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({ signal: abort.signal, path: "docs", sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ status: "error" })],
@@ -4601,12 +3913,13 @@ describe("lazy sources", () => {
       return ["a.md"]
     })
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
-    const view = createWorkspaceSourceView({
-      name: "pathless-materialization-reuse",
-      sources: {
-        docs: custom({ cache: false, materialize: "lazy", getItem, getKeys }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(
+      docsDefinition(
+        "pathless-materialization-reuse",
+        custom({ cache: false, materialize: "lazy", getItem, getKeys }),
+      ),
+      createMemoryWorkspaceStore(),
+    )
 
     const first = view.glob("docs/**")
     await vi.waitFor(() => expect(getKeys).toHaveBeenCalledOnce())
@@ -4621,43 +3934,21 @@ describe("lazy sources", () => {
 
   it("compares bulk source contents when reporting file deltas", async () => {
     let content = "# Same\n"
-    const store = createMemoryWorkspaceStore()
-    const view = createWorkspaceSourceView({
-      name: "bulk-materialization-deltas",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getItems() {
-            return [{ key: "a.md", path: "a.md", content }]
-          },
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content }
-          },
-        }),
-      },
-    }, store)
+    const { store, view } = memoryView(docsDefinition("bulk-materialization-deltas", custom({
+      cache: false,
+      materialize: "lazy",
+      async getItems() { return [{ key: "a.md", path: "a.md", content }] },
+      getKeys: keysOf("a.md"),
+      async getItem(key) { return { key, path: key, content } },
+    })))
 
     await view.materializeSources({ sources: ["docs"] })
     const readFile = vi.spyOn(store, "readFile")
-    await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 0, removed: 0, unchanged: 1, updated: 0 },
-        paths: [{ path: "docs/a.md", status: "unchanged" }],
-      }],
-    })
+    await expectFileDelta(view, "unchanged")
     expect(readFile).toHaveBeenCalledOnce()
 
     content = "# Changed\n"
-    await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 0, removed: 0, unchanged: 0, updated: 1 },
-        paths: [{ path: "docs/a.md", status: "updated" }],
-      }],
-    })
+    await expectFileDelta(view, "updated")
   })
 
   it("measures reused files when the Store stat omits size", async () => {
@@ -4668,24 +3959,13 @@ describe("lazy sources", () => {
       if (!result) return result
       return { ...result, size: undefined }
     }
-    const view = createWorkspaceSourceView({
-      name: "size-less-reused-materialization",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getMeta() {
-            return { etag: "same" }
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Same\n" }
-          },
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(docsDefinition("size-less-reused-materialization", custom({
+      cache: false,
+      materialize: "lazy",
+      getKeys: keysOf("a.md"),
+      async getMeta() { return { etag: "same" } },
+      getItem: contentOf("# Same\n"),
+    })), store)
 
     await view.materializeSources({ sources: ["docs"] })
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
@@ -4696,36 +3976,24 @@ describe("lazy sources", () => {
 
   it("reports unchanged files after a Local Store restart omits optional file attributes", async () => {
     const root = await createRoot()
-    const definition = {
-      name: "attribute-less-materialization-deltas",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              path: key,
-              content: "# Same\n",
-              mediaType: "text/markdown",
-              metadata: { category: "published" },
-            }
-          },
-        }),
+    const definition = docsDefinition("attribute-less-materialization-deltas", custom({
+      cache: false,
+      materialize: "lazy",
+      getKeys: keysOf("a.md"),
+      async getItem(key) {
+        return {
+          key,
+          path: key,
+          content: "# Same\n",
+          mediaType: "text/markdown",
+          metadata: { category: "published" },
+        }
       },
-    }
+    }))
 
     await createWorkspaceSourceView(definition, createLocalWorkspaceStore(root)).materializeSources({ sources: ["docs"] })
     const restarted = createWorkspaceSourceView(definition, createLocalWorkspaceStore(root))
-    await expect(restarted.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 0, removed: 0, unchanged: 1, updated: 0 },
-        paths: [{ path: "docs/a.md", status: "unchanged" }],
-      }],
-    })
+    await expectFileDelta(restarted, "unchanged")
   })
 
   it("reports file deltas when the Store omits snapshot metadata", async () => {
@@ -4735,71 +4003,32 @@ describe("lazy sources", () => {
       getMeta: { value: undefined },
       setMeta: { value: undefined },
     })
-    const view = createWorkspaceSourceView({
-      name: "metadata-less-materialization-deltas",
-      sources: {
-        docs: custom({
-          cache: false,
-          materialize: "lazy",
-          async getKeys() {
-            return ["a.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content }
-          },
-        }),
-      },
-    }, store)
+    const view = createWorkspaceSourceView(docsDefinition("metadata-less-materialization-deltas", custom({
+      cache: false,
+      materialize: "lazy",
+      getKeys: keysOf("a.md"),
+      async getItem(key) { return { key, path: key, content } },
+    })), store)
 
-    await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 1, removed: 0, unchanged: 0, updated: 0 },
-        paths: [{ path: "docs/a.md", status: "added" }],
-      }],
-    })
-    await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 0, removed: 0, unchanged: 1, updated: 0 },
-        paths: [{ path: "docs/a.md", status: "unchanged" }],
-      }],
-    })
+    await expectFileDelta(view, "added")
+    await expectFileDelta(view, "unchanged")
 
     content = "# Changed\n"
-    await expect(view.materializeSources({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
-      sources: [{
-        counts: { added: 0, removed: 0, unchanged: 0, updated: 1 },
-        paths: [{ path: "docs/a.md", status: "updated" }],
-      }],
-    })
+    await expectFileDelta(view, "updated")
   })
 
   it("reports a revision resolved before source preparation fails", async () => {
     const progress: WorkspaceMaterializeSourcesProgressEvent[] = []
-    const view = createWorkspaceSourceView({
-      name: "failed-preparation-revision",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          async resolveRevision() {
-            return { id: "commit-prepare-broken", immutable: true, ref: "main" }
-          },
-          async prepare() {
-            throw new Error("prepare failed")
-          },
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            return { key, path: key, content: "" }
-          },
-        }),
-      },
-    }, createMemoryWorkspaceStore())
+    const view = createWorkspaceSourceView(docsDefinition("failed-preparation-revision", custom({
+      materialize: "lazy",
+      async resolveRevision() { return { id: "commit-prepare-broken", immutable: true, ref: "main" } },
+      async prepare() { throw new Error("prepare failed") },
+      getKeys: keysOf(),
+      getItem: contentOf(""),
+    })), createMemoryWorkspaceStore())
 
     await expect(view.materializeSources({
-      onProgress(event) {
-        progress.push(event)
-      },
+      onProgress(event) { progress.push(event) },
       sources: ["docs"],
     })).resolves.toMatchObject({
       sources: [{
@@ -4832,27 +4061,21 @@ describe("lazy sources", () => {
           cache: false,
           materialize: "lazy",
           mount: "first",
-          async getKeys() {
-            return ["one.md"]
-          },
+          getKeys: keysOf("one.md"),
           getItem: firstItem,
         }),
         second: custom({
           cache: false,
           materialize: "lazy",
           mount: "second",
-          async getKeys() {
-            return ["two.md"]
-          },
+          getKeys: keysOf("two.md"),
           getItem: secondItem,
         }),
         third: custom({
           cache: false,
           materialize: "lazy",
           mount: "third",
-          async getKeys() {
-            return ["three.md"]
-          },
+          getKeys: keysOf("three.md"),
           getItem: thirdItem,
         }),
       },

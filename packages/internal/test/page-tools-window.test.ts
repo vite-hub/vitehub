@@ -1,6 +1,19 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "../src/runtime/page-tools-window.ts"
+import { blockTrustedHtml, dragPointer, stubElementSize } from "./support/dom.ts"
+
+import type { ViteHubPageWindowOptions } from "../src/runtime/page-tools-window.ts"
+
+function createWindow(options: Partial<ViteHubPageWindowOptions> = {}) {
+  return createViteHubPageWindow({
+    id: "content",
+    title: "Content",
+    trigger: document.createElement("button"),
+    signal: new AbortController().signal,
+    ...options,
+  })
+}
 
 afterEach(() => {
   dockViteHubPageWindows({ edge: "bottom", at: 50 })
@@ -17,7 +30,7 @@ describe("page tool window", () => {
     ["left", "top", 0], ["right", "bottom", 100],
   ] as const)("hides the immovable %s-docked %s grip at %s%%", (edge, side, at) => {
     dockViteHubPageWindows({ edge, at })
-    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const window = createWindow()
     const grip = window.body.closest(".window")!.querySelector<HTMLElement>(`.grip.${side}`)!
     expect(grip.hidden).toBe(true)
     dockViteHubPageWindows({ edge, at: 50 })
@@ -32,15 +45,11 @@ describe("page tool window", () => {
     ["right", "bottom", 80, 10, 450],
   ] as const)("keeps the %s-docked %s grip under the pointer at %s%%", (edge, side, at, delta, expected) => {
     dockViteHubPageWindows({ edge, at })
-    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const window = createWindow()
     const panel = window.body.closest<HTMLElement>(".window")!
-    vi.spyOn(panel, "offsetWidth", "get").mockReturnValue(600)
-    vi.spyOn(panel, "offsetHeight", "get").mockReturnValue(400)
+    stubElementSize(panel, 600, 400)
     const grip = panel.querySelector<HTMLElement>(`.grip.${side}`)!
-    grip.setPointerCapture = () => {}
-    grip.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 200, clientY: 200, pointerId: 1 }))
-    grip.dispatchEvent(new PointerEvent("pointermove", { clientX: 200 + delta, clientY: 200 + delta, pointerId: 1 }))
-    grip.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    dragPointer(grip, [200, 200], [[200 + delta, 200 + delta]])
     expect(side === "left" || side === "right" ? panel.style.width : panel.style.height).toBe(`${expected}px`)
     window.destroy()
   })
@@ -50,8 +59,8 @@ describe("page tool window", () => {
     const seen: boolean[] = []
     watchViteHubPageWindows(() => seen.push(viteHubPageWindowShown()), watching.signal)
     const onHide = vi.fn()
-    const first = createViteHubPageWindow({ id: "first", title: "First", trigger: document.createElement("button"), signal: new AbortController().signal, onHide })
-    const second = createViteHubPageWindow({ id: "second", title: "Second", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const first = createWindow({ id: "first", title: "First", onHide })
+    const second = createWindow({ id: "second", title: "Second" })
     first.show()
     await Promise.resolve()
     first.hide()
@@ -80,10 +89,9 @@ describe("page tool window", () => {
       disconnect() {}
     })
     for (let load = 0; load < 2; load++) {
-      const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+      const window = createWindow()
       const panel = window.body.closest<HTMLElement>(".window")!
-      vi.spyOn(panel, "offsetWidth", "get").mockReturnValue(600)
-      vi.spyOn(panel, "offsetHeight", "get").mockReturnValue(640)
+      stubElementSize(panel, 600, 640)
       vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 576, 614.4))
       if (load > 0) expect([panel.style.width, panel.style.height]).toEqual(["600px", "640px"])
       window.show()
@@ -94,13 +102,11 @@ describe("page tool window", () => {
   })
 
   it.each([false, true])("keeps the same editor and draft through expansion, minimization and reopening (Trusted Types: %s)", (trustedTypes) => {
-    if (trustedTypes) vi.spyOn(ShadowRoot.prototype, "innerHTML", "set").mockImplementation(() => {
-      throw new TypeError("This document requires 'TrustedHTML' assignment.")
-    })
+    if (trustedTypes) blockTrustedHtml()
     const trigger = document.createElement("button")
     document.body.append(trigger)
     const controller = new AbortController()
-    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger, signal: controller.signal })
+    const window = createWindow({ trigger, signal: controller.signal })
     const input = document.createElement("textarea")
     window.body.append(input)
     window.show()
@@ -129,7 +135,7 @@ describe("page tool window", () => {
     const trigger = document.createElement("button")
     document.body.append(trigger)
     let scheme: "light" | "dark" | undefined = "dark"
-    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger, signal: new AbortController().signal, colorScheme: () => scheme })
+    const window = createWindow({ trigger, colorScheme: () => scheme })
     window.show()
     const host = document.querySelector<HTMLElement>("vitehub-window")!
     expect(host.shadowRoot!.activeElement).toBe(host.shadowRoot!.querySelector("[role=dialog]"))
@@ -143,16 +149,16 @@ describe("page tool window", () => {
   })
 
   it("leaves out the Expand window button when the tool sets expand: false", () => {
-    createViteHubPageWindow({ id: "comments", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal, expand: false })
+    createWindow({ id: "comments", title: "Comments", expand: false })
     const header = document.querySelector<HTMLElement>("vitehub-window")!.shadowRoot!.querySelector("header")!
     expect([...header.children].map(child => child.getAttribute("aria-label") ?? child.localName)).toEqual(["h2", "Minimize window"])
   })
 
   it("has an Open in new tab link only when the tool gives the window a URL", () => {
     const signal = new AbortController().signal
-    createViteHubPageWindow({ id: "comments", title: "Comments", trigger: document.createElement("button"), signal })
+    createWindow({ id: "comments", title: "Comments", signal })
     let href: string | undefined = "http://site.test/_vitehub/schedules?record=nightly"
-    const window = createViteHubPageWindow({ id: "console", title: "Console", trigger: document.createElement("button"), signal, href: () => href })
+    const window = createWindow({ id: "console", title: "Console", signal, href: () => href })
     const [plain, framed] = [...document.querySelectorAll<HTMLElement>("vitehub-window")].map(host => host.shadowRoot!)
     expect(plain!.querySelector("header a")).toBeNull()
     const link = framed!.querySelector<HTMLAnchorElement>("header a")!
@@ -173,7 +179,7 @@ describe("page tool window", () => {
     ["top", "--far", "max(16px,0px)"],
   ] as const)("keeps the window below the whole-page island at the top when docked %s", (edge, property, value) => {
     dockViteHubPageWindows({ edge, at: 50 })
-    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const window = createWindow()
     const host = document.querySelector<HTMLElement>("vitehub-window")!
     for (const side of ["right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
     host.style.setProperty("--safe-top", "60px")
@@ -182,7 +188,7 @@ describe("page tool window", () => {
   })
 
   it("keeps the space beside an upright corner pill free at the end the window aligns to", () => {
-    const window = createViteHubPageWindow({ id: "beside", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const window = createWindow({ id: "beside", title: "Comments" })
     const host = document.querySelector<HTMLElement>("vitehub-window")!
     const space = () => [host.style.getPropertyValue("--beside-start"), host.style.getPropertyValue("--beside-end"), host.style.getPropertyValue("--thickness")]
     dockViteHubPageWindows({ edge: "bottom", at: 100, beside: 98 })
@@ -196,25 +202,17 @@ describe("page tool window", () => {
 
   it("opens from the edge where the pill docks, follows it, and grows from the side away from the pill", () => {
     const signal = new AbortController().signal
-    const first = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal })
+    const first = createWindow({ signal })
     dockViteHubPageWindows({ edge: "right", at: 0, thickness: 120 })
-    const second = createViteHubPageWindow({ id: "console", title: "Console", trigger: document.createElement("button"), signal })
+    const second = createWindow({ id: "console", title: "Console", signal })
     const hosts = [...document.querySelectorAll<HTMLElement>("vitehub-window")]
     for (const host of hosts) expect([host.getAttribute("edge"), host.style.getPropertyValue("--at"), host.style.getPropertyValue("--thickness")]).toEqual(["right", "0", "120px"])
     expect(new Set(hosts.map(host => host.style.viewTransitionName)).size).toBe(2)
     const panel = second.body.closest<HTMLElement>(".window")!
-    vi.spyOn(panel, "offsetWidth", "get").mockReturnValue(600)
-    vi.spyOn(panel, "offsetHeight", "get").mockReturnValue(400)
-    const drag = (side: string, from: [number, number], to: [number, number]) => {
-      const grip = panel.querySelector<HTMLElement>(`.grip.${side}`)!
-      grip.setPointerCapture = () => {}
-      grip.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: from[0], clientY: from[1], pointerId: 1 }))
-      grip.dispatchEvent(new PointerEvent("pointermove", { clientX: to[0], clientY: to[1], pointerId: 1 }))
-      grip.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
-    }
-    drag("left", [500, 300], [450, 300])
+    stubElementSize(panel, 600, 400)
+    dragPointer(panel.querySelector<HTMLElement>(".grip.left")!, [500, 300], [[450, 300]])
     expect(panel.style.width).toBe("650px")
-    drag("bottom", [500, 700], [500, 760])
+    dragPointer(panel.querySelector<HTMLElement>(".grip.bottom")!, [500, 700], [[500, 760]])
     expect(panel.style.height).toBe("460px")
     first.destroy()
     second.destroy()

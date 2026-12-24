@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
@@ -313,6 +318,11 @@
       "import": "./dist/runtime/vercel-oidc.js",
       "default": "./dist/runtime/vercel-oidc.js"
     },
+    "./runtime/sqlite-url": {
+      "types": "./dist/runtime/sqlite-url.d.ts",
+      "import": "./dist/runtime/sqlite-url.js",
+      "default": "./dist/runtime/sqlite-url.js"
+    },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",
       "import": "./dist/runtime/sqlite-wasm.js",
@@ -343,10 +353,20 @@
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
     },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
+    },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",
       "import": "./dist/runtime/random.js",
       "default": "./dist/runtime/random.js"
+    },
+    "./runtime/bounded-body": {
+      "types": "./dist/runtime/bounded-body.d.ts",
+      "import": "./dist/runtime/bounded-body.js",
+      "default": "./dist/runtime/bounded-body.js"
     },
     "./runtime/cache-bypass": {
       "types": "./dist/runtime/cache-bypass.d.ts",
@@ -397,6 +417,11 @@
       "types": "./dist/runtime/client-rate-limit.d.ts",
       "import": "./dist/runtime/client-rate-limit.js",
       "default": "./dist/runtime/client-rate-limit.js"
+    },
+    "./runtime/primitive-analytics": {
+      "types": "./dist/runtime/primitive-analytics.d.ts",
+      "import": "./dist/runtime/primitive-analytics.js",
+      "default": "./dist/runtime/primitive-analytics.js"
     },
     "./runtime/request-log": {
       "types": "./dist/runtime/request-log.d.ts",
@@ -608,7 +633,7 @@
   "scripts": {
     "build": "vp pack",
     "test": "vp run --cache -t @vite-hub/internal#build && vp run --cache -t @vite-hub/markdown-template#build && vp test --exclude test/vite-e2e-output.test.ts && vp test test/vite-e2e-output.test.ts && vp test --config vitest.workerd.config.ts",
-    "test:browser": "node --test test/page-pill-ring.browser.mjs",
+    "test:browser": "node --test test/page-pill-ring.browser.mjs test/page-pill-contrast.browser.mjs",
     "typecheck": "vp run --cache -t @vite-hub/internal#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.browser.json"
   },
   "dependencies": {
