@@ -42,13 +42,18 @@ describe("contributed migrations", () => {
     await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons;")
     await writeFile(join(source, "0002_rename.sql"), "ALTER SCHEMA addons RENAME TO archive;")
     await writeFile(join(source, "0003_hstore.sql"), "CREATE EXTENSION hstore SCHEMA archive;")
+    await writeFile(join(source, "0004_recreate.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0005_other.sql"), "CREATE EXTENSION citext SCHEMA addons;")
     const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
     expect(extensionMigrations(pending, "postgresql")).toEqual([])
   })
 
-  it("keeps an extension after a schema file that also grants access", async () => {
+  it.each([
+    "CREATE SCHEMA addons; GRANT USAGE ON SCHEMA addons TO PUBLIC;",
+    "CREATE SCHEMA addons CREATE TABLE metadata (id integer);",
+  ])("keeps an extension after mixed schema setup %s", async (setup) => {
     const { contribution, migrationsDir, source } = await createDirs()
-    await writeFile(join(source, "0001_setup.sql"), "CREATE SCHEMA addons; GRANT USAGE ON SCHEMA addons TO PUBLIC;")
+    await writeFile(join(source, "0001_setup.sql"), setup)
     await writeFile(join(source, "0002_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
     const { pending } = planContributedMigrations(migrationsDir, [contribution], "postgresql")
     expect(extensionMigrations(pending, "postgresql")).toEqual([])

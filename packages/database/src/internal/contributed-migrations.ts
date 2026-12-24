@@ -140,7 +140,8 @@ export function writeContributedMigrations(migrationsDir: string, pending: reado
 const extensionStatement = /^CREATE\s+EXTENSION\b/i
 const postgresName = String.raw`(?:"(?:[^"]|"")+"|[\w$]+)`
 const schemaStatement = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(${postgresName})(?:\s+AUTHORIZATION\s+${postgresName})?|AUTHORIZATION\s+(${postgresName}))\s*;?$`, "i")
-const renameSchema = new RegExp(String.raw`^ALTER\s+SCHEMA\s+${postgresName}\s+RENAME\s+TO\s+(${postgresName})\s*;?$`, "i")
+const schemaPrefix = new RegExp(String.raw`^CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:AUTHORIZATION\s+)?(${postgresName})`, "i")
+const renameSchema = new RegExp(String.raw`^ALTER\s+SCHEMA\s+(${postgresName})\s+RENAME\s+TO\s+(${postgresName})\s*;?$`, "i")
 const extensionToken = new RegExp(String.raw`${postgresName}|'(?:[^']|'')*'`, "g")
 
 function schemaName(name: string) {
@@ -150,6 +151,7 @@ function schemaName(name: string) {
 /** Include earlier schema files only when an extension names their schema. Keep the original file order. */
 export function extensionMigrations(pending: readonly ContributedMigration[], dialect: DatabaseDialect, targets = new Set<string>()): ContributedMigration[] {
   if (dialect !== "postgresql") return []
+  const renamed = new Set<string>()
   const providers = new Map<string, ContributedMigration | null>()
   const early = new Set<ContributedMigration>()
   for (const migration of pending) {
@@ -160,14 +162,19 @@ export function extensionMigrations(pending: readonly ContributedMigration[], di
     let hasExtension = false
     let eligible = true
     for (const statement of statements) {
-      const match = schemaStatement.exec(statement)
+      const match = schemaPrefix.exec(statement)
       if (match) {
-        schemas.push(schemaName(match[1] ?? match[2]!))
+        const name = schemaName(match[1]!)
+        if (!schemaStatement.test(statement) || renamed.has(name)) eligible = false
+        schemas.push(name)
         continue
       }
       if (!extensionStatement.test(statement)) {
         const rename = renameSchema.exec(statement)
-        if (rename) providers.set(schemaName(rename[1]!), null)
+        if (rename) {
+          renamed.add(schemaName(rename[1]!))
+          providers.set(schemaName(rename[2]!), null)
+        }
         eligible = false
         continue
       }
