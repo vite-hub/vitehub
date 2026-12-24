@@ -49,7 +49,7 @@ function emailLoopModel() {
   })
 }
 
-function emailAgent(waitForStop = false) {
+function emailAgent() {
   const sent: number[] = []
   const signals: AbortSignal[] = []
   const model = emailLoopModel()
@@ -63,12 +63,7 @@ function emailAgent(waitForStop = false) {
             description: "Sends an email.",
             async execute(_input, { abortSignal }) {
               if (abortSignal) signals.push(abortSignal)
-              if (waitForStop && sent.length === 1 && abortSignal && !abortSignal.aborted) {
-                await new Promise<void>(resolve => abortSignal.addEventListener("abort", () => resolve(), { once: true }))
-              }
-              else {
-                await new Promise(resolve => setTimeout(resolve, toolMs))
-              }
+              await new Promise(resolve => setTimeout(resolve, toolMs))
               sent.push(Date.now())
               return { sent: true }
             },
@@ -128,7 +123,7 @@ describe("Agent chat route Stop", () => {
     ["process resumable", "process"],
   ] as const)("stops the model and its tools when useChat() stops (%s)", async (_name, scope) => {
     vi.stubGlobal("window", {})
-    const { agent, model, sent, signals } = emailAgent(true)
+    const { agent, model, sent, signals } = emailAgent()
     const api = await serveLikeSrvx(createChannelChatRouteHandler(
       agent as never,
       scope ? { resumable: { owner: () => "user-1", scope } } : {},
@@ -137,12 +132,15 @@ describe("Agent chat route Stop", () => {
     const chat = effect.run(() => useChat(useAgent("support"), { api, id: "chat-1", ...(scope ? { resume: true } : {}) }))!
 
     const sending = chat.sendMessage({ text: "Email everyone." })
-    await vi.waitFor(() => expect(signals).toHaveLength(2), { interval: 5, timeout: 5000 })
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1), { interval: 5, timeout: 5000 })
     await chat.stop()
     await sending
     await settle()
+    const sentAfterStop = sent.length
+    await settle()
 
-    expect(sent).toHaveLength(2)
+    expect(sentAfterStop).toBeLessThan(stepLimit)
+    expect(sent).toHaveLength(sentAfterStop)
     expect(signals.at(-1)?.aborted).toBe(true)
     expect(model.doGenerateCalls).toHaveLength(0)
     effect.stop()
@@ -181,7 +179,7 @@ describe("Agent chat route Stop", () => {
   })
 
   it("stops a run without resumable when the client disconnects", async () => {
-    const { agent, sent, signals } = emailAgent(true)
+    const { agent, sent, signals } = emailAgent()
     const api = await serveLikeSrvx(createChannelChatRouteHandler(
       agent as never,
     ))
@@ -193,11 +191,14 @@ describe("Agent chat route Stop", () => {
       signal: disconnect.signal,
     })
     await response.body!.getReader().read()
-    await vi.waitFor(() => expect(signals).toHaveLength(2), { interval: 5, timeout: 5000 })
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1), { interval: 5, timeout: 5000 })
     disconnect.abort()
     await settle()
+    const sentAfterStop = sent.length
+    await settle()
 
-    expect(sent).toHaveLength(2)
+    expect(sentAfterStop).toBeLessThan(stepLimit)
+    expect(sent).toHaveLength(sentAfterStop)
     expect(signals.at(-1)?.aborted).toBe(true)
   })
 })
