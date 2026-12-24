@@ -5,6 +5,7 @@ import { createServer, isRunnableDevEnvironment, type Plugin } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { frameworkHost } from "../src/internal/framework-host.ts"
+import { vitehub as wakuVitehub } from "../src/internal/framework-waku.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const options = { agent: false, console: false, database: false, env: false, host: "node", kv: true } as const
@@ -109,6 +110,50 @@ describe("vite dev for a framework that owns its server", () => {
     const again = await restarted.ask("/api/boot")
     expect([again.status, await bootsIn(again)], pinned.registry).toEqual([200, boots + 1])
     expect((await restarted.ask("/page")).status, pinned.registry).toBe(200)
+  })
+
+  it("sends the first bytes of a page before the rest", { timeout: 120_000 }, async () => {
+    const framework: Plugin = {
+      name: "stand-in-framework",
+      configureServer: server => () => {
+        server.middlewares.use(async (req, res, next) => {
+          if (req.url !== "/stream") return next()
+          res.write("first-part")
+          await new Promise(resolve => setTimeout(resolve, 400))
+          res.end("second-part")
+        })
+      },
+    }
+    const { ask } = await dev(await app(), false, framework)
+
+    const page = await ask("/stream")
+    const reader = page.body!.getReader()
+    const arrivals: Array<{ at: number, text: string }> = []
+    const started = Date.now()
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) arrivals.push({ at: Date.now() - started, text: new TextDecoder().decode(chunk.value) })
+    expect(arrivals.map(chunk => chunk.text).join(""), pinned.fetchNodeHandler).toBe("first-partsecond-part")
+    expect(arrivals.length, "The host must pass the framework's chunks on as they come, not after the response ends.").toBeGreaterThan(1)
+    expect(arrivals.at(-1)!.at - arrivals[0]!.at).toBeGreaterThanOrEqual(300)
+  })
+
+  it("keeps two cookies on a redirect", { timeout: 120_000 }, async () => {
+    const framework: Plugin = {
+      name: "stand-in-framework",
+      configureServer: server => () => {
+        server.middlewares.use((req, res, next) => {
+          if (req.url !== "/go") return next()
+          res.statusCode = 302
+          res.setHeader("location", "/about")
+          res.setHeader("set-cookie", ["first=1; Path=/", "second=2; Path=/"])
+          res.end()
+        })
+      },
+    }
+    const { ask } = await dev(await app(), false, framework)
+
+    const redirect = await ask("/go", { redirect: "manual" })
+    expect([redirect.status, redirect.headers.get("location")]).toEqual([302, "/about"])
+    expect(redirect.headers.getSetCookie(), pinned.fetchNodeHandler).toEqual(["first=1; Path=/", "second=2; Path=/"])
   })
 
   it("gives Nitro a request that looks like an asset before a framework middleware that is first", { timeout: 120_000 }, async () => {
@@ -218,6 +263,17 @@ describe("vite dev for a framework that owns its server", () => {
     expect(await baseOf({ base: "/docs/" })).toBe("/docs/")
     expect(await baseOf({}, () => "/docs"), "SvelteKit sets the Vite base after the config is read.").toBe("/docs")
     expect(await baseOf({})).toBeUndefined()
+  })
+
+  it("gives Nitro the base path that Waku sets after the app's plugins", { timeout: 120_000 }, async () => {
+    const server = await createServer({
+      appType: "custom", root: await app(), configFile: false, logLevel: "silent",
+      plugins: [wakuVitehub(options), { name: "waku:vite-plugins:environments", config: () => ({ base: "/docs/" }) }],
+      server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
+    })
+    const baseURL = Reflect.get(Reflect.get(server.config, "nitro") ?? {}, "baseURL")
+    await server.close()
+    expect(baseURL, "Nitro must serve below Waku's `basePath`. Waku sets the Vite `base` after the app's plugins, so the host has to ask for it.").toBe("/docs/")
   })
 
   it("stops a second dev server of another app in one process, and lets the same app restart", { timeout: 120_000 }, async () => {

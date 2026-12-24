@@ -182,6 +182,28 @@ describe("the build half of the framework host", () => {
     }
   })
 
+  it("builds the same app again after the framework failed while it prerendered", { timeout: 240_000 }, async () => {
+    const root = await app()
+    const start = (kv: string) => createBuilder({
+      configFile: false, logLevel: "silent", root,
+      plugins: [frameworkHost({ ...options, kv: { driver: "fs-lite", base: kv } }).plugins()],
+      environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
+    })
+    try {
+      const failed = await start(".kv-failed")
+      await failed.build(failed.environments.ssr!)
+      expect(process.env.VITEHUB_PRERENDER, "The framework prerenders next, and its page throws. Phase two never starts.").toBe("1")
+
+      const fixed = await start(".kv-fixed")
+      await fixed.build(fixed.environments.ssr!)
+      expect(JSON.parse(process.env.VITEHUB_PRERENDER_KV ?? "null")).toMatchObject({ store: { base: ".kv-fixed" } })
+    }
+    finally {
+      delete process.env.VITEHUB_PRERENDER
+      delete process.env.VITEHUB_PRERENDER_KV
+    }
+  })
+
   it("serves the routes, server/api and the public files of the app below the base of the framework", { timeout: 240_000 }, async () => {
     const root = await app()
     const host = frameworkHost(options)
