@@ -6,6 +6,7 @@ import { consoleDiagnosticBody, consoleStatusDiagnosticCode } from "../../packag
 import type { ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
 import { consolePublicURL } from "../../packages/vite-hub/src/console/runtime/server/request.ts"
 import { authConsoleActionOperations, authConsoleReadOperations } from "../../packages/vite-hub/src/console/runtime/auth-operations.ts"
+import { analyticsFixture } from "./analytics-fixture.ts"
 import { appsFixture } from "./apps-fixture.ts"
 import { authFixture } from "./auth-fixture.ts"
 import { cacheFixture } from "./cache-fixture.ts"
@@ -85,6 +86,8 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
   if (cache) return cache
   const servedSkills = servedSkillsFixture(payload.operation, input)
   if (servedSkills) return servedSkills
+  const analytics = await analyticsFixture(payload.operation, input)
+  if (analytics) return analytics
   const webhooks = webhooksFixture(payload.operation, input)
   if (webhooks) return webhooks
   const app = await appsFixture(payload.operation, input)
@@ -93,6 +96,7 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
   let method = "GET"
   let body: unknown
   const query = { ...input }
+  if (payload.operation === "traces.get") route = `traces/${encodeURIComponent(String(input.id ?? ""))}`
   if (payload.operation === "invocations.get") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}`
   if (payload.operation === "invocations.workspace") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}/workspace`
   if (payload.operation === "invocations.cancel" || payload.operation === "invocations.delete") {

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./marker.css";
-import { Fragment, h, useSlots } from "vue";
+import { Fragment, h, useSlots, type VNode } from "vue";
 import type { MarkerProps, MarkerSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
 const { variant = "ghost" } = defineProps<MarkerProps>();
-defineSlots<MarkerSlots>();
+defineSlots<MarkerSlots<VNode>>();
 const slots = useSlots();
 const children = () => h(Fragment, slots.default?.());
 </script>

@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 
 import type { NormalizedRetention } from "../internal/retention-policy.ts"
