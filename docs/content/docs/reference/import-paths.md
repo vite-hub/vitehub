@@ -29,6 +29,7 @@ the same behavior.
 | `vite-hub/agent/capabilities` | Official Capability factories. |
 | `vite-hub/agent/channels` | Agent Channel helpers: `webChat()`, `channelAdapter()`, the pull request triggers such as `githubPullRequestTrigger()`, and the Gmail helpers `pollGmailChannel()`, `syncGmailChannel()`, `gmailChannelStatus()`, and `gmailClient()`. |
 | `vite-hub/agent/eval` | Agent Eval helpers. Install Evalite and the test runner yourself. |
+| `vite-hub/agent/pack` | Use `definePack()` to seal an [Agent pack](/docs/agents/agent-packs) and `loadPack()` to verify its pinned hash and rebuild the Agent. |
 | `vite-hub/observability` | `useObservability()` for the instance configured by `vitehub({ observability })`. |
 | `vite-hub/logs` | The LogSource contract and `createLogBuffer()`. Import the Evlog logger API from `evlog`. |
 | `vite-hub/logs/source` | Server-side LogSource contract, query validation, and cursor errors without Evlog. |

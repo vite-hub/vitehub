@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
@@ -313,6 +318,11 @@
       "import": "./dist/runtime/vercel-oidc.js",
       "default": "./dist/runtime/vercel-oidc.js"
     },
+    "./runtime/sqlite-url": {
+      "types": "./dist/runtime/sqlite-url.d.ts",
+      "import": "./dist/runtime/sqlite-url.js",
+      "default": "./dist/runtime/sqlite-url.js"
+    },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",
       "import": "./dist/runtime/sqlite-wasm.js",
@@ -342,6 +352,11 @@
       "types": "./dist/invariant.d.ts",
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
+    },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
     },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",

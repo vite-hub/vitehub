@@ -3,20 +3,46 @@ import { z } from "zod"
 
 import { env } from "../src/index.ts"
 import { defaultStringSchema } from "../src/core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, resolveBuildConfig, resolveEnvEntries, resolveEnvSource, validateEnvConfigShape } from "../src/core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, resolveEnvSource, validateEnvConfigShape } from "../src/core/resolve.ts"
 import { parseSchema } from "../src/schema.ts"
+import { resolveDefineEnv, resolvePublicEnv } from "./support/env.ts"
+
+const INVALID_DECLARATION = "[vitehub] Env declaration is invalid."
+
+function buildSourceContext(envVars: Record<string, string | undefined>) {
+  return createSourceContext({ env: envVars, mode: "build", rootDir: "/missing-git-root" })
+}
+
+function createRevokedProxy<T extends object>(target: T): T {
+  const { proxy, revoke } = Proxy.revocable(target, {})
+  revoke()
+  return proxy
+}
+
+function createSpiedValidators() {
+  let calls = 0
+  return {
+    get calls() {
+      return calls
+    },
+    validators: {
+      safeParse: () => {
+        calls++
+        return { data: "inherited", success: true as const }
+      },
+      parse: () => {
+        calls++
+        return "inherited"
+      },
+    },
+  }
+}
 
 describe("env declarations", () => {
   describe.each(["public", "define"] as const)("%s build declarations", (section) => {
-    const resolveDeclarations = (declarations: Record<string, ReturnType<typeof env>>) => {
-      const input = {
-        context: createSourceContext({ env: { FALLBACK: "42" }, mode: "build", rootDir: process.cwd() }),
-        timing: "test",
-      }
-      return section === "public"
-        ? resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" })
-        : resolveBuildConfig(declarations, { ...input, exposure: "compile-time replacement", section: "env.define" })
-    }
+    const resolveDeclarations = (declarations: Record<string, ReturnType<typeof env>>) => section === "public"
+      ? resolvePublicEnv(declarations, { FALLBACK: "42" })
+      : resolveDefineEnv(declarations, { FALLBACK: "42" })
 
     it.each([
       { status: "valid", names: ["INPUT", "FALLBACK"], fallback: undefined, value: 42, source: "env:FALLBACK", type: "number" },
@@ -102,80 +128,57 @@ describe("env declarations", () => {
   })
 
   it("rejects public and nested define canonical collisions before resolving sources", async () => {
-    const input = {
-      context: createSourceContext({ env: {}, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
-    }
     const calls: string[] = []
     const declarations = {
       first: env({ source: () => { calls.push("first"); return "value" } }),
       apiKey: env(),
       api_key: env(),
     }
-    await expect(resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" }))
+    await expect(resolvePublicEnv(declarations, {}))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
-    await expect(resolveBuildConfig({ nested: declarations }, { ...input, exposure: "compile-time replacement", section: "env.define" }))
+    await expect(resolveDefineEnv({ nested: declarations }, {}))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
-    await expect(resolveBuildConfig({ nestedApiKey: env(), nested: { apiKey: env() } }, {
-      ...input, exposure: "compile-time replacement", section: "env.define", prefix: "APP_",
-    })).rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
+    await expect(resolveDefineEnv({ nestedApiKey: env(), nested: { apiKey: env() } }, {}, { prefix: "APP_" }))
+      .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
     expect(calls).toEqual([])
   })
 
   it("suppresses build canonical names for unsafe keys and their descendants", async () => {
-    const input = {
-      context: createSourceContext({ env: {
-        VITEHUB_PUBLIC_API_KEY: "canonical", PUBLIC_API_KEY: "conventional",
-        VITEHUB_DEFINE_NESTED_TOKEN: "canonical", DEFINE_NESTED_TOKEN: "conventional",
-        VITEHUB_DEFINE_API_KEY_TOKEN: "canonical", DEFINE_API_KEY_TOKEN: "conventional",
-      }, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
+    const envVars = {
+      VITEHUB_PUBLIC_API_KEY: "canonical", PUBLIC_API_KEY: "conventional",
+      VITEHUB_DEFINE_NESTED_TOKEN: "canonical", DEFINE_NESTED_TOKEN: "conventional",
+      VITEHUB_DEFINE_API_KEY_TOKEN: "canonical", DEFINE_API_KEY_TOKEN: "conventional",
     }
-    const result = await resolveEnvEntries({ "api-key": env() }, {
-      ...input, exposure: "build public", section: "env.public",
-    })
+    const result = await resolvePublicEnv({ "api-key": env() }, envVars)
     expect(result.entries[0]?.value).toBe("conventional")
-    const defined = await resolveBuildConfig({
+    const defined = await resolveDefineEnv({
       "nested.token": env(),
       "api-key": { token: env() },
-    }, { ...input, exposure: "compile-time replacement", section: "env.define" })
+    }, envVars)
     expect(defined.values).toEqual({ "nested.token": "conventional", "api-key": { token: "conventional" } })
   })
 
   it("reads an empty build variable as missing, so the conventional name wins", async () => {
-    const input = {
-      context: createSourceContext({ env: { VITEHUB_PUBLIC_NAME: "", PUBLIC_NAME: "Acme" }, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
-    }
-    const result = await resolveEnvEntries({ name: env() }, { ...input, exposure: "build public", section: "env.public" })
+    const result = await resolvePublicEnv({ name: env() }, { VITEHUB_PUBLIC_NAME: "", PUBLIC_NAME: "Acme" })
     expect(result.entries[0]?.value).toBe("Acme")
   })
 
   it("ignores inherited values when resolving environment sources", async () => {
     const inheritedEnv = Object.create({ INHERITED_TOKEN: "ambient-secret" }) as Record<string, string | undefined>
-    const result = await resolveEnvEntries({
+    const result = await resolvePublicEnv({
       token: env({ optional: true, source: env.source("INHERITED_TOKEN") }),
-    }, {
-      context: createSourceContext({ env: inheritedEnv, mode: "build", rootDir: process.cwd() }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
+    }, inheritedEnv)
 
     expect(result.entries).toEqual([{ key: "token", masked: false, source: "env:VITEHUB_PUBLIC_TOKEN|INHERITED_TOKEN", type: "undefined", value: undefined }])
     expect(result.diagnostics).toMatchObject([{ key: "env.public.token", status: "missing" }])
   })
 
   it("allows build collisions when canonical names are disabled", async () => {
-    const input = {
-      context: createSourceContext({ env: { PUBLIC_API_KEY: "public", DEFINE_API_KEY: "define" }, mode: "build", rootDir: process.cwd() }),
-      prefix: false as const,
-      timing: "test",
-    }
+    const envVars = { PUBLIC_API_KEY: "public", DEFINE_API_KEY: "define" }
     const declarations = { apiKey: env(), api_key: env() }
-    const result = await resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" })
+    const result = await resolvePublicEnv(declarations, envVars, { prefix: false })
     expect(result.entries.map(entry => entry.value)).toEqual(["public", "public"])
-    const defined = await resolveBuildConfig(declarations, { ...input, exposure: "compile-time replacement", section: "env.define" })
+    const defined = await resolveDefineEnv(declarations, envVars, { prefix: false })
     expect(defined.values).toEqual({ apiKey: "define", api_key: "define" })
   })
 
@@ -187,16 +190,13 @@ describe("env declarations", () => {
         ["__proto__", env({ source: env.source("NESTED_PROTO_VALUE") })],
       ]),
     }
-    const result = await resolveBuildConfig(declarations, {
+    const result = await resolveDefineEnv(declarations, {}, {
       context: createSourceContext({
         env: { PROTO_VALUE: "proto-value", CONSTRUCTOR_VALUE: "constructor-value", NESTED_PROTO_VALUE: "nested-proto-value" },
         mode: "runtime",
         rootDir: process.cwd(),
       }),
-      exposure: "compile-time replacement",
       prefix: false,
-      section: "env.define",
-      timing: "test",
     })
 
     expect(result.values).toEqual({
@@ -215,12 +215,9 @@ describe("env declarations", () => {
     sparse.length = 1
     Object.setPrototypeOf(sparse, { 0: "inherited" })
 
-    await expect(resolveBuildConfig({ values: sparse }, {
+    await expect(resolveDefineEnv({ values: sparse }, {}, {
       context: createSourceContext({ env: {}, mode: "runtime", rootDir: process.cwd() }),
-      exposure: "compile-time replacement",
-      section: "env.define",
-      timing: "test",
-    })).rejects.toThrow("[vitehub] Env declaration is invalid.")
+    })).rejects.toThrow(INVALID_DECLARATION)
   })
 
   it("defaults env variable declarations to required runtime strings", () => {
@@ -244,8 +241,7 @@ describe("env declarations", () => {
   it("validates JavaScript options before reading them", () => {
     expect(() => env(null as never)).toThrow("env() only accepts a single options object.")
     expect(() => env.boolean(null as never)).toThrow("env() only accepts a single options object.")
-    const { proxy, revoke } = Proxy.revocable(() => undefined, {})
-    revoke()
+    const proxy = createRevokedProxy(() => undefined)
     expect(() => env(proxy as never)).toThrow("env() only accepts a single options object.")
     expect(() => env.number(proxy as never)).toThrow("env() only accepts a single options object.")
   })
@@ -267,17 +263,16 @@ describe("env declarations", () => {
   })
 
   it("rejects revoked Proxy schemas as invalid declarations", () => {
-    const { proxy, revoke } = Proxy.revocable(() => undefined, {})
-    revoke()
-    expect(() => createRuntimeRegistry({ appName: { ...env(), schema: proxy } })).toThrow("[vitehub] Env declaration is invalid.")
-    expect(() => createRuntimeRegistry({ appName: env({ schema: proxy }) })).toThrow("[vitehub] Env declaration is invalid.")
+    const proxy = createRevokedProxy(() => undefined)
+    expect(() => createRuntimeRegistry({ appName: { ...env(), schema: proxy } })).toThrow(INVALID_DECLARATION)
+    expect(() => createRuntimeRegistry({ appName: env({ schema: proxy }) })).toThrow(INVALID_DECLARATION)
   })
 
   it("rejects cyclic static arrays without repeatedly traversing them", () => {
     let reads = 0
     const cyclic: unknown[] = []
     Object.defineProperty(cyclic, 0, { get() { reads++; return cyclic } })
-    expect(() => createRuntimeRegistry({ values: cyclic as never })).toThrow("[vitehub] Env declaration is invalid.")
+    expect(() => createRuntimeRegistry({ values: cyclic as never })).toThrow(INVALID_DECLARATION)
     expect(reads).toBe(1)
   })
 
@@ -287,9 +282,8 @@ describe("env declarations", () => {
   })
 
   it("rejects revoked Proxy runtime declarations with an Env diagnostic", () => {
-    const { proxy, revoke } = Proxy.revocable(env(), {})
-    revoke()
-    expect(() => createRuntimeRegistry({ appName: proxy as never })).toThrow("[vitehub] Env declaration is invalid.")
+    const proxy = createRevokedProxy(env())
+    expect(() => createRuntimeRegistry({ appName: proxy as never })).toThrow(INVALID_DECLARATION)
   })
 
   it("accepts only optional: true for a value that can be missing", () => {
@@ -421,65 +415,44 @@ describe("env declarations", () => {
   })
 
   it("resolves git metadata from build env before git", async () => {
-    const explicit = createSourceContext({
-      env: {
-        GITHUB_HEAD_REF: "feature",
-        GITHUB_REF_NAME: "v1.2.3",
-        GITHUB_REF_TYPE: "tag",
-        GITHUB_SHA: "github-sha",
-        GIT_BRANCH: "main",
-        GIT_SHA: "abcdef1234567890",
-        GIT_TAG: "v9.9.9",
-      },
-      mode: "build",
-      rootDir: "/missing-git-root",
+    const explicit = buildSourceContext({
+      GITHUB_HEAD_REF: "feature",
+      GITHUB_REF_NAME: "v1.2.3",
+      GITHUB_REF_TYPE: "tag",
+      GITHUB_SHA: "github-sha",
+      GIT_BRANCH: "main",
+      GIT_SHA: "abcdef1234567890",
+      GIT_TAG: "v9.9.9",
     })
     expect(await explicit.git.commit()).toBe("abcdef1234567890")
     expect(await explicit.git.commit({ short: true })).toBe("abcdef1")
     expect(await explicit.git.branch()).toBe("main")
     expect(await explicit.git.tag()).toBe("v9.9.9")
 
-    const github = createSourceContext({
-      env: {
-        GITHUB_REF_NAME: "v1.2.3",
-        GITHUB_REF_TYPE: "tag",
-        GITHUB_SHA: "github-sha",
-      },
-      mode: "build",
-      rootDir: "/missing-git-root",
+    const github = buildSourceContext({
+      GITHUB_REF_NAME: "v1.2.3",
+      GITHUB_REF_TYPE: "tag",
+      GITHUB_SHA: "github-sha",
     })
     expect(await github.git.commit()).toBe("github-sha")
     expect(await github.git.tag()).toBe("v1.2.3")
     await expect(github.git.branch()).rejects.toThrow()
 
-    const githubBranch = createSourceContext({
-      env: { GITHUB_REF_NAME: "main", GITHUB_REF_TYPE: "branch" },
-      mode: "build",
-      rootDir: "/missing-git-root",
-    })
+    const githubBranch = buildSourceContext({ GITHUB_REF_NAME: "main", GITHUB_REF_TYPE: "branch" })
     expect(await githubBranch.git.branch()).toBe("main")
 
-    const githubPullRequest = createSourceContext({
-      env: { GITHUB_HEAD_REF: "feature", GITHUB_REF_NAME: "12/merge", GITHUB_REF_TYPE: "branch" },
-      mode: "build",
-      rootDir: "/missing-git-root",
-    })
+    const githubPullRequest = buildSourceContext({ GITHUB_HEAD_REF: "feature", GITHUB_REF_NAME: "12/merge", GITHUB_REF_TYPE: "branch" })
     expect(await githubPullRequest.git.branch()).toBe("feature")
 
     const inheritedGithubRefType = Object.create({ GITHUB_REF_TYPE: "tag" }) as Record<string, string | undefined>
     inheritedGithubRefType.GITHUB_REF_NAME = "inherited-tag"
-    const inheritedGithub = createSourceContext({
-      env: inheritedGithubRefType,
-      mode: "build",
-      rootDir: "/missing-git-root",
-    })
-    await expect(inheritedGithub.git.tag()).resolves.toBeUndefined()
+    await expect(buildSourceContext(inheritedGithubRefType).git.tag()).resolves.toBeUndefined()
   })
 
   it("rejects flat runtime declarations in Vite config", () => {
     expect(() => validateEnvConfigShape({
       databaseUrl: env(),
-    } as never, "vite")).toThrow("[vitehub] Env declaration is invalid.")
+    } as never, "vite")).toThrow(INVALID_DECLARATION)
   })
 
   it("creates a runtime registry with inferred nested env sources", () => {
@@ -539,65 +512,24 @@ describe("env declarations", () => {
 
   it("rejects forged default string schema markers", () => {
     const marker = defaultStringSchema.__vitehubRuntimeSchema
+    const forgedStandard = { validate: () => ({ value: 123 }) }
+    const expectInvalidSchema = (schema: unknown) => {
+      expect(() => createRuntimeRegistry({ appName: { ...env({ default: "Docs App" }), schema } })).toThrow(INVALID_DECLARATION)
+    }
 
-    expect(() => createRuntimeRegistry({
-      appName: {
-        ...env({ default: "Docs App" }),
-        schema: {
-          __vitehubRuntimeSchema: marker,
-        },
-      },
-    })).toThrow("[vitehub] Env declaration is invalid.")
-
-    expect(() => createRuntimeRegistry({
-      appName: {
-        ...env({ default: "Docs App" }),
-        schema: {
-          __vitehubRuntimeSchema: marker,
-          safeParse: () => ({ data: 123, success: true }),
-        },
-      },
-    })).toThrow("[vitehub] Env declaration is invalid.")
-
-    expect(() => createRuntimeRegistry({
-      appName: {
-        ...env({ default: "Docs App" }),
-        schema: {
-          __vitehubRuntimeSchema: marker,
-          "~standard": {
-            validate: () => ({ value: 123 }),
-          },
-          safeParse: defaultStringSchema.safeParse,
-        },
-      },
-    })).toThrow("[vitehub] Env declaration is invalid.")
-
-    expect(() => createRuntimeRegistry({
-      appName: {
-        ...env({ default: "Docs App" }),
-        schema: Object.assign(Object.create({
-          "~standard": {
-            validate: () => ({ value: 123 }),
-          },
-        }), {
-          __vitehubRuntimeSchema: marker,
-          safeParse: defaultStringSchema.safeParse,
-        }),
-      },
-    })).toThrow("[vitehub] Env declaration is invalid.")
-
-    const accessorSchema = {
+    expectInvalidSchema({ __vitehubRuntimeSchema: marker })
+    expectInvalidSchema({ __vitehubRuntimeSchema: marker, safeParse: () => ({ data: 123, success: true }) })
+    expectInvalidSchema({ __vitehubRuntimeSchema: marker, "~standard": forgedStandard, safeParse: defaultStringSchema.safeParse })
+    expectInvalidSchema(Object.assign(Object.create({ "~standard": forgedStandard }), {
+      __vitehubRuntimeSchema: marker,
+      safeParse: defaultStringSchema.safeParse,
+    }))
+    expectInvalidSchema({
       __vitehubRuntimeSchema: marker,
       get safeParse() {
         return defaultStringSchema.safeParse
       },
-    }
-    expect(() => createRuntimeRegistry({
-      appName: {
-        ...env({ default: "Docs App" }),
-        schema: accessorSchema,
-      },
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })
 
     let hasChecks = 0
     const proxySchema = new Proxy({
@@ -605,11 +537,7 @@ describe("env declarations", () => {
       safeParse: defaultStringSchema.safeParse,
     }, {
       get(target, property, receiver) {
-        if (property === "~standard") {
-          return {
-            validate: () => ({ value: 123 }),
-          }
-        }
+        if (property === "~standard") return forgedStandard
         return Reflect.get(target, property, receiver)
       },
       getOwnPropertyDescriptor(target, property) {
@@ -637,7 +565,7 @@ describe("env declarations", () => {
   it("rejects type labels that differ from the runtime parser", () => {
     expect(() => createRuntimeRegistry({
       sentryDebug: env({ type: "boolean" }),
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })).toThrow(INVALID_DECLARATION)
     expect(createRuntimeRegistry({ label: env({ type: "string" }) })).toMatchObject({ label: { schema: { kind: "string" } } })
   })
 
@@ -672,7 +600,7 @@ describe("env declarations", () => {
     })).toMatchObject({ mode: { schema: { kind: "enum", values: ["draft", "send"] } } })
     expect(() => createRuntimeRegistry({
       mode: { ...declaration, schema: { ...(declaration.schema as Record<string, unknown>), safeParse: () => ({ data: "x", success: true }) } },
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })).toThrow(INVALID_DECLARATION)
   })
 
   it("rejects invalid typed defaults and enum values", () => {
@@ -696,12 +624,7 @@ describe("env declarations", () => {
     const appName = env({ default: "Acme" })
     expect(appName).not.toHaveProperty("mode")
     expect(createRuntimeRegistry({ appName })).toMatchObject({ appName: { default: "Acme", required: true } })
-    const result = await resolveEnvEntries({ appName }, {
-      context: createSourceContext({ env: {}, mode: "build", rootDir: process.cwd() }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
+    const result = await resolvePublicEnv({ appName }, {})
     expect(result.entries).toMatchObject([{ key: "appName", value: "Acme" }])
     expect(result.diagnostics).toMatchObject([{ mode: "build" }])
   })
@@ -714,9 +637,9 @@ describe("env declarations", () => {
   it("rejects invalid runtime registry values", () => {
     expect(() => createRuntimeRegistry({
       empty: undefined,
-    } as never)).toThrow("[vitehub] Env declaration is invalid.")
+    } as never)).toThrow(INVALID_DECLARATION)
 
-    expect(() => createRuntimeRegistry(null as never)).toThrow("[vitehub] Env declaration is invalid.")
+    expect(() => createRuntimeRegistry(null as never)).toThrow(INVALID_DECLARATION)
   })
 
   it("rejects custom runtime registry sources", () => {
@@ -724,24 +647,13 @@ describe("env declarations", () => {
       commit: env({
         source: env.gitCommit(),
       }),
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })).toThrow(INVALID_DECLARATION)
   })
 
   it("does not execute inherited parse methods", () => {
-    let calls = 0
-    const inherited = {
-      safeParse: () => {
-        calls++
-        return { data: "inherited", success: true as const }
-      },
-      parse: () => {
-        calls++
-        return "inherited"
-      },
-    }
-
-    expect(parseSchema(Object.create(inherited), "input", "env.test")).toBe("input")
-    expect(calls).toBe(0)
+    const spied = createSpiedValidators()
+    expect(parseSchema(Object.create(spied.validators), "input", "env.test")).toBe("input")
+    expect(spied.calls).toBe(0)
   })
 
   it("accepts standard-schema results with empty issues", () => {
@@ -773,24 +685,14 @@ describe("env declarations", () => {
   })
 
   it("does not execute inherited validators with forged Zod traits", () => {
-    let calls = 0
-    const validators = {
-      safeParse: () => {
-        calls++
-        return { data: "inherited", success: true as const }
-      },
-      parse: () => {
-        calls++
-        return "inherited"
-      },
-    }
+    const spied = createSpiedValidators()
     const metadata = [{ traits: new Set(["ZodType"]) }, z.string()._zod]
     for (const _zod of metadata) {
       for (const method of ["safeParse", "parse"] as const) {
-        const schema = Object.assign(Object.create({ [method]: validators[method] }), { _zod })
+        const schema = Object.assign(Object.create({ [method]: spied.validators[method] }), { _zod })
         expect(parseSchema(schema, "input", "env.test")).toBe("input")
       }
     }
-    expect(calls).toBe(0)
+    expect(spied.calls).toBe(0)
   })
 })

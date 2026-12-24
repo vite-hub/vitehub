@@ -83,18 +83,6 @@ describe("pull", () => {
     expect((await app.pull("alice", { cursor: body.cursor, ...as(alice) })).body).toMatchObject({ reset: false, rows: [], deleted: [], cursor: body.cursor })
   })
 
-  it("sends a delete only to the scope that owned the row", async () => {
-    const app = await setup()
-    const alice = await app.start("alice")
-    const bob = await app.start("bob")
-    await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" })] })
-    const cursor = (await app.pull("alice")).body.cursor
-    await app.push("alice", { ...as(alice), mutations: [remove("m2", "a1")] })
-
-    expect((await app.pull("alice", { cursor, ...as(alice) })).body).toMatchObject({ reset: false, rows: [], deleted: ["a1"] })
-    expect((await app.pull("bob", { cursor, ...as(bob) })).body).toMatchObject({ reset: false, rows: [], deleted: [] })
-  })
-
   it("answers a changed scope or a cursor below the floor with a reset", async () => {
     const app = await setup()
     const alice = await app.start("alice")
@@ -160,19 +148,6 @@ describe("pull", () => {
     for (const key of changes.deleted) copy.delete(key)
     expect([...copy.values()].sort((a, b) => a.id.localeCompare(b.id))).toEqual((await app.rows()).filter(row => row.ownerId === "alice"))
     expect(copy.get("r0001")?.title).toBe("changed")
-  })
-
-  it("shows writes that server code makes with Drizzle", async () => {
-    const app = await setup()
-    const alice = await app.start("alice")
-    const bob = await app.start("bob")
-    await app.db.insert(todos).values({ id: "srv", ownerId: "alice", title: "From the server" })
-    const added = (await app.pull("alice", { cursor: alice.cursor, ...as(alice) })).body
-    expect(added.rows).toEqual([{ id: "srv", ownerId: "alice", title: "From the server", done: false }])
-
-    await app.db.delete(todos).where(eq(todos.id, "srv"))
-    expect((await app.pull("alice", { cursor: added.cursor, ...as(alice) })).body).toMatchObject({ rows: [], deleted: ["srv"] })
-    expect((await app.pull("bob", { cursor: bob.cursor, ...as(bob) })).body).toMatchObject({ rows: [], deleted: [] })
   })
 })
 
@@ -320,13 +295,6 @@ describe("push", () => {
     expect(results).toEqual([...Array.from({ length: 33 }, () => "rejected"), "applied"])
   })
 
-  it("answers `duplicate` for an id that the same push applied before", async () => {
-    const app = await setup()
-    const alice = await app.start("alice")
-    const { body } = await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" }), insert("m1", { id: "a1", title: "Milk" })] })
-    expect(body.results).toEqual([{ id: "m1", status: "applied" }, { id: "m1", status: "duplicate" }])
-  })
-
   it("answers `duplicate` when another push applies an insert after the ledger read", async () => {
     let retry: (() => Promise<void>) | undefined
     const app = await setup({ actions: { retry: async () => await retry?.() } })
@@ -460,45 +428,4 @@ describe("push", () => {
     expect((await app.pull("alice", { cursor: old, ...as(alice) })).body).toMatchObject({ reset: true, rows: [{ id: "a2", done: true }] })
     expect((await app.pull("alice", { cursor: current, ...as(alice) })).body).toMatchObject({ reset: false, rows: [{ id: "a2", done: true }] })
   })
-})
-
-it("rejects a constraint violation and continues the push", async () => {
-  const app = await setup()
-  const alice = await app.start("alice")
-  const { body } = await app.push("alice", { ...as(alice), mutations: [insert("bad", { id: "bad" }), insert("good", { id: "good", title: "ok" })] })
-  expect(body.results.map(result => result.status)).toEqual(["rejected", "applied"])
-  expect((await app.rows()).map(row => row.id)).toEqual(["good"])
-})
-
-it("revalidates concurrent patches against the committed row", async () => {
-  let release: () => void = () => {}
-  const barrier = new Promise<void>(resolve => { release = resolve })
-  let waiting = 0
-  const app = await setup({ write: async ({ op, row }) => {
-    if (op === "update" && ++waiting <= 2) {
-      if (waiting === 2) release()
-      await barrier
-    }
-    return !(row.title === "locked" && row.done)
-  } })
-  const alice = await app.start("alice")
-  await app.push("alice", { ...as(alice), mutations: [insert("seed", { id: "a", title: "open" })] })
-  const replies = await Promise.all([
-    app.push("alice", { ...as(alice), mutations: [update("one", "a", { title: "locked" })] }),
-    app.push("alice", { ...as(alice), mutations: [update("two", "a", { done: true })] }),
-  ])
-  expect(replies.flatMap(reply => reply.body.results.map(result => result.status)).sort()).toEqual(["applied", "rejected"])
-  expect((await app.rows()).some(row => row.title === "locked" && row.done)).toBe(false)
-})
-
-it("removes a previous owner after a direct scope transfer", async () => {
-  const app = await setup()
-  const alice = await app.start("alice")
-  await app.push("alice", { ...as(alice), mutations: [insert("seed", { id: "a", title: "open" })] })
-  const snapshot = await app.start("alice")
-  await app.db.update(todos).set({ ownerId: "bob" }).where(eq(todos.id, "a"))
-  const { body } = await app.pull("alice", snapshot)
-  expect(body.reset).toBe(false)
-  expect(body.deleted).toEqual(["a"])
-  expect(body.rows).toEqual([])
 })

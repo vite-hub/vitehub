@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { CloudflareSandboxStub } from "../../src/cloudflare.ts"
+import { deferred } from "../support/fs.ts"
+import { cloudflareNamespace } from "../support/providers.ts"
+import { projectTaskBundle, taskBundle } from "../support/task.ts"
 
 vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
   const { resolveCloudflareTaskSandbox } = await import("../../src/task/runtime/providers/cloudflare.ts")
@@ -11,10 +14,8 @@ function fakeContainer(cancellationGate?: Promise<void>) {
   const files = new Map<string, string>()
   const directories = new Set<string>(["/"])
   const pendingHandlers = new Map<string, () => void>()
-  let gateRelease!: () => void
-  const gate = new Promise<void>(resolve => gateRelease = resolve)
-  let gateReached!: () => void
-  const gateStarted = new Promise<void>(resolve => gateReached = resolve)
+  const gate = deferred()
+  const gateStarted = deferred()
   const state = { cancellations: 0, destroyed: 0, handlers: 0, installs: 0 }
 
   const remove = (path: string) => {
@@ -41,8 +42,8 @@ function fakeContainer(cancellationGate?: Promise<void>) {
     }
     if (source.includes("gate")) {
       files.set("/home/vitehub/gate-state", Buffer.from("A").toString("base64"))
-      gateReached()
-      await gate
+      gateStarted.resolve()
+      await gate.promise
       output = { ok: true, result: { homeKept: files.has("/home/vitehub/gate-state") } }
     }
     files.set(outputPath, Buffer.from(JSON.stringify(output)).toString("base64"))
@@ -106,17 +107,18 @@ function fakeContainer(cancellationGate?: Promise<void>) {
       return { success: true }
     },
   }
-  const namespace = {
-    get: () => stub,
-    idFromName: (name: string) => name,
+  return {
+    directories,
+    files,
+    gateStarted: gateStarted.promise,
+    namespace: cloudflareNamespace(stub),
+    release: () => gate.resolve(),
+    state,
   }
-  return { directories, files, gateStarted, namespace, release: () => gateRelease(), state }
 }
 
-const task = (source: string, timeout?: number) => ({
-  bundle: { entry: "index.mjs", modules: { "index.mjs": `export default () => "${source}"` } },
-  ...(timeout ? { options: { timeout: `${timeout}ms` as const } } : {}),
-})
+const task = (source: string, timeout?: number) =>
+  taskBundle(`export default () => "${source}"`, timeout ? { timeout: `${timeout}ms` as const } : undefined)
 
 async function isolate(namespace: unknown, config: Record<string, unknown>) {
   vi.resetModules()
@@ -124,21 +126,14 @@ async function isolate(namespace: unknown, config: Record<string, unknown>) {
   const { setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } = await import("../../src/task/runtime/state.ts")
   const { runWithActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
   setSandboxTaskRuntimeConfig({ driver: "cloudflare", ...config })
-  const install = task("install", 1_000)
   setSandboxTaskRuntimeRegistry({
-    echo: task("echo"), gate: task("gate"), slow: task("hang", 50),
-    install: {
-      ...install,
-      bundle: {
-        ...install.bundle,
-        project: {
-          digest: "a".repeat(64),
-          files: { "package.json": { contents: "e30=", encoding: "base64" } },
-          install: { args: ["install"], command: "npm", cwd: "." },
-          packagePath: ".",
-        },
-      },
-    },
+    echo: task("echo"),
+    gate: task("gate"),
+    slow: task("hang", 50),
+    install: projectTaskBundle('export default () => "install"', {
+      files: { "package.json": "{}" },
+      options: { timeout: "1000ms" },
+    }),
   })
   return async (name: string, options?: { sandboxId?: string; signal?: AbortSignal }) => {
     const [error, data] = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => useSandboxTask(name).run(undefined, options))
@@ -154,9 +149,8 @@ afterEach(() => {
 describe("Cloudflare Sandbox Task lifecycle on a shared Sandbox", () => {
   it("holds the named Sandbox until a timed-out install and staging cleanup finish", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
-    let finishCancellation!: () => void
-    const cancellation = new Promise<void>(resolve => finishCancellation = resolve)
-    const container = fakeContainer(cancellation)
+    const cancellation = deferred()
+    const container = fakeContainer(cancellation.promise)
     const run = await isolate(container.namespace, { sandboxId: "shared" })
     const installing = run("install").catch((error: unknown) => error)
     await vi.waitFor(() => expect(container.state.installs).toBe(1))
@@ -169,7 +163,7 @@ describe("Cloudflare Sandbox Task lifecycle on a shared Sandbox", () => {
       expect([...container.files.keys()].some(path => path.includes(".staging-"))).toBe(true)
     }
     finally {
-      finishCancellation()
+      cancellation.resolve()
     }
     await expect(installing).resolves.toMatchObject({ code: "SANDBOX_TASK_PREPARATION_TIMEOUT" })
     await expect(next).resolves.toEqual({ ok: true })
@@ -178,9 +172,8 @@ describe("Cloudflare Sandbox Task lifecycle on a shared Sandbox", () => {
   })
 
   it("waits for delayed command termination before reusing a named Sandbox", async () => {
-    let finishCancellation!: () => void
-    const cancellationGate = new Promise<void>(resolve => finishCancellation = resolve)
-    const container = fakeContainer(cancellationGate)
+    const cancellationGate = deferred()
+    const container = fakeContainer(cancellationGate.promise)
     const run = await isolate(container.namespace, { sandboxId: "shared" })
     const controller = new AbortController()
     const running = run("gate", { signal: controller.signal })
@@ -193,7 +186,7 @@ describe("Cloudflare Sandbox Task lifecycle on a shared Sandbox", () => {
     expect(container.state.handlers).toBe(1)
     expect([...container.files.keys()].some(path => path.endsWith("entry.mjs"))).toBe(true)
 
-    finishCancellation()
+    cancellationGate.resolve()
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(container.state.handlers).toBe(1)
     container.release()

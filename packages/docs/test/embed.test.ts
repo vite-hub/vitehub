@@ -1,16 +1,13 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
 import { mount } from "@vue/test-utils"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { expect, it } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 
 import { createDocsManifest } from "../src/manifest.ts"
 import * as navigation from "../src/navigation.ts"
+import { loadRuntimeComponent, NuxtLinkStub } from "./support/vue-vm.ts"
 
 const manifest = await createDocsManifest({ dir: resolve(import.meta.dirname, "fixtures/content"), base: "/docs" })
 const icons = { rail: Object.fromEntries(manifest.sections.map(section => [section.id, "i-lucide-box"])), sections: {} }
@@ -19,19 +16,12 @@ const config = { categories: [], groups: [], icons, railExclude: [], start: unde
 type Embed = { header: boolean, rail: boolean, search: "own" | "host" }
 
 function loadComponent(name: string, embed: Embed, globals: Record<string, unknown> = {}) {
-  const filename = resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`)
-  const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
-  const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.Component } = {}
-  const imports: Record<string, unknown> = {
-    vue,
+  return loadRuntimeComponent(`components/${name}.vue`, {
     "#docs/navigation": navigation,
     "#docs/shell": { ownsApp: false, articleLayout: "docs-article", embed },
     "@vite-hub/ui": { Icon: vue.defineComponent({ render: () => vue.h("i") }) },
     "@ui-sdk/vue/toast": {},
-  }
-  runInNewContext(outputText, { ...vue, ...globals, exports, require: (id: string) => imports[id] })
-  return exports.default!
+  }, globals)
 }
 
 const own: Embed = { header: true, rail: true, search: "own" }
@@ -92,16 +82,22 @@ it("draws the rail only when embed.rail is on", () => {
 })
 
 function mountLeftBody(embed: Embed) {
-  const Body = loadComponent("DocsAsideLeftBody", embed, {
-    computed: vue.computed,
-    ref: vue.ref,
+  const globals = {
     useRoute: () => ({ path: "/docs" }),
     useDocsManifest: () => manifest,
     useDocsConfig: () => config,
     useDocsIcons: () => ({ page: () => "i-lucide-file", section: () => "i-lucide-box" }),
     useDocsSection: () => vue.ref(null),
+  }
+  const Body = loadComponent("DocsAsideLeftBody", embed, globals)
+  return mount(Body, {
+    global: {
+      components: {
+        DocsSidebarPageLinks: loadComponent("DocsSidebarPageLinks", embed, globals),
+        NuxtLink: NuxtLinkStub,
+      },
+    },
   })
-  return mount(Body, { global: { stubs: { NuxtLink: { template: "<a><slot /></a>" } } } })
 }
 
 it("lists every section in the sidebar when the rail is off", () => {

@@ -4,6 +4,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 import { stateDiagnostics } from "./state-diagnostics.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
+import { packDiagnostics } from "./pack-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
@@ -1087,7 +1088,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0705: attachmentTooLarge,
     AGENT_R0706: attachmentTooLarge,
     AGENT_R0707: attachmentTooLarge,
-    AGENT_R0708: withFix("Send only image attachments to a Provider Driver, or use a model-backed Driver for other files."),
+    AGENT_R0708: withFix("Send only images to a Provider Driver, or PDF files to Claude Code, or use a model-backed Driver for other files."),
     AGENT_R0709: withFix("Run a Provider Driver, such as codexDriver(), on a Node.js host, or use a model-backed Driver on Cloudflare Workers and Deno."),
     AGENT_R0710: withFix("Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver()."),
     AGENT_R0711: withFix("Set the Invocation timeout to 2147483647 milliseconds or less."),
@@ -1290,7 +1291,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0981: withFix("Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides })."),
     AGENT_R0982: withFix("Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override."),
     AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms. Set replay to \"safe\" or \"never\", or remove it."),
-    AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex."),
+    AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex or Claude Code."),
     AGENT_R0925: withFix("Set title({ model }) to a non-empty model id, or remove it."),
     AGENT_R0950: withFix("Remove the file that the message names from sandbox.home.files. The provider Driver writes it."),
     AGENT_R0951: withFix("Use a Sandbox runtime that can run long processes, such as trusted-host or crabbox, in defineAgent({ sandbox })."),
@@ -1940,7 +1941,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED: {
       why: ({ driver, variant }: { driver: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but the ${driver} Driver has no reasoning effort setting.`,
-      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver or a Codex Driver.",
+      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver, a Codex Driver, or a Claude Code Driver.",
     },
     AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
       why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
@@ -2466,8 +2467,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `webhooks: []` on the trigger that the message names, or make it an `on` handler.",
     },
     AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED: {
-      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite or libSQL Agent State.`,
-      fix: "Give the Agent durable SQLite or libSQL Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL.",
+      why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite, libSQL, or Postgres Agent State.`,
+      fix: "Give the Agent durable SQLite, libSQL, or Postgres Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL. On Cloudflare, set the State `url` to a remote libSQL database.",
     },
     AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS: {
       why: ({ channel, agents }: { channel: string, agents: string }) => `[vitehub] Channel "${channel}" is served by more than one Agent (${agents}). Give the Channel one Agent.`,
@@ -2668,10 +2669,10 @@ type Guarded<TGuard> = TGuard extends (error: unknown) => error is infer TError 
  * Every Agent diagnostic handle. A spread does not copy the non-enumerable `is` of each registry,
  * so `is` is defined again here and checks each registry.
  */
-export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof stateDiagnostics, "is"> & {
-  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
-} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...stateDiagnostics }, "is", {
-  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || stateDiagnostics.is(error),
+export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof packDiagnostics & typeof stateDiagnostics, "is"> & {
+  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof packDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
+} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...packDiagnostics, ...stateDiagnostics }, "is", {
+  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || packDiagnostics.is(error) || stateDiagnostics.is(error),
 })
 
 /** Preserves input-error HTTP status for application TypeErrors and Agent diagnostics. */

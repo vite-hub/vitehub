@@ -2,13 +2,12 @@
 import "../core/vitehub.css";
 import "./editor-preview.css";
 import { PencilLine, ScanEye } from "@lucide/vue";
-import { Selection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/vue-3";
 import { prefersReducedMotion } from "@vite-hub/ui/motion";
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, watchEffect, type PropType } from "vue";
 import { BrowserFrame, type BrowserFrameViewport } from "../browser-frame/index.ts";
 import { MarkdownEditor } from "../markdown-editor/index.ts";
-import { scrollWithin, sourceBlock, sourceElement, sourceLinkCss, sourceLinkKey, sourceLinkPlugin, sourcePathAt, sourcePathOfText } from "./link.ts";
+import { focusSourceBlock, markSourceBlock, scrollWithin, sourceBlock, sourceElement, sourceLinkCss, sourceLinkKey, sourceLinkPlugin, sourcePathAt, sourcePathOfText } from "./link.ts";
 import type { EditorPreviewEmits, EditorPreviewExposed, EditorPreviewProps, EditorPreviewSlots } from "./types.ts";
 
 defineOptions({ name: "EditorPreview" });
@@ -73,9 +72,7 @@ watch(editor, (current, _, onCleanup) => {
   });
 }, { immediate: true });
 watch([editor, hoveredPath, origin], ([current, path, from]) => {
-  if (!current || current.isDestroyed) return;
-  const next = from === "editor" ? null : path ?? null;
-  if (sourceLinkKey.getState(current.state) !== next) current.view.dispatch(current.state.tr.setMeta(sourceLinkKey, next));
+  if (current) markSourceBlock(current, from === "editor" ? undefined : path);
 });
 
 function onEditorOver(event: PointerEvent) {
@@ -210,11 +207,7 @@ function revealInPreview(path: string) {
   revealed = setTimeout(() => mark("revealed", undefined), 1500);
 }
 function focusInEditor(path: string) {
-  const current = editor.value;
-  const block = current ? sourceBlock(current.state.doc, path) : undefined;
-  if (!current || !block) return;
-  if (block.node.isLeaf) current.chain().focus().setNodeSelection(block.pos).scrollIntoView().run();
-  else current.chain().focus(Selection.near(current.state.doc.resolve(block.pos + 1)).from).scrollIntoView().run();
+  if (editor.value) focusSourceBlock(editor.value, path);
 }
 onBeforeUnmount(() => {
   observer?.disconnect();

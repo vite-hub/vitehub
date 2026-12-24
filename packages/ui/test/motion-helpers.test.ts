@@ -25,6 +25,17 @@ describe("diffText", () => {
   it("counts letters, not UTF-16 units", () => {
     expect(diffText("Done 👍", "Done 👎")).toEqual({ kept: "Done ", gone: "👍", typed: "👎" });
   });
+
+  it("keeps a Thai consonant and its marks together", () => {
+    expect(diffText("ส่วน", "สวน")).toEqual({ kept: "", gone: "ส่วน", typed: "สวน" });
+    expect(diffText("ความเป็นส่วนตัว", "ความเป็นส่วนตัวของคุณ")).toEqual({ kept: "ความเป็นส่วนตัว", gone: "", typed: "ของคุณ" });
+    expect(diffText("ข้อมูล", "ข้าม")).toEqual({ kept: "ข้", gone: "อมูล", typed: "าม" });
+  });
+
+  it("keeps an emoji joined with ZWJ together", () => {
+    expect(diffText("Team 👨‍👩‍👧", "Team 👨")).toEqual({ kept: "Team ", gone: "👨‍👩‍👧", typed: "👨" });
+    expect(diffText("🏳️‍🌈 on", "🏳️ on")).toEqual({ kept: "", gone: "🏳️‍🌈 on", typed: "🏳️ on" });
+  });
 });
 
 describe("diffDigits", () => {

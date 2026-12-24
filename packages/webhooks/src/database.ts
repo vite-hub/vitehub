@@ -254,6 +254,10 @@ export interface MemberLastDelivery {
   failures: number
 }
 
+function clampLimit(limit: number | undefined, fallback: number): number {
+  return Math.min(Math.max(limit ?? fallback, 1), 500)
+}
+
 async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run()
@@ -271,6 +275,11 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
   const t = webhookDeliveries
+  const claimedWhere = (claim: WebhookDelivery) => and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts))
+  const updatePending = (id: string, action: string, set: Partial<typeof t.$inferInsert>) => guarded(action, async () => {
+    const [row] = await db().update(t).set(set).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
+    return row ? toDelivery(row) : undefined
+  })
   const claimDelivery = (id: string, revision: number, now: number, staleBefore: number, includePending: boolean, mode?: "flush") => guarded("claim a delivery", async () => {
     const expired = and(eq(t.state, "sending"), lt(t.updatedAt, staleBefore))
     const due = and(eq(t.state, "pending"), lte(t.dueAt, now))
@@ -342,7 +351,6 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
       return row ? toDelivery(row) : undefined
     }),
     list: (options = {}) => guarded("list deliveries", async () => {
-      const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const { before } = options
       const where = and(
         ne(t.body, expiredBody),
@@ -351,15 +359,14 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         options.state ? eq(t.state, options.state) : undefined,
         before ? or(lt(t.createdAt, before.createdAt), and(eq(t.createdAt, before.createdAt), lt(t.id, before.id))) : undefined,
       )
-      const rows = await db().select().from(t).where(where).orderBy(desc(t.createdAt), desc(t.id)).limit(limit)
+      const rows = await db().select().from(t).where(where).orderBy(desc(t.createdAt), desc(t.id)).limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)
     }),
     pending: (options = {}) => guarded("list pending deliveries", async () => {
-      const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const rows = await db().select().from(t)
         .where(and(eq(t.state, "pending"), options.webhook ? eq(t.webhook, options.webhook) : undefined))
         .orderBy(asc(t.dueAt), asc(t.id))
-        .limit(limit)
+        .limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)
     }),
     claim: (id, revision, now, staleBefore, mode) => claimDelivery(id, revision, now, staleBefore, true, mode),
@@ -367,7 +374,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     sent: (claim, result, now) => guarded("mark a delivery sent", async () => {
       await db().update(t)
         .set({ state: "sent", lastStatus: result.status, lastError: null, sentAt: now, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
     }),
     failed: (claim, result, now, dead) => guarded("mark a failed attempt", async () => {
       const next = dead
@@ -375,7 +382,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         : sql<WebhookDeliveryState>`CASE WHEN ${t.key} IS NOT NULL AND EXISTS (SELECT 1 FROM vitehub_webhook_deliveries AS newer WHERE newer.webhook = ${t.webhook} AND newer.key = ${t.key} AND newer.state = 'pending') THEN 'cancelled' ELSE 'pending' END`
       const [row] = await db().update(t)
         .set({ state: next, lastStatus: result.status, lastError: result.error, dueAt: dead ? undefined : result.retryAt, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ state: t.state })
       if (row?.state === "cancelled") {
         await db().update(t).set({ count: sql`${t.count} + ${claim.count}` }).where(and(eq(t.webhook, claim.webhook), eq(t.key, claim.key ?? ""), eq(t.state, "pending")))
@@ -385,25 +392,19 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     release: (claim, dueAt, now) => guarded("defer a delivery", async () => {
       const rows = await db().update(t)
         .set({ state: "pending", attempts: sql`${t.attempts} - 1`, dueAt, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ id: t.id })
       return rows.length > 0
     }),
     cancelClaimed: (claim, reason, now) => guarded("cancel a claimed delivery", async () => {
       const rows = await db().update(t)
         .set({ state: "cancelled", lastStatus: null, lastError: reason, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ id: t.id })
       return rows.length > 0
     }),
-    due: (id, now) => guarded("flush a delivery", async () => {
-      const [row] = await db().update(t).set({ dueAt: now, updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
-      return row ? toDelivery(row) : undefined
-    }),
-    cancel: (id, now) => guarded("cancel a delivery", async () => {
-      const [row] = await db().update(t).set({ state: "cancelled", updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
-      return row ? toDelivery(row) : undefined
-    }),
+    due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
+    cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
     prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
       const finished = or(
         sentBefore === null ? undefined : and(inArray(t.state, ["sent", "cancelled"]), lt(t.updatedAt, sentBefore)),
@@ -567,7 +568,7 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
       const { after } = options
       const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
       const where = and(afterRow, options.owner === undefined ? undefined : eq(t.owner, options.owner), options.agent === undefined ? undefined : eq(t.agent, options.agent))
-      return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(Math.min(Math.max(options.limit ?? 500, 1), 500))
+      return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(clampLimit(options.limit, 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {
       const [row] = await db().update(t)

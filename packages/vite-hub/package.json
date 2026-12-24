@@ -108,6 +108,11 @@
       "import": "./dist/agent/mcp.js",
       "default": "./dist/agent/mcp.js"
     },
+    "./agent/pack": {
+      "types": "./dist/agent/pack.d.ts",
+      "import": "./dist/agent/pack.js",
+      "default": "./dist/agent/pack.js"
+    },
     "./agent/page": {
       "types": "./dist/agent/page.d.ts",
       "import": "./dist/agent/page.js",

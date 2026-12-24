@@ -1,41 +1,22 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { resolveConfig, type ConfigEnv, type PluginOption } from "vite"
 
 import { CHANNELS_REGISTRY_ID, hubChannels } from "../src/vite.ts"
+import { tempDir, tempProject, writeChannel, writeFiles } from "./support/fs.ts"
 
-const tempDirs: string[] = []
 const serveEnv: ConfigEnv = { command: "serve", mode: "development" }
-
-async function createTempProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channels-vite-"))
-  tempDirs.push(root)
-  await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
-  return root
-}
-
-async function writeChannel(root: string, path: string, source = "export default { adapter: { kind: 'fixture', send: async () => ({ id: 'fixture-1' }) } }\n"): Promise<string> {
-  const file = join(root, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, source)
-  return file
-}
 
 async function resolvePlugin(plugin: ReturnType<typeof hubChannels>, root: string): Promise<void> {
   await (plugin.configResolved as (config: { root: string }) => void)({ root })
 }
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 describe("hubChannels", () => {
   it("limits the registry to the configured root instead of the host server directories", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const expected = await writeChannel(root, "custom/server/channels/alerts.ts")
     await writeChannel(root, "server/channels/ignored.ts")
     const plugin = hubChannels({ projectRoot: "custom" })
@@ -45,7 +26,7 @@ describe("hubChannels", () => {
   })
 
   it("aliases the discovered Channel registry into Nitro builds", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const definition = await writeChannel(root, "server/channels/alerts.ts")
     await writeChannel(root, "server/channels/hook.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: bluesky({ connection: 'bluesky' }) }\n")
     await writeChannel(root, "server/channels/dynamic.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default process.env.USE_BLUESKY ? { adapter: bluesky({ connection: 'bluesky' }) } : { adapter: { kind: 'fixture', send: async () => ({}) } }\n")
@@ -91,9 +72,8 @@ describe("hubChannels", () => {
     ["server/channels/payments.ts", "import * as channels from '@vite-hub/channels'\nimport * as adapters from '@vite-hub/channels/adapters'\nexport default channels.defineChannel({ adapter: adapters.webhook({ secret: false, path: '/stripe' }) })", undefined],
     ["server/channels/payments.ts", "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nconst options = () => ({ secret: () => 'key' })\nexport default defineChannel({ adapter: stripe({ ...options(), path: '/stripe' }) })", undefined],
   ])("serves the webhook routes of %s without the Agent plugin", async (path, source, meta) => {
-    const root = await createTempProject()
-    await mkdir(dirname(join(root, path)), { recursive: true })
-    await writeFile(join(root, path), source)
+    const root = await tempProject()
+    await writeFiles(root, { [path]: source })
     const build = (plugins: PluginOption[]) => {
       const config = { configFile: false as const, logLevel: "silent" as const, nitro: {}, plugins: [hubChannels(), ...plugins], root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
       return resolveConfig(config, "build")
@@ -113,24 +93,23 @@ describe("hubChannels", () => {
     [["server/channels/a.ts"], "export default defineChannel({ adapter: stripe({ durableState: true }) })", "CHANNELS_WEBHOOK_NEEDS_AGENT"],
     [["server/channels/a.ts"], "export default defineChannel({ adapter: stripe({ stateScope: 'previous' }) })", "CHANNELS_WEBHOOK_NEEDS_AGENT"],
   ])("rejects webhook Channels that the standalone host cannot serve: %s", async (paths, body, code) => {
-    const root = await createTempProject()
+    const root = await tempProject()
     for (const path of paths) {
-      await mkdir(dirname(join(root, path)), { recursive: true })
-      await writeFile(join(root, path), `import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\n${body}`)
+      await writeFiles(root, { [path]: `import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\n${body}` })
     }
     const config = { configFile: false as const, logLevel: "silent" as const, nitro: {}, plugins: [hubChannels()], root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
     await expect(resolveConfig(config, "build")).rejects.toMatchObject({ code })
   })
 
   it("allows an outbound-only namespace import without the Agent plugin", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const file = await writeChannel(root, "server/channels/alerts.ts")
     await writeFile(file, "import * as channels from '@vite-hub/channels'\nexport default channels.defineChannel({ adapter: { kind: 'log', send: () => ({}) } })\n")
     await expect(resolvePlugin(hubChannels(), root)).resolves.toBeUndefined()
   })
 
   it("serves a discovered registry through a stable virtual module", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const definition = await writeChannel(root, "server/channels/alerts.ts")
     const plugin = hubChannels()
 
@@ -150,7 +129,7 @@ describe("hubChannels", () => {
   })
 
   it("lets useChannel() reach inline Agent Channels only when the Agent plugin is on", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     await writeChannel(root, "server/channels/alerts.ts")
     const registry = async (plugins: Array<{ name: string }>) => {
       const plugin = hubChannels()
@@ -163,7 +142,7 @@ describe("hubChannels", () => {
   })
 
   it.each([undefined, "vite-hub/database"])("keeps idempotency keys and cursors in the app Database (%s)", async (databaseImport) => {
-    const root = await createTempProject()
+    const root = await tempProject()
     await writeChannel(root, "server/channels/alerts.ts")
     const registry = async (plugins: Array<{ name: string }>) => {
       const plugin = hubChannels({}, databaseImport ? { databaseImport } : {})
@@ -180,7 +159,7 @@ describe("hubChannels", () => {
   })
 
   it("does not assume a schedule-storage subpath for a custom Database module", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const plugin = hubChannels({}, { databaseImport: "./database-adapter.js" })
     const inlineConfig = {
       configFile: false as const,
@@ -202,7 +181,7 @@ describe("hubChannels", () => {
   })
 
   it("preserves prototype-like Channel names in the generated registry", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     await writeChannel(root, "server/channels/__proto__.ts")
     const plugin = hubChannels()
 
@@ -214,7 +193,7 @@ describe("hubChannels", () => {
   })
 
   it("refreshes and invalidates the virtual registry on definition changes", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const plugin = hubChannels()
     await resolvePlugin(plugin, root)
     const definition = await writeChannel(root, "src/alerts.channel.ts")
@@ -237,10 +216,9 @@ describe("hubChannels", () => {
   })
 
   it("ignores inherited server directory configuration", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     await writeChannel(root, "server/channels/own.ts")
-    const externalRoot = await mkdtemp(join(tmpdir(), "vitehub-channels-inherited-server-"))
-    tempDirs.push(externalRoot)
+    const externalRoot = await tempDir("vitehub-channels-inherited-server-")
     await writeChannel(externalRoot, "channels/inherited.ts")
     const plugin = hubChannels()
     const config = Object.create({ [VITEHUB_SERVER_DIRS]: [externalRoot] }) as Record<PropertyKey, unknown>
@@ -252,7 +230,7 @@ describe("hubChannels", () => {
   })
 
   it("refreshes directory definitions from configured server directories", async () => {
-    const root = await createTempProject()
+    const root = await tempProject()
     const serverDir = join(root, "custom-server")
     const plugin = hubChannels()
     await (plugin.config as (config: Record<PropertyKey, unknown>, env: ConfigEnv) => Promise<unknown>)({ [VITEHUB_SERVER_DIRS]: [serverDir] }, serveEnv)

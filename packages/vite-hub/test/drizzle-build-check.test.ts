@@ -6,6 +6,7 @@ import { createBuilder } from "vite"
 import { expect, it, vi } from "vitest"
 
 import { vitehub } from "../src/index.ts"
+import { drizzleBuildCheckPlugin } from "../src/internal/drizzle-build-check.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>()
@@ -68,3 +69,19 @@ it("reports the supported Drizzle range when the build reaches the journal query
     printed.mockRestore()
   }
 }, 120_000)
+
+it("skips an importer that no package owns, such as a chunk that Nitro wrote to node_modules/.nitro", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-drizzle-build-check-"))
+  try {
+    const chunk = join(root, "node_modules/.nitro/vite/services/ssr/assets/database.js")
+    await mkdir(join(chunk, ".."), { recursive: true })
+    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    await writeFile(chunk, 'import { codecs } from "drizzle-orm/libsql/codecs"\n')
+    const { resolveId } = drizzleBuildCheckPlugin()
+    if (!resolveId || typeof resolveId === "function") throw new TypeError("Expected a resolveId hook with an order.")
+    expect(Reflect.apply(resolveId.handler, {}, ["drizzle-orm/libsql/codecs", chunk, {}])).toBeUndefined()
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+})

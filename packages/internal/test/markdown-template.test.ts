@@ -1,10 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import type { Plugin as EsbuildPlugin } from "esbuild"
 import type { Rolldown } from "vite"
@@ -12,18 +10,7 @@ import type { Rolldown } from "vite"
 import { bundleEsbuildEntry } from "../src/build/esbuild.ts"
 import { markdownTemplateRuntimeSpecifier, parseMarkdownTemplateRequest, renderMarkdownTemplateModule } from "../src/build/markdown-template.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
-
-const tempDirs: string[] = []
-
-async function createTempDir() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-internal-markdown-template-"))
-  tempDirs.push(dir)
-  return dir
-}
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempProject, writeText } from "./support/temp.ts"
 
 describe("parseMarkdownTemplateRequest", () => {
   it.each([
@@ -61,9 +48,7 @@ it("renders a template module that imports the runtime it is given", () => {
 })
 
 async function writeRuntimeStub(rootDir: string): Promise<string> {
-  const runtime = join(rootDir, "runtime.mjs")
-  await writeFile(runtime, "export const renderMarkdownTemplate = async (template, { data }) => template.replace(\"{{ data.name }}\", data.name)\n")
-  return runtime
+  return await writeText(join(rootDir, "runtime.mjs"), "export const renderMarkdownTemplate = async (template, { data }) => template.replace(\"{{ data.name }}\", data.name)\n")
 }
 
 function esbuildRuntimeStub(runtime: string): EsbuildPlugin {
@@ -89,32 +74,32 @@ describe.each([
   ["rolldown", (entry: string, outfile: string, rootDir: string, runtime: string) => bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", plugins: [rolldownRuntimeStub(runtime)], rootDir })],
 ])("%s Markdown template imports", (_, bundle) => {
   it("compiles template files and the exact template query to render functions", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempProject("vitehub-internal-markdown-template-", {
+      "greeting.template.md": "Hello {{ data.name }}",
+      "farewell.md": "Bye {{ data.name }}",
+      "entry.mjs": [
+        `import greeting from "./greeting.template.md"`,
+        `import farewell from "./farewell.md?markdown-template"`,
+        `export default async name => [await greeting({ name }), await farewell({ name })]`,
+        ``,
+      ].join("\n"),
+    })
     const runtime = await writeRuntimeStub(rootDir)
-    const entry = join(rootDir, "entry.mjs")
     const outfile = join(rootDir, "bundle.mjs")
-    await writeFile(join(rootDir, "greeting.template.md"), "Hello {{ data.name }}")
-    await writeFile(join(rootDir, "farewell.md"), "Bye {{ data.name }}")
-    await writeFile(entry, [
-      `import greeting from "./greeting.template.md"`,
-      `import farewell from "./farewell.md?markdown-template"`,
-      `export default async name => [await greeting({ name }), await farewell({ name })]`,
-      ``,
-    ].join("\n"))
 
-    await bundle(entry, outfile, rootDir, runtime)
+    await bundle(join(rootDir, "entry.mjs"), outfile, rootDir, runtime)
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: (name: string) => Promise<string[]> }
     await expect(loaded.default("ViteHub")).resolves.toEqual(["Hello ViteHub", "Bye ViteHub"])
   })
 
   it("does not compile a template query with extra parameters", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempProject("vitehub-internal-markdown-template-", {
+      "prompt.md": "Hello {{ data.name }}",
+      "entry.mjs": 'import render from "./prompt.md?markdown-template&other"\nexport default render\n',
+    })
     const runtime = await writeRuntimeStub(rootDir)
-    const entry = join(rootDir, "entry.mjs")
-    await writeFile(join(rootDir, "prompt.md"), "Hello {{ data.name }}")
-    await writeFile(entry, 'import render from "./prompt.md?markdown-template&other"\nexport default render\n')
 
-    await expect(bundle(entry, join(rootDir, "bundle.mjs"), rootDir, runtime)).rejects.toThrow(/prompt\.md/)
+    await expect(bundle(join(rootDir, "entry.mjs"), join(rootDir, "bundle.mjs"), rootDir, runtime)).rejects.toThrow(/prompt\.md/)
   })
 })

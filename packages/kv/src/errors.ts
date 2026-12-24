@@ -1,4 +1,5 @@
 import { isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { normalizeKey } from "unstorage"
 
@@ -12,7 +13,7 @@ import { kvDriverCapabilities } from "./driver-capabilities.ts"
 import type { RuntimeStorage } from "./runtime/hosted-storage.ts"
 import type { KVDriver, KVDriverPage, KVErrorCode, KVExpiry, KVGetOptions, KVIncrementOptions, KVListItem, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSchema, KVWriteOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
-import { mapWithLimit } from "./runtime/batch.ts"
+import { kvBatchConcurrency } from "./runtime/batch.ts"
 import { requireTtlSeconds } from "./runtime/ttl.ts"
 
 export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_CLEAR_OPTIONS"> | undefined {
@@ -32,12 +33,18 @@ export function kvKeyError(keys: unknown): ResultError<"KV_INVALID_KEY" | "KV_KE
   if (!Array.isArray(keys)) return
   for (const key of keys) {
     if (typeof key !== "string") continue
-    if (key.includes("\u0000")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (key.includes("\u0000") || key.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
     if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const bytes = kvBytesAbove(normalized, kvMaxKeyBytes)
     if (bytes !== undefined) return kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
   }
+}
+
+/** `KV_INVALID_KEY` for a list or clear prefix with a `?`, which unstorage would cut off. */
+export function kvInvalidPrefixError(options: unknown): ResultError<"KV_INVALID_KEY"> | undefined {
+  const prefix = typeof options === "object" && options !== null ? Reflect.get(options, "prefix") : undefined
+  if (typeof prefix === "string" && prefix.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key: prefix })
 }
 
 /** Maximum UTF-8 byte length of a normalized KV key on every driver. */
@@ -168,7 +175,7 @@ export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany" | "ha
   const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
   const schema = options?.schema
   if (schema === undefined) return values
-  return mapWithLimit(values, async (value, index) => {
+  return mapWithLimit(values, kvBatchConcurrency, async (value, index) => {
     const stored = value === null && await storage.hasItem(keys[index]!)
     return kvCheckedValue(value, schema, "getMany", stored)
   })

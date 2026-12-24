@@ -13,11 +13,11 @@ import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
-import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
+import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateDeclinedBuilds, templateManifest, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
-import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject, setupServerDirs } from "./project.ts"
+import { declaresNuxt5, detectPackageManager, nuxtReleases, readSetupProject, setupServerDirs } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
 
@@ -634,21 +634,22 @@ function npmCreateHint(env: NodeJS.ProcessEnv): string {
   return env.npm_command === "init" || env.npm_command === "create" ? " With `npm create`, put `--` before the flags: `npm create vitehub@latest -- my-app --host node --features kv --yes`." : ""
 }
 
+function missingDirError(args: SetupInitArgs, example: string, env: NodeJS.ProcessEnv): SetupFailure {
+  return setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] Pass the app folder, such as \`vitehub init my-app ${example}\`, when running without an interactive terminal.${npmCreateHint(env)}` }), setupExitCodes.inputNeeded, {
+    missing: [{ field: "dir" }],
+    rerun: rerunInit(args, { dir: "<dir>" }),
+  })
+}
+
 async function readInputs(args: SetupInitArgs, prompts?: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir"> = { env: {}, rootDir: process.cwd() }): Promise<InitInputs | TemplateInputs | FromInputs> {
   if (prompts) return askInputs(args, prompts, context)
   if (args.from !== undefined) {
     if (args.dir !== undefined) return { ...args, dir: args.dir, from: args.from }
-    throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] Pass the app folder, such as \`vitehub init my-app --from <url|file.zip>\`, when running without an interactive terminal.${npmCreateHint(context.env)}` }), setupExitCodes.inputNeeded, {
-      missing: [{ field: "dir" }],
-      rerun: rerunInit(args, { dir: "<dir>" }),
-    })
+    throw missingDirError(args, "--from <url|file.zip>", context.env)
   }
   if (args.template) {
     if (args.dir !== undefined) return { ...args, dir: args.dir, template: args.template }
-    throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] Pass the app folder, such as \`vitehub init my-app --template ${args.template}\`, when running without an interactive terminal.${npmCreateHint(context.env)}` }), setupExitCodes.inputNeeded, {
-      missing: [{ field: "dir" }],
-      rerun: rerunInit(args, { dir: "<dir>" }),
-    })
+    throw missingDirError(args, `--template ${args.template}`, context.env)
   }
   const missing: (SetupMissing & { sentence: string })[] = []
   if (args.dir === undefined) missing.push({ field: "dir", sentence: "Pass the app folder, such as `vitehub init my-app`," })
@@ -717,7 +718,7 @@ function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubC
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      ...(info.adminPath ? [] : [info.framework === "vite"
+      ...(info.adminPath ? [] : [info.framework === "vite" || isRepositoryTemplate(args.template)
         ? "Read README.md for the rest of the setup."
         : "Read README.md for the rest of the setup, such as database migrations and the owner claim."]),
       `Start the dev server: ${runScript(packageManager, "dev")}`,
@@ -738,15 +739,18 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     const [command, commandArgs] = dlx(plan.packageManager, gigetPackage, [plan.source, target])
     const result = await context.spawn(command, commandArgs, { cwd: work, env: context.env, stdout: "stderr" })
     if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED({ command: plan.download.command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
-    if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version }), setupExitCodes.error)
     const manifestFile = join(target, "package.json")
-    const source = await readFile(manifestFile, "utf8")
-    await writeFile(manifestFile, templateManifest(source, packageNameOf(plan.root), version))
-    if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
-      await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
+    if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version: isRepositoryTemplate(plan.template) ? undefined : version }), setupExitCodes.error)
+    if (isRepositoryTemplate(plan.template)) {
+      await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root)))
+    }
+    else {
+      await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root), version))
     }
     await mkdir(plan.root, { recursive: true })
     for (const entry of await readdir(target)) await cp(join(target, entry), join(plan.root, entry), { errorOnExist: true, force: false, recursive: true })
+    const builds = isRepositoryTemplate(plan.template) || existsSync(join(target, "pnpm-workspace.yaml")) ? undefined : planPnpmBuilds(plan, templateDeclinedBuilds[plan.template])
+    if (builds) await writePnpmBuilds(builds)
   }
   finally {
     await rm(work, { force: true, recursive: true })
@@ -754,6 +758,16 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
   if (!install) return
   const result = await context.spawn(plan.packageManager, ["install"], { cwd: plan.root, env: context.env, stdout: "stderr" })
   if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INSTALL_FAILED({ command: plan.install.command, exitCode: result.exitCode ?? result.signal, filesWritten: true }), setupExitCodes.error)
+}
+
+async function confirmInitWrite(args: SetupInitArgs, prompts: InitPrompts | undefined, context: ViteHubCliContext, options: { data: object, initialValue?: boolean, message?: string, preview: (target: ViteHubCliContext) => void, promptStream?: "stderr" | "stdout", rerun: string }): Promise<void> {
+  if (args.yes) return
+  if (!prompts) {
+    if (!args.json) options.preview(context)
+    throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { data: options.data, rerun: options.rerun })
+  }
+  options.preview(options.promptStream === "stdout" ? context : { ...context, stdout: context.stderr })
+  if (!await prompts.confirm({ initialValue: options.initialValue ?? true, message: options.message ?? "Create the app?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
 }
 
 function writeTemplatePlan(plan: SetupInitTemplatePlan, install: boolean, context: ViteHubCliContext): void {
@@ -770,21 +784,16 @@ async function runTemplate(args: TemplateInputs, prompts: InitPrompts | undefine
     else writeTemplatePlan(plan, args.install, context)
     return setupExitCodes.done
   }
-  if (!args.yes) {
-    if (!prompts) {
-      if (!args.json) writeTemplatePlan(plan, args.install, context)
-      throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
-        data: plan,
-        rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
-      })
-    }
-    writeTemplatePlan(plan, args.install, context)
-    if (!await prompts.confirm({ initialValue: true, message: "Create the app?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
-  }
+  await confirmInitWrite(args, prompts, context, {
+    data: plan,
+    preview: target => writeTemplatePlan(plan, args.install, target),
+    promptStream: "stdout",
+    rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
+  })
   await applyTemplate(plan, version, args.install, context)
   const applied: SetupInitTemplatePlan = { ...plan, status: "applied" }
   if (args.json) writeSetupJson(context, applied)
-  else context.stdout.write(`Created ${root} from the ${initTemplateInfo[args.template].title} template of ViteHub v${version}.\n\nNext steps:\n${applied.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
+  else context.stdout.write(`Created ${root} from the ${initTemplateInfo[args.template].title} template of ${isRepositoryTemplate(args.template) ? `vite-hub/${args.template}` : `ViteHub v${version}`}.\n\nNext steps:\n${applied.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
   return setupExitCodes.done
 }
 
@@ -857,17 +866,11 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
     else writeFromPlan(plan, args.install, context)
     return setupExitCodes.done
   }
-  if (!args.yes) {
-    if (!prompts) {
-      if (!args.json) writeFromPlan(plan, args.install, context)
-      throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
-        data: plan,
-        rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
-      })
-    }
-    writeFromPlan(plan, args.install, { ...context, stdout: context.stderr })
-    if (!await prompts.confirm({ initialValue: true, message: "Create the app?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
-  }
+  await confirmInitWrite(args, prompts, context, {
+    data: plan,
+    preview: target => writeFromPlan(plan, args.install, target),
+    rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
+  })
   await writeFromProject(project, root, packageNameOf(root))
   if (args.install && plan.installSkippedReason === undefined) {
     const result = await context.spawn(plan.packageManager, ["install"], { cwd: root, env: context.env, stdout: "stderr" })
@@ -909,17 +912,13 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
       else writePlan(plan, context)
       return setupExitCodes.done
     }
-    if (!args.yes) {
-      if (!prompts) {
-        if (!args.json) writePlan(plan, context)
-        throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
-          data: plan,
-          rerun: planned.rerun,
-        })
-      }
-      writePlan(plan, { ...context, stdout: context.stderr })
-      if (!await prompts.confirm({ initialValue: plan.mode === "create", message: plan.mode === "create" ? "Create the app?" : "Apply these changes?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
-    }
+    await confirmInitWrite(args, prompts, context, {
+      data: plan,
+      initialValue: plan.mode === "create",
+      message: plan.mode === "create" ? "Create the app?" : "Apply these changes?",
+      preview: target => writePlan(plan, target),
+      rerun: planned.rerun,
+    })
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
       planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context)

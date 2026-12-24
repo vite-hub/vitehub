@@ -1,7 +1,5 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
@@ -13,8 +11,8 @@ import { isRecord } from "@vite-hub/internal/object"
 import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
-import { build, readBuildOutput } from "./build-output.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
+import { build, readBuildOutput, requireBuildScript } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
 import { checkoutPushError, formatDeployCheckouts, prepareDeployCheckouts, pushDeployCheckouts } from "./deploy/checkouts.ts"
@@ -246,16 +244,6 @@ function credentialsMissing(host: DeployHost, credentials: Extract<HostCredentia
   })
 }
 
-async function confirmDeploy(name: string, host: DeployHost, preview: boolean): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`Deploy ${name} to ${host}${preview ? " as a preview" : " production"}? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
-}
-
 async function hostAdapter(host: DeployHost, context: DeployContext): Promise<DeployAdapter> {
   switch (host) {
     case "cloudflare": return await cloudflareAdapter(context)
@@ -322,11 +310,12 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     if (!interactive) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub deploy` publishes the app and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { rerun: rerunCommand(args) })
     }
-    if (!await confirmDeploy(link?.project.name ?? basename(project.root), host, args.preview)) {
+    if (!await confirmOnTerminal(`Deploy ${link?.project.name ?? basename(project.root)} to ${host}${args.preview ? " as a preview" : " production"}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The deploy was not confirmed. Nothing was deployed." }), setupExitCodes.error)
     }
   }
 
+  if (args.build) await requireBuildScript(project)
   const provisioned = args.provision && !args.temporary && !args.preview
     ? await provisionForDeploy({ build: args.build, credentials, host, json: args.json, link, rerun: rerunCommand(args, { provision: false }), yes: args.yes }, context)
     : undefined

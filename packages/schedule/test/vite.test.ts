@@ -17,6 +17,10 @@ import { hookHandler, loadScheduleRegistry, resolvePluginConfig, resolveSchedule
 import type { ScheduleOptions, ScheduleVitePlugin } from "../src/vite.ts"
 
 const cleanupSchedule = scheduleSource("{ cron: '0 0 * * *', run: () => {} }")
+const globalCleanupSchedule = "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n"
+const cleanupCron = (schedule = "0 0 * * *") => ({ path: "/api/vitehub/schedules/vercel/cleanup", schedule })
+const cloudflareTriggers = (crons: string[]) => ({ cloudflare: { wrangler: { triggers: { crons } } } })
+const vercelCronConfig = (crons: Array<{ path: string, schedule: string }>) => ({ vercel: { config: { crons } } })
 
 function ownRuntime(path: string) {
   return fileURLToPath(new URL(`../dist/${path}.js`, import.meta.url))
@@ -24,6 +28,25 @@ function ownRuntime(path: string) {
 
 function readNitro(root: string, file: string) {
   return readFile(join(root, ".vitehub", "nitro", "schedule", file), "utf8")
+}
+
+const readRegistry = (root: string) => readFile(join(root, ".vitehub", "schedule", "registry.mjs"), "utf8")
+const readWrangler = (root: string) => readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")
+const readNetlifySchedule = (root: string, name = "cleanup") => readFile(join(createDefaultNetlifyOutputRoot(root), "functions", `vitehub-schedule-${name}.mjs`), "utf8")
+const readVercelConfig = async (root: string) => JSON.parse(await readFile(join(createDefaultVercelOutputRoot(root), "config.json"), "utf8"))
+const readHints = async (root: string) => JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { command?: string, hints: Array<{ code: string, docs?: string }> }
+const runLifecycleHook = (hook: unknown) => hookHandler<(this: never) => Promise<void>>(hook).call({} as never)
+
+async function runNitroPlugin(
+  root: string,
+  options?: ScheduleOptions,
+  config: Record<PropertyKey, unknown> = {},
+  command: "build" | "serve" = "build",
+) {
+  const userConfig: Record<PropertyKey, unknown> = { root, ...config }
+  const plugin = hubSchedule(options)
+  const result = await runPluginConfig(plugin, userConfig, command)
+  return { plugin, result, userConfig }
 }
 
 async function buildStandalone(
@@ -110,16 +133,16 @@ describe("Vite schedule integration", () => {
 
   it("collects provider import aliases without a Workflow plugin", async () => {
     const root = await scheduleProject("vitehub-schedule-provider-aliases-", {
-      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "src/cleanup.schedule.ts": globalCleanupSchedule,
     })
     const getImportAliases = vi.fn(async () => ({}))
     const plugin = hubSchedule({ providerOutput: "standalone" })
 
     await runPluginConfig(plugin, { root })
     await resolvePluginConfig(plugin, { build: { outDir: "dist" }, plugins: [{ vitehub: { providerOutput: { getImportAliases } } }], root })
-    await hookHandler<(this: never) => Promise<void>>(plugin.buildEnd).call({} as never)
+    await runLifecycleHook(plugin.buildEnd)
     expect(getImportAliases).toHaveBeenCalledOnce()
-    await hookHandler<(this: never) => Promise<void>>(plugin.closeBundle).call({} as never)
+    await runLifecycleHook(plugin.closeBundle)
 
     expect(getImportAliases).toHaveBeenCalledOnce()
   })
@@ -216,27 +239,15 @@ describe("Vite schedule integration", () => {
       "server/schedules/mirror.ts": scheduleSource("{ cron: '*/10 * * * *', run: () => {} }"),
     })
 
-    const userConfig: Record<PropertyKey, unknown> = {
+    const { result: config, userConfig } = await runNitroPlugin(root, undefined, {
       [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
-      root,
-      nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: ["0 0 * * *"] },
-          },
-        },
-      },
-    }
-    const config = await runPluginConfig(hubSchedule(), userConfig)
+      nitro: cloudflareTriggers(["0 0 * * *"]),
+    })
 
     expect(config).toBeUndefined()
     expect(userConfig).toMatchObject({
       nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: ["0 0 * * *", "*/10 * * * *"] },
-          },
-        },
+        ...cloudflareTriggers(["0 0 * * *", "*/10 * * * *"]),
         modules: [join(root, ".vitehub/nitro/schedule/module.mjs")],
         plugins: [join(root, ".vitehub/nitro/schedule/plugin.ts")],
       },
@@ -262,10 +273,12 @@ describe("Vite schedule integration", () => {
       "server/schedules/daily.ts": "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n",
     })
 
-    const userConfig: Record<PropertyKey, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
-    await runPluginConfig(hubSchedule(), userConfig)
+    const { userConfig } = await runNitroPlugin(root, undefined, {
+      [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
+      plugins: [{ name: "@vite-hub/workflow/vite" }],
+    })
 
-    expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 6,7 * * *"] } } } } })
+    expect(userConfig).toMatchObject({ nitro: cloudflareTriggers(["0 6,7 * * *"]) })
     const pluginSource = await readNitro(root, "plugin.ts")
     expect(pluginSource).toContain(`import { installStartedSchedules } from ${JSON.stringify(ownRuntime("runtime"))}`)
     expect(pluginSource).toContain("installStartedSchedules({ registry: startedScheduleRegistry })")
@@ -299,24 +312,13 @@ describe("Vite schedule integration", () => {
       "server/schedules/report.ts": scheduleSource("{ cron: '*/10 * * * *', run: () => {} }"),
     })
 
-    const userConfig: Record<PropertyKey, unknown> = { root }
-    const plugin = hubSchedule({
+    const { plugin, result: config, userConfig } = await runNitroPlugin(root, {
       providerOutput: false,
-      runtime: {
-        concurrency: 2,
-        driver: "process",
-        interval: "5s",
-        prefix: "brujula:schedule",
-      },
-    })
-    const config = await runPluginConfig(plugin, userConfig, "serve")
+      runtime: { concurrency: 2, driver: "process", interval: "5s", prefix: "brujula:schedule" },
+    }, {}, "serve")
 
     expect(config).toBeUndefined()
-    expect(userConfig).toMatchObject({
-      nitro: {
-        plugins: [".vitehub/nitro/schedule/plugin.ts"],
-      },
-    })
+    expect(userConfig).toMatchObject({ nitro: { plugins: [".vitehub/nitro/schedule/plugin.ts"] } })
     expect(userConfig).not.toHaveProperty("nitro.cloudflare")
     expect(userConfig).not.toHaveProperty("nitro.modules")
 
@@ -405,21 +407,14 @@ describe("Vite schedule integration", () => {
 
   it("installs an explicit Process Runtime with an empty canonical registry", async () => {
     const root = await tempRoot("vitehub-schedule-empty-process-runtime-")
-    const userConfig: Record<PropertyKey, unknown> = { root }
-    const plugin = hubSchedule({
+    const { plugin, result: config, userConfig } = await runNitroPlugin(root, {
       projectRoot: root,
       providerOutput: false,
       runtime: { driver: "process" },
-    })
-
-    const config = await runPluginConfig(plugin, userConfig, "serve")
+    }, {}, "serve")
 
     expect(config).toBeUndefined()
-    expect(userConfig).toMatchObject({
-      nitro: {
-        plugins: [".vitehub/nitro/schedule/plugin.ts"],
-      },
-    })
+    expect(userConfig).toMatchObject({ nitro: { plugins: [".vitehub/nitro/schedule/plugin.ts"] } })
     const pluginSource = await readNitro(root, "plugin.ts")
     expect(pluginSource).toContain("staticScheduleRegistry from \"./static-registry.js\"")
     await expect(readNitro(root, "static-registry.js")).resolves.toContain("const registry = {")
@@ -452,7 +447,7 @@ describe("Vite schedule integration", () => {
     await resolvePluginConfig(plugin, { root })
     await runProviderOutputHooks(plugin)
     expect(existsSync(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"))).toBe(false)
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs"), "utf8")).rejects.toThrow()
+    await expect(readNetlifySchedule(root)).rejects.toThrow()
   })
 
   it("honors explicit Nitro Provider Wake output with the Process Runtime", async () => {
@@ -460,8 +455,7 @@ describe("Vite schedule integration", () => {
       "src/cleanup.schedule.ts": cleanupSchedule,
     })
 
-    const plugin = hubSchedule({ projectRoot: root, providerOutput: "nitro", runtime: { driver: "process" } })
-    await runPluginConfig(plugin, { root })
+    await runNitroPlugin(root, { projectRoot: root, providerOutput: "nitro", runtime: { driver: "process" } })
 
     await expect(readNitro(root, "plugin.ts")).resolves.toContain("cloudflare:scheduled")
     await expect(readNitro(root, "static-registry.js")).resolves.not.toContain("src/cleanup.schedule.ts")
@@ -477,13 +471,13 @@ describe("Vite schedule integration", () => {
 
     await expect(readNitro(root, "plugin.ts")).resolves.not.toContain("cloudflare:scheduled")
     await expect(readNitro(root, "static-registry.js")).resolves.not.toContain("src/cleanup.schedule.ts")
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"0 0 * * *\"")
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs"), "utf8")).resolves.toContain("schedule: \"0 0 * * *\"")
+    await expect(readWrangler(root)).resolves.toContain("\"0 0 * * *\"")
+    await expect(readNetlifySchedule(root)).resolves.toContain("schedule: \"0 0 * * *\"")
   })
 
   it("snapshots schedules before deferred Provider Output finalization", async () => {
     const root = await scheduleProject("vitehub-schedule-provider-output-snapshot-", {
-      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "src/cleanup.schedule.ts": globalCleanupSchedule,
     }, ["dist/client"])
     const scheduleFile = join(root, "src", "cleanup.schedule.ts")
 
@@ -494,21 +488,21 @@ describe("Vite schedule integration", () => {
     const plugin = hubSchedule({ providerOutput: "standalone" })
     await runPluginConfig(plugin, { root })
     await resolvePluginConfig(plugin, { plugins: [{ vitehub: { providerOutput: { prepareSources } } }], root })
-    await hookHandler<(this: never) => Promise<void>>(plugin.buildEnd).call({} as never)
+    await runLifecycleHook(plugin.buildEnd)
 
     await expect(readFile(scheduleFile, "utf8")).resolves.not.toContain("Owner decoration.")
     await writeFile(scheduleFile, "export default defineSchedule({ cron: '5 0 * * *', run: () => {} })\n", "utf8")
-    await hookHandler<(this: never) => Promise<void>>(plugin.closeBundle).call({} as never)
+    await runLifecycleHook(plugin.closeBundle)
 
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"0 0 * * *\"")
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.not.toContain("\"5 0 * * *\"")
-    const registry = await readFile(join(root, ".vitehub", "schedule", "registry.mjs"), "utf8")
+    await expect(readWrangler(root)).resolves.toContain("\"0 0 * * *\"")
+    await expect(readWrangler(root)).resolves.not.toContain("\"5 0 * * *\"")
+    const registry = await readRegistry(root)
     expect(registry).toContain("./sources/")
     expect(registry).not.toContain("schedule-generations")
     const providerOutputs = await Promise.all([
       readFile(join(createDefaultCloudflareOutputRoot(root), "index.js"), "utf8"),
       readFile(join(root, ".vitehub", "schedule", "deno-cron.mjs"), "utf8"),
-      readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs"), "utf8"),
+      readNetlifySchedule(root),
       readFile(join(createDefaultVercelOutputRoot(root), "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8"),
     ])
     expect(providerOutputs.join("\n")).not.toContain("schedule-generations")
@@ -537,7 +531,7 @@ describe("Vite schedule integration", () => {
     const write = vi.fn(async () => undefined)
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir: root, write })
 
-    await expect(hookHandler<(this: never) => Promise<void>>(plugin.buildEnd).call({} as never)).rejects.toThrow()
+    await expect(runLifecycleHook(plugin.buildEnd)).rejects.toThrow()
     await finalizeProviderDeploymentOutputs(catalog)
 
     expect(write).not.toHaveBeenCalled()
@@ -551,7 +545,7 @@ describe("Vite schedule integration", () => {
 
     await buildStandalone(root, {}, { [VITEHUB_SERVER_DIRS]: [serverDir] })
 
-    const config = JSON.parse(await readFile(join(root, ".vercel", "output", "config.json"), "utf8"))
+    const config = await readVercelConfig(root)
     expect(config.crons).toContainEqual({
       path: "/api/vitehub/schedules/vercel/daily",
       schedule: "0 2 * * *",
@@ -565,8 +559,8 @@ describe("Vite schedule integration", () => {
 
     await buildStandalone(root)
 
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"0 9 * * *\"")
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-report.mjs"), "utf8")).resolves.toContain("schedule: \"0 9 * * *\"")
+    await expect(readWrangler(root)).resolves.toContain("\"0 9 * * *\"")
+    await expect(readNetlifySchedule(root, "report")).resolves.toContain("schedule: \"0 9 * * *\"")
   })
 
   it("writes standalone Provider Output only for the host of Nitro's resolved preset", async () => {
@@ -582,7 +576,7 @@ describe("Vite schedule integration", () => {
     await resolvePluginConfig(plugin, { root })
     await runProviderOutputHooks(plugin)
 
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-report.mjs"), "utf8")).resolves.toContain("schedule: \"0 9 * * *\"")
+    await expect(readNetlifySchedule(root, "report")).resolves.toContain("schedule: \"0 9 * * *\"")
     expect(existsSync(createDefaultCloudflareOutputRoot(root))).toBe(false)
     expect(existsSync(createDefaultVercelOutputRoot(root))).toBe(false)
     expect(existsSync(join(root, ".vitehub", "schedule", "deno-cron.mjs"))).toBe(false)
@@ -656,20 +650,14 @@ describe("Vite schedule integration", () => {
     })
     const appRoot = join(root, "app")
 
-    const userConfig: Record<PropertyKey, unknown> = { root: appRoot }
-    const plugin = hubSchedule()
-    const config = await runPluginConfig(plugin, userConfig)
+    const { plugin, result: config, userConfig } = await runNitroPlugin(appRoot)
     await resolvePluginConfig(plugin, appRoot)
     const registry = await loadScheduleRegistry(plugin)
 
     expect(config).toBeUndefined()
     expect(userConfig).toMatchObject({
       nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: ["0 4 * * *"] },
-          },
-        },
+        ...cloudflareTriggers(["0 4 * * *"]),
         modules: ["./.vitehub/nitro/schedule/module.mjs"],
         plugins: [".vitehub/nitro/schedule/plugin.ts"],
       },
@@ -701,82 +689,55 @@ describe("Vite schedule integration", () => {
       "src/cleanup.schedule.ts": cleanupSchedule,
     })
 
-    const userConfig: Record<PropertyKey, unknown> = {
+    const { userConfig } = await runNitroPlugin(root, { providerOutput: "standalone" }, {
       nitro: {
         preset: "vercel",
-        vercel: { config: { crons: [
+        ...vercelCronConfig([
           { path: "/api/user", schedule: "5 0 * * *" },
           { path: "/api/vitehub/schedules/vercel/authored", schedule: "10 0 * * *" },
-          { path: "/api/vitehub/schedules/vercel/cleanup", schedule: "15 0 * * *" },
-        ] } },
+          cleanupCron("15 0 * * *"),
+        ]),
       },
-      root,
-    }
-    await runPluginConfig(hubSchedule({ providerOutput: "standalone" }), userConfig)
+    })
 
     expect(userConfig).toMatchObject({
-      nitro: {
-        vercel: {
-          config: {
-            crons: [
-              { path: "/api/user", schedule: "5 0 * * *" },
-              { path: "/api/vitehub/schedules/vercel/authored", schedule: "10 0 * * *" },
-              { path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" },
-            ],
-          },
-        },
-      },
+      nitro: vercelCronConfig([
+        { path: "/api/user", schedule: "5 0 * * *" },
+        { path: "/api/vitehub/schedules/vercel/authored", schedule: "10 0 * * *" },
+        cleanupCron(),
+      ]),
     })
     expect(userConfig).not.toHaveProperty("nitro.plugins")
   })
 
   it("adds auto-selected standalone schedules to Vercel's Nitro output config", async () => {
     const root = await scheduleProject("vitehub-schedule-vercel-auto-", {
-      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "src/cleanup.schedule.ts": globalCleanupSchedule,
     })
 
-    const nitro = await createScheduleNitroConfig({
-      command: "build",
-      nitro: { preset: "vercel" },
-      root,
-    })
-
-    expect(nitro).toMatchObject({
-      vercel: { config: { crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }] } },
-    })
+    const nitro = await createScheduleNitroConfig({ command: "build", nitro: { preset: "vercel" }, root })
+    expect(nitro).toMatchObject(vercelCronConfig([cleanupCron()]))
   })
 
   it("does not add auto-selected Vercel crons when Process Runtime owns the schedule", async () => {
     const root = await scheduleProject("vitehub-schedule-vercel-auto-process-", {
-      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "src/cleanup.schedule.ts": globalCleanupSchedule,
     })
 
-    const nitro = await createScheduleNitroConfig({
-      command: "build",
-      nitro: { preset: "vercel" },
-      root,
-      runtime: { driver: "process" },
-    })
-
+    const nitro = await createScheduleNitroConfig({ command: "build", nitro: { preset: "vercel" }, root, runtime: { driver: "process" } })
     expect(nitro).not.toHaveProperty("vercel.config.crons")
   })
 
   it.each(["NITRO_PRESET", "SERVER_PRESET"])("adds standalone schedules to Vercel Nitro config selected by %s", async (environmentVariable) => {
     const root = await scheduleProject("vitehub-schedule-vercel-env-", {
-      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "src/cleanup.schedule.ts": globalCleanupSchedule,
     })
     vi.stubEnv(environmentVariable, "vercel")
     onTestFinished(() => {
       vi.unstubAllEnvs()
     })
-    const nitro = await createScheduleNitroConfig({
-      command: "build",
-      providerOutput: "standalone",
-      root,
-    })
-    expect(nitro).toMatchObject({
-      vercel: { config: { crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }] } },
-    })
+    const nitro = await createScheduleNitroConfig({ command: "build", providerOutput: "standalone", root })
+    expect(nitro).toMatchObject(vercelCronConfig([cleanupCron()]))
   })
 
   it("can force Nitro plugin output for suffix schedules", async () => {
@@ -784,17 +745,12 @@ describe("Vite schedule integration", () => {
       "src/cleanup.schedule.ts": cleanupSchedule,
     })
 
-    const userConfig: Record<PropertyKey, unknown> = { root }
-    const config = await runPluginConfig(hubSchedule({ providerOutput: "nitro" }), userConfig)
+    const { result: config, userConfig } = await runNitroPlugin(root, { providerOutput: "nitro" })
 
     expect(config).toBeUndefined()
     expect(userConfig).toMatchObject({
       nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: ["0 0 * * *"] },
-          },
-        },
+        ...cloudflareTriggers(["0 0 * * *"]),
         modules: ["./.vitehub/nitro/schedule/module.mjs"],
         plugins: [".vitehub/nitro/schedule/plugin.ts"],
       },
@@ -806,15 +762,9 @@ describe("Vite schedule integration", () => {
       "server/schedules/mirror.ts": scheduleSource("{ cron: '0 4 * * *', run: () => {} }"),
     })
     const calls: string[] = []
-    const userConfig: Record<PropertyKey, unknown> = {
-      root,
-      nitro: {
-        hooks: {
-          "build:before": () => calls.push("existing"),
-        },
-      },
-    }
-    const config = await runPluginConfig(hubSchedule(), userConfig)
+    const { result: config, userConfig } = await runNitroPlugin(root, undefined, {
+      nitro: { hooks: { "build:before": () => calls.push("existing") } },
+    })
 
     expect(config).toBeUndefined()
     const buildBefore = ((userConfig.nitro as { hooks?: Record<string, unknown> }).hooks?.["build:before"]) as () => void
@@ -838,9 +788,9 @@ describe("Vite schedule integration", () => {
     const plugin = hubSchedule()
     await runPluginConfig(plugin, { root })
     await resolvePluginConfig(plugin, { root })
-    await hookHandler<(this: never) => Promise<void>>(plugin.buildEnd).call({} as never)
+    await runLifecycleHook(plugin.buildEnd)
     expect(existsSync(join(root, ".vitehub", "schedule-generations"))).toBe(false)
-    await hookHandler<(this: never) => Promise<void>>(plugin.closeBundle).call({} as never)
+    await runLifecycleHook(plugin.closeBundle)
 
     expect(existsSync(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"))).toBe(false)
     await expect(readNitro(root, "provider-registry.js")).resolves.toContain("server/schedules/sync.ts")
@@ -858,7 +808,7 @@ describe("Vite schedule integration", () => {
     await runPluginConfig(plugin, { root })
     await resolvePluginConfig(plugin, { plugins: [{ vitehub: { workflow: { prepareScheduleRuntime } } }], root })
 
-    await hookHandler<(this: never) => Promise<void>>(plugin.buildEnd).call({} as never)
+    await runLifecycleHook(plugin.buildEnd)
 
     expect(prepareScheduleRuntime).not.toHaveBeenCalled()
   })
@@ -869,34 +819,24 @@ describe("Vite schedule integration", () => {
       "src/cleanup.schedule.ts": cleanupSchedule,
     }, ["dist/client"])
 
-    const plugin = hubSchedule()
-    const userConfig: Record<PropertyKey, unknown> = { root }
-    await runPluginConfig(plugin, userConfig)
+    const { plugin, userConfig } = await runNitroPlugin(root)
     await resolvePluginConfig(plugin, { root })
     await runProviderOutputHooks(plugin)
 
-    expect(userConfig).toMatchObject({
-      nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: ["0 4 * * *"] },
-          },
-        },
-      },
-    })
+    expect(userConfig).toMatchObject({ nitro: cloudflareTriggers(["0 4 * * *"]) })
     await expect(readNitro(root, "module.mjs")).resolves.toContain("\"0 4 * * *\"")
     await expect(readNitro(root, "module.mjs")).resolves.not.toContain("\"0 0 * * *\"")
-    await expect(readFile(join(root, ".vitehub", "schedule", "registry.mjs"), "utf8")).resolves.toContain("\"cleanup\"")
-    await expect(readFile(join(root, ".vitehub", "schedule", "registry.mjs"), "utf8")).resolves.not.toContain("\"sync\"")
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"0 0 * * *\"")
-    await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.not.toContain("\"0 4 * * *\"")
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs"), "utf8")).resolves.toContain("schedule: \"0 0 * * *\"")
-    await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-sync.mjs"), "utf8")).rejects.toThrow()
+    await expect(readRegistry(root)).resolves.toContain("\"cleanup\"")
+    await expect(readRegistry(root)).resolves.not.toContain("\"sync\"")
+    await expect(readWrangler(root)).resolves.toContain("\"0 0 * * *\"")
+    await expect(readWrangler(root)).resolves.not.toContain("\"0 4 * * *\"")
+    await expect(readNetlifySchedule(root)).resolves.toContain("schedule: \"0 0 * * *\"")
+    await expect(readNetlifySchedule(root, "sync")).rejects.toThrow()
   })
 
   it("keeps suffix Schedule discovery relative to a nested Vite root", async () => {
     const projectRoot = await scheduleProject("vitehub-schedule-project-root-", {
-      "apps/web/src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
+      "apps/web/src/cleanup.schedule.ts": globalCleanupSchedule,
       "apps/sibling/src/noise.schedule.ts": "export default defineSchedule({ cron: '0 1 * * *', run: () => {} })\n",
     })
     const viteRoot = join(projectRoot, "apps", "web")
@@ -906,7 +846,7 @@ describe("Vite schedule integration", () => {
     await resolvePluginConfig(plugin, { build: { outDir: "dist" }, root: viteRoot })
     await runProviderOutputHooks(plugin)
 
-    const registry = await readFile(join(projectRoot, ".vitehub", "schedule", "registry.mjs"), "utf8")
+    const registry = await readRegistry(projectRoot)
     expect(registry).toContain('"cleanup"')
     expect(registry).not.toContain("noise")
   })
@@ -985,7 +925,7 @@ describe("Vite schedule integration", () => {
 
       const config = await createScheduleNitroConfig({ command: "build", cron: override, nitro: { preset: "cloudflare" }, root })
       const expectedTrigger = "0 4 * * MON,TUE,WED,THU,FRI"
-      expect(config).toMatchObject({ cloudflare: { wrangler: { triggers: { crons: [expectedTrigger] } } } })
+      expect(config).toMatchObject(cloudflareTriggers([expectedTrigger]))
       const handler = vi.fn()
       const scheduledAt = new Date("2026-11-30T04:00:00Z")
       await executeCloudflareStaticSchedules({ cron: expectedTrigger, scheduledTime: scheduledAt.getTime() }, {
@@ -1032,11 +972,9 @@ describe("Vite schedule integration", () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-")
       const plugin = await buildStandalone(root, { cron: { cleanup: "0 0 * * *" } })
 
-      const vercel = JSON.parse(await readFile(join(createDefaultVercelOutputRoot(root), "config.json"), "utf8"))
-      expect(vercel.crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }])
-      await expect(readFile(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs"), "utf8")).resolves.toContain("schedule: \"0 0 * * *\"")
-      const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-      expect(wrangler.triggers.crons).toEqual(["0 0 * * *"])
+      expect((await readVercelConfig(root)).crons).toEqual([cleanupCron()])
+      await expect(readNetlifySchedule(root)).resolves.toContain("schedule: \"0 0 * * *\"")
+      expect(JSON.parse(await readWrangler(root)).triggers.crons).toEqual(["0 0 * * *"])
       const { default: worker } = await import(pathToFileURL(join(createDefaultCloudflareOutputRoot(root), "index.js")).href)
       const runs = () => (globalThis as { cleanupRuns?: number }).cleanupRuns ?? 0
       const before = runs()
@@ -1068,24 +1006,15 @@ describe("Vite schedule integration", () => {
         "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 * * * *', run: () => {} })\n",
       })
 
-      const nitro = await createScheduleNitroConfig({
-        command: "build",
-        cron: { cleanup: "0 0 * * *" },
-        nitro: { preset: "vercel" },
-        root,
-      })
-
-      expect(nitro).toMatchObject({
-        vercel: { config: { crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }] } },
-      })
+      const nitro = await createScheduleNitroConfig({ command: "build", cron: { cleanup: "0 0 * * *" }, nitro: { preset: "vercel" }, root })
+      expect(nitro).toMatchObject(vercelCronConfig([cleanupCron()]))
     })
 
     it("registers the build's cron with Nitro's Cloudflare wake and matches triggers to it", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-nitro-cloudflare-")
-      const userConfig: Record<PropertyKey, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root }
-      await runPluginConfig(hubSchedule({ cron: { cleanup: "0 0 * * *" } }), userConfig)
+      const { userConfig } = await runNitroPlugin(root, { cron: { cleanup: "0 0 * * *" } }, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true })
 
-      expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 0 * * *"] } } } } })
+      expect(userConfig).toMatchObject({ nitro: cloudflareTriggers(["0 0 * * *"]) })
       const pluginSource = await readNitro(root, "plugin.ts")
       expect(pluginSource).toContain("executeCloudflareStaticSchedules(event, { cronOverrides: {\"cleanup\":\"0 0 * * *\"}, registry: scheduleRegistry, triggerCrons: {\"cleanup\":\"0 0 * * *\"} })")
       expect(pluginSource).toContain('setHostScheduleInventory({ timings: {"cleanup":{"cron":"0 0 * * *","timeZone":"UTC"}} })')
@@ -1093,10 +1022,9 @@ describe("Vite schedule integration", () => {
 
     it("writes weekday names in Nitro's Cloudflare triggers with tab-separated cron fields", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-nitro-cloudflare-weekdays-")
-      const userConfig: Record<PropertyKey, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root }
-      await runPluginConfig(hubSchedule({ cron: { cleanup: "0\t4 * * 1-5" } }), userConfig)
+      const { userConfig } = await runNitroPlugin(root, { cron: { cleanup: "0\t4 * * 1-5" } }, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true })
 
-      expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 4 * * MON,TUE,WED,THU,FRI"] } } } } })
+      expect(userConfig).toMatchObject({ nitro: cloudflareTriggers(["0 4 * * MON,TUE,WED,THU,FRI"]) })
       await expect(readNitro(root, "module.mjs")).resolves.toContain("\"0 4 * * MON,TUE,WED,THU,FRI\"")
       await expect(readNitro(root, "plugin.ts")).resolves.toContain('triggerCrons: {"cleanup":"0 4 * * MON,TUE,WED,THU,FRI"}')
     })
@@ -1133,9 +1061,8 @@ describe("Vite schedule integration", () => {
       await resolvePluginConfig(plugin, { logger: { warn }, root: appRoot })
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("The Process Runtime claims each Schedule occurrence in memory"))
-      const report = JSON.parse(await readFile(join(appRoot, ".vitehub", "hints.json"), "utf8"))
-      expect(report).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_PROCESS_CLAIMS_IN_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_process_claims_in_memory" }] })
-      await expect(readFile(join(root, ".vitehub", "hints.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+      expect(await readHints(appRoot)).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_PROCESS_CLAIMS_IN_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_process_claims_in_memory" }] })
+      await expect(readHints(root)).rejects.toMatchObject({ code: "ENOENT" })
     })
 
     it("reports a hint when a Cloudflare build keeps Schedule runs in Worker memory", async () => {
@@ -1145,8 +1072,7 @@ describe("Vite schedule integration", () => {
       await createScheduleNitroConfig({ command: "build", hints: { command: "build", logger: { warn }, root }, nitro: { preset: "cloudflare-module" }, root } as never)
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("Static cron runs do not appear"))
-      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
-      expect(report).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_RUNS_IN_WORKER_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_runs_in_worker_memory" }] })
+      expect(await readHints(root)).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_RUNS_IN_WORKER_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_runs_in_worker_memory" }] })
     })
 
     it.each([
@@ -1154,14 +1080,11 @@ describe("Vite schedule integration", () => {
       { preset: "node-server", nitro: { preset: "cloudflare-module" }, expected: [] },
     ])("uses Nitro's resolved $preset preset for the Worker memory hint", async ({ preset, nitro, expected }) => {
       const root = await createHourlyCleanup("vitehub-schedule-resolved-preset-")
-      const plugin = hubSchedule({ providerOutput: false })
-      const config = { nitro, root }
-      await runPluginConfig(plugin, config)
+      const { plugin, userConfig } = await runNitroPlugin(root, { providerOutput: false }, { nitro })
       hookHandler<(nitro: object) => void>(Reflect.get(Object(plugin.nitro), "setup"))({ options: { preset } })
-      await resolvePluginConfig(plugin, config)
+      await resolvePluginConfig(plugin, userConfig)
 
-      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
-      expect(report.hints.map(hint => hint.code)).toEqual(expected)
+      expect((await readHints(root)).hints.map(hint => hint.code)).toEqual(expected)
     })
 
     it.each(["node-server", "vercel"])("does not report the Worker memory hint for %s", async (preset) => {
@@ -1169,19 +1092,17 @@ describe("Vite schedule integration", () => {
 
       await createScheduleNitroConfig({ command: "build", nitro: { preset }, root })
 
-      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
-      expect(report.hints).toEqual([])
+      expect((await readHints(root)).hints).toEqual([])
     })
 
     it("accepts the cron when host output wakes Static Schedules beside the Process Runtime", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-process-split-")
 
       await expect(createScheduleNitroConfig({ command: "build", cron: { cleanup: "0 0 * * *" }, providerOutput: "nitro", root, runtime: { driver: "process" } }))
-        .resolves.toMatchObject({ cloudflare: { wrangler: { triggers: { crons: ["0 0 * * *"] } } } })
+        .resolves.toMatchObject(cloudflareTriggers(["0 0 * * *"]))
       const plugin = await buildStandalone(root, { cron: { cleanup: "0 0 * * *" }, runtime: { driver: "process" } })
       expect(plugin).toBeDefined()
-      const vercel = JSON.parse(await readFile(join(createDefaultVercelOutputRoot(root), "config.json"), "utf8"))
-      expect(vercel.crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }])
+      expect((await readVercelConfig(root)).crons).toEqual([cleanupCron()])
     })
   })
 })

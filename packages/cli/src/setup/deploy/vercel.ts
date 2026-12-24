@@ -121,7 +121,8 @@ export function vercelProject(context: HostEnvContext): { name: string, exists: 
     async exists() {
       const result = await run(["project", "inspect", project, ...scope])
       if (result.exitCode === 0) return true
-      const missingProject = stripVTControlCharacters(result.stderr).split("\n").some(line => line.trim() === `Error: There is no project for "${project}"`)
+      const jsonAnswerForAgents = lastJsonObject(result.stdout)?.reason === "project_not_found"
+      const missingProject = jsonAnswerForAgents || stripVTControlCharacters(result.stderr).split("\n").some(line => line.trim() === `Error: There is no project for "${project}"`)
       if (!missingProject) throw hostCliFailed(`vercel project inspect ${project}`, result, context.secrets)
       if (context.target === "preview") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION(), setupExitCodes.inputNeeded)
       return false
