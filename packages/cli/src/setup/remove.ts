@@ -531,7 +531,7 @@ async function runRemove(args: string[], context: ViteHubCliContext): Promise<nu
 }
 
 export const removeCommand: ViteHubCliCommand = {
-  description: "Turn off features: edit vitehub() options, delete unchanged starter Definitions, and uninstall unused packages. Reads the config without running it.",
+  description: "Turn off features. It edits vitehub() options, deletes unchanged starter Definitions, and uninstalls unused packages. Reads the config without running it.",
   name: "remove",
   run: runRemove,
   usage,

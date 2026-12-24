@@ -134,6 +134,7 @@ const served = consoleOperations.filter((operation: AnyOperation) => operation.e
  */
 export const consoleCommands: readonly ViteHubCliCommand[] = [...new Set(served.map(operation => operationCliPath(operation).namespace))].map(name => ({
   description: consoleNamespaceDescriptions[name] ?? `Run the ${name} operations of the ViteHub Console. Needs \`vitehub login\`.`,
+  group: "console",
   name,
   run: async (args, context) => await createConsoleCli(context, await readPackageVersion()).run([name, ...args]),
   usage: `vitehub ${name} <command> [flags]`,
