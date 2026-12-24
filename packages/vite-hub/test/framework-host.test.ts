@@ -14,6 +14,8 @@ async function app(): Promise<string> {
   await mkdir(join(root, "server/api"), { recursive: true })
   await mkdir(join(root, "framework"))
   await mkdir(join(root, "pages"))
+  await mkdir(join(root, "client"))
+  await writeFile(join(root, "client/report.html"), "static")
   await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
   await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}\n')
   await writeFile(join(root, "pages/about.html"), "<p>about</p>\n")
@@ -68,7 +70,7 @@ describe("the build half of the framework host", () => {
 
     seen.length = 0
     environments.clear()
-    await host.buildServer({ entry, publicDir: join(root, "pages"), plugins: host.pluginsBeside() })
+    await host.buildServer({ entry, publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
     expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
     expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
@@ -78,6 +80,8 @@ describe("the build half of the framework host", () => {
     const server = await outputText(join(root, ".output/server"))
     expect(server).not.toContain("__USER_PLUGIN__")
     expect(server.match(/from-the-user-plugin/g)).toHaveLength(2)
+    expect(await readFile(join(root, ".output/public/report.html"), "utf8")).toBe("static")
+    expect(await readdir(join(root, ".output/public"))).not.toContain("report")
     expect(await readFile(join(root, ".output/public/about/index.html"), "utf8")).toBe("<p>about</p>\n")
   })
 
@@ -92,7 +96,8 @@ describe("the build half of the framework host", () => {
       import durable from "../server/agents/durable"
       export default { fetch: async () => Response.json({ agent: typeof durable }) }
     `)
-    const host = frameworkHost({ ...options, agent: true, kv: { driver: "fs-lite", base: ".custom-kv" } })
+    await writeFile(join(root, "vitehub.config.ts"), 'export default { kv: { driver: "fs-lite", base: ".custom-kv" } }')
+    const host = frameworkHost({ ...options, agent: true })
 
     try {
       const phaseOne = await createBuilder({
@@ -186,7 +191,7 @@ describe("the build half of the framework host", () => {
       environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
     })
     await phaseOne.build(phaseOne.environments.ssr!)
-    await host.buildServer({ base: "/docs", entry: join(root, "framework-out/entry.js"), publicDir: join(root, "pages"), plugins: host.pluginsBeside() })
+    await host.buildServer({ base: "/docs", entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
     const server = await outputText(join(root, ".output/server"))
     expect(server, "Nitro puts the base before each route.").toContain("/docs/api/plugin")
@@ -213,7 +218,7 @@ describe("the build half of the framework host", () => {
       await expect(other.build(other.environments.ssr!), "Two builds would share one `process.env`: the second would prerender with the first's store.").rejects.toThrow("VITE_HUB_FRAMEWORK_BUILD_CONCURRENT")
       expect(process.env.VITEHUB_PRERENDER_KV).toBe(before)
 
-      await first.buildServer({ entry: join(root, "framework-out/entry.js"), publicDir: join(root, "pages"), plugins: first.pluginsBeside() })
+      await first.buildServer({ entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: first.pluginsBeside() })
       expect(process.env.VITEHUB_PRERENDER).toBeUndefined()
       await other.build(other.environments.ssr!)
       expect(JSON.parse(process.env.VITEHUB_PRERENDER_KV ?? "null")).toMatchObject({ store: { base: ".kv-two" } })

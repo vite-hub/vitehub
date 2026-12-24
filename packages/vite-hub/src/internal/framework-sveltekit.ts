@@ -11,7 +11,7 @@
  * `vite dev` needs only the base path of SvelteKit here: the host's dev plugin runs SvelteKit's own dev middleware inside
  * Nitro's request. The module has no public entry yet.
  */
-import { rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import type { PluginOption, UserConfig } from "vite"
@@ -64,11 +64,13 @@ export function vitehub(options: ViteHubOptions = {}): SvelteKitAdapter {
       const client = `${out}/client${builder.config.paths.base}`
       rmSync(out, { force: true, recursive: true })
       builder.writeClient(client)
-      builder.writePrerendered(client)
+      const prerenderDir = `${out}/prerendered`
+      mkdirSync(prerenderDir, { recursive: true })
+      builder.writePrerendered(prerenderDir)
       builder.writeServer(`${out}/server`)
       builder.generateServerInstance(`${out}/server.js`, { serverDirectory: `${out}/server` })
       writeFileSync(`${out}/entry.js`, entry)
-      await host.buildServer({ base: builder.config.paths.base, entry: `${out}/entry.js`, publicDir: client, plugins: host.pluginsBeside() })
+      await host.buildServer({ base: builder.config.paths.base, entry: `${out}/entry.js`, publicDir: client, prerenderDir, plugins: host.pluginsBeside() })
     },
   }
 }

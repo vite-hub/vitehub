@@ -28,7 +28,7 @@
  *
  * The module has no framework name and no public entry. Its callers own those.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
 import { createBuilder, mergeConfig, type ConfigEnv, type Environment, type Plugin, type PluginOption, type InlineConfig, type ResolvedConfig } from "vite"
@@ -38,7 +38,8 @@ import { vitehub, type ViteHubOptions } from "../index.ts"
 import { frameworkDevPlugin, type FrameworkBase } from "./framework-dev.ts"
 import { nitroRuntimeResolverNames, type AgentDefinitionTransform } from "./nitro-replay.ts"
 import { isSharedRuntimeImport } from "./shared-runtime.ts"
-import { flattenPlugins } from "./vite-config-file.ts"
+import { viteHubPlugins } from "../plugins.ts"
+import { flattenPlugins, resolveApplicationOptions } from "./vite-config-file.ts"
 
 type ContributingPlugin = Plugin & {
   vitehub?: {
@@ -105,7 +106,7 @@ export interface FrameworkHost {
    * serves its routes, `server/api`, Auth and `publicDir` below it. `plugins` are the app's own Vite plugins, never the
    * framework's: a framework plugin builds the framework again.
    */
-  buildServer: (input: { base?: string, entry: string, publicDir: string, plugins?: PluginOption[] }) => Promise<void>
+  buildServer: (input: { base?: string, entry: string, publicDir: string, prerenderDir?: string, plugins?: PluginOption[] }) => Promise<void>
 }
 
 export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
@@ -127,6 +128,11 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
     enforce: "pre",
     async config(config, env) {
       building = env.command === "build"
+      if (building) {
+        const { resolved: application } = await resolveApplicationOptions(options, { ...config, root: resolve(config.root ?? ".") }, env)
+        hub = flattenPlugins(viteHubPlugins(application, false))
+        answering.clear()
+      }
       const entries = config.plugins ?? []
       const groups = await Promise.all(entries.map(entry => flattenPlugins([entry])))
       beside = entries.filter((_, index) => !groups[index]!.includes(phaseOne))
@@ -188,7 +194,10 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
     async buildServer(input) {
       if (!resolved) throw viteHubErrorDiagnostics.VITE_HUB_FRAMEWORK_BUILD_NO_CONFIG()
       releasePrerenderEnv(resolved.root)
-      writeBothPageFiles(input.publicDir)
+      if (input.prerenderDir) {
+        writeBothPageFiles(input.prerenderDir)
+        cpSync(input.prerenderDir, input.publicDir, { recursive: true })
+      }
       const own = await flattenPlugins(input.plugins ?? [])
       for (const plugin of own) {
         const { applyToEnvironment } = plugin

@@ -43,6 +43,9 @@ it("reads the store of the app's KV options while a framework prerenders in plai
     expect(await kv.get("visits")).toEqual([undefined, 3])
     expect(existsSync(join(directory, ".custom-kv"))).toBe(true)
     expect(existsSync(join(directory, ".vitehub"))).toBe(false)
+    Object.assign(process.env, hubKV({ driver: "database" }, { hosting: "node" }).vitehub.frameworkPrerenderEnv())
+    expect(await kv.set("visits", 4)).toEqual([undefined, undefined])
+    expect(existsSync(join(directory, ".vitehub/data/kv"))).toBe(true)
   }
   finally {
     await disposeKVStores()

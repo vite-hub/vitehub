@@ -88,7 +88,7 @@ export type KVVitePlugin = Plugin & {
     operations: readonly OperationContributionEntry[]
     /**
      * The process environment for a framework that prerenders in plain Node, outside Nitro. `VITEHUB_PRERENDER_KV`
-     * holds the stores as Nitro's prerender resolves them, and the KV runtime reads it when it has no generated config.
+     * uses local files for database stores because plain Node has no generated Database loader.
      */
     frameworkPrerenderEnv: () => Record<string, string>
   }
@@ -455,7 +455,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       },
     },
     vitehub: {
-      frameworkPrerenderEnv: () => ({ VITEHUB_PRERENDER_KV: JSON.stringify(resolveKVViteConfig(options, { hosting: hosting(), prerender: true }).kv) }),
+      frameworkPrerenderEnv: () => ({ VITEHUB_PRERENDER_KV: JSON.stringify(resolveKVViteConfig(options, { hosting: hosting(), prerender: true, frameworkPrerender: true }).kv) }),
       durability: () => {
         const kv = getConfig().kv
         if (!kv) return []

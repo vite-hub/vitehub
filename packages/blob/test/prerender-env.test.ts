@@ -30,6 +30,8 @@ async function putWhilePrerendering(options: BlobOptions): Promise<unknown> {
 it("reads the folder of the app's filesystem store while a framework prerenders in plain Node", async () => {
   expect(await putWhilePrerendering({ driver: "fs", base: ".custom-blob" })).toBeUndefined()
   expect(existsSync(join(directory, ".custom-blob/notes/hello.txt"))).toBe(true)
+  expect(await putWhilePrerendering({ driver: "fs", base: ".second-blob" })).toBeUndefined()
+  expect(existsSync(join(directory, ".second-blob/notes/hello.txt"))).toBe(true)
   expect(existsSync(join(directory, ".vitehub"))).toBe(false)
 })
 

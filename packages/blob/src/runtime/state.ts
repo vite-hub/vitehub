@@ -30,6 +30,7 @@ let runtimeStorages = new Map<string, BlobStorage>()
 let pendingStorages = new Map<string, Promise<BlobStorage>>()
 
 const installedConfigKey = Symbol.for("vitehub.blob.installed-config")
+let prerenderConfig: string | undefined
 let observedInstall: InstalledBlobConfig | undefined
 
 function resetRuntimeConfig(config: InstalledBlobConfig["config"], snapshot?: string): void {
@@ -43,7 +44,9 @@ function resetRuntimeConfig(config: InstalledBlobConfig["config"], snapshot?: st
 
 function syncInstalledConfig(): void {
   const install = Reflect.get(globalThis, installedConfigKey) as InstalledBlobConfig | undefined
-  if (install === observedInstall) return
+  const current = typeof process === "undefined" ? undefined : process.env.VITEHUB_PRERENDER_BLOB
+  if (install === observedInstall && current === prerenderConfig) return
+  prerenderConfig = current
   observedInstall = install
   resetRuntimeConfig(undefined)
 }

@@ -49,6 +49,13 @@ function configureWithoutFile(option: PluginOption, hasFile: (config: UserConfig
   return plugin
 }
 
+export async function resolveApplicationOptions(options: ViteHubOptions, config: UserConfig & { root: string }, env: ConfigEnv) {
+  const file = loadVitehubConfig(config.root)
+  const layered = layerViteHubOptions(file.file, [["file", file.options], ["inline", options]])
+  const resolved = await withNitroConfigHost(layered.options, nitroConfigRoot(config), env)
+  return { layered, resolved }
+}
+
 /** Use Vite's normal pipeline when no file exists; otherwise configure the feature set once Vite supplies the root. */
 export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginOption[]): PluginOption[] {
   function projectRoot(config: UserConfig & { vitehubCliRoot?: string }): string {
@@ -75,9 +82,7 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
       async handler(config, env) {
         try {
           config.root = projectRoot(config)
-          const file = loadVitehubConfig(config.root)
-          const layered = layerViteHubOptions(file.file, [["file", file.options], ["inline", options]])
-          const resolved = await withNitroConfigHost(layered.options, nitroConfigRoot(config), env)
+          const { layered, resolved } = await resolveApplicationOptions(options, { ...config, root: config.root }, env)
           const plugins = await flattenPlugins(viteHubPlugins(resolved, false))
           selected = ordered(plugins.filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env)), plugin => plugin.enforce)
           selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(resolved.host)), true))

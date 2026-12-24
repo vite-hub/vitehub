@@ -25,6 +25,7 @@ import { kvStoreWithMode } from "../store-mode.ts"
 import { createKVLock } from "./lock.ts"
 
 const storagePromises = new Map<string, Promise<RuntimeStorage>>()
+let prerenderConfig: string | undefined
 let disposal: Promise<void> | undefined
 
 /** Releases every cached store. Call from the application's shutdown hook after stopping new work. */
@@ -103,6 +104,11 @@ async function resolveStorage(name = "default") {
     }, "default"), storage => storage.dispose())
   }
   while (disposal) await disposal
+  const current = generatedConfig.kv === undefined && typeof process !== "undefined" ? process.env.VITEHUB_PRERENDER_KV : undefined
+  if (current !== prerenderConfig) {
+    prerenderConfig = current
+    if (storagePromises.size) await disposeKVStores()
+  }
   const existing = storagePromises.get(name)
   if (existing) return existing
   const promise = Promise.resolve().then(async () => {
