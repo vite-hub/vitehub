@@ -116,6 +116,7 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
   auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
@@ -156,6 +157,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
     entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
+    ignore: ["frameworks/**", "registry/*/{react,svelte}/**", "registry/core/contract.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -241,12 +243,6 @@ const config: KnipConfiguration = {
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
     },
     ...packageWorkspaces,
-    "packages/agent/frameworks": {
-      entry: ["vitest.config.ts", "*.spec.{ts,tsx}", "auth-types.ts"],
-      ignoreDependencies: ["@ai-sdk/react", "@ai-sdk/svelte", "@ai-sdk/vue"],
-      vite: false,
-      vitest: false,
-    },
     docs: {
       entry: [
         ...matching("docs", viteHubAppEntries),

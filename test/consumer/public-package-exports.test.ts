@@ -164,8 +164,6 @@ async function requiredPeerSpecs() {
     "drizzle-orm": await installedVersion(join(repoRoot, "packages/database/node_modules/drizzle-orm/package.json")),
     nitro: await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/nitro/package.json")),
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
-    react: agentManifest.peerDependencies!.react!,
-    svelte: agentManifest.peerDependencies!.svelte!,
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     vue: await installedVersion(join(repoRoot, "packages/agent/node_modules/vue/package.json")),
     workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
@@ -625,7 +623,7 @@ async function assertResolution(appDir: string, specifiers: readonly string[], e
     "})",
     "process.stdout.write(JSON.stringify(resolved))",
   ].join("\n")
-  const { stdout } = await run(process.execPath, ["--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
+  const { stdout } = await run(process.execPath, ["--conditions=svelte", "--input-type=module", "--eval", script, JSON.stringify(specifiers)], appDir)
   expect(JSON.parse(stdout)).toEqual(specifiers.map(() => expected))
 }
 
@@ -654,6 +652,8 @@ async function addOptionalPeers(appDir: string) {
     "playwright-core": await installedVersion(join(repoRoot, "packages/browser/node_modules/playwright-core/package.json")),
     "posthog-node": agentManifest.peerDependencies!["posthog-node"]!,
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
+    react: agentManifest.peerDependencies!.react!,
+    svelte: agentManifest.peerDependencies!.svelte!,
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     "vite-doctor": await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")),
     vitest: agentManifest.peerDependencies!.vitest!,
@@ -812,6 +812,10 @@ describe("published declaration diagnostics", () => {
       const version = await installedVersion(doctor.resolve(`${dependency}/package.json`))
       expect(config).toContain(`"vite-doctor>${dependency}": "${version}"`)
     }
+  })
+
+  it("resolves the Svelte SDK under its framework condition", async () => {
+    await assertResolution(join(repoRoot, "packages/agent"), ["@ai-sdk/svelte"], true)
   })
 
   it("probes optional peers that only export subpaths", async () => {

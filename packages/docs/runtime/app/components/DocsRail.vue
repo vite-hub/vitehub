@@ -196,9 +196,9 @@ onBeforeUnmount(() => {
   --vh-docs-rail-fade-bottom: 1.5rem;
 }
 
-/* The labeled rail of the mobile menu is a pinned rail in a narrower column. */
+/* The pinned rail leaves at least 60% of the mobile menu for the page list. */
 .vh-docs-rail-labeled.vh-primitive-rail {
-  width: 10.5rem;
+  width: min(40%, 10.5rem);
 }
 
 .vh-docs-rail-brand-row {
