@@ -329,8 +329,8 @@ export type {
 } from "./invocations.ts"
 export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 export { getAgentInvocations } from "./invocations/app.ts"
-export { ingestOtlpTraces } from "./otlp/index.ts"
-export type { OtlpIngestOptions, OtlpIngestResult } from "./otlp/index.ts"
+export { ingestOtlpTraces, type OtlpIngestOptions, type OtlpIngestResult } from "./otlp/index.ts"
+export { agentTraceObservationNames, agentTraceSpans, agentTraceSummary, type AgentTraceSpan, type AgentTraceSpanKind, type AgentTraceSummary } from "./traces.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
 export type {

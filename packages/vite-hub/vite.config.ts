@@ -123,6 +123,7 @@ const runtimeEntries = [
   "src/console/runtime/server/sections.get.ts",
   "src/console/runtime/server/setup.ts",
   "src/agent/console/invocations.usage.ts",
+  "src/agent/console/traces.ts",
   "src/agent/console/status.get.ts",
   "src/console/runtime/server/pill.ts",
   "src/console/runtime/server/site-visitor.ts",

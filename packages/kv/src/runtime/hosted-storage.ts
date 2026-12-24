@@ -2,11 +2,10 @@ import { destr } from "destr"
 import { normalizeKey } from "unstorage"
 
 import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions } from "../types.ts"
-import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { assertKVKeyLength, assertKVTextValue } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
-import { createKVStorage } from "./create-storage.ts"
+import { createKVStorage, serializeKVValue } from "./create-storage.ts"
 import { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
 
 export { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
@@ -38,31 +37,6 @@ function deserializeValue(value: unknown) {
   return destr(value)
 }
 
-function serializeValue(value: unknown, operation: "deleteIfEquals" | "setIfAbsent" = "setIfAbsent"): string {
-  if (value === undefined) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "missing" })
-  if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value)
-  if (Array.isArray(value)) return serializeJSONValue(value, operation)
-  if (value && typeof value === "object") {
-    const prototype: unknown = Object.getPrototypeOf(value)
-    if (prototype === null || prototype === Object.prototype) return serializeJSONValue(value, operation)
-    const toJSON: unknown = "toJSON" in value ? value.toJSON : undefined
-    if (typeof toJSON === "function") return serializeValue(toJSON.call(value), operation)
-  }
-  throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
-}
-
-function serializeJSONValue(value: unknown, operation: "deleteIfEquals" | "setIfAbsent"): string {
-  let serialized: string | undefined
-  try {
-    serialized = JSON.stringify(value)
-  }
-  catch {
-    // Unserializable values fall through to the invalid-value diagnostic below.
-  }
-  if (serialized !== undefined) return serialized
-  throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
-}
-
 function normalizedKey(key: string): string {
   const normalized = normalizeKey(key)
   assertKVKeyLength(normalized)
@@ -92,10 +66,10 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     incrementItem: incrementItem && (async (key, ttl, by) => incrementItem(normalizedKey(key), ttl, by)),
     setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
       const normalized = normalizedKey(key)
-      const text = serializeValue(value)
+      const text = serializeKVValue(value, "setIfAbsent")
       assertKVTextValue(text, "setIfAbsent")
       return setIfAbsentItem(normalized, text, ttl)
     }),
-    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizedKey(key), serializeValue(expected, "deleteIfEquals"))),
+    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizedKey(key), serializeKVValue(expected, "deleteIfEquals"))),
   }
 }
