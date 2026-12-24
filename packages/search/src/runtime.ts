@@ -154,6 +154,7 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
   const stored = new Map((await statements.stored(name, ids)).map(entry => [entry.id, entry]))
   const absent = entries.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
+  const replaced: SearchEntry[] = []
   if (entries.some(entry => stored.has(entry.id) && !sameText(stored.get(entry.id)!.fields, entry))) {
     const latest = await readPage(name, definition, cursor.after)
     if (latest.length !== ids.length || latest.some((entry, position) => entry.id !== ids[position])) return false
@@ -161,20 +162,25 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
       const current = stored.get(entry.id)
       if (!current || sameText(current.fields, entry)) continue
       writes.push(...statements.replace(current, entry))
-      cursor.updated++
+      replaced.push(entry)
     }
   }
   writes.push(...statements.mark(name, ids, cursor.mark))
   await db.batch(writes)
   cursor.added += absent.length
-  return true
+  if (!replaced.length) return true
+  const written = new Map((await statements.stored(name, replaced.map(entry => entry.id))).map(entry => [entry.id, entry.fields]))
+  const landed = replaced.filter(entry => written.has(entry.id) && sameText(written.get(entry.id)!, entry))
+  cursor.updated += landed.length
+  return landed.length === replaced.length
 }
 
 /**
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
  * entries whose id `rows()` no longer gives. Before it replaces a text, it reads the page again, and it replaces the
  * text only if no `put()` and no other rebuild changed the entry since it read the index, so a write during the rebuild
- * keeps its newer text.
+ * keeps its newer text. When another rebuild changed the entry first, it does not count the replace and reads the
+ * page again.
  *
  * One call writes at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
  * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it replaces a text. While

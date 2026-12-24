@@ -372,6 +372,20 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     expect((await listSearchIndexes())[1]?.[0]?.entries).toBe(3)
   })
 
+  it("keeps the current text when an earlier rebuild that runs at the same time writes before it", async () => {
+    source = drops.map(entry).map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
+    let calls = 0
+    onPage = async () => {
+      if (++calls !== 2) return
+      source = source.map(row => row.id === "1" ? { ...row, title: "Second title" } : row)
+      expect((await rebuildSearch("drops"))[0]).toBeUndefined()
+      source = source.map(row => row.id === "1" ? { ...row, title: "Third title" } : row)
+    }
+    expect((await rebuildSearch("drops"))[1]).toMatchObject({ updated: 1 })
+    expect((await testSearch("drops", "third"))[1]?.map(row => row.id)).toEqual(["1"])
+    expect((await testSearch("drops", "second"))[1]).toEqual([])
+  })
+
   it.skipIf(name === "D1")("writes put() and remove() in a transaction, and changes nothing when it rolls back", async () => {
     const db = harness.db as { transaction: (run: (tx: object) => Promise<void>) => Promise<void> }
     const run = async (statements: readonly unknown[]) => {
