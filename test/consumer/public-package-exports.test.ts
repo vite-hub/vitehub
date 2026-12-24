@@ -433,7 +433,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, "mixed")].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -505,7 +505,7 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, peers: "absent" | "mixed" = "absent") {
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -520,12 +520,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        peers === "mixed" || !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        peers === "mixed" || !packedManifest.peerDependenciesMeta?.[name]?.optional,
       ),
     ]
     for (const dependency of dependencies) {
@@ -879,6 +879,16 @@ describe("published declaration diagnostics", () => {
     finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+
+  it("uses the local shell tarball for Agent's mixed peers only", async () => {
+    const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(absent.has("@vite-hub/shell")).toBe(false)
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "mixed")
+    const peers = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...mixed], specs, { "@types/node": "1.0.0" })
+    expect(peers["@vite-hub/shell"]).toBe("file:shell.tgz")
+    expect(peers).not.toHaveProperty("@emulators/ai")
   })
 
   it("keeps other runtime peers while omitting a declaration-only peer", () => {
