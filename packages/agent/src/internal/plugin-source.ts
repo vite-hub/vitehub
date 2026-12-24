@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
 import { isRecord } from "@vite-hub/internal/object"
-import { isSafeRelativePath, readTarGzip } from "@vite-hub/internal/tar"
+import { readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -88,10 +88,8 @@ async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): P
   const entries = await readTarGzip(bytes).catch(() => {
     throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
   })
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = first !== undefined && isSafeRelativePath(first) && entries.every(entry => entry.path.startsWith(`${first}/`))
   const files: PluginFiles = new Map()
-  for (const entry of entries) addPluginFile(files, key, wrapped ? entry.path.slice(first!.length + 1) : entry.path, { bytes: entry.bytes, mode: entry.mode })
+  for (const entry of unwrapTarFiles(entries)) addPluginFile(files, key, entry.path, { bytes: entry.bytes, mode: entry.mode })
   return files
 }
 

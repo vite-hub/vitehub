@@ -109,6 +109,14 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<Tar
   return files
 }
 
+/** Strip leading ./ segments and one safe wrapper shared by all files. */
+export function unwrapTarFiles(files: readonly TarFile[]): TarFile[] {
+  const entries = files.map(entry => ({ ...entry, path: entry.path.replace(/^(?:\.\/)+/, "") }))
+  const [first] = entries[0]?.path.split("/") ?? []
+  if (!first || !isSafeRelativePath(first) || !entries.every(entry => entry.path.startsWith(`${first}/`))) return entries
+  return entries.map(entry => ({ ...entry, path: entry.path.slice(first.length + 1) }))
+}
+
 /** The entries as a `.tar.gz`, with web APIs only. The gzip encoder can vary across runtimes. */
 export async function tarGzip(entries: readonly TarEntry[]): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await new Response(new Response(tar(entries)).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer())

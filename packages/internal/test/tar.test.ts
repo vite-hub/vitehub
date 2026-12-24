@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib"
 
 import { expect, it } from "vitest"
 
-import { readTarGzip, tar, tarEntry } from "../src/tar.ts"
+import { readTarGzip, tar, tarEntry, unwrapTarFiles } from "../src/tar.ts"
 
 it.each(["-1000", "invalid", "7777777"])("rejects a tar entry with size %s", async (size) => {
   const bytes = tar([tarEntry("plugin.json", new Uint8Array())!])
@@ -17,4 +17,9 @@ it.each(["L", "x"])("reads a %s path for only the next file", async (type) => {
   bytes[156] = type.charCodeAt(0)
   const files = await readTarGzip(new Uint8Array(gzipSync(bytes)))
   expect(files.map(file => file.path)).toEqual([path, "plugin.json"])
+})
+
+it("normalizes dot segments before stripping the shared archive wrapper", () => {
+  const files = ["./package/plugin.json", "./package/skills/a/SKILL.md"].map(path => ({ path, bytes: new Uint8Array(), mode: 0o644 }))
+  expect(unwrapTarFiles(files).map(file => file.path)).toEqual(["plugin.json", "skills/a/SKILL.md"])
 })

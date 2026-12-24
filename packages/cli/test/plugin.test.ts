@@ -65,6 +65,8 @@ describe("vitehub plugin emit", () => {
     const cwd = await createProject()
     const manifest = new TextEncoder().encode(JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }))
     const result = await emitPlugin({ "plugin.json": manifest, "../outside": manifest }, join(cwd, "plugin"))
+    const conflict = await emitPlugin({ "plugin.json": manifest, "bin": manifest, "bin/check": manifest }, join(cwd, "plugin"))
+    expect(conflict.reports).toContainEqual(expect.objectContaining({ code: "package.path-conflict" }))
 
     expect(result.reports).toContainEqual(expect.objectContaining({ code: "package.path-escapes-root" }))
     await expect(stat(join(cwd, "plugin"))).rejects.toMatchObject({ code: "ENOENT" })
@@ -93,12 +95,13 @@ describe("vitehub plugin validate", () => {
     const cwd = await createProject()
     await writePackage(join(cwd, "pkg"), {
       "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools", hooks: "./hooks.json" }),
-      "skills/deploy/SKILL.md": "---\nname: ship\ndescription: Deploy.\n---\n",
-      "mcp.json/servers.json": "{}",
+      "content/deploy/SKILL.md": "---\nname: ship\ndescription: Deploy.\n---\n",
       "hooks.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", hooks: { Stop: [{ command: "./bin/stop" }] } }),
       "assets/icon.png": "not a png",
       "assets/banner.png": "",
     })
+    await mkdir(join(cwd, "pkg/mcp.json"))
+    await symlink("content", join(cwd, "pkg/skills"))
     await symlink("/etc", join(cwd, "pkg/outside"))
     const run = await runSetup<PluginValidation>(["plugin", "validate", "pkg", "--json"], cwd)
 
