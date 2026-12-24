@@ -384,7 +384,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     const value = call.secretsFile?.values?.VITEHUB_SECRET ?? ""
     expect(Buffer.from(value, "base64")).toHaveLength(32)
     expect(result.json.env).toMatchObject({ generated: ["VITEHUB_SECRET"], pushed: ["VITEHUB_SECRET"] })
-    expect(result.stderr).toContain("Generated VITEHUB_SECRET, saved it in .env.production.local, and set it on cloudflare.")
+    expect(result.stderr).toContain("Generated VITEHUB_SECRET and saved it in .env.production.local. Setting it on cloudflare with the new version.")
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [value])
     expect(JSON.stringify(result.json)).not.toContain(value)
     expect((await hosts.state()).secrets.VITEHUB_SECRET).toBe(value)
