@@ -63,6 +63,14 @@ export type RegisteredFlags = Registered
 /** The name of a flag of `server/flags.ts`. */
 export type FlagName = keyof Registered & string
 
+type NamesOf<T, Need> = string extends keyof T ? string : { [K in keyof T]: T[K] extends Need ? K : never }[keyof T] & string
+
+/** The flags that server `setFlagChoice()` takes: the flags with `userChoice: true`. */
+export type ChoiceFlagName<T = Registered> = NamesOf<T, { userChoice: true }>
+
+/** The flags that `setFlagChoice()` in Vue takes: the flags with `public: true` and `userChoice: true`. */
+export type PublicChoiceFlagName<T = Registered> = NamesOf<T, { public: true, userChoice: true }>
+
 /** A stored rule. Without `users`, `roles`, and `percent`, it applies to everyone, also over a user's own choice. */
 export interface FlagRule<V extends boolean | string = boolean | string> {
   value: V

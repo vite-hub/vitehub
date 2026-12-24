@@ -126,7 +126,7 @@ describe("security in a built Node server", () => {
 
   it("sends the default headers and no body limit when security is unset", async () => {
     const root = await build({ host: "node" })
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const page = await server.fetch("/api/page")
       expect(page.headers.get("built-with")).toBe("ViteHub")
@@ -149,7 +149,7 @@ describe("security in a built Node server", () => {
 
   it("runs H3 Node handlers with the default headers", async () => {
     const root = await build({ host: "node" }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const read = await server.fetch("/native")
       expect(read.status).toBe(200)
@@ -170,7 +170,7 @@ describe("security in a built Node server", () => {
 
   it("runs H3 Node handlers with the body limit and keeps their own headers", async () => {
     const root = await build({ host: "node", security: { headers: { "X-Frame-Options": "SAMEORIGIN" }, maxBodySize: "1kb" } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect((await server.fetch("/native")).headers.get("x-frame-options")).toBe("SAMEORIGIN")
       expect((await server.fetch("/native?own")).headers.get("x-frame-options")).toBe("DENY")
@@ -190,7 +190,7 @@ describe("security in a built Node server", () => {
 
   it.each([undefined, "1kb"] as const)("keeps a header that Node middleware sets before next() (maxBodySize: %s)", async (maxBodySize) => {
     const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect((await server.fetch("/connect")).headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
       expect((await server.fetch("/connect?own")).headers.get("referrer-policy")).toBe("no-referrer")
@@ -202,7 +202,7 @@ describe("security in a built Node server", () => {
 
   it("sends a configured header value that Node accepts", async () => {
     const root = await build({ host: "node", security: { headers: { "X-Robots-Tag": "noindex\n" } } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const read = await server.fetch("/native")
       expect(read.status).toBe(200)
@@ -215,7 +215,7 @@ describe("security in a built Node server", () => {
 
   it.each([undefined, "1kb"] as const)("gives Node handlers one request with its header metadata (maxBodySize: %s)", async (maxBodySize) => {
     const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect(await postWithTwoLabels(server.port, "/request", "abcd")).toEqual({ size: 4, same: true, labels: ["a", "b"] })
     }
@@ -226,7 +226,7 @@ describe("security in a built Node server", () => {
 
   it("keeps the attribution without security headers", async () => {
     const root = await build({ host: "node", security: { headers: false } })
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const page = await server.fetch("/api/page")
       expect(page.headers.get("built-with")).toBe("ViteHub")

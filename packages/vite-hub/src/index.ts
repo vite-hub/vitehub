@@ -1,4 +1,6 @@
 import { withShortInspect } from "./hook-errors.ts"
+import { applyWhen } from "./internal/cms-store-features.ts"
+import { frameworkEntryPlugin, isFrameworkChildCompiler } from "./internal/framework-entry.ts"
 import { startPackageChecks } from "./internal/optional-owners.ts"
 import { sharedRuntimePlugin } from "./internal/shared-runtime.ts"
 import { viteConfigFilePlugins } from "./internal/vite-config-file.ts"
@@ -68,7 +70,9 @@ export type {
 export function vitehub(options: ViteHubOptions = {}): PluginOption[] {
   try {
     startPackageChecks()
-    return [sharedRuntimePlugin(), ...viteConfigFilePlugins(options, withNitroHostPlugins(options)), includedNitro()]
+    const plugins = [sharedRuntimePlugin(), frameworkEntryPlugin(), ...viteConfigFilePlugins(options, withNitroHostPlugins(options)), includedNitro()]
+    // SAFETY: `applyWhen` returns each plugin option that it gets.
+    return plugins.map(plugin => applyWhen(plugin, config => !isFrameworkChildCompiler(config)) as PluginOption)
   }
   catch (error) {
     throw withShortInspect(error)

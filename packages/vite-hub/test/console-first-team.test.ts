@@ -6,6 +6,7 @@ import type { ConsoleTrashItem } from "../src/console/runtime/client/account"
 import { startConsoleProjects } from "../src/console/runtime/client/project-session"
 import { memoryProjectStorage } from "../src/console/runtime/client/projects"
 import FirstTeam from "../src/console/runtime/components/console-first-team.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const navigate = vi.fn()
 const { account } = startConsoleProjects({ base: "", home: "/", mode: "account", navigate, pageOrigin: "https://console.example.com", storage: memoryProjectStorage() })
@@ -17,7 +18,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   items = [team]
-  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+  stubOperationFetch(async (url: string | URL | Request, init?: RequestInit) => {
     const request = url instanceof Request ? url : new Request(new URL(String(url), "https://console.example.com"), init)
     const path = new URL(request.url).pathname
     sent.push({ path, body: await request.json() })
