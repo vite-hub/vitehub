@@ -3,6 +3,7 @@ import type {
   ConfiguredAgentDefinition,
   AgentDefinition,
   AgentRuntimeConfig,
+  AgentWebhookRegistrationDefinition,
   AgentInvoker,
   AgentInvocationContextValues,
 } from "@vite-hub/agent";
@@ -18,7 +19,7 @@ import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter
 import { validCodeReview, type BabysitterCodeReview, type BabysitterCodeReviewReport } from "./babysitter/code-review.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
-import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
+import { channelAdapter, defineChannelTrigger, untrackedChannelWebhook } from "@vite-hub/agent/channels";
 import { channelEnvValue } from "@vite-hub/channels/server";
 import { agentProcessHostIntake, agentWebhookRouteStartedAt, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
 import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts";
@@ -177,7 +178,7 @@ export interface BabysitterOptions {
    */
   ignoreAssessedBotThreads: boolean;
   /**
-   * Each pass reviews the commit it leaves with a read-only reviewer subagent that follows
+   * Each selected pass reviews the commit it leaves with a reviewer that follows
    * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
    * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
    * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
@@ -204,6 +205,8 @@ export interface BabysitterOptions {
    * case-insensitively. Defaults to none.
    */
   priorityLabels: string[];
+  /** Minutes to add to queue age by owner/name, after all other priorities. Does not waive budgets. */
+  repositoryPriorityMinutes: Record<string, number>;
   /**
    * Set a GitHub login to prioritize PRs that GitHub links to issues they close. Other authors
    * come first, then this login, then ordinary PRs. Main repairs and priority labels still lead.
@@ -258,7 +261,7 @@ export interface BabysitterOptions {
    * finished, on a clean tree, keeps node_modules and build caches and skips a current install. Any
    * other pass empties the workspace and checks the head out again. Entries go when the PR closes,
    * after `idleDays` without a pass, and least recently used first above `budgetGb` or below
-   * `minFreePercent` free disk. `resumeThreads` also continues the previous pass's provider thread.
+   * `minFreePercent` or `minFreeGb` free disk. `resumeThreads` also continues the previous pass's provider thread.
    * Passes placed in a Sandbox keep using their own workspace. Defaults to `false`.
    */
   warmWorkspaces: boolean | BabysitterWarmWorkspaces;
@@ -401,7 +404,8 @@ const babysitterIntake = channelAdapter("babysitter-github", {
   messages: false,
   triggers: {
     delivery: defineChannelTrigger({
-      webhooks: [{
+      webhooks: [untrackedChannelWebhook<AgentWebhookRegistrationDefinition<AgentRuntimeConfig>>({
+        ackTimeoutMs: false,
         id: "github",
         provider: "github",
         signature: "github",
@@ -411,7 +415,7 @@ const babysitterIntake = channelAdapter("babysitter-github", {
           if (!secret) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_ENV_MISSING({ variables: ["VITEHUB_GITHUB_WEBHOOK_SECRET"] });
           return secret;
         },
-      }],
+      })],
       invoke: async (context, input: unknown) => {
         const github = isRuntimeRecord(input) && isRuntimeRecord(input.github) ? input.github : undefined;
         const deliveryId = github?.deliveryId, event = github?.event;
@@ -525,6 +529,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     dailyPushBudget: false,
     priorityLabels: [],
     issuePriorityOwner: undefined,
+    repositoryPriorityMinutes: {},
     mainRepairBranchPrefix: undefined,
     mainRepair: false,
     counterparts: false,
@@ -544,7 +549,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, issuePriorityOwner, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, issuePriorityOwner, repositoryPriorityMinutes, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -579,7 +584,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ignoreAssessedBotThreads", expected: "a boolean" });
     }
     if (!validCodeReview(codeReview)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions } with a positive integer and a non-empty string" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions, repositories, review } with a positive round count, non-empty instructions, owner/repo names and a reviewer function" });
     }
     if (dailyPassBudget !== false && (!Number.isSafeInteger(dailyPassBudget) || dailyPassBudget < 1)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "dailyPassBudget", expected: "a positive integer or false" });
@@ -592,6 +597,10 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     }
     if (!Array.isArray(priorityLabels) || priorityLabels.some(label => !hasRuntimeType(label, "string") || !label.trim())) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "priorityLabels", expected: "a list of GitHub label names" });
+    }
+    if (!isRuntimeRecord(repositoryPriorityMinutes) || Array.isArray(repositoryPriorityMinutes)
+      || Object.entries(repositoryPriorityMinutes).some(([name, minutes]) => !/^[\w.-]+\/[\w.-]+$/.test(name) || !Number.isSafeInteger(minutes) || minutes < 0)) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "repositoryPriorityMinutes", expected: "a map of owner/name to non-negative whole minutes" });
     }
     if (mainRepairBranchPrefix !== undefined && !(hasRuntimeType(mainRepairBranchPrefix, "string") && mainRepairBranchPrefix.trim())) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "mainRepairBranchPrefix", expected: "a non-empty branch name prefix" });
@@ -615,7 +624,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ciRecovery", expected: "a boolean" });
     }
     if (!validWarmWorkspaces(warmWorkspaces)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, sweepMinutes } with non-negative numbers" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, minFreeGb, sweepMinutes } with non-negative numbers" });
     }
     if (!isRuntimeRecord(status) || [status.comment, status.checkRun].some(value => value !== undefined && !hasRuntimeType(value, "boolean"))) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_STATUS_INVALID();

@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, contributeProviderRuntime, createProviderDeploymentOutputGenerationState, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
-import { contributeServerEnv, createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, installsPackage, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_PREPARE, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, installsPackage, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_PREPARE, VITEHUB_SERVER_DIRS, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -38,7 +38,7 @@ import type { ViteHubDefinitionSummary, ViteHubInspectionContributor } from "@vi
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { findMissingStorePeers } from "./internal/files-sdk-peers.ts"
-import type { Plugin, ResolvedConfig } from "vite"
+import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 
 const operationsModule = ownModule(import.meta.url, "operations")
 const runtimeStateModule = ownModule(import.meta.url, "runtime/state")
@@ -48,10 +48,16 @@ export const blobHealthModule: string = ownModule(import.meta.url, "runtime/stor
 const signedNitroRoute = `${blobSignedRoute}/**`
 
 const RESOLVED_BLOB_VIRTUAL_CONFIG_ID = `\0${BLOB_VIRTUAL_CONFIG_ID}`
-const generatedNitroBlobPlugin = ".vitehub/nitro/blob/plugin.ts"
-const generatedNitroBlobRuntime = ".vitehub/nitro/blob/runtime.mjs"
-const generatedNitroBlobMiddleware = ".vitehub/nitro/blob/middleware.ts"
-const generatedBlobServeRouteHandler = ".vitehub/blob/serve-route.ts"
+function generatedBlobFiles(config: UserConfig | ResolvedConfig) {
+  const dir = viteHubNitroCodeDir(config)
+  return {
+    plugin: `${dir}/nitro/blob/plugin.ts`,
+    runtime: `${dir}/nitro/blob/runtime.mjs`,
+    middleware: `${dir}/nitro/blob/middleware.ts`,
+    serve: `${dir}/blob/serve-route.ts`,
+  }
+}
+
 const generatedBlobTypes = ".vitehub/types/blob.d.ts"
 const blobServeModuleExtensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
 const AUTH_SERVER_ID = "#vitehub/auth/server"
@@ -117,9 +123,8 @@ function hasFsStore(blob: ResolvedBlobModuleOptions): boolean {
   return Object.values(blob.stores || { default: blob.store }).some(store => store.driver === "fs")
 }
 
-function createSiblingRuntimeContribution(root: string, blob: BlobViteRuntimeConfig["blob"], provider: "cloudflare" | "vercel" | undefined): BlobRuntimeContribution | undefined {
+function createSiblingRuntimeContribution(runtimeFile: string, blob: BlobViteRuntimeConfig["blob"], provider: "cloudflare" | "vercel" | undefined): BlobRuntimeContribution | undefined {
   if (!blob || !provider || hasFsStore(blob)) return
-  const runtimeFile = resolve(root, generatedNitroBlobRuntime)
   return provider === "cloudflare"
     ? { owner: "blob", runtimeModules: { cloudflare: runtimeFile } }
     : { owner: "blob", runtimeModules: { vercel: runtimeFile }, vercelRuntimePackages: getBlobVercelRuntimePackages(blob) }
@@ -135,13 +140,14 @@ function mergeNitroCloudflareBlobOutput(config: object, nitro: Record<string, un
     contributeCloudflareProviderOutput(providerOutput, { owner: "blob" })
     return composeNitroCloudflareProviderOutput(providerOutput, nitro)
   }
-  const bindings = createCloudflareR2Bindings(resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob)
+  const cloudflareBlob = resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob
+  const bindings = createCloudflareR2Bindings(cloudflareBlob)
   const cloudflare = cloneNitroConfig(nitro.cloudflare)
   const wrangler = cloneNitroConfig(cloudflare.wrangler)
   const compatibilityFlags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []
   if (!compatibilityFlags.includes("nodejs_compat")) compatibilityFlags.push("nodejs_compat")
   const rollupConfig = cloneNitroConfig(nitro.rollupConfig)
-  const imagesBinding = cloudflareImagesBinding(resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob)
+  const imagesBinding = cloudflareImagesBinding(cloudflareBlob)
   const baseNitro = {
     ...nitro,
     cloudflare: { ...cloudflare, wrangler: { ...wrangler, compatibility_flags: compatibilityFlags, ...(imagesBinding && !wrangler.images ? { images: imagesBinding } : {}) } },
@@ -169,16 +175,17 @@ function hasLocalStore(blob: BlobViteRuntimeConfig["blob"]): boolean {
   return Object.values(blob.stores ?? { default: blob.store }).some(store => store.driver === "fs" || (store.driver === "cloudflare" && Boolean(store.localFallback)))
 }
 
-function mergeNitroBlobConfig(value: unknown, serve: BlobServeConfig | undefined, cloudflare: boolean, root?: string, signedRoute = false): Record<string, unknown> {
+function mergeNitroBlobConfig(config: UserConfig | ResolvedConfig, value: unknown, serve: BlobServeConfig | undefined, cloudflare: boolean, root?: string, signedRoute = false): Record<string, unknown> {
   const nitro = cloneNitroConfig(value)
-  const plugin = root ? resolve(root, generatedNitroBlobPlugin) : generatedNitroBlobPlugin
-  const middleware = root ? resolve(root, generatedNitroBlobMiddleware) : generatedNitroBlobMiddleware
-  const serveHandler = root ? resolve(root, generatedBlobServeRouteHandler) : generatedBlobServeRouteHandler
+  const files = generatedBlobFiles(config)
+  const plugin = root ? resolve(root, files.plugin) : files.plugin
+  const middleware = root ? resolve(root, files.middleware) : files.middleware
+  const serveHandler = root ? resolve(root, files.serve) : files.serve
   nitro.plugins = Array.isArray(nitro.plugins)
-    ? nitro.plugins.filter(entry => !isGeneratedNitroRegistration(entry, generatedNitroBlobPlugin))
+    ? nitro.plugins.filter(entry => !isGeneratedNitroRegistration(entry, files.plugin))
     : []
   nitro.handlers = Array.isArray(nitro.handlers)
-    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, generatedNitroBlobMiddleware) && handler?.route !== signedNitroRoute)
+    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, files.middleware) && handler?.route !== signedNitroRoute)
     : []
   const kit = createNitroServerKit(nitro)
   kit.addPlugin(plugin)
@@ -187,7 +194,7 @@ function mergeNitroBlobConfig(value: unknown, serve: BlobServeConfig | undefined
   if (!serve) return kit.config
   if (Array.isArray(kit.config.handlers)) {
     const existingHandlers = kit.config.handlers.filter(handler =>
-      !isGeneratedNitroRegistration(handler?.handler, generatedBlobServeRouteHandler),
+      !isGeneratedNitroRegistration(handler?.handler, files.serve),
     )
     kit.config.handlers.splice(0, kit.config.handlers.length, ...existingHandlers)
   }
@@ -239,7 +246,7 @@ async function resolveImageModule(config: ResolvedConfig, root: string, blob: Bl
   const workersDefault = transformer === "auto" && (cloudflare || provider === "cloudflare") && !development
   if (transformer === "photon" || workersDefault) {
     const entry = typeof config.createResolver === "function"
-      ? await config.createResolver()("@cf-wasm/photon", resolve(root, generatedNitroBlobPlugin)).catch(() => undefined)
+      ? await config.createResolver()("@cf-wasm/photon", resolve(root, generatedBlobFiles(config).plugin)).catch(() => undefined)
       : installsPackage(root, "@cf-wasm/photon") ? "@cf-wasm/photon" : undefined
     if (entry && !entry.startsWith("__vite-optional-peer-dep:")) return "photon"
     if (workersDefault) return undefined
@@ -399,14 +406,18 @@ async function discoverBlobAuthorizeModule(rootDir: string, serverDirs: string[]
   return parseCommonJS(commonJS, file).exports.includes("authorize") ? file : undefined
 }
 
+function configuredServerDirs(config: ResolvedConfig): string[] | undefined {
+  // SAFETY: ViteHub hosts add the optional shared server directory symbol to the resolved Vite config.
+  return (config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+}
+
 async function resolveBlobServeAuthorizeModule(
   config: ResolvedConfig,
   rootDir: string,
   serve: BlobServeConfig | undefined,
 ): Promise<string | undefined> {
   if (!serve) return
-  // SAFETY: ViteHub hosts add the shared server directory symbol to the resolved Vite config.
-  const serverDirs = (config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+  const serverDirs = configuredServerDirs(config)
   const authorizeModule = await discoverBlobAuthorizeModule(rootDir, serverDirs)
   if (authorizeModule && !serve.authorize) {
     throw blobErrorDiagnostics.BLOB_B0001({ message: `[vitehub] ${JSON.stringify(authorizeModule)} exports \`authorize\`, but \`blob.serve.authorize\` is not true. Set \`blob.serve.authorize: true\` so the serve route uses it.` })
@@ -431,18 +442,19 @@ function isAuthDefinitionPath(file: string, rootDir: string, serverDirs: string[
 }
 
 async function refreshBlobGeneratedFiles(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], serve: BlobServeConfig | undefined, cloudflare: boolean, importBase = blobPackageName, provider?: "cloudflare" | "vercel", authorizeModule?: string, development = false, requestBodyLimit?: number): Promise<void> {
-  const runtimeFile = resolve(root, generatedNitroBlobRuntime)
+  const files = generatedBlobFiles(config)
+  const runtimeFile = resolve(root, files.runtime)
   const imageModule = await resolveImageModule(config, root, blob, cloudflare, provider, development)
   await writeFileIfChanged(resolve(root, generatedBlobTypes), renderBlobStoreTypes(blob, importBase))
   if (Reflect.get(config, VITEHUB_PREPARE) !== true) {
     await Promise.all([
       writeFileIfChanged(runtimeFile, renderBlobRuntimeModule(runtimeFile, blob, provider)),
-      writeFileIfChanged(resolve(root, generatedNitroBlobPlugin), renderNitroBlobPlugin(blob, cloudflare, !development, imageModule, requestBodyLimit)),
-      writeFileIfChanged(resolve(root, generatedNitroBlobMiddleware), renderNitroBlobMiddleware(!development)),
+      writeFileIfChanged(resolve(root, files.plugin), renderNitroBlobPlugin(blob, cloudflare, !development, imageModule, requestBodyLimit)),
+      writeFileIfChanged(resolve(root, files.middleware), renderNitroBlobMiddleware(!development)),
     ])
   }
   if (!serve) return
-  const file = resolve(root, generatedBlobServeRouteHandler)
+  const file = resolve(root, files.serve)
   await writeFileIfChanged(file, renderBlobServeRouteHandler(serve, importBase, authorizeModule))
 }
 
@@ -491,6 +503,17 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
   const getConfig = () => runtimeConfig ??= resolveBlobViteConfig(options)
 
+  function applyNitroBlobConfig(config: UserConfig | ResolvedConfig, development: boolean, root: string | undefined) {
+    blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
+    const configuredNitro: unknown = Reflect.get(config, "nitro")
+    const cloudflare = isNitroCloudflareHost(configuredNitro)
+    const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
+    const serve = blobConfig.blob ? blobConfig.blob.serve : undefined
+    const nitro = mergeNitroBlobConfig(config, configuredNitro, serve, cloudflare, root, hasLocalStore(blobConfig.blob))
+    Reflect.set(config, "nitro", mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare))
+    return { blobConfig, cloudflare, configuredNitro, serve }
+  }
+
   return {
     name: BLOB_VITE_PLUGIN_NAME,
     api: {
@@ -531,20 +554,11 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
       order: "pre",
       handler(config, env) {
         command = env.command
-        blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
-        const configuredNitro = (config as { nitro?: unknown }).nitro
-        const cloudflare = isNitroCloudflareHost(configuredNitro)
-        const development = env.command === "serve"
-        const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
-        const nitro = mergeNitroBlobConfig(
-          configuredNitro,
-          blobConfig.blob ? blobConfig.blob.serve : undefined,
-          cloudflare,
+        const { blobConfig, configuredNitro } = applyNitroBlobConfig(
+          config,
+          env.command === "serve",
           hasNitroConfigContext(config) ? resolveViteHubProjectRoot(config.root || process.cwd()) : undefined,
-          hasLocalStore(blobConfig.blob),
         )
-        const composedNitro = mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare)
-        ;(config as { nitro?: unknown }).nitro = composedNitro
         contributeServerEnv(config, "blob", blobServerEnv(blobConfig.blob, resolveHost({ nitro: configuredNitro })))
         return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
       },
@@ -552,21 +566,9 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
     async configResolved(config) {
       resolved = config
       rootDir = resolveViteHubProjectRoot(config.root)
-      blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
-      const configuredNitro = (config as { nitro?: unknown }).nitro
-      const cloudflare = isNitroCloudflareHost(configuredNitro)
-      nitroCloudflare = cloudflare
       const development = (config.command ?? command) === "serve"
-      const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
-      const serve = blobConfig.blob ? blobConfig.blob.serve : undefined
-      const nitro = mergeNitroBlobConfig(
-        configuredNitro,
-        serve,
-        cloudflare,
-        rootDir,
-        hasLocalStore(blobConfig.blob),
-      )
-      ;(config as { nitro?: unknown }).nitro = mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare)
+      const { blobConfig, cloudflare, configuredNitro, serve } = applyNitroBlobConfig(config, development, rootDir)
+      nitroCloudflare = cloudflare
       const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
       const base = (hasNitroConfigContext(config) ? undefined : nitroBasePath)
         ?? viteHubNitroBase(typeof appBase === "string" ? { nitro: configuredNitro, base: appBase } : config)
@@ -578,7 +580,7 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
         ?? (resolveNitroVercelFunctionName(config, "blob") ? "vercel" : undefined)
       if (config.command === "build") assertDriverSdksInstalled(blobConfig.blob, cloudflare)
       const provider = hosting === "cloudflare" || hosting === "vercel" ? hosting : undefined
-      siblingRuntime = createSiblingRuntimeContribution(rootDir, runtimeConfig.blob, provider)
+      siblingRuntime = createSiblingRuntimeContribution(resolve(rootDir, generatedBlobFiles(config).runtime), runtimeConfig.blob, provider)
       if (siblingRuntime) {
         contributeProviderRuntime(useProviderOutputCatalog(config), siblingRuntime)
       }
@@ -598,8 +600,7 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
     configureServer(server) {
       publishStandaloneOperationServer(server)
       if (!runtimeConfig?.blob || !runtimeConfig.blob.serve?.authorize) return
-      // SAFETY: ViteHub hosts add the optional shared server directories to the resolved Vite config.
-      const serverDirs = (server.config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+      const serverDirs = configuredServerDirs(server.config)
       const watchedDirectories = (serverDirs ?? [resolve(rootDir, "server")]).map(directory => resolve(rootDir, directory))
       server.watcher.add([...watchedDirectories, rootDir])
       const restartForAuthChange = (file: string) => {

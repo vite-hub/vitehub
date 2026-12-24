@@ -1,5 +1,6 @@
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { createNetlifyApiClient, isProvisionRequestError } from "@vite-hub/internal/provision"
+import { join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
@@ -13,6 +14,7 @@ interface NetlifySite {
 }
 
 const publishDir = "dist"
+const functionsDir = ".netlify/v1/functions"
 
 export function netlifyAdapter(context: DeployContext): DeployAdapter {
   const netlify = hostCli("netlify", "netlify-cli", context.root, context.env)
@@ -21,7 +23,7 @@ export function netlifyAdapter(context: DeployContext): DeployAdapter {
 
   return {
     async deploy() {
-      const args = ["deploy", "--no-build", "--dir", publishDir, "--json", ...(context.preview ? ["--context", "deploy-preview"] : ["--prod"])]
+      const args = ["deploy", "--no-build", "--dir", join(context.root, publishDir), "--functions", join(context.root, functionsDir), "--json", ...(context.preview ? ["--context", "deploy-preview"] : ["--prod"])]
       args.push(...(site ? ["--site", site.id] : ["--site-name", context.projectName]))
       if (context.commit) args.push("--message", commitMessage(context.commit))
       const result = await context.run(netlify[0], [...netlify.slice(1), ...args], { cwd: context.root, env: context.env, show: true })

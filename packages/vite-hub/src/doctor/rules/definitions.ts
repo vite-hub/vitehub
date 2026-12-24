@@ -3,7 +3,7 @@ import type { DoctorRule } from "vite-doctor/extension"
 
 import { callArguments, defaultExport, enclosingFunction, isExport, isIdentifier, isNodeType, isTestFile, objectProperties, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, walkScript } from "../ast.ts"
 import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { discoveredDefinition, viteHubInventory } from "../inventory.ts"
 import type { DefinitionKind } from "../inventory.ts"
 
@@ -31,13 +31,7 @@ function quoteList(names: readonly string[]): string {
 }
 
 export const knownDefinitionNames: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/known-definition-names",
-    title: "Use the name of a discovered Definition",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/known-definition-names", "Use the name of a discovered Definition", "error"),
   create(ctx) {
     const r = resolver(ctx)
     const { definitions } = viteHubInventory(ctx)
@@ -75,13 +69,7 @@ export const knownDefinitionNames: DoctorRule = createRule({
 const defaultExportKinds = new Set<DefinitionKind>(["agent", "browser", "connection", "queue", "realtime", "sandboxTask", "schedule", "workflow"])
 
 export const definitionDefaultExport: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/definition-default-export",
-    title: "Default-export each discovered Definition",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/definition-default-export", "Default-export each discovered Definition", "error"),
   create(ctx) {
     if (ctx.file.relativePath.endsWith(".d.ts")) return
     const discovered = discoveredDefinition(ctx)
@@ -115,13 +103,7 @@ const definitionFactories: readonly Factory[] = [
 const agentDefinitionPath = /(?:^|\/)agents\/|\.agent\.[cm]?[jt]s$/
 
 export const definitionLocation: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/definition-location",
-    title: "Put each Definition where ViteHub discovers it",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/definition-location", "Put each Definition where ViteHub discovers it", "error"),
   create(ctx) {
     if (isTestFile(ctx.file.relativePath)) return
     const r = resolver(ctx)
@@ -166,13 +148,7 @@ function queueHandleMethod(r: Resolver, node: { callee: unknown }, methods: Read
 const queueEnqueueMethods: ReadonlySet<string> = new Set(["defer", "send"])
 
 export const queuePayloadOptions: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/queue-payload-options",
-    title: "Pass Queue options as the second argument",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/queue-payload-options", "Pass Queue options as the second argument", "warn"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -196,13 +172,7 @@ const workflowDispatchMethods = new Set(["defer", "start", "startBatch"])
 const queueDispatchMethods: ReadonlySet<string> = new Set(["defer", "send", "sendBatch"])
 
 export const noModuleScopeDispatch: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-module-scope-dispatch",
-    title: "Dispatch jobs inside a request",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-module-scope-dispatch", "Dispatch jobs inside a request", "warn"),
   create(ctx) {
     if (isTestFile(ctx.file.relativePath)) return
     const r = resolver(ctx)
@@ -263,13 +233,7 @@ function arrayPatternTarget(value: unknown): AstNode | undefined {
 }
 
 export const noDestructureNonTuples: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-destructure-non-tuples",
-    title: "Do not destructure results that are not tuples",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-destructure-non-tuples", "Do not destructure results that are not tuples", "error"),
   create(ctx) {
     const r = resolver(ctx)
     function check(call: unknown, value: unknown): void {
@@ -290,13 +254,7 @@ export const noDestructureNonTuples: DoctorRule = createRule({
 })
 
 export const workflowStepFiles: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/workflow-step-files",
-    title: "Replace numbered Workflow step files with step.do()",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/workflow-step-files", "Replace numbered Workflow step files with step.do()", "error"),
   create(ctx) {
     const folder = viteHubInventory(ctx).workflowStepFiles?.find(entry => entry.files.includes(ctx.file.relativePath))
     if (!folder) return
@@ -347,13 +305,7 @@ function cronProblems(cron: string): string[] {
 }
 
 export const validScheduleCron: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/valid-schedule-cron",
-    title: "Use a valid portable cron expression",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/valid-schedule-cron", "Use a valid portable cron expression", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {
@@ -375,13 +327,7 @@ export const validScheduleCron: DoctorRule = createRule({
 })
 
 export const manualScheduleRun: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/manual-schedule-run",
-    title: "Run by name only Schedules that allow manual runs",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/manual-schedule-run", "Run by name only Schedules that allow manual runs", "error"),
   create(ctx) {
     const r = resolver(ctx)
     const schedules = viteHubInventory(ctx).definitions.schedule
@@ -406,13 +352,7 @@ export const manualScheduleRun: DoctorRule = createRule({
 })
 
 export const validChannel: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/valid-channel",
-    title: "Give each Channel an adapter with a kind",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/valid-channel", "Give each Channel an adapter with a kind", "error"),
   create(ctx) {
     const r = resolver(ctx)
     return {

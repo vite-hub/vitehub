@@ -4,6 +4,7 @@ import { invariant } from "./invariant.ts"
 /** The catalog keys that an app can set in `vitehub({...})`. */
 export const featureConfigKeys = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -237,6 +238,15 @@ export default defineAgent({
     summary: "Agents in `server/agents/` with tools, Capabilities, channels, and invocations.",
     title: "Agent",
   },
+  analytics: {
+    docs: "/docs/analytics",
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
+    packages: ["@vite-hub/analytics"],
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    title: "Analytics",
+  },
   auth: {
     docs: "/docs/auth",
     discovery: { entries: sourceFiles("auth") },
@@ -455,12 +465,12 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
   email: {
     docs: "/docs/email",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend is also supported."),
-      deno: explicit("email.driver", "Resend", "Configure the built-in fetch-based Resend driver."),
+      cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend and PostHog are also supported."),
+      deno: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver. Both send with fetch."),
       dev: native("log", "Log", "`email: true` keeps each message in the development outbox and sends nothing. Set `email.driver` for a production build.", "process-local"),
-      netlify: explicit("email.driver", "Resend", "Configure the built-in Resend driver."),
-      node: explicit("email.driver", "Resend / SMTP / custom", "Configure Resend, `smtp` with the `nodemailer` package, or a driver module for another provider."),
-      vercel: explicit("email.driver", "Resend", "Configure the built-in Resend driver."),
+      netlify: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver."),
+      node: explicit("email.driver", "Resend / PostHog / SMTP / custom", "Configure Resend, PostHog, `smtp` with the `nodemailer` package, or a driver module for another provider."),
+      vercel: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver."),
     },
     developmentOverrides: ["deno", "netlify", "vercel"],
     packages: ["@vite-hub/email"],

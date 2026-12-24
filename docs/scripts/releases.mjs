@@ -4,6 +4,7 @@ import { parse, stringify } from "yaml"
 
 export const VALID_PRIMITIVES = [
   "agent",
+  "analytics",
   "auth",
   "blob",
   "browser",
@@ -83,7 +84,7 @@ export function normalizePrimitive(scope) {
   return VALID_PRIMITIVE_SET.has(mapped) ? mapped : null
 }
 
-function compareSemverDesc(a, b) {
+export function compareSemverDesc(a, b) {
   const parseParts = (version) => {
     const match = /^v(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(version)
     if (!match) return [0, 0, 0, ""]

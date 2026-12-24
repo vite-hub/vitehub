@@ -1,10 +1,11 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
+import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
-import { createTraceEventLog, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
+import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -62,7 +63,7 @@ export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUN
 export { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
-const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
+export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
 export const INVOKER_PROFILE_TRUNCATED_ATTRIBUTE = "agent.invoker.profile.id.truncated"
 const APPENDED_OBSERVATION_ATTRIBUTE = "vitehub.observation.appended"
@@ -178,6 +179,8 @@ export interface AgentInvocationListOptions {
   triggeredBy?: string
   /** ISO timestamp; keeps invocations whose `updatedAt` is at or after it. Stores without an index for it may ignore it. */
   updatedSince?: string
+  /** Ask supporting stores to project peak input token usage without loading observations into the caller. */
+  includeInputTokens?: boolean
 }
 
 /** Read options of `get()`. The record fields stay the same; only `observations` changes. */
@@ -191,7 +194,7 @@ export interface AgentInvocationGetOptions {
   observationNames?: readonly string[]
 }
 
-export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations">
+export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations"> & { inputTokens?: number }
 
 export interface AgentInvocationListResult {
   cursor?: string
@@ -275,6 +278,7 @@ export interface AgentInvocationStore {
    * Adds one step to the step log of an Invocation, and returns whether it did. The store adds the step only
    * when `claimId` holds the Invocation and no step has this key. It drops the steps of an Invocation when the
    * status becomes terminal and when the record is deleted. A store without `putStep` and `getSteps` keeps no step log.
+   * Return false for a refusal. Throw if the write could have succeeded but its result is unknown.
    */
   putStep?(id: string, claimId: string, step: AgentInvocationStep): MaybePromise<boolean>
   getSteps?(id: string): MaybePromise<AgentInvocationStep[]>
@@ -2550,9 +2554,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const { getSteps, putStep } = store
       let stepsRecorded = false
       const recordStep = async ({ key, value }: AgentInvocationStep) => {
-        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        const result = putStep === undefined || (openStore && !storeReady) ? false : await boundedStore(async () => {
+          try {
+            return await putStep.call(store, recordId, claimId, { key, value })
+          }
+          catch (error) {
+            if (isRuntimeDiagnostic(error) && error.code === "AGENT_INVOCATION_POSTGRES_TABLES_MISSING") return false
+            throw error
+          }
+        })
+        const recorded = result === true
         stepsRecorded ||= recorded
-        return recorded
+        return result === storeOperationTimedOut ? undefined : result
       }
       const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
         ? createAgentStepLog(recordId, event => observe({
@@ -3291,6 +3304,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   }
   const streamSql = chatStreamSqlSource(options.store)
   if (streamSql) registerChatStreamSql(invocations, streamSql)
+  registerAgentInvocationsStore(invocations, options.store)
   return invocations
 }
 
