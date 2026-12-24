@@ -547,7 +547,9 @@ jobs:
         with:
           prepare-docs: "false"
       - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t @vite-hub/internal#build
+        run: |
+          vp run --cache -t @vite-hub/agent#build
+          vp run --cache -t @vite-hub/auth#build
       - name: Install React and Svelte
         if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent/frameworks

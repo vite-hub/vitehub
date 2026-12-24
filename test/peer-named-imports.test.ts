@@ -128,7 +128,8 @@ function loadsOnlyInBuild(module: FailedModule): boolean {
 }
 
 async function loadExports(dir: string, specifiers: string[]): Promise<Loaded> {
-  const { stdout } = await run(process.execPath, ["--input-type=module", "--eval", loader, JSON.stringify(specifiers)], {
+  const conditions = specifiers.includes("@ai-sdk/svelte") ? ["--conditions=svelte"] : []
+  const { stdout } = await run(process.execPath, [...conditions, "--input-type=module", "--eval", loader, JSON.stringify(specifiers)], {
     cwd: resolve(repoRoot, dir),
     maxBuffer: 64 * 1024 * 1024,
     timeout: 60_000,

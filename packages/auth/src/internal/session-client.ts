@@ -3,6 +3,7 @@
  * Auth's session atom for one client. In the browser a client has one store. On the server a store belongs to the
  * provider of one render, so two requests never share a session, and without a provider nothing is kept.
  */
+import { authClientErrorDiagnostics } from "../client-error-diagnostics.ts"
 import { loadLazyAuthClient, ON_LOAD, OPTIONS } from "./lazy-client.ts"
 import { clearAtom, isPendingWithoutData, pendingState, pluginAtomOf, sessionAtomOf, sessionSignalOf, wakeWhenSessionCanChange } from "./session-wake.ts"
 import { signOutOf } from "./sign-out.ts"
@@ -75,7 +76,7 @@ function createSessionStore(client: StoreClient): SessionStore {
     const hydrateSession: unknown = Reflect.get(loaded, "hydrateSession")
     if (!connected && seeded && state.data && typeof hydrateSession === "function") hydrateSession.call(loaded, state.data)
     const source = sessionAtomOf(loaded)
-    if (!source) throw new TypeError("[vitehub] The Auth client has no session store. Pass a client of `createAuthClient()`.")
+    if (!source) throw authClientErrorDiagnostics.AUTH_CLIENT_SESSION_MISSING()
     connected = loaded
     if (!listeners.size && !reads) return source
     atom = source
