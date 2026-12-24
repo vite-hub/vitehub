@@ -219,6 +219,72 @@ function copyParseDiffOptions(options: FileDiffOptions<unknown, unknown>["parseD
   };
 }
 
+function usePierreHost() {
+  let host: HTMLElement | null = null;
+  const setHost: VNodeRef = (node) => {
+    host = node instanceof HTMLElement ? node : null;
+  };
+  return { get: () => host, setHost };
+}
+
+function usePierreView<
+  TInput,
+  TModel extends {
+    isSourceRendered(): boolean;
+    cleanUp(): void;
+    setSelectedLines(range: SelectedLineRange | null): void;
+  },
+>(
+  props: { scrollToSelectedLines: boolean; selectedLines?: SelectedLineRange | null },
+  expose: (exposed: Record<string, unknown>) => void,
+  config: {
+    readInput: () => TInput | undefined;
+    renderInput: (
+      container: HTMLElement,
+      input: TInput,
+      previous: TInput | undefined,
+      instance: TModel | undefined,
+      onRender: () => void,
+    ) => TModel;
+    scrollSource: (input: TInput) => readonly unknown[];
+  },
+) {
+  const host = usePierreHost();
+  let instance: TModel | undefined;
+  let renderedInput: TInput | undefined;
+  const selectionScroll = createSelectionScroll(
+    host.get,
+    () => instance?.isSourceRendered() ?? false,
+  );
+  const ownerRender = useOwnerRender();
+  watchEffect(() => {
+    ownerRender.track();
+    const container = host.get();
+    if (!container) return;
+    const input = config.readInput();
+    if (!input) {
+      instance?.cleanUp();
+      instance = undefined;
+      renderedInput = undefined;
+      return;
+    }
+    instance = config.renderInput(container, input, renderedInput, instance, ownerRender.request);
+    renderedInput = input;
+    if (props.selectedLines !== undefined)
+      instance.setSelectedLines(snapshotSelection(props.selectedLines));
+    selectionScroll.sync(
+      props.scrollToSelectedLines ? props.selectedLines : undefined,
+      config.scrollSource(input),
+    );
+  }, { flush: "post" });
+  onBeforeUnmount(() => {
+    selectionScroll.stop();
+    instance?.cleanUp();
+  });
+  expose({ getInstance: () => instance });
+  return host.setHost;
+}
+
 const pierreDiffProps = {
   fileDiff: { type: pierrePropTypes.fileDiff },
   lineAnnotations: { type: pierrePropTypes.diffLineAnnotations },
@@ -241,12 +307,6 @@ export const PierreDiff = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<PierreDiffSlots>,
   setup(props, { attrs, expose, slots }) {
-    let host: HTMLElement | null = null;
-    let instance: SelectionDiffModel | undefined;
-    const selectionScroll = createSelectionScroll(
-      () => host,
-      () => instance?.isSourceRendered() ?? false,
-    );
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
     const diffInput = computed(() => {
       if (props.fileDiff) return { diff: trackShallow(props.fileDiff) };
@@ -260,53 +320,32 @@ export const PierreDiff = defineComponent({
         return { diff };
       }
     });
-    let renderedInput: typeof diffInput.value;
-
-    const ownerRender = useOwnerRender();
-    const render = () => {
-      ownerRender.track();
-      if (!host) return;
-      const input = diffInput.value;
-      if (!input) {
-        instance?.cleanUp();
-        instance = undefined;
-        renderedInput = undefined;
-        return;
-      }
-      const options = accessibleDiffOptions(props.options, props.selectedLines, input.diff);
-      if (!instance) instance = new SelectionDiffModel(options, undefined, ownerRender.request);
-      const diffChanged = renderedInput !== undefined && renderedInput !== input;
-      const forceRender = diffChanged || !areOptionsEqual(instance.options, options);
-      instance.setOptions(options);
-      instance.render({
-        fileContainer: host,
-        fileDiff: input.diff,
-        forceRender,
-        lineAnnotations: lineAnnotations.value,
-      });
-      renderedInput = input;
-      if (props.selectedLines !== undefined)
-        instance.setSelectedLines(snapshotSelection(props.selectedLines));
-      selectionScroll.sync(props.scrollToSelectedLines ? props.selectedLines : undefined, [
+    const setHost = usePierreView(props, expose, {
+      readInput: () => diffInput.value,
+      renderInput(container, input, previous, instance: SelectionDiffModel | undefined, onRender) {
+        const options = accessibleDiffOptions(props.options, props.selectedLines, input.diff);
+        const model = instance ?? new SelectionDiffModel(options, undefined, onRender);
+        const forceRender =
+          (previous !== undefined && previous !== input) || !areOptionsEqual(model.options, options);
+        model.setOptions(options);
+        model.render({
+          fileContainer: container,
+          fileDiff: input.diff,
+          forceRender,
+          lineAnnotations: lineAnnotations.value,
+        });
+        return model;
+      },
+      scrollSource: () => [
         toRaw(props.fileDiff),
         props.patch,
         props.oldFile?.name,
         props.oldFile?.contents,
         props.newFile?.name,
         props.newFile?.contents,
-      ]);
-    };
-    const setHost: VNodeRef = (node) => {
-      host = node instanceof HTMLElement ? node : null;
-    };
-    watchEffect(render, { flush: "post" });
-    onBeforeUnmount(() => {
-      selectionScroll.stop();
-      instance?.cleanUp();
+      ],
     });
-    expose({ getInstance: () => instance });
-    return () =>
-      h(DIFFS_TAG_NAME, { "data-slot": "pierre-diff", ...attrs, ref: setHost }, slots.default?.());
+    return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-diff", ...attrs, ref: setHost }, slots.default?.());
   },
 });
 
@@ -324,49 +363,25 @@ export const PierreFile = defineComponent({
   inheritAttrs: false,
   props: pierreFileProps,
   setup(props, { attrs, expose }) {
-    let host: HTMLElement | null = null;
-    let instance: SelectionFileModel | undefined;
-    const selectionScroll = createSelectionScroll(
-      () => host,
-      () => instance?.isSourceRendered() ?? false,
-    );
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
-    const file = computed(() => (props.file ? copyFile(props.file) : undefined));
-    const ownerRender = useOwnerRender();
-    const render = () => {
-      ownerRender.track();
-      if (!host) return;
-      if (!file.value) {
-        instance?.cleanUp();
-        instance = undefined;
-        return;
-      }
-      const options = accessibleOptions(props.options, props.selectedLines);
-      if (!instance) instance = new SelectionFileModel(options, undefined, ownerRender.request);
-      const forceRender = !areOptionsEqual(instance.options, options);
-      instance.setOptions(options);
-      instance.render({
-        file: file.value,
-        fileContainer: host,
-        forceRender,
-        lineAnnotations: lineAnnotations.value,
-      });
-      if (props.selectedLines !== undefined)
-        instance.setSelectedLines(snapshotSelection(props.selectedLines));
-      selectionScroll.sync(props.scrollToSelectedLines ? props.selectedLines : undefined, [
-        file.value.name,
-        file.value.contents,
-      ]);
-    };
-    const setHost: VNodeRef = (node) => {
-      host = node instanceof HTMLElement ? node : null;
-    };
-    watchEffect(render, { flush: "post" });
-    onBeforeUnmount(() => {
-      selectionScroll.stop();
-      instance?.cleanUp();
+    const file = computed(() => (props.file ? { ...props.file } : undefined));
+    const setHost = usePierreView(props, expose, {
+      readInput: () => file.value,
+      renderInput(container, input, _previous, instance: SelectionFileModel | undefined, onRender) {
+        const options = accessibleOptions(props.options, props.selectedLines);
+        const model = instance ?? new SelectionFileModel(options, undefined, onRender);
+        const forceRender = !areOptionsEqual(model.options, options);
+        model.setOptions(options);
+        model.render({
+          file: input,
+          fileContainer: container,
+          forceRender,
+          lineAnnotations: lineAnnotations.value,
+        });
+        return model;
+      },
+      scrollSource: (input) => [input.name, input.contents],
     });
-    expose({ getInstance: () => instance });
     return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-file", ...attrs, ref: setHost });
   },
 });
@@ -385,59 +400,31 @@ export const PierreUnresolvedFile = defineComponent({
   inheritAttrs: false,
   props: pierreUnresolvedFileProps,
   setup(props, { attrs, expose }) {
-    let host: HTMLElement | null = null;
-    let instance: SelectionUnresolvedFileModel | undefined;
-    const selectionScroll = createSelectionScroll(
-      () => host,
-      () => instance?.isSourceRendered() ?? false,
-    );
-    let renderedFile: FileContents | undefined;
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
-    const file = computed(() => (props.file ? copyFile(props.file) : undefined));
-    const ownerRender = useOwnerRender();
-    const render = () => {
-      ownerRender.track();
-      if (!host) return;
-      if (!file.value) {
-        instance?.cleanUp();
-        instance = undefined;
-        renderedFile = undefined;
-        return;
-      }
-      if (instance && renderedFile !== file.value) {
-        instance.cleanUp();
-        instance = undefined;
-      }
-      const options = accessibleOptions(props.options, props.selectedLines);
-      if (!instance)
-        instance = new SelectionUnresolvedFileModel(options, undefined, ownerRender.request);
-      const forceRender = !areOptionsEqual(instance.options, options);
-      instance.setOptions(options);
-      instance.render({
-        file: file.value,
-        fileContainer: host,
-        forceRender,
-        lineAnnotations: lineAnnotations.value,
-      });
-      renderedFile = file.value;
-      if (props.selectedLines !== undefined)
-        instance.setSelectedLines(snapshotSelection(props.selectedLines));
-      selectionScroll.sync(props.scrollToSelectedLines ? props.selectedLines : undefined, [
-        file.value.name,
-        file.value.contents,
-      ]);
-    };
-    const setHost: VNodeRef = (node) => {
-      host = node instanceof HTMLElement ? node : null;
-    };
-    watchEffect(render, { flush: "post" });
-    onBeforeUnmount(() => {
-      selectionScroll.stop();
-      instance?.cleanUp();
+    const file = computed(() => (props.file ? { ...props.file } : undefined));
+    const setHost = usePierreView(props, expose, {
+      readInput: () => file.value,
+      renderInput(container, input, previous, instance: SelectionUnresolvedFileModel | undefined, onRender) {
+        let model = instance;
+        if (model && previous !== input) {
+          model.cleanUp();
+          model = undefined;
+        }
+        const options = accessibleOptions(props.options, props.selectedLines);
+        model ??= new SelectionUnresolvedFileModel(options, undefined, onRender);
+        const forceRender = !areOptionsEqual(model.options, options);
+        model.setOptions(options);
+        model.render({
+          file: input,
+          fileContainer: container,
+          forceRender,
+          lineAnnotations: lineAnnotations.value,
+        });
+        return model;
+      },
+      scrollSource: (input) => [input.name, input.contents],
     });
-    expose({ getInstance: () => instance });
-    return () =>
-      h(DIFFS_TAG_NAME, { "data-slot": "pierre-unresolved-file", ...attrs, ref: setHost });
+    return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-unresolved-file", ...attrs, ref: setHost });
   },
 });
 
@@ -457,15 +444,16 @@ export const PierreCodeView = defineComponent({
   inheritAttrs: false,
   props: pierreCodeViewProps,
   setup(props, { attrs, expose }) {
-    let host: HTMLElement | null = null;
+    const host = usePierreHost();
     let instance: PierreCodeViewModel<unknown> | undefined;
     let scrolledTo: readonly unknown[] | undefined;
     const render = () => {
-      if (!host) return;
+      const container = host.get();
+      if (!container) return;
       const options = accessibleOptions(props.options, props.selectedLines);
       if (!instance) {
         instance = new PierreCodeViewModel(options, undefined, true);
-        instance.setup(host);
+        instance.setup(container);
       }
       instance.setOptions(options);
       instance.setItems(trackArrayItems(props.items)!);
@@ -485,12 +473,9 @@ export const PierreCodeView = defineComponent({
           type: "range",
         });
     };
-    const setHost: VNodeRef = (node) => {
-      host = node instanceof HTMLElement ? node : null;
-    };
     watchEffect(render, { flush: "post" });
     onBeforeUnmount(() => instance?.cleanUp());
     expose({ getInstance: () => instance });
-    return () => h("div", { "data-slot": "pierre-code-view", ...attrs, ref: setHost });
+    return () => h("div", { "data-slot": "pierre-code-view", ...attrs, ref: host.setHost });
   },
 });
