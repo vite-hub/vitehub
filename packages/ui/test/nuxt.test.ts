@@ -27,7 +27,16 @@ describe("ViteHub UI Nuxt module", () => {
       ready: false,
     });
     onTestFinished(() => nuxt.close());
+    const inlinePatterns: RegExp[] = [];
+    nuxt.hook("nitro:config", (config) => {
+      if (Array.isArray(config.noExternals)) {
+        for (const entry of config.noExternals)
+          if (entry instanceof RegExp) inlinePatterns.push(entry);
+      }
+    });
     await nuxt.ready();
+    expect(inlinePatterns.some((pattern) => pattern.test(join(packageRoot, "dist/runtime/nuxt-plugin.js")))).toBe(true);
+    expect(inlinePatterns.some((pattern) => pattern.test(join(packageRoot, "dist/index.js")))).toBe(explicit);
 
     const modules = nuxt.options._installedModules.map((module) => module.meta?.name);
     expect(modules).toContain("@vite-hub/ui");

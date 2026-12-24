@@ -98,10 +98,9 @@ const viteHubUINuxtModule: ViteHubUINuxtModule = defineNuxtModule<ViteHubUINuxtO
       if (name !== "@vite-hub/ui" || !path) return;
       const root = normalizeModuleTranspilePath(resolver.resolve(".."));
       if (transpile[index] !== root) return;
-      nuxt.hooks.hookOnce("ready", () => {
-        const entries = nuxt.options.build.transpile;
-        if (entries[index] === root) entries.splice(index, 1);
-      });
+      const modulePath = normalizeModuleTranspilePath(path);
+      const matchModuleOnly = new RegExp(`^${RegExp.escape(modulePath)}$`);
+      transpile[index] = matchModuleOnly;
     });
   },
 });
