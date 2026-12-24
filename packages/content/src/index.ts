@@ -3,7 +3,7 @@ import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
-import { contentTags, dropTags, publishedTags } from "./tags.ts"
+import { dropTags, publishedTags } from "./tags.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
@@ -40,9 +40,9 @@ import { contentMarkdownPreset } from "./html.ts"
 import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile, registerContentCollectionsRuntime } from "./documents.ts"
 import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
-import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
+import { contentDocumentOperations, contentPublishDueSweep, createContentTenants } from "./tenants.ts"
 import type { ContentTenants } from "./tenants.ts"
-import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests } from "./tenant-request.ts"
+import { contentRequestOperations, createContentTenantRequests, operationTenant, serveContentTenant } from "./tenant-request.ts"
 import type { ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -412,7 +412,7 @@ export type DefineContentOptions<
 }
 
 /** The document operations of the base content or of one tenant. `tenant` is the tenant id, or null for the base content. */
-export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections> = Pick<ContentDocumentsRuntime<TCollections>, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections> = Pick<ContentDocumentsRuntime<TCollections>, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "tags" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
 
 /** Document operations added by `collections`. */
 export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
@@ -429,7 +429,10 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
-  /** The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. */
+  /**
+   * The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. A tenant has its
+   * own tags, `content@<tenant>:<collection>`, and so do the top-level call of an app with `tenants.resolve`, inside a request.
+   */
   tags(collection: CollectionName<TCollections>, id?: string): string[]
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
   publish(options?: ContentPublishOptions<CollectionName<TCollections>>): Promise<ContentPublishResult>
@@ -779,8 +782,8 @@ export function defineContent<
     return createContentInstance(name, historySource, { ...sharedOptions, ...tenant === null ? {} : { cache: tenantContentCache(sharedOptions.cache, tenant) }, plugins, basePath: "/api/content" })
   }
   const hubOptions = { basePath: "/api/content", logger: sharedOptions.logger }
-  const refreshed = async (ref: ContentRef, instance: ComarkContent, ids: string[]) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) }
-  const baseHubs = createCollectionHubs(sourceInstances, documentsRuntime, openCollection, hubOptions, refreshed)
+  const refreshed = (tenant: string | null) => async (ref: ContentRef, instance: ComarkContent, ids: string[]) => { if (ref === "published") await dropTags(invalidate, publishedTags(tenant, ids.map(id => ({ collection: instance.name, id })))) }
+  const baseHubs = createCollectionHubs(sourceInstances, documentsRuntime, openCollection, hubOptions, refreshed(null))
   const { hub } = baseHubs
   const instances = hub.instances
   const readScope = createContentReadScope(hub.names, hub.basePath)
@@ -958,13 +961,16 @@ export function defineContent<
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
+    if (tenants === undefined) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
     const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => tenantRequests.current() === tenant ? preview.frame() : undefined })
     let tenantHubs: CollectionHubs | undefined
+    const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
+    registerContentCollectionsRuntime(api, runtime)
     return {
       documents: runtime,
-      api: contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender),
-      hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed),
+      api,
+      hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed(tenant)),
       close: async () => await tenantHubs?.dispose(),
     }
   }, tenantRequests, async opened => await opened.close())
@@ -1047,11 +1053,12 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    [operationTenant]: tenantRequests.runTenant,
+    ...tenants !== undefined ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    ...tenants === undefined ? {} : { publishDue: contentPublishDueSweep(base, id => tenantRuntimes.tenant(id).api, () => requireDocuments().partitions) },
     base,
     tenant: (id: string) => tenantRuntimes.tenant(id).api,
     tenants: tenantRuntimes.tenants,
-    tags: contentTags,
   } as unknown as ContentDocumentsRuntime<TCollections>
   const sourceNames = Object.keys(inputs)
   /**
@@ -1358,20 +1365,12 @@ export function defineContentHandler(
         const dispatch = () => content.handler(request)
         return contentReadResponse(content, await (content.preview ? content.preview.run(request, dispatch) : dispatch()))
       }
-      if (!content.tenants) return await serve()
-      try {
-        return await content.tenants.run(request, serve)
-      }
-      catch (error) {
-        const response = contentTenantErrorResponse(error)
-        if (response) return response
-        throw error
-      }
+      return await serveContentTenant(content, request, serve)
     },
   }
 }
 
-type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess
+type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess & { tenants?: Pick<ContentTenants, "run"> }
 
 function deferredWork(request: Request): { options: { waitUntil?: (promise: Promise<unknown>) => void }, cacheControl(): string } {
   const waitUntil = getStandardContext(request).waitUntil
@@ -1397,13 +1396,15 @@ function deferredWork(request: Request): { options: { waitUntil?: (promise: Prom
 export function defineContentSitemapHandler(content: SeoRuntime, options: ContentHandlerOptions = {}): ContentHandler {
   return {
     async fetch(request) {
-      if (content.seo?.sitemap !== true) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const site = content.seo.site ?? new URL(request.url).origin
-      const later = deferredWork(request)
-      const xml = renderContentSitemap(await content.sitemap({ site, ...later.options }))
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      const seo = content.seo
+      if (seo?.sitemap !== true) return new Response("Not Found", { status: 404 })
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const later = deferredWork(request)
+        const xml = renderContentSitemap(await content.sitemap({ site: seo.site ?? new URL(request.url).origin, ...later.options }))
+        return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      })
     },
   }
 }
@@ -1418,11 +1419,13 @@ export function defineContentRssHandler(content: SeoRuntime, options: ContentHan
     async fetch(request) {
       const rss = content.seo?.rss
       if (rss === undefined || rss === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const later = deferredWork(request)
-      const xml = await content.rss({ site: content.seo?.site ?? new URL(request.url).origin, ...later.options })
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const later = deferredWork(request)
+        const xml = await content.rss({ site: content.seo?.site ?? new URL(request.url).origin, ...later.options })
+        return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      })
     },
   }
 }
@@ -1456,14 +1459,16 @@ export function defineContentLlmsHandler(content: SeoRuntime, options: ContentHa
       const url = new URL(request.url)
       const file = (["llms.txt", "llms-full.txt", "sitemap.md"] as const).find(name => url.pathname.endsWith(`/${name}`))
       if (llms === undefined || llms === false || !file) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const segments = url.pathname.split("/").filter(Boolean)
-      const locale = file === "llms-full.txt" && segments.length > 1 ? segments.at(-2) : undefined
-      const text = await content.llms({ site: content.seo?.site ?? url.origin, file, ...locale === undefined ? {} : { locale } })
-      const headers = new Headers({ "content-type": file === "sitemap.md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" })
-      for (const [name, value] of Object.entries(typeof llms === "object" ? llms.headers ?? {} : {})) headers.set(name, value)
-      return contentReadResponse(content, new Response(request.method === "HEAD" ? null : text, { headers }))
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const segments = url.pathname.split("/").filter(Boolean)
+        const locale = file === "llms-full.txt" && segments.length > 1 ? segments.at(-2) : undefined
+        const text = await content.llms({ site: content.seo?.site ?? url.origin, file, ...locale === undefined ? {} : { locale } })
+        const headers = new Headers({ "content-type": file === "sitemap.md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" })
+        for (const [name, value] of Object.entries(typeof llms === "object" ? llms.headers ?? {} : {})) headers.set(name, value)
+        return contentReadResponse(content, new Response(request.method === "HEAD" ? null : text, { headers }))
+      })
     },
   }
 }

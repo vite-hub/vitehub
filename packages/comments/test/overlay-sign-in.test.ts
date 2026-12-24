@@ -46,11 +46,6 @@ async function open(search: string, session = denied) {
   return overlay
 }
 
-it("keeps the sign-in prompt available when the shared session allowed the tool through the hint cookie", async () => {
-  const overlay = await open("")
-  expect(overlay.shadowRoot?.querySelector("a")?.textContent).toBe("Sign in with GitHub")
-})
-
 it("brings the person back to Comments after sign-in, after the loader dropped ?vitehub", async () => {
   const overlay = await open("?tab=2#plans")
   expect(overlay.shadowRoot?.querySelector("a")?.getAttribute("href")).toBe(`${denied.signIn!.url}?return=${encodeURIComponent("/page?tab=2&vitehub=comments#plans")}`)

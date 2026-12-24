@@ -47,6 +47,12 @@ it("reads a ranking with the personal key, and escapes values in the query", asy
   expect(JSON.stringify(calls[0]?.body)).toContain(JSON.stringify("'x\\' or 1=1 --\\\\'").slice(1, -1))
 })
 
+it("refuses a series that PostHog would cut", async () => {
+  const { fetch } = platform(Array.from({ length: 50_000 }, () => ["/", 0, 1]))
+  const instance = createAnalytics(createPostHogAnalyticsDriver({ ...keys, fetch }))
+  expect((await instance.query({ every: "hour" }))[0]).toMatchObject({ code: "ANALYTICS_RANGE_TOO_LARGE" })
+})
+
 it("only records events without a personal key", async () => {
   const instance = createAnalytics(postHogFromEnv({ POSTHOG_API_KEY: "phc_key" }))
   expect((await instance.query())[0]).toMatchObject({ code: "ANALYTICS_OPERATION_UNSUPPORTED" })

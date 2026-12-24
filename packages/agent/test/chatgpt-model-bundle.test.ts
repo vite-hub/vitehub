@@ -17,6 +17,9 @@ const chatgptAgent = [
   `export default defineAgent({ driver: { model: "gpt-6.1-sol", gateway: chatgpt() } })`,
 ]
 
+const providers = ["openai", "anthropic", "openai-compatible"] as const
+const providerPackages = new Set(providers.map(name => `@ai-sdk/${name}`))
+
 async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: AgentOptions): Promise<string> {
   const cache = resolve(import.meta.dirname, "../node_modules/.cache")
   await mkdir(cache, { recursive: true })
@@ -34,7 +37,7 @@ async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: A
       minify: false,
       outDir,
       ssr: entry,
-      rolldownOptions: { external: id => id !== "@ai-sdk/openai" && !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
+      rolldownOptions: { external: id => !providerPackages.has(id) && !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
   const files = await readdir(outDir, { recursive: true })
@@ -47,7 +50,7 @@ it("bundles @ai-sdk/openai for the ChatGPT model only when the application enabl
   expect(withoutConnections).not.toContain("ai-sdk-openai/")
   expect(withoutConnections).toContain("The ChatGPT model needs Connections")
 
-  const withConnections = await bundle(chatgptAgent, [{ name: "@vite-hub/connections/vite" }])
+  const withConnections = await bundle(chatgptAgent, [{ name: "@vite-hub/connections/vite" }], { models: { providers: [] } })
   expect(withConnections).toContain("ai-sdk-openai/")
 
   const disabledConnections = await bundle(chatgptAgent, [], { runtimeCapabilityImports: { connections: false } } as AgentOptions)
@@ -61,4 +64,23 @@ it("keeps @ai-sdk/openai for AI gateway models without Connections", async () =>
     `export const model = () => languageModel(openai({ apiKey: "key" }), "gpt-5", { api: "responses" })`,
   ])
   expect(gatewayModel).toContain("ai-sdk-openai/")
+  expect(gatewayModel).toContain("ai-sdk-anthropic/")
+  expect(gatewayModel).toContain("ai-sdk-openai-compatible/")
+}, 120_000)
+
+it.each(providers)("bundles only %s when selected for Gateways", async (provider) => {
+  const output = await bundle([
+    `export { languageModel } from ${JSON.stringify(import.meta.resolve("@vite-hub/gateways/ai-sdk"))}`,
+  ], [], { models: { providers: [provider] } })
+  expect(output.includes(`ai-sdk-${provider}/`)).toBe(true)
+  for (const other of providers) {
+    if (provider === other) continue
+    expect(output.includes(`ai-sdk-${other}/`)).toBe(false)
+    expect(output.includes(`This build excludes @ai-sdk/${other} from Gateways`)).toBe(true)
+  }
+}, 120_000)
+
+it("keeps a direct provider import even when Gateways excludes it", async () => {
+  const output = await bundle([`export { createOpenAI } from "@ai-sdk/openai"`], [{ name: "@vite-hub/connections/vite" }], { models: { providers: [] } })
+  expect(output).toContain("ai-sdk-openai/")
 }, 120_000)

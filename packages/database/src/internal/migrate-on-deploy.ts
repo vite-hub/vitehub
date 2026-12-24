@@ -10,6 +10,7 @@ import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../typ
 /** The Nitro surface that `migrateOnDeploy` reads and changes. */
 export interface MigrateOnDeployNitro {
   hooks: {
+    afterEach?(callback: (event: { name: string }) => void): void
     hook(name: "build:before", callback: () => void): void
     hook(name: "compiled", callback: () => Promise<void>): void
   }
@@ -55,7 +56,7 @@ function isDeployBuild(env: NodeJS.ProcessEnv): boolean {
 export async function migratePostgresOnDeploy(config: ResolvedDBViteConfig | undefined, env: NodeJS.ProcessEnv = process.env, log: (message: string) => void = console.info): Promise<void> {
   const databases = postgresDatabases(config)
   if (!config || !databases.length || !isDeployBuild(env)) return
-  const missing = databases.filter(database => !resolveConfigValue(database.connection?.url, env)?.trim() && !readPostgresEnvKey(env)).map(database => database.name)
+  const missing = databases.filter(database => !resolveConfigValue(database.connection?.url, env)?.trim() && (database.driver === "supabase" || !readPostgresEnvKey(env))).map(database => database.name)
   if (missing.length) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING({ databases: missing })
   const { migratePostgresDatabases } = await import("./migration-plan.ts")
   const error = await migratePostgresDatabases(
@@ -111,11 +112,19 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     written = withD1MigrationsBeforeDeploy(deploy, [...new Set(bindings)], wranglerConfigArgument(output.dir, output.serverDir))
     commands.deploy = written
   }
-  nitro.hooks.hook("build:before", update)
+  let ready = !nitro.hooks.afterEach
+  if (nitro.hooks.afterEach) {
+    nitro.hooks.afterEach(({ name }) => {
+      if (name !== "build:before") return
+      ready = true
+      update()
+    })
+  }
+  else nitro.hooks.hook("build:before", update)
   nitro.hooks.hook("compiled", async () => {
     if (nitro.options.dev || nitro.options.preset === "nitro-prerender") return
     const resolved = target()
     if (resolved) await migratePostgresOnDeploy(resolved.config)
   })
-  return update
+  return () => { if (ready) update() }
 }

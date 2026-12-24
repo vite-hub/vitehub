@@ -97,10 +97,13 @@ the same behavior.
 | `vite-hub/analytics` | [`analytics`](/docs/analytics/server-api) records and reads events on the server, and `createAnalytics()` does so over a driver you pass. Re-exports `@vite-hub/analytics`. |
 | `vite-hub/analytics/client` | [`track()` and `trackPageviews()`](/docs/analytics/client) for the browser. Re-exports `@vite-hub/analytics/client`. |
 | `vite-hub/analytics/database` | The Analytics tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/analytics/database`. |
+| `vite-hub/analytics/drivers/cloudflare` | `createCloudflareAnalyticsDriver()`: events in Cloudflare Analytics Engine, read back with its SQL API. |
 | `vite-hub/analytics/drivers/database` | `createDatabaseAnalyticsDriver()`: events in two tables of a SQLite or Postgres Database. |
 | `vite-hub/analytics/drivers/kv` | `createKVAnalyticsDriver()`: events in a KV store, for small sites. |
 | `vite-hub/analytics/drivers/memory` | `createMemoryAnalyticsDriver()`: events in one process, for local runs and tests. |
+| `vite-hub/analytics/drivers/plausible` | `createPlausibleAnalyticsDriver()`: events in Plausible, read back with its Stats API. |
 | `vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()`: events in PostHog, read back with HogQL. |
+| `vite-hub/analytics/drivers/umami` | `createUmamiAnalyticsDriver()`: events in Umami, read back with its API. |
 | `vite-hub/analytics/operations` | The `analytics.query` and `analytics.funnel` operations of `vitehub analytics`, the Console, and MCP. Re-exports `@vite-hub/analytics/operations`. |
 | `vite-hub/analytics/runtime` | The browser route and the server setup that generated files import. Re-exports `@vite-hub/analytics/runtime`. |
 | `vite-hub/auth` and `vite-hub/auth/server` | Auth Definitions and server runtime helpers. |
@@ -112,6 +115,8 @@ the same behavior.
 | `vite-hub/auth/presets` | Auth presets, such as `stateless()` for sessions without a database. |
 | `vite-hub/auth/agent` | Better Auth session mapping into Agent Invokers. |
 | `vite-hub/auth/vue` | Better Auth Vue client, normalized session composables, `useAbility()`, and the `AuthPermission` component. |
+| `vite-hub/auth/react` | The same client, session hooks, `useAbility()`, and `AuthPermission` for React, with `AuthProvider`. |
+| `vite-hub/auth/svelte` | The same client, session functions, `useAbility()`, and `AuthPermission` for Svelte 5, with `provideAuthClient()`. |
 | `vite-hub/blob` | Blob Runtime Helpers, Blob Store access, `ensureBlob()`, `detectContentType()`, and the `image()` and `file()` Blob reference schemas. |
 | `vite-hub/blob/client` | Framework-neutral browser upload helpers: `uploadFiles()`, `createMultipartUploader()`, and `detectContentType()`. |
 | `vite-hub/blob/media` | Browser-safe media helpers: `responsiveImage()`, `imageVariantUrl()`, `parseImageVariant()`, and `probeImage()`. |
@@ -146,6 +151,7 @@ the same behavior.
 | `vite-hub/connections`, `vite-hub/connections/google`, and `vite-hub/connections/server` | Connection Definitions and `createConnectionsHandler()` (the management and OAuth routes that `connections.management` mounts), the Google preset with typed Gmail Operations, and runtime access. |
 | `vite-hub/connections/chatgpt` | The `chatgpt()` Connection provider for signing in with a ChatGPT plan. |
 | `vite-hub/connections/bluesky` | The `bluesky()` Connection provider for a Bluesky account with an app password, and the XRPC types. |
+| `vite-hub/connections/aws` and `vite-hub/connections/google-cloud` | The `aws()` and `googleCloud()` Connection providers, which call AWS and Google Cloud without a stored key. |
 | `vite-hub/connections/operations` | The `connections.list`, `connections.connect`, and `connections.revoke` operations of the Console and MCP. Re-exports `@vite-hub/connections/operations`. |
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |
@@ -176,6 +182,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
+| `vite-hub/web-push` | [`webPush`](/docs/web-push/server-api) sends notifications from the server, and `createWebPush()` does so in a script or a test. Re-exports `@vite-hub/web-push`. |
+| `vite-hub/web-push/client` | [`webPush`](/docs/web-push/client) turns the notifications of a browser on and off. Re-exports `@vite-hub/web-push/client`. |
+| `vite-hub/web-push/database` | The Web Push tables for SQLite and Postgres. Generated migrations import them. Re-exports `@vite-hub/web-push/database`. |
+| `vite-hub/web-push/runtime` | The browser routes and the server setup that generated files import. Re-exports `@vite-hub/web-push/runtime`. |
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
@@ -287,6 +297,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/email/vite` | The plugin that `vitehub({ email })` adds. It sets up one built-in Email provider and its runtime binding. |
 | `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
 | `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
+| `@vite-hub/web-push/vite` | The plugin that `vitehub({ webPush })` adds. It adds the Web Push tables, the browser routes, and the service worker. |
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |

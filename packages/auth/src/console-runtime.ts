@@ -2,6 +2,7 @@ import type { AuthContext, BetterAuthOptions, DBAdapter, User, Where } from "bet
 import type { Result } from "@vite-hub/runtime";
 import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
+import { isRecord } from "@vite-hub/internal/object";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
 import { adminClaimPluginId } from "./admin-claim.ts";
 import { adminClaimVariable } from "./admin-claim-code.ts";
@@ -91,8 +92,10 @@ const date = (value: unknown): string => {
       : new Date(typeof value === "string" || typeof value === "number" ? value : NaN);
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : "";
 };
-const record = (value: unknown): Row =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
+const record = (value: unknown): Row => (isRecord(value) ? value : {});
+const timestamp = (value: unknown): number => new Date(date(value)).getTime();
+const pluginOptions = (plugins: BetterAuthOptions["plugins"], id: string): Row =>
+  record(plugins?.find((plugin) => plugin.id === id)?.options);
 const disabled = (reason: string): AuthConsoleCapability => ({ enabled: false, reason });
 const policyReason = (
   policy: AuthConsolePolicy | AuthConsoleRoles | undefined,
@@ -249,10 +252,7 @@ export function describeAuthConsoleFields(
 }
 
 function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === adminsPluginId)?.options;
-  if (!options || typeof options !== "object") return [];
-  const admins: unknown = Reflect.get(options, "admins");
-  const role: unknown = Reflect.get(options, "role");
+  const { admins, role } = pluginOptions(plugins, adminsPluginId);
   if (!Array.isArray(admins) || typeof role !== "string") return [];
   const emails = admins.filter((entry) => typeof entry === "string" && entry.includes("@")).length;
   const listed = [...admins.filter((entry) => typeof entry === "string" && !entry.includes("@")), ...(emails ? [`${emails} verified ${emails === 1 ? "email" : "emails"}`] : [])];
@@ -260,14 +260,12 @@ function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
 }
 
 function firstAdminAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === firstAdminPluginId)?.options;
-  const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
+  const { role } = pluginOptions(plugins, firstAdminPluginId);
   return typeof role === "string" ? [`firstUserAdmin gives the ${role} role to the first user of an empty database.`] : [];
 }
 
 function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === accessPolicyPluginId)?.options;
-  const members: unknown = options && typeof options === "object" ? Reflect.get(options, "members") : undefined;
+  const { members } = pluginOptions(plugins, accessPolicyPluginId);
   if (!Array.isArray(members) || !members.length) return [];
   const emails = members.filter((entry) => typeof entry === "string" && /^[^@]+@/.test(entry)).length;
   const listed = [...(emails ? [`${emails} ${emails === 1 ? "email" : "emails"}`] : []), ...members.filter((entry) => typeof entry === "string" && !/^[^@]+@/.test(entry))];
@@ -275,8 +273,7 @@ function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
 }
 
 function adminClaimAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === adminClaimPluginId)?.options;
-  const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
+  const { role } = pluginOptions(plugins, adminClaimPluginId);
   return typeof role === "string" ? [`${adminClaimVariable} gives the ${role} role to the first signed-in user who enters its code.`] : [];
 }
 
@@ -304,7 +301,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const session = sessionId ? await find("session", equality("id", sessionId)) : null;
     if (
       !session || session.userId !== user.id ||
-      !(new Date(date(session.expiresAt)).getTime() > Date.now()) || !string(session.token)
+      !(timestamp(session.expiresAt) > Date.now()) || !string(session.token)
     )
       throw authConsoleError(401, "Auth changes need the OAuth user's live login session.");
     if (session.impersonatedBy)
@@ -326,8 +323,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         `No app user has the email of your Console account${email ? `, ${email}` : ""}. Auth changes run as your app account, so sign up to the app with that email and give it an admin role.`,
       );
     const session = (await storedSessions(string(user.id)))
-      .filter((row) => !row.impersonatedBy && string(row.token) && new Date(date(row.expiresAt)).getTime() > Date.now())
-      .sort((left, right) => new Date(date(right.createdAt)).getTime() - new Date(date(left.createdAt)).getTime())[0];
+      .filter((row) => !row.impersonatedBy && string(row.token) && timestamp(row.expiresAt) > Date.now())
+      .sort((left, right) => timestamp(right.createdAt) - timestamp(left.createdAt))[0];
     if (!session)
       throw authConsoleError(
         401,
@@ -533,8 +530,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   /** Better Auth refuses banned users and, unless the admin plugin allows it, administrators. */
   async function impersonationTarget(row: Row, request?: Request): Promise<AuthConsoleCapability> {
     if (host.bearer) return disabled("Impersonation needs the browser's app session.");
-    const ban = new Date(date(row.banExpires) || NaN).getTime();
-    if (row.banned === true && !(ban < Date.now()))
+    if (row.banned === true && !(timestamp(row.banExpires) < Date.now()))
       return disabled("Better Auth does not open sessions for banned users.");
     const admin = adminPlugin((await context()).options);
     const id = string(row.id);
@@ -669,6 +665,23 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function find(model: string, where: Where[]): Promise<Row | null> {
     return await (await adapter()).findOne<Row>({ model, where });
   }
+  async function findUserSummary(userId: unknown) {
+    return userSummary((await find("user", equality("id", string(userId)))) ?? { id: userId });
+  }
+  async function requireOrganization() {
+    if (!(await features()).organization) throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+  }
+  async function callActionHeaders(name: string, request: Request, body: Row | undefined, fallbackError: string, copyCookies: boolean): Promise<Headers> {
+    const response = await call(name, request, body, true);
+    if (!(response instanceof Response)) throw authConsoleError(502, "Better Auth returned an invalid action response.");
+    if (!response.ok) {
+      const failure = record(await response.json().catch(() => ({})));
+      throw authConsoleError(response.status, string(failure.message) || fallbackError);
+    }
+    const headers = new Headers({ "cache-control": "no-store" });
+    if (copyCookies) for (const cookie of response.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    return headers;
+  }
   async function list(
     model: string,
     query: AuthConsoleQuery,
@@ -730,22 +743,21 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
           connector: "OR",
         },
       ]);
-    if (query.filter === "admins" && readRoles) {
-      const adminIds = await computedAdminIds(adminPlugin(ctx.options));
-      matches = matches ? matches.filter((id) => adminIds.has(id)) : [...adminIds].sort();
-    } else if (query.filter === "admins") {
+    const filterMatches = (allowed: ReadonlySet<string>, fallback?: string[]) =>
+      matches ? matches.filter((id) => allowed.has(id)) : (fallback ?? [...allowed].sort());
+    if (query.filter === "admins") {
       const admin = adminPlugin(ctx.options);
-      const matchesRole = adminRoleFilter(admin.roles);
-      const adminIds = new Set([
-        ...(matchesRole.length ? await ids("user", "id", matchesRole) : []),
-        ...admin.userIds,
-      ]);
-      matches = matches ? matches.filter((id) => adminIds.has(id)) : [...adminIds].sort();
+      const adminIds = readRoles
+        ? await computedAdminIds(admin)
+        : new Set([
+            ...(adminRoleFilter(admin.roles).length ? await ids("user", "id", adminRoleFilter(admin.roles)) : []),
+            ...admin.userIds,
+          ]);
+      matches = filterMatches(adminIds);
     }
     if (query.filter === "agents") {
       const approved = oauth || mcp ? await ids("oauthConsent", "userId") : [];
-      const approvedSet = new Set(approved);
-      matches = matches ? matches.filter((id) => approvedSet.has(id)) : approved;
+      matches = filterMatches(new Set(approved), approved);
     }
     let result: AuthConsoleList<Row>;
     if (!matches) result = await list("user", query, where);
@@ -844,9 +856,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       items: await Promise.all(
         rows.items.map(async (row) => ({
           id: string(row.id),
-          user: userSummary(
-            (await find("user", equality("id", string(row.userId)))) ?? { id: row.userId },
-          ),
+          user: await findUserSummary(row.userId),
           device: userAgentDevice(string(row.userAgent)),
           createdAt: date(row.createdAt),
           expiresAt: date(row.expiresAt),
@@ -880,11 +890,9 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
             id: string(row.id),
             clientId,
             name: string(client?.name) || clientId,
-            user: userSummary(
-              (await find("user", equality("id", string(row.userId)))) ?? { id: row.userId },
-            ),
+            user: await findUserSummary(row.userId),
             scopes: Array.isArray(row.scopes)
-              ? row.scopes.filter((value): value is string => typeof value === "string")
+              ? strings(row.scopes)
               : string(row.scopes).split(/[ ,]+/).filter(Boolean),
             createdAt: date(row.createdAt),
             lastUsed: date(row.lastUsedAt) || null,
@@ -904,8 +912,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function organizations(
     query: AuthConsoleQuery = {},
   ): Promise<AuthConsoleList<AuthConsoleOrganization>> {
-    if (!(await features()).organization)
-      throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+    await requireOrganization();
     const rows = await list("organization", query);
     return { ...rows, items: rows.items.map(organizationRow) };
   }
@@ -913,8 +920,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     id: string,
     query: AuthConsoleQuery = {},
   ): Promise<AuthConsoleOrganizationDetail> {
-    if (!(await features()).organization)
-      throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+    await requireOrganization();
     const row = await find("organization", equality("id", id));
     if (!row) throw authConsoleError(404, "Organization not found.");
     const [members, invitations] = await Promise.all([
@@ -933,9 +939,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         members.items.map(async (member) => ({
           id: string(member.id),
           role: string(member.role),
-          user: userSummary(
-            (await find("user", equality("id", string(member.userId)))) ?? { id: member.userId },
-          ),
+          user: await findUserSummary(member.userId),
         })),
       ),
       invitations: invitations.items.map((invitation) => ({
@@ -1072,19 +1076,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       if (string(current.role) !== string(actor.user.role))
         throw authConsoleError(403, "Your app role changed. Sign in to the app again before changing roles.");
     }
-    const result = await call(name, request, body, true);
-    if (!(result instanceof Response))
-      throw authConsoleError(502, "Better Auth returned an invalid action response.");
-    if (!result.ok) {
-      const failure = record(await result.json().catch(() => ({})));
-      throw authConsoleError(
-        result.status,
-        string(failure.message) || "Better Auth rejected the action.",
-      );
-    }
-    const headers = new Headers({ "cache-control": "no-store" });
-    if (input.action === "impersonate")
-      for (const cookie of result.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    const headers = await callActionHeaders(name, request, body, "Better Auth rejected the action.", input.action === "impersonate");
     return Response.json(
       {
         action: input.action,
@@ -1121,18 +1113,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       throw authConsoleError(403, "Impersonation needs the browser's app session.");
     if (!host.impersonation)
       throw authConsoleError(403, "Impersonation is off in the Console configuration.");
-    const response = await call("stopImpersonating", request, undefined, true);
-    if (!(response instanceof Response))
-      throw authConsoleError(502, "Better Auth returned an invalid action response.");
-    if (!response.ok) {
-      const failure = record(await response.json().catch(() => ({})));
-      throw authConsoleError(
-        response.status,
-        string(failure.message) || "Better Auth could not stop the impersonation.",
-      );
-    }
-    const headers = new Headers({ "cache-control": "no-store" });
-    for (const cookie of response.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    const headers = await callActionHeaders("stopImpersonating", request, undefined, "Better Auth could not stop the impersonation.", true);
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
   }
   return {

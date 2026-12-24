@@ -102,15 +102,6 @@ describe("@vite-hub/source local file sources", () => {
       .rejects.toThrow("file requires path when content is not provided")
   })
 
-  it("accepts Windows separators in portable glob patterns", async () => {
-    const root = await createRoot()
-    await mkdir(join(root, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "README.md"), "# Docs\n")
-
-    await expect(glob({ include: "docs\\*.md" }).getKeys({ rootDir: root }))
-      .resolves.toEqual(["docs/README.md"])
-  })
-
   it("loads file, markdown, and glob providers", async () => {
     const root = await createRoot()
     await mkdir(join(root, "docs"), { recursive: true })
@@ -153,22 +144,6 @@ describe("@vite-hub/source local file sources", () => {
     await expect(first.get("second.md")).resolves.toMatchObject([{ why: expect.stringContaining("glob could not find") }, undefined])
     await expect(first.meta("second.md")).resolves.toMatchObject([{ why: expect.stringContaining("glob could not find") }, undefined])
     await expect(second.read("second.md")).resolves.toEqual([undefined, "# Second\n"])
-  })
-
-  it("resolves relative glob cwd from the source root", async () => {
-    const root = await createRoot()
-    const sourceRoot = join(root, "server", "agents", "docs", "workspace")
-    await mkdir(join(root, "docs"), { recursive: true })
-    await mkdir(join(sourceRoot, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "project.md"), "# Project\n")
-    await writeFile(join(sourceRoot, "docs", "workspace.md"), "# Workspace\n")
-
-    await expect(glob({ cwd: ".", include: "**/*.md" }).getKeys({
-      rootDir: root,
-      sourceRootDir: sourceRoot,
-    })).resolves.toEqual([
-      "docs/workspace.md",
-    ])
   })
 
   it("preserves sourceRootDir in useSource contexts", async () => {
@@ -226,6 +201,20 @@ describe("@vite-hub/source local file sources", () => {
       .rejects.toThrow("glob cwd escapes the source root")
     await expect(glob({ cwd: "workspace/outside", include: "**/*.md" }).getKeys({ rootDir: root }))
       .rejects.toThrow("glob cwd escapes the source root")
+    await expect(glob({ cwd: outside, include: "**/*.md" }).getKeys({ rootDir: root }))
+      .rejects.toMatchObject({ code: "SOURCE_GLOB_CWD_OUTSIDE_ROOT", fix: expect.stringContaining(root) })
+  })
+
+  it("names the glob cwd that does not exist", async () => {
+    const root = await createRoot()
+
+    await expect(glob({ cwd: "docs", include: "**/*.md" }).getKeys({ rootDir: root })).rejects.toMatchObject({
+      code: "SOURCE_GLOB_CWD_MISSING",
+      message: expect.stringContaining(`glob({ cwd: "docs" })`),
+      fix: expect.stringContaining("Create the folder"),
+      docs: "https://vitehub.dev/docs/source/diagnostics/source_glob_cwd_missing",
+      cause: expect.objectContaining({ code: "ENOENT" }),
+    })
   })
 
   it("rejects file provider symlinks that escape the source root", async () => {

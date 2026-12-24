@@ -50,6 +50,7 @@ const serverOnlyModules = new Set([
   "sandbox", "sandbox/ssh", "sandbox/task",
   "schedule", "schedule/os",
   "sync", "sync/database", "sync/operations", "sync/runtime",
+  "web-push", "web-push/database", "web-push/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",
 ])

@@ -61,10 +61,21 @@ async function app(): Promise<string> {
   return root
 }
 
-async function dev(root: string, service: boolean, framework: Plugin) {
+const takesBaseOff = (base: string): Plugin => ({
+  name: "stand-in-astro-base",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith(`${base}/`)) return res.writeHead(404).end("outside the base")
+      req.url = req.url.slice(base.length)
+      next()
+    })
+  },
+})
+
+async function dev(root: string, service: boolean, framework: Plugin, base?: string) {
   const server = await createServer({
     appType: "custom", root, configFile: false, logLevel: "silent",
-    plugins: [frameworkHost(options).plugins({ service }), framework],
+    plugins: [...base ? [takesBaseOff(base)] : [], frameworkHost(options).plugins({ service }), framework],
     server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
   })
   onTestFinished(() => server.close())
@@ -193,6 +204,19 @@ describe("vite dev for a framework that owns its server", () => {
     expect([await fromFramework.text(), fromFramework.headers.get("x-from-nitro")], pinned.fetchNodeHandler).toEqual(["framework static page", "yes"])
     expect(await (await ask("/page")).text(), pinned.fetchViteEnv).toBe("service GET ")
     expect(await (await ask("/static", { method: "POST", body: "a body" })).text(), pinned.fetchViteEnv).toBe("service POST a body")
+  })
+
+  it("gives the framework's dev middleware the base path back on the continuation, as Astro needs it", { timeout: 120_000 }, async () => {
+    const root = await app()
+    await writeFile(join(root, "app/entry-server.ts"), `
+      export default { fetch: async request => new Response("service " + new URL(request.url).pathname) }
+    `)
+    const { ask } = await dev(root, true, standIn({ "GET /static": () => ({ text: "framework static page" }) }), "/docs")
+
+    const html = { headers: { accept: "text/html" } }
+    expect(await (await ask("/docs/static", html)).text(), "Astro's dev middleware answers 404 to a page request that is outside its base, so the continuation keeps the base.").toBe("framework static page")
+    expect(await (await ask("/docs/page", html)).text(), pinned.fetchViteEnv).toBe("service /page")
+    expect((await ask("/static", html)).status).toBe(404)
   })
 
   it("keeps the module runner of a server environment that has a build input, and shares the runner import", { timeout: 120_000 }, async () => {
