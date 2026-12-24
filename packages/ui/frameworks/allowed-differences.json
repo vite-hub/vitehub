@@ -60,7 +60,10 @@
     "match": "media query listeners: 1",
     "example": [
       "chat",
+      "chat-app",
       "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
       "copy-button",
       "drop-field",
@@ -75,7 +78,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -83,7 +86,10 @@
     "match": "media query listeners: 1",
     "example": [
       "chat",
+      "chat-app",
       "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
       "copy-button",
       "drop-field",
@@ -98,7 +104,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app). It is not a listener of the component."
   },
   {
     "framework": "svelte",
@@ -106,7 +112,10 @@
     "match": "media query listeners: 1",
     "example": [
       "chat",
+      "chat-app",
       "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
       "copy-button",
       "drop-field",
@@ -121,7 +130,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app). It is not a listener of the component."
   },
   {
     "framework": "react",
