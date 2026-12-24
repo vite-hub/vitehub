@@ -1,6 +1,7 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
+import { otlpModelUsage } from "./otlp/dialects.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -501,7 +502,7 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
   if (source.origin === "otlp") {
     const calls = observations.flatMap(({ name, attributes }) => {
       if (name !== "agent.model.call.finish" && name !== "agent.model.call.error") return []
-      return [object(attributes?.["usage.record"]) ?? {}]
+      return [object(attributes?.["usage.record"]) ?? otlpModelUsage(attributes ?? {})]
     })
     const usage = usageNode({ calls })
     const incomplete = observations.some(event => event.name === "agent.invocation.error") || (calls.length > 0 && usage?.totalTokens === undefined)

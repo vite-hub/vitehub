@@ -145,3 +145,19 @@ export function normalizeOtlpSpan(span: OtlpSpan, policy: AgentTelemetryContentP
     kind,
   }
 }
+
+export function otlpModelUsage(attributes: Readonly<Record<string, unknown>>) {
+  const inputTokens = attributes["gen_ai.usage.input_tokens"]
+  const outputTokens = attributes["gen_ai.usage.output_tokens"]
+  return {
+    model: attributes["gen_ai.request.model"] ?? attributes["gen_ai.response.model"],
+    usage: {
+      inputTokenDetails: {
+        cacheReadTokens: attributes["gen_ai.usage.cache_read.input_tokens"],
+        cacheWriteTokens: attributes["gen_ai.usage.cache_creation.input_tokens"],
+      },
+      inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
+      outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
+    },
+  }
+}

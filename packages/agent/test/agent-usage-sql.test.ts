@@ -121,7 +121,7 @@ describe("readAgentUsage()", { timeout: 60_000 }, () => {
     })
     await store.create({
       agentName: "import", completedAt: time, createdAt: time, id: "split-trace", origin: "otlp",
-      observations: [call(12), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, call(7)]
+      observations: [call(12), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, { name: "agent.model.call.finish", attributes: { "gen_ai.request.model": "small", "gen_ai.usage.input_tokens": 7, "gen_ai.usage.output_tokens": 1 } }]
         .map((event, index) => ({ ...event, sequence: index + 1, timestamp: time, type: "run" as const })),
       status: "failed", traceId: "split-trace", updatedAt: time,
     })

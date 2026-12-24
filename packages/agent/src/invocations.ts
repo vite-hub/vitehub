@@ -1839,6 +1839,10 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (priority.indexOf(otlpHarness) > priority.indexOf(String(current))) {
       updated.annotations = { ...updated.annotations, "otlp.harness": otlpHarness }
     }
+    const rootName = incoming?.attributes?.["gen_ai.agent.name"]
+    if (incoming?.name === "agent.invocation.start" && typeof rootName === "string" && rootName) {
+      updated.agentName = rootName.slice(0, 512)
+    }
     if (incoming?.name === "agent.invocation.error") {
       updated.status = "failed"
       updated.failedAt = incoming.timestamp

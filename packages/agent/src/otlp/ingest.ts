@@ -6,7 +6,7 @@ import { isAgentInvocations } from "../invocations.ts"
 import type { AgentInvocationRecord, AgentInvocations, AgentInvocationStore } from "../invocations.ts"
 import { agentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import type { AgentTelemetryContentOptions } from "../types.ts"
-import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpHarness, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
+import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpHarness, otlpModelUsage, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
 import { parseOtlpTraces, type OtlpParseFailure, type OtlpSpan } from "./parse.ts"
 
 export interface OtlpIngestOptions {
@@ -43,21 +43,7 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
   const root = kind === "agent" && !span.parentSpanId
   const events = root ? rootEvents : eventsByKind[kind]
   const failed = span.status.code === "error"
-  const inputTokens = attributes["gen_ai.usage.input_tokens"]
-  const outputTokens = attributes["gen_ai.usage.output_tokens"]
-  const usage = kind === "chat"
-    ? {
-        model: attributes["gen_ai.request.model"] ?? attributes["gen_ai.response.model"],
-        usage: {
-          inputTokenDetails: {
-            cacheReadTokens: attributes["gen_ai.usage.cache_read.input_tokens"],
-            cacheWriteTokens: attributes["gen_ai.usage.cache_creation.input_tokens"],
-          },
-          inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
-          outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
-        },
-      }
-    : undefined
+  const usage = kind === "chat" ? otlpModelUsage(attributes) : undefined
   const common = {
     ...attributes,
     "agent.invocation.id": runId,
@@ -106,7 +92,7 @@ export async function ingestOtlpTraces(
     const root = spans.find(span => !span.parentSpanId && otlpSpanKind(span) === "agent")
     const createdAt = spans.reduce((earliest, span) => span.startTime < earliest ? span.startTime : earliest, spans[0]!.startTime)
     const updatedAt = spans.reduce((latest, span) => span.endTime > latest ? span.endTime : latest, spans[0]!.endTime)
-    const agentName = spans.map(otlpAgentName).find(name => name !== undefined)
+    const agentName = (root && otlpAgentName(root)) ?? spans.map(otlpAgentName).find(name => name !== undefined)
     const threadId = spans.map(otlpConversationId).find(id => id !== undefined)
     const harness = otlpHarness(spans, agentName)
     const record: Omit<AgentInvocationRecord, "cursor"> = {

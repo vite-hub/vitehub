@@ -86,6 +86,19 @@ describe("ingestOtlpTraces", () => {
     }
   })
 
+  it("reads legacy model attributes before and after replay", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const batch = payload([span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } })])
+    await ingestOtlpTraces(store, batch)
+    const { cursor: _cursor, ...record } = await readRun(store, `otlp_${traceId}`)
+    for (const event of record.observations) delete event.attributes?.["usage.record"]
+    const legacy = createMemoryAgentInvocationStore()
+    await legacy.create(record)
+    expect(invocationUsage(record)?.totalTokens).toBe(17)
+    await ingestOtlpTraces(legacy, batch)
+    expect(invocationUsage(await readRun(legacy, record.id))).toMatchObject({ totalTokens: 17, calls: [{ model: "small" }] })
+  })
+
   it.each([true, false])("uses the full trace interval and keeps partial calls with root first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
     const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })])
@@ -106,7 +119,7 @@ describe("ingestOtlpTraces", () => {
 
   it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {
     const store = createMemoryAgentInvocationStore()
-    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", status: { code: 2 } })])
+    const root = payload([span({ name: "ai.generateText", attributes: { "gen_ai.agent.name": "writer" }, spanId: "00000000000000b1", status: { code: 2 } })])
     const chat = payload([span({
       attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 },
       name: "ai.generateText.doGenerate",
@@ -118,7 +131,7 @@ describe("ingestOtlpTraces", () => {
     expect((await read()).usage?.totalTokens).toBe(17)
     if (!rootFirst) await ingestOtlpTraces(store, root)
     await ingestOtlpTraces(store, chat)
-    expect(await read()).toMatchObject({ status: "failed", incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
+    expect(await read()).toMatchObject({ agentName: "writer", status: "failed", incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
   })
 
   it("normalizes GenAI semantic convention spans", async () => {

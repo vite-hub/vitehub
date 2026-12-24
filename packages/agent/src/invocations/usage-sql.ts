@@ -193,6 +193,14 @@ timed AS MATERIALIZED (
   if (mode === "candidates") return { sql: `WITH ${head}\nSELECT id, agent, title FROM timed WHERE ${filters.join(" AND ")}`, args }
   const event = (keys: string[]) => `json_object('name', json_extract(j.value, '$.name'), 'attributes', json_object(${keys.map(key => `'${key}', j.value -> '$.attributes."${key}"'`).join(", ")}))`
   const events = `json_each(s.record, '$.observations') j WHERE j.type = 'object'`
+  const otlpCall = `json(COALESCE(j.value -> '$.attributes."usage.record"', json_object(
+    'model', COALESCE(json_extract(j.value, '$.attributes."gen_ai.request.model"'), json_extract(j.value, '$.attributes."gen_ai.response.model"')),
+    'usage', json_object(
+      'inputTokens', json_extract(j.value, '$.attributes."gen_ai.usage.input_tokens"'),
+      'outputTokens', json_extract(j.value, '$.attributes."gen_ai.usage.output_tokens"'),
+      'inputTokenDetails', json_object(
+        'cacheReadTokens', json_extract(j.value, '$.attributes."gen_ai.usage.cache_read.input_tokens"'),
+        'cacheWriteTokens', json_extract(j.value, '$.attributes."gen_ai.usage.cache_creation.input_tokens"'))))))`
   const evidence = `selected AS MATERIALIZED (
   SELECT *, strftime('${bucketFormat}', at) AS bucket FROM timed WHERE ${filters.join(" AND ")}
 ),
@@ -201,7 +209,7 @@ usageEvents AS MATERIALIZED (
     CASE WHEN json_extract(s.record, '$.origin') = 'otlp' THEN
       (SELECT json_object('name', 'otlp.usage', 'attributes', json_object(
         'usage.partial', json(CASE WHEN MAX(json_extract(j.value, '$.name') = 'agent.invocation.error') THEN 'true' ELSE 'false' END),
-        'usage.record', json_object('calls', json_group_array(j.value -> '$.attributes."usage.record"')
+        'usage.record', json_object('calls', json_group_array(${otlpCall})
           FILTER (WHERE json_extract(j.value, '$.name') IN ('agent.model.call.finish', 'agent.model.call.error')))))
        FROM ${events})
     ELSE (SELECT ${event(["usage.record", "vitehub.observation.truncated", "usage.partial"])}
