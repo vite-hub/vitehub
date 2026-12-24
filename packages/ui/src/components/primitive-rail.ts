@@ -27,6 +27,7 @@ export interface PrimitiveRailProps {
   open?: boolean;
   defaultOpen?: boolean;
   closeLabel?: string;
+  pinned?: boolean;
   collapsed?: boolean;
 }
 export interface PrimitiveRailEmits { "update:open": [open: boolean] }
@@ -173,6 +174,7 @@ export function usePrimitiveRailExpansion(options: PrimitiveRailExpansionOptions
  * Inline, it takes 3.5rem of the layout. On hover or keyboard focus, its surface expands over the next element to show the labels.
  * The surface is a motion panel, so where the motion layer runs it springs to its new width, as the Console sidebar does.
  * A selected item closes it until the pointer leaves the rail, so the page that the item opens is not covered.
+ * With `pinned`, the rail takes its expanded width in the layout and keeps its labels open.
  */
 export const PrimitiveRail = defineComponent({
   name: "PrimitiveRail",
@@ -189,6 +191,8 @@ export const PrimitiveRail = defineComponent({
     closeLabel: { type: String, default: "Close" },
     /** Accessible name of the navigation landmark. */
     label: { required: true, type: String },
+    /** Keep the labels open in a column of their own. Hover and focus then change nothing. */
+    pinned: Boolean,
     /** Keep the rail on its icons. Hover and keyboard focus do not expand it. */
     collapsed: Boolean,
   },
@@ -197,8 +201,8 @@ export const PrimitiveRail = defineComponent({
   setup(props, { attrs, slots }) {
     const initialOpen = props.defaultOpen;
     const open = useModel(props, "open", { get: value => value ?? initialOpen });
-    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer || props.collapsed });
-    const expanded = computed(() => props.drawer || expansion.expanded.value);
+    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer || props.collapsed || props.pinned });
+    const expanded = computed(() => props.drawer || props.pinned || expansion.expanded.value);
 
     function closeDrawer(event: MouseEvent): void {
       const item = event.target instanceof Element ? event.target.closest(railItem) : null;
@@ -230,6 +234,7 @@ export const PrimitiveRail = defineComponent({
         class: "vh-primitive-rail",
         "data-dismissed": expansion.dismissed.value ? "" : undefined,
         "data-expanded": expanded.value ? "" : undefined,
+        "data-pinned": props.pinned && !props.drawer ? "" : undefined,
         ...(props.drawer ? { onClick: closeDrawer } : expansion.events),
       }, attrs);
       if (!props.drawer) return h("nav", navigation, surface());

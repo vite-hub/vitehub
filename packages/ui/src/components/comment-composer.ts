@@ -9,6 +9,7 @@ import {
   onBeforeUnmount,
   onMounted,
   type PropType,
+  proxyRefs,
   ref,
   type SlotsType,
   useId,
@@ -16,39 +17,29 @@ import {
   watch,
 } from "vue";
 import {
-  consumedPointerEvents,
-  pathOf,
-  shakeEventName,
-  swallowNextClick,
-  useDocumentPointerDown,
-} from "../internal/comment-outside.ts";
-import { commentPasteBody, commentPasteText } from "../headless/comment-card.ts";
-import { mentionQuery, rankPeople } from "../internal/comment-mentions.ts";
-import { shake as shakeBox } from "../motion/helpers/shake.ts";
+  commentComposerLabels,
+  commentComposerPlaceholders,
+  commentComposerSendLabels,
+  createCommentComposerCore,
+  type CommentComposerVariant,
+  type CommentMentionMenu,
+} from "../internal/comment-composer-core.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
 import { injectComments } from "../internal/comments-context.ts";
-import { matchesAccept } from "../internal/prompt-files.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
 import { AvatarStack } from "./avatar-stack.ts";
-import { PromptInput, PromptInputAttach, PromptInputSubmit, type PromptInputSubmitEvent, PromptInputTextarea, PromptInputToolbar } from "./prompt-input.ts";
+import { PromptInput, PromptInputAttach, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "./prompt-input.ts";
 import { ViteHubButton, ViteHubIcon } from "../ui-sdk/components.ts";
 
-export type CommentComposerVariant = "comment" | "reply" | "edit";
+export type { CommentComposerSubmit, CommentComposerVariant } from "../internal/comment-composer-core.ts";
 
 /** `md` fits a panel. `sm` is for a small floating card: 14px text, a shorter field, and smaller buttons. */
 export type CommentComposerSize = "sm" | "md";
 
 /** `field` draws the field's edge while it has the focus. `none` leaves the frame and its focus to the parent. */
 export type CommentComposerFrame = "field" | "none";
-
-/** What `submit` sends: the text, the ids of the people mentioned in it, and the attached files. */
-export interface CommentComposerSubmit {
-  body: string;
-  mentions: string[];
-  files: File[];
-}
 
 /** The scope of the `mention-item` slot: one person of the mention menu, and whether the arrow keys are on it. */
 export interface CommentMentionItemScope {
@@ -72,43 +63,6 @@ export type CommentComposerSlots = {
   /** The line of the mention menu when it has no one to show. */
   "mention-empty"?: (scope: CommentMentionEmptyScope) => VNode[];
 };
-
-interface MentionMenu {
-  start: number;
-  before: string;
-  items: CommentUser[];
-  index: number;
-  query: string;
-  failed: boolean;
-}
-
-const emptyLineQuery = /^\S{2,}$/u;
-
-const placeholders: Record<CommentComposerVariant, string> = {
-  comment: "Add a comment",
-  edit: "Edit your comment",
-  reply: "Reply",
-};
-
-const sendLabels: Record<CommentComposerVariant, string> = {
-  comment: "Comment",
-  edit: "Save",
-  reply: "Reply",
-};
-
-const labels: Record<CommentComposerVariant, string> = {
-  comment: "Comment",
-  edit: "Edit comment",
-  reply: "Reply",
-};
-
-const pastedFiles = (clipboard: DataTransfer): File[] => {
-  const hasText = clipboard.getData("text/plain").length > 0;
-  return Array.from(clipboard.files).filter((file) => file.type.startsWith("image/") || !hasText);
-};
-
-const escapeWindow = 2000;
-const revokeDelay = 1000;
 
 export const CommentComposer = defineComponent({
   name: "CommentComposer",
@@ -175,74 +129,18 @@ export const CommentComposer = defineComponent({
   setup(props, { emit, expose, slots }) {
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const shaking = ref<"shake" | "flash" | null>(null);
-    const menu = ref<MentionMenu | null>(null);
-    const hint = ref<string | undefined>();
-    const dragging = ref(false);
     const picked = new Map<string, string>();
     const menuId = useId();
-    const optionId = (index: number) => `${menuId}-option-${index}`;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const escaped = ref(false);
-    let escapeTimer: ReturnType<typeof setTimeout> | undefined;
-    watch(escaped, (value) => {
-      clearTimeout(escapeTimer);
-      if (value) escapeTimer = setTimeout(() => (escaped.value = false), escapeWindow);
+    const view = proxyRefs({
+      dragging: ref(false),
+      escaped: ref(false),
+      hint: ref<string | undefined>(),
+      localFiles: ref<File[]>([]),
+      menu: ref<CommentMentionMenu | null>(null),
+      multiline: ref(false),
+      pastedReply: ref<string | undefined>(),
+      shaking: ref<"shake" | "flash" | null>(null),
     });
-    let lookup = 0;
-    let mentionCaret: number | undefined;
-    let dismissed: number | undefined;
-
-    const localFiles = ref<File[]>([]);
-    const files = computed(() => props.files ?? localFiles.value);
-    watch([() => props.modelValue, files], () => (escaped.value = false));
-    const attachmentsOn = computed(() => props.attachments && props.variant !== "edit");
-    const allowEmpty = computed(() => props.allowEmpty ?? props.variant === "reply");
-    const parts = new WeakMap<File, FileUIPart>();
-    const urls = new Set<string>();
-    const revokers = new Set<ReturnType<typeof setTimeout>>();
-    const partOf = (file: File): FileUIPart => {
-      let part = parts.get(file);
-      if (!part) {
-        part = { filename: file.name, mediaType: file.type || "application/octet-stream", type: "file", url: URL.createObjectURL(file) };
-        parts.set(file, part);
-        urls.add(part.url);
-      }
-      return part;
-    };
-    const fileParts = computed(() => files.value.map(partOf));
-    function revokeAfterExit(removed: FileUIPart[]) {
-      const revoker = setTimeout(() => {
-        revokers.delete(revoker);
-        for (const part of removed) {
-          if (urls.delete(part.url)) URL.revokeObjectURL(part.url);
-        }
-      }, revokeDelay);
-      revokers.add(revoker);
-    }
-    watch(() => [...files.value], (next, previous) => {
-      const removed: FileUIPart[] = [];
-      for (const file of previous) {
-        const part = parts.get(file);
-        if (part && !next.includes(file)) {
-          parts.delete(file);
-          removed.push(part);
-        }
-      }
-      if (removed.length > 0) revokeAfterExit(removed);
-    });
-    function setFiles(next: File[]) {
-      if (props.busy) return;
-      localFiles.value = next;
-      hint.value = undefined;
-      emit("update:files", next);
-    }
-    function addFiles(list: Iterable<File>): File[] {
-      if (!attachmentsOn.value) return [];
-      const accepted = Array.from(list).filter((file) => matchesAccept(file, props.accept));
-      if (accepted.length > 0) setFiles([...files.value, ...accepted]);
-      return accepted;
-    }
 
     const knownPeople = computed(() => [...props.people, ...(comments?.people.value ?? [])]);
     const nameOf = (id: string): string | undefined => {
@@ -255,284 +153,74 @@ export const CommentComposer = defineComponent({
       return props.people.length > 0 ? async () => props.people : undefined;
     };
     const self = () => props.user?.id ?? comments?.user.value?.id;
-    const textarea = () => root.value?.querySelector<HTMLTextAreaElement>("[data-slot=prompt-input-textarea]") ?? null;
-    const hasText = () => props.modelValue.trim().length > 0;
-    const hasContent = () => hasText() || files.value.length > 0;
-    const focus = (options?: FocusOptions) => textarea()?.focus(options);
 
-    const pastedReply = ref<string>();
-    const shownValue = () => (props.busy && pastedReply.value === props.modelValue ? "" : props.modelValue);
-    const multiline = ref(false);
-    const attachButton = () => root.value?.querySelector<HTMLButtonElement>("[data-slot=prompt-input-attach]");
-    watch(multiline, async () => {
-      const previous = attachButton();
-      if (!previous || !previous.matches(":focus")) return;
-      await nextTick();
-      const { activeElement, body } = previous.ownerDocument;
-      if (!previous.isConnected && (activeElement === body || activeElement === previous)) attachButton()?.focus({ preventScroll: true });
+    const composer = createCommentComposerCore({
+      accept: () => props.accept,
+      allowEmpty: () => props.allowEmpty,
+      attachments: () => props.attachments,
+      bubbleEscape: () => props.bubbleEscape,
+      busy: () => props.busy,
+      cancel: () => emit("cancel"),
+      files: () => props.files,
+      guard: () => props.guard,
+      layout: () => props.layout,
+      mentions: () => props.mentions,
+      menuId,
+      nameOf,
+      participants: () => props.participants,
+      picked,
+      root: () => root.value,
+      search,
+      self,
+      setFiles: (next) => emit("update:files", next),
+      setMentions: (ids) => emit("update:mentions", ids),
+      setValue: (value) => emit("update:modelValue", value),
+      settled: nextTick,
+      submit: (payload) => emit("submit", payload),
+      value: () => props.modelValue,
+      variant: () => props.variant,
+      view,
     });
-    let buttonsWidth = 0;
-    function measureLines() {
-      const field = textarea();
-      const group = field?.closest<HTMLElement>("[data-slot=prompt-input-group]");
-      if (props.layout !== "row" || !field || !group || !shownValue()) {
-        multiline.value = false;
-        return;
-      }
-      const style = getComputedStyle(field);
-      const line = Number.parseFloat(style.lineHeight);
-      if (!(line > 0)) return;
-      if (multiline.value) {
-        field.style.boxSizing = "border-box";
-        field.style.maxWidth = `${group.clientWidth - buttonsWidth}px`;
-      } else buttonsWidth = group.clientWidth - field.offsetWidth;
-      const text = field.scrollHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
-      field.style.removeProperty("box-sizing");
-      field.style.removeProperty("max-width");
-      multiline.value = text > line * 1.5;
-    }
-    const lines = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureLines()) : undefined;
-    watch([shownValue, () => props.layout, () => props.size], measureLines, { flush: "post" });
-
-    async function shake() {
-      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      shaking.value = null;
-      await nextTick();
-      void root.value?.offsetWidth;
-      shaking.value = reduced ? "flash" : "shake";
-      if (!reduced && root.value) shakeBox(root.value);
-      clearTimeout(timer);
-      timer = setTimeout(() => (shaking.value = null), 450);
-      focus();
-    }
-    const onShake = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail?.escape === true) escaped.value = true;
-      void shake();
-    };
+    const fileParts = computed(() => composer.files().map(composer.partOf));
+    watch([() => props.modelValue, composer.files], composer.sync.content);
+    watch(() => [...composer.files()], composer.sync.files);
+    watch([composer.shownValue, () => props.layout, () => props.size], composer.sync.lines, { flush: "post" });
+    watch(() => props.busy, composer.sync.busy);
+    let disconnect: (() => void) | undefined;
     onMounted(() => {
-      root.value?.addEventListener(shakeEventName, onShake);
-      const group = textarea()?.closest("[data-slot=prompt-input-group]");
-      if (group) lines?.observe(group);
-      measureLines();
-      if (props.autofocus) void nextTick(focus);
+      disconnect = composer.connect();
+      if (props.autofocus) void nextTick(composer.focus);
     });
-    onBeforeUnmount(() => {
-      lines?.disconnect();
-      root.value?.removeEventListener(shakeEventName, onShake);
-      clearTimeout(timer);
-      clearTimeout(escapeTimer);
-      for (const revoker of revokers) clearTimeout(revoker);
-      for (const url of urls) URL.revokeObjectURL(url);
-    });
-    expose({ focus, shake });
+    onBeforeUnmount(() => disconnect?.());
+    expose({ focus: composer.focus, shake: composer.shake });
 
-    watch(menu, (open) => {
-      const field = textarea();
-      if (!field) return;
-      field.setAttribute("role", "combobox");
-      field.setAttribute("aria-autocomplete", "list");
-      const listed = open !== null && open.items.length > 0;
-      field.setAttribute("aria-expanded", String(listed));
-      if (listed) {
-        field.setAttribute("aria-controls", `${menuId}-list`);
-        field.setAttribute("aria-activedescendant", optionId(open.index));
-      } else {
-        field.removeAttribute("aria-controls");
-        field.removeAttribute("aria-activedescendant");
-      }
-    }, { deep: true });
-
-    useDocumentPointerDown((event) => {
-      if (!props.guard || !root.value || pathOf(event).includes(root.value)) return;
-      consumedPointerEvents.add(event);
-      if (hasContent()) {
-        event.stopPropagation();
-        swallowNextClick();
-        void shake();
-      } else emit("cancel");
-    });
-
-    function checkSelection() {
-      const field = textarea();
-      if (!field || (field.selectionStart === mentionCaret && field.selectionEnd === mentionCaret)) return;
-      lookup++;
-      mentionCaret = undefined;
-      menu.value = null;
-    }
-
-    function choose(person: CommentUser) {
-      checkSelection();
-      const field = textarea();
-      const current = menu.value;
-      if (!field || !current) return;
-      if (field.selectionStart !== field.selectionEnd || field.value.slice(0, field.selectionStart) !== current.before) {
-        menu.value = null;
-        return;
-      }
-      const caret = field.selectionStart;
-      const insert = `@${displayName(person)} `;
-      const next = props.modelValue.slice(0, current.start) + insert + props.modelValue.slice(caret).replace(/^ /u, "");
-      picked.set(person.id, displayName(person));
-      emit("update:modelValue", next);
-      if (!props.mentions.includes(person.id)) emit("update:mentions", [...props.mentions, person.id]);
-      menu.value = null;
-      void nextTick(() => {
-        const position = current.start + insert.length;
-        field.setSelectionRange(position, position);
-        field.focus();
-      });
-    }
-
-    async function findPeople(field: HTMLTextAreaElement) {
-      const run = ++lookup;
-      mentionCaret = field.selectionStart;
-      const find = search();
-      const before = field.value.slice(0, field.selectionStart);
-      const found = field.selectionStart === field.selectionEnd ? mentionQuery(field.value, field.selectionStart) : undefined;
-      if (found?.start !== dismissed) dismissed = undefined;
-      if (!find || !found || found.start === dismissed) {
-        menu.value = null;
-        return;
-      }
-      let results: CommentUser[] = [];
-      let failed = false;
-      try {
-        results = await find(found.query);
-      } catch (error) {
-        failed = true;
-        console.warn("[vitehub] The comment box could not load people to mention:", error);
-      }
-      const items = rankPeople(results, found.query, { exclude: self(), participants: props.participants });
-      checkSelection();
-      if (run !== lookup || found.start === dismissed) return;
-      const sameToken = field.selectionStart === field.selectionEnd && field.value.slice(0, field.selectionStart) === before;
-      const show = items.length > 0 || failed || !found.query || emptyLineQuery.test(found.query);
-      menu.value = sameToken && show ? { before, failed, index: 0, items, query: found.query, start: found.start } : null;
-    }
-
-    function retryLookup() {
-      const field = textarea();
-      if (!field) return;
-      menu.value = null;
-      field.focus();
-      void findPeople(field);
-    }
-
-    watch(() => props.busy, (busy) => {
-      if (!busy) pastedReply.value = undefined;
-    });
-    function paste(event: ClipboardEvent) {
-      const field = textarea();
-      const data = event.clipboardData;
-      if (!field || field !== event.target || !data || event.defaultPrevented || props.busy || props.variant === "edit") return;
-      const pasted = commentPasteBody(data);
-      const form = field.form;
-      if (!pasted || !form) return;
-      const text = commentPasteText(field, pasted);
-      if (text === field.value) return;
-      event.preventDefault();
-      emit("update:modelValue", text);
-      void nextTick(() => {
-        if (!form.isConnected || field.value !== text) return;
-        if (props.variant === "reply") pastedReply.value = text;
-        form.requestSubmit();
-        void nextTick(() => {
-          if (!props.busy) pastedReply.value = undefined;
-        });
-      });
-    }
-
-    function submit(payload: PromptInputSubmitEvent) {
-      if (props.busy) return;
-      const sent = [...files.value];
-      if (!payload.text && (sent.length === 0 || !allowEmpty.value)) {
-        if (sent.length > 0) hint.value = "Write a comment to send with the files.";
-        return;
-      }
-      const mentions = props.mentions.filter((id) => {
-        const name = nameOf(id);
-        if (name === undefined) return false;
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, "iu").test(payload.text);
-      });
-      emit("submit", { body: payload.text, files: sent, mentions: [...mentions] } satisfies CommentComposerSubmit);
-    }
-
-    function keydown(event: KeyboardEvent) {
-      if (event.isComposing) return;
-      if (event.target instanceof Element && event.target.closest("[data-slot=comment-image-stack][data-fanned]")) return;
-      const open = menu.value;
-      const listed = open !== null && open.items.length > 0;
-      if (listed && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        open.index = (open.index + step + open.items.length) % open.items.length;
-        return;
-      }
-      if (listed && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
-        event.preventDefault();
-        event.stopPropagation();
-        choose(open.items[open.index]!);
-        return;
-      }
-      if (event.key !== "Escape" || (!open && props.bubbleEscape)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      if (open) {
-        lookup++;
-        dismissed = open.start;
-        menu.value = null;
-      } else if (hasContent() && !escaped.value) {
-        escaped.value = true;
-        void shake();
-      } else void discard();
-    }
-
-    async function discard() {
-      if (props.busy) return;
-      escaped.value = false;
-      if (hasContent()) {
-        emit("update:modelValue", "");
-        emit("update:mentions", []);
-        setFiles([]);
-        await nextTick();
-      }
-      emit("cancel");
-    }
-
-    const hasFiles = (event: DragEvent) => attachmentsOn.value && (event.dataTransfer?.types.includes("Files") ?? false);
-
-    let origin: Element | null | undefined;
-    const takeOrigin = () => {
-      const from = origin;
-      origin = undefined;
-      return from;
-    };
     const icons = useViteHubUIIcons();
-    const removeFile = (index: number) => {
-      const part = fileParts.value[index];
-      setFiles(files.value.filter((file) => partOf(file) !== part));
-    };
+    const removeFile = (index: number) => composer.keepParts(fileParts.value.filter((_, at) => at !== index));
     const fileList = ({ files: list, remove }: { files: readonly FileUIPart[]; remove: (index: number) => void }) => {
       const images: CommentStackImage[] = [];
-      const others: Array<{ file: FileUIPart; index: number }> = [];
+      const others: Array<{ file: FileUIPart; index: number; key: string }> = [];
+      const indices = new Map<string, number>();
       list.forEach((file, index) => {
-        if (file.mediaType.startsWith("image/")) images.push({ key: file.url, name: file.filename ?? "Picture", url: file.url });
-        else others.push({ file, index });
+        const key = indices.has(file.url) ? `${file.url}#${index}` : file.url;
+        indices.set(key, index);
+        if (file.mediaType.startsWith("image/")) images.push({ key, name: file.filename ?? "Picture", url: file.url });
+        else others.push({ file, index, key });
       });
       return [
         h(CommentImageStack, {
           disabled: props.busy,
           images,
-          onRemove: (key: string) => remove(list.findIndex((file) => file.url === key)),
-          origin: takeOrigin,
+          onRemove: (key: string) => {
+            const index = indices.get(key);
+            if (index !== undefined) remove(index);
+          },
+          origin: composer.takeOrigin,
           previewImage: props.previewImage,
         }),
         others.length > 0
           ? h(AttachmentGroup, { "data-slot": "prompt-input-attachments" }, () =>
-              others.map(({ file, index }) =>
-                h(Attachment, { key: file.url, size: "xs" }, () => [
+              others.map(({ file, index, key }) =>
+                h(Attachment, { key, size: "xs" }, () => [
                   h(AttachmentMedia, { kind: "icon" }, () => h(ViteHubIcon, { name: icons.value.file })),
                   h(AttachmentContent, () => h(AttachmentTitle, () => file.filename ?? file.mediaType)),
                   h(AttachmentActions, () =>
@@ -546,7 +234,7 @@ export const CommentComposer = defineComponent({
     };
 
     const field = () => h(PromptInputTextarea, { maxlength: props.maxlength });
-    const attach = () => attachmentsOn.value
+    const attach = () => composer.attachmentsOn()
       ? h(PromptInputAttach, { disabled: props.busy, label: props.attachLabel, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
       : null;
 
@@ -555,49 +243,26 @@ export const CommentComposer = defineComponent({
         "div",
         {
           "data-busy": props.busy ? "true" : undefined,
-          "data-dirty": hasContent() ? "true" : undefined,
-          "data-dragging": dragging.value ? "true" : undefined,
+          "data-dirty": composer.hasContent() ? "true" : undefined,
+          "data-dragging": view.dragging ? "true" : undefined,
           "data-frame": props.frame,
           "data-layout": props.layout,
-          "data-multiline": multiline.value ? "true" : undefined,
-          "data-shake": shaking.value ?? undefined,
+          "data-multiline": view.multiline ? "true" : undefined,
+          "data-shake": view.shaking ?? undefined,
           "data-size": props.size,
           "data-slot": "comment-composer",
           "data-variant": props.variant,
-          onKeydownCapture: keydown,
-          onKeyupCapture: checkSelection,
-          onClickCapture: checkSelection,
-          onSelectCapture: checkSelection,
-          onInputCapture: (event: Event) => {
-            if (event.target instanceof HTMLTextAreaElement) void findPeople(event.target);
-          },
-          onPasteCapture: (event: ClipboardEvent) => {
-            if (!attachmentsOn.value || !event.clipboardData) return;
-            origin = textarea();
-            if (pastedFiles(event.clipboardData).some((file) => matchesAccept(file, props.accept))) event.preventDefault();
-          },
-          onPaste: paste,
-          onDragover: (event: DragEvent) => {
-            if (!hasFiles(event)) return;
-            event.preventDefault();
-            dragging.value = true;
-          },
-          onDragleave: (event: DragEvent) => {
-            if (!(event.relatedTarget instanceof Node) || !root.value?.contains(event.relatedTarget)) dragging.value = false;
-          },
-          onDrop: (event: DragEvent) => {
-            dragging.value = false;
-            if (!hasFiles(event)) return;
-            event.preventDefault();
-            origin = root.value?.querySelector("[data-slot=prompt-input-group]");
-            addFiles(event.dataTransfer?.files ?? []);
-            focus();
-          },
-          onChangeCapture: (event: Event) => {
-            if (event.target instanceof HTMLInputElement && event.target.type === "file") {
-              origin = root.value?.querySelector("[data-slot=prompt-input-attach]");
-            }
-          },
+          onKeydownCapture: composer.on.keydownCapture,
+          onKeyupCapture: composer.on.select,
+          onClickCapture: composer.on.select,
+          onSelectCapture: composer.on.select,
+          onInputCapture: composer.on.inputCapture,
+          onPasteCapture: composer.on.pasteCapture,
+          onPaste: composer.on.paste,
+          onDragover: composer.on.dragover,
+          onDragleave: composer.on.dragleave,
+          onDrop: composer.on.drop,
+          onChangeCapture: composer.on.changeCapture,
           ref: root,
         },
         [
@@ -605,58 +270,58 @@ export const CommentComposer = defineComponent({
             slots.extra ? h("div", { "data-slot": "comment-composer-extra" }, slots.extra()) : null,
             h(PromptInput, {
               accept: props.accept,
-              "aria-label": props.label ?? labels[props.variant],
+              "aria-label": props.label ?? commentComposerLabels[props.variant],
               files: fileParts.value,
               readonly: props.busy,
               filterFiles: (list: readonly File[]) => {
-                addFiles(list);
+                composer.addFiles(list);
                 return [];
               },
-              modelValue: shownValue(),
-              placeholder: props.placeholder ?? placeholders[props.variant],
-              submitLabel: props.submitLabel ?? sendLabels[props.variant],
-              onSubmit: submit,
-              "onUpdate:files": (next: readonly FileUIPart[]) => setFiles(files.value.filter((file) => next.includes(partOf(file)))),
+              modelValue: composer.shownValue(),
+              placeholder: props.placeholder ?? commentComposerPlaceholders[props.variant],
+              submitLabel: props.submitLabel ?? commentComposerSendLabels[props.variant],
+              onSubmit: composer.submit,
+              "onUpdate:files": composer.keepParts,
               "onUpdate:modelValue": (value: string) => emit("update:modelValue", value),
             }, () => [
-              attachmentsOn.value ? fileList({ files: fileParts.value, remove: removeFile }) : null,
+              composer.attachmentsOn() ? fileList({ files: fileParts.value, remove: removeFile }) : null,
               props.layout === "box" ? field() : null,
               h(PromptInputToolbar, () => [
-                h(Fragment, multiline.value ? [] : [attach()]),
+                h(Fragment, view.multiline ? [] : [attach()]),
                 props.layout === "row" ? field() : null,
-                h(Fragment, multiline.value ? [attach()] : []),
+                h(Fragment, view.multiline ? [attach()] : []),
                 h(PromptInputSubmit, { title: props.submitTitle }, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
                 slots.actions?.(),
               ]),
             ]),
-            menu.value && menu.value.items.length === 0
+            view.menu && view.menu.items.length === 0
               ? h(
                   "div",
-                  { "data-slot": "comment-composer-mentions", "data-state": menu.value.failed ? "error" : "empty", role: "status" },
+                  { "data-slot": "comment-composer-mentions", "data-state": view.menu.failed ? "error" : "empty", role: "status" },
                   [
                     h("p", { "data-slot": "comment-composer-mention-empty" },
-                      slots["mention-empty"]?.({ failed: menu.value.failed, query: menu.value.query })
-                        ?? (menu.value.failed ? "Couldn’t load people." : menu.value.query ? "No matches. You can still send as text." : "No one here to mention yet."),
+                      slots["mention-empty"]?.({ failed: view.menu.failed, query: view.menu.query })
+                        ?? (view.menu.failed ? "Couldn’t load people." : view.menu.query ? "No matches. You can still send as text." : "No one here to mention yet."),
                     ),
-                    menu.value.failed ? h(ViteHubButton, { color: "neutral", label: "Retry", onClick: retryLookup, size: "xs", type: "button", variant: "ghost" }) : null,
+                    view.menu.failed ? h(ViteHubButton, { color: "neutral", label: "Retry", onClick: composer.retryLookup, size: "xs", type: "button", variant: "ghost" }) : null,
                   ],
                 )
-              : menu.value
+              : view.menu
               ? h(
                   "ul",
                   { "aria-label": "People", "data-slot": "comment-composer-mentions", id: `${menuId}-list`, role: "listbox" },
-                  menu.value.items.map((person, index) => {
-                    const active = index === menu.value?.index;
+                  view.menu.items.map((person, index) => {
+                    const active = index === view.menu?.index;
                     return h(
                       "li",
                       {
                         "aria-selected": String(active),
                         "data-slot": "comment-composer-mention",
-                        id: optionId(index),
+                        id: composer.optionId(index),
                         key: person.id,
                         onMousedown: (event: MouseEvent) => {
                           event.preventDefault();
-                          choose(person);
+                          composer.choose(person);
                         },
                         role: "option",
                       },
@@ -668,8 +333,8 @@ export const CommentComposer = defineComponent({
                   }),
                 )
               : null,
-            (props.error ?? hint.value) ? h("p", { "data-slot": "comment-composer-error", role: "alert" }, props.error ?? hint.value) : null,
-            h("p", { "aria-live": "polite", "data-slot": "comment-composer-status" }, escaped.value ? "Press Esc again to discard." : ""),
+            (props.error ?? view.hint) ? h("p", { "data-slot": "comment-composer-error", role: "alert" }, props.error ?? view.hint) : null,
+            h("p", { "aria-live": "polite", "data-slot": "comment-composer-status" }, view.escaped ? "Press Esc again to discard." : ""),
           ]),
         ],
       );
