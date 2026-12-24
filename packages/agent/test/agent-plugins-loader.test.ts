@@ -212,7 +212,7 @@ describe("plugin sources", () => {
     const plain = await open("100644")
     const executable = await open("100755")
     expect(executable.root).not.toBe(plain.root)
-    expect(execFileSync("./bin/server", { cwd: executable.root, encoding: "utf8" })).toBe("ready\n")
+    expect(execFileSync(join(executable.root, "bin/server"), { encoding: "utf8" })).toBe("ready\n")
   })
 
   it("rejects a remote source that is not pinned when the Agent is defined", () => {
