@@ -33,6 +33,7 @@ export const diagnosticSections: Record<string, string> = {
   "markdown-template": "markdown-template",
   "mcp": "mcp",
   "presets": "presets",
+  "web-push": "web-push",
   "queue": "queue",
   "rate-limit": "rate-limit",
   "realtime": "realtime",
