@@ -1,3 +1,5 @@
+"use client";
+
 import "../../core/vitehub.css";
 import "../trace-run.css";
 import { Circle, CircleCheck, CircleDashed, CircleMinus, CircleX } from "lucide-react";
