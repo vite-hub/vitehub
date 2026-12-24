@@ -5,6 +5,7 @@ import { createBuilder, type Plugin } from "vite"
 import { describe, expect, it } from "vitest"
 
 import { frameworkHost } from "../src/internal/framework-host.ts"
+import { vitehub as wakuVitehub } from "../src/internal/framework-waku.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const options = { agent: false, console: false, database: false, env: false, host: "node", kv: true } as const
@@ -182,17 +183,56 @@ describe("the build half of the framework host", () => {
     }
   })
 
-  it("serves the routes, server/api and the public files of the app below the base of the framework", { timeout: 240_000 }, async () => {
+  it.each(["/static/", "./", "https://cdn.example.com/assets/", "//cdn.example.com/assets/"])("keeps Waku build assets at %s", async (base) => {
+    const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
+    const builder = await createBuilder({
+      configFile: false, logLevel: "silent", root: await app(), nitro: { baseURL: "/docs/" },
+      plugins: [
+        wakuVitehub(options),
+        { name: "waku:vite-plugins:environments", config: () => ({ base, define: { [key]: JSON.stringify("/") } }) },
+      ],
+    })
+    expect(builder.config.base).toBe(base)
+    expect(builder.config.define?.[key]).toBe(JSON.stringify("/docs/"))
+  })
+
+  it("builds the same app again after the framework failed while it prerendered", { timeout: 240_000 }, async () => {
+    const root = await app()
+    const start = (kv: string) => createBuilder({
+      configFile: false, logLevel: "silent", root,
+      plugins: [frameworkHost({ ...options, kv: { driver: "fs-lite", base: kv } }).plugins()],
+      environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
+    })
+    try {
+      const failed = await start(".kv-failed")
+      await failed.build(failed.environments.ssr!)
+      expect(process.env.VITEHUB_PRERENDER, "The framework prerenders next, and its page throws. Phase two never starts.").toBe("1")
+
+      const fixed = await start(".kv-fixed")
+      await fixed.build(fixed.environments.ssr!)
+      expect(JSON.parse(process.env.VITEHUB_PRERENDER_KV ?? "null")).toMatchObject({ store: { base: ".kv-fixed" } })
+    }
+    finally {
+      delete process.env.VITEHUB_PRERENDER
+      delete process.env.VITEHUB_PRERENDER_KV
+    }
+  })
+
+  it.each([
+    { base: "/docs", nitro: {} },
+    { base: "/", nitro: { baseURL: "/docs/" } },
+  ])("serves routes and public files below /docs with framework base $base", { timeout: 240_000 }, async ({ base, nitro }) => {
     const root = await app()
     const host = frameworkHost(options)
     const userPlugin: Plugin = { name: "user-plugin", transform: code => code.includes("__USER_PLUGIN__") ? code.replaceAll("__USER_PLUGIN__", "1") : undefined }
     const phaseOne = await createBuilder({
       configFile: false, logLevel: "silent", root,
+      nitro,
       plugins: [[host.plugins()], userPlugin],
       environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
     })
     await phaseOne.build(phaseOne.environments.ssr!)
-    await host.buildServer({ base: "/docs", entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
+    await host.buildServer({ base, entry: join(root, "framework-out/entry.js"), publicDir: join(root, "client"), prerenderDir: join(root, "pages"), plugins: host.pluginsBeside() })
 
     const server = await outputText(join(root, ".output/server"))
     expect(server, "Nitro puts the base before each route.").toContain("/docs/api/plugin")
