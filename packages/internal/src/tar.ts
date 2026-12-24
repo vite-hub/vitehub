@@ -1,3 +1,5 @@
+import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+
 export interface TarEntry {
   readonly path: string
   readonly bytes: Uint8Array
@@ -79,7 +81,7 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<Tar
   for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
     const field = text(offset + 124, 12).trim()
     const size = Number.parseInt(field, 8)
-    if (!/^[0-7]+$/.test(field) || size > bytes.length - offset - blockSize) throw new RangeError("Invalid tar entry size.")
+    if (!/^[0-7]+$/.test(field) || size > bytes.length - offset - blockSize) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })
     const type = text(offset + 156, 1)
     const start = offset + blockSize
     const end = start + size
@@ -87,10 +89,10 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<Tar
     else if (type === "x") {
       for (let record = start; record < end;) {
         const space = bytes.indexOf(32, record)
-        if (space < record || space >= end) throw new RangeError("Invalid tar extended header.")
+        if (space < record || space >= end) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
         const length = Number(text(record, space - record))
         const next = record + length
-        if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || bytes[next - 1] !== 10) throw new RangeError("Invalid tar extended header.")
+        if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || bytes[next - 1] !== 10) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
         const field = text(space + 1, next - space - 2)
         if (field.startsWith("path=")) longPath = field.slice(5)
         record = next

@@ -6,7 +6,7 @@
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve, sep } from "node:path"
-import { parseArgs } from "node:util"
+import { parseArgs, types } from "node:util"
 
 import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
@@ -21,6 +21,11 @@ import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cl
 
 /** The files of a plugin package by path from its root, such as the result of `pluginFiles()`. */
 export type PluginPackageFiles = ReadonlyMap<string, Uint8Array> | Readonly<Record<string, Uint8Array>>
+
+function pluginFileMap(files: PluginPackageFiles): ReadonlyMap<string, Uint8Array> {
+  const isFileMap = (value: PluginPackageFiles): value is ReadonlyMap<string, Uint8Array> => types.isMap(value)
+  return isFileMap(files) ? files : new Map(Object.entries(files))
+}
 
 /** A problem of the package, in `file`. */
 export interface PluginPackageReport extends PluginReport {
@@ -68,7 +73,7 @@ function skillProblem(folder: string, markdown: string): string | undefined {
  * reading the package.
  */
 export function validatePluginPackage(input: PluginPackageFiles, extra: readonly PluginPackageReport[] = []): PluginValidation {
-  const files: ReadonlyMap<string, Uint8Array> = input instanceof Map ? input : new Map(Object.entries(input))
+  const files: ReadonlyMap<string, Uint8Array> = pluginFileMap(input)
   const reports = [...extra]
   const result: PluginValidation = { executables: [], hooks: [], mcpServers: [], reports, skills: [], valid: false }
   const report = (file: string, code: string, message: string, path: PluginReport["path"] = []) => reports.push({ code, file, message, path })
@@ -225,11 +230,11 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
  * ```
  */
 export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = []): Promise<PluginValidation> {
-  const entries = new Map<string, Uint8Array>(files instanceof Map ? files : Object.entries(files))
+  const entries = new Map<string, Uint8Array>(pluginFileMap(files))
   const validation = validatePluginPackage(entries, extra)
   if (!validation.valid) return validation
   const existing = await readdir(directory).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
+    if (types.isNativeError(error) && "code" in error && error.code === "ENOENT") return []
     throw error
   })
   if (existing.length > 0) throw cliErrorDiagnostics.CLI_PLUGIN_OUT_NOT_EMPTY({ directory })
@@ -268,7 +273,7 @@ export const pluginCommand: ViteHubCliCommand = {
         parsed = parseArgs({ allowPositionals: true, args, options: { from: { type: "string" }, help: { short: "h", type: "boolean" }, json: { type: "boolean" }, out: { type: "string" } }, strict: true })
       }
       catch (error: unknown) {
-        throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${usage}` })
+        throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${types.isNativeError(error) ? error.message : String(error)} Usage: ${usage}` })
       }
       const { positionals: [action, ...rest], values } = parsed
       if (values.help || action === undefined) {
