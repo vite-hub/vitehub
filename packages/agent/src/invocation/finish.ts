@@ -50,7 +50,7 @@ import { responseTitleFallbackContextKey } from "../internal/final-channel-outpu
 import { createBoundedTextAccumulator } from "../internal/bounded-text.ts"
 import { toReadableAsyncIterableStream, cloneWithPropertyDescriptors } from "../internal/stream-result.ts"
 import type { AgentOutputEventObserver } from "../internal/agent-output-events.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerAgentBackgroundTask } from "./telemetry.ts"
 import { resultWithResolvedUsageRecord, resultWithUsageRecord, assignResolvedUsageRecord, withStreamedResult } from "./stream-results.ts"
 import { invocationFailureWasCancelled } from "./failure-cancellation.ts"
