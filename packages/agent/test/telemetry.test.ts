@@ -212,6 +212,27 @@ describe("Agent telemetry", () => {
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
+  it("excludes user text from UI stream output telemetry", async () => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "ui-output", telemetry: { content: { outputs: true }, exporter } })],
+      driver: { run: () => (async function* () {
+        yield { type: "text-delta", role: "user", text: "private question" }
+        yield { type: "text-delta", role: "assistant", text: "public reply" }
+        yield { type: "finish" }
+      })() },
+    })
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "ui-output" } }), {}, { output: "ui-message-stream" })
+    const chunks = []
+    for await (const chunk of stream as AsyncIterable<unknown>) chunks.push(chunk)
+    await host.settle()
+    for (const payload of [chunks, exporter.mock.calls]) {
+      expect(JSON.stringify(payload)).toContain("public reply")
+      expect(JSON.stringify(payload)).not.toContain("private question")
+    }
+  })
+
   it("exports the non-streaming model answer to Cloudflare", async () => {
     const host = hostRuntime()
     const ingest = vi.fn(async (_payload: unknown) => new Response(null))

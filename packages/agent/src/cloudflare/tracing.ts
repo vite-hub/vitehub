@@ -81,7 +81,9 @@ function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[],
       continue
     }
     if (!policy.messageOutputs || attributes["message.role"] !== "assistant" || attributes["message.phase"] === "reasoning") continue
-    const chat = chats.findLast(item => item.startTime <= event.time) ?? first
+    const callId = attributes["message.model.call.id"]
+    const matched = typeof callId === "string" ? chats.find(item => item.attributes?.["model.call.id"] === callId) : undefined
+    const chat = matched ?? chats.findLast(item => item.startTime <= event.time) ?? first
     const messages = outputs.get(chat.spanId) ?? new Map<unknown, string>()
     const id = attributes["message.id"]
     messages.set(id, (messages.get(id) ?? "") + text)

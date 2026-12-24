@@ -660,6 +660,7 @@ function streamEventType(event: unknown): string | undefined {
 export function uiMessageTextDelta(event: unknown): string | undefined {
   const type = streamEventType(event)
   if ((type !== "text" && type !== "text-delta") || !isRuntimeRecord(event)) return
+  if ((event.role ?? "assistant") !== "assistant") return
   const text = event.text ?? event.textDelta ?? event.delta
   return typeof text === "string" ? text : undefined
 }
@@ -829,8 +830,8 @@ async function* uiMessageChunksFromEvents(
       if (hidden) continue
     }
     if (type === "text-delta") {
-      const text = event.text ?? event.delta
-      if (typeof text !== "string" || !text) continue
+      const text = uiMessageTextDelta(event)
+      if (!text) continue
       const source = event.messageId ?? event.id
       if (textId && source !== textSource) yield endText()
       if (!textId) {

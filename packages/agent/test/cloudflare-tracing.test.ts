@@ -154,16 +154,17 @@ describe("cloudflareTracing", () => {
 
   it.each(["Found.", "Fo", ""])("keeps streamed text on its own chat across a tool call with final delta %j", async (delta) => {
     const ingest = vi.fn(async () => new Response(null))
-    const second = { ...chatSpan, spanId: "00000000000000a5", startTime: "2026-01-01T00:00:00.800Z" }
+    const first = { ...chatSpan, attributes: { ...chatSpan.attributes, "model.call.id": "first" } }
+    const second = { ...chatSpan, spanId: "00000000000000a5", attributes: { ...chatSpan.attributes, "model.call.id": "second" } }
     const run = {
       ...runSpan,
       attributes: { ...runSpan.attributes, "result.text": "Checking.Found." },
       events: [
-        { name: "agent.message.delta", time: chatSpan.startTime, attributes: { "message.role": "assistant", "message.content": "Checking." } },
-        ...(delta ? [{ name: "agent.message.delta", time: second.startTime, attributes: { "message.role": "assistant", "message.content": delta } }] : []),
+        { name: "agent.message.delta", time: chatSpan.startTime, attributes: { "message.model.call.id": "first", "message.role": "assistant", "message.content": "Checking." } },
+        ...(delta ? [{ name: "agent.message.delta", time: second.startTime, attributes: { "message.model.call.id": "second", "message.role": "assistant", "message.content": delta } }] : []),
       ],
     }
-    await exporterOf({ content: { messages: true } })(tracesContext([run, chatSpan, toolSpan, second], { OTLP: { ingest } }))
+    await exporterOf({ content: { messages: true } })(tracesContext([run, first, toolSpan, second], { OTLP: { ingest } }))
     const spans = sentSpans(ingest)
     expect(attributeValue(spans[1]!, "gen_ai.output.messages")).toContain("Checking.")
     expect(attributeValue(spans[3]!, "gen_ai.output.messages")).toContain("Found.")

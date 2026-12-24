@@ -493,7 +493,14 @@ async function exportAgentTelemetryTraces<TRuntimeConfig extends AgentRuntimeCon
   const configuration = getAgentTelemetryConfiguration(context)
   const model = configuration?.value.driver.model
   const provider = model?.provider || configuration?.value.driver.provider
-  const metadataSpans = traceEventsToOpenTelemetrySpans(run.events, { content: "metadata" })
+  let modelCallId: string | undefined
+  const spanEvents = run.events.map(event => {
+    const callId = event.attributes?.["model.call.id"]
+    if (event.name === "agent.model.call.start" && typeof callId === "string") modelCallId = callId
+    if (!modelCallId || event.name !== "agent.message.delta") return event
+    return { ...event, attributes: { ...event.attributes, "message.model.call.id": modelCallId } }
+  })
+  const metadataSpans = traceEventsToOpenTelemetrySpans(spanEvents, { content: "metadata" })
   let contentSpans: OpenTelemetrySpanView[] | undefined
   const terminalSequence = run.events.at(-1)!.sequence
   const exports = await Promise.allSettled(telemetry.map(async (item) => {
@@ -501,7 +508,7 @@ async function exportAgentTelemetryTraces<TRuntimeConfig extends AgentRuntimeCon
     const selectedSpans = registration.content && agentTelemetryUsesContent(registration)
       ? withAgentTelemetryContent(
           metadataSpans,
-          contentSpans ||= traceEventsToOpenTelemetrySpans(run.events, { content: "content" }),
+          contentSpans ||= traceEventsToOpenTelemetrySpans(spanEvents, { content: "content" }),
           registration.content,
         )
       : metadataSpans
