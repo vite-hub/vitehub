@@ -2351,6 +2351,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      aws4fetch:
+        specifier: catalog:storage
+        version: 1.0.20
       jose:
         specifier: catalog:auth
         version: 6.3.1
