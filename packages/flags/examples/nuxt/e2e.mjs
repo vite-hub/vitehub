@@ -1,14 +1,23 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 
 const base = process.env.FLAGS_E2E_URL ?? "http://127.0.0.1:3000"
 const run = promisify(execFile)
 
 async function cli(...args) {
-  const { stdout } = await run(process.execPath, ["vitehub.mjs", "flags", ...args], { cwd: import.meta.dirname })
-  return stdout
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { stdout } = await run(process.execPath, ["vitehub.mjs", "flags", ...args], { cwd: import.meta.dirname })
+      return stdout
+    }
+    catch (error) {
+      if (attempt >= 3 || !(error instanceof Error) || !/INTERNAL_R0024.*\(HTTP 503\)/.test(error.message)) throw error
+      await delay(500)
+    }
+  }
 }
 
 async function signUp(name) {

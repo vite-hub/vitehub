@@ -2,14 +2,16 @@
  * The Quotas engine on one Drizzle Database, SQLite (libSQL, D1) or Postgres.
  *
  * - A reserve is atomic. On SQLite it is one `INSERT ... SELECT ... WHERE used + n <= limit` in a batch that first
- *   deletes the expired holds of the subject. On Postgres it opens its own READ COMMITTED transaction that takes an
- *   advisory lock on the subject, and never joins a transaction of the caller.
+ *   frees the keys of the expired holds of the subject and deletes the holds that expired more than 24 hours ago. On
+ *   Postgres it opens its own READ COMMITTED transaction that takes an advisory lock on the subject, and never joins a
+ *   transaction of the caller.
  * - A count also deletes the older windows of the same subject and meter, so each counter keeps one row. A late commit
  *   into an old window deletes only the windows before it.
- * - A commit adds literal amounts to the counter rows and deletes the hold. Before the hold expires, it counts only
- *   while the hold row exists, so a second run of the same statements, or a commit after the user was deleted, counts
- *   nothing. A commit after expiry counts without the row: expiry ends only the guarantee. The commit first updates the
- *   hold row, so on Postgres a batch and a commit of one hold at the same time wait for each other.
+ * - A commit adds literal amounts to the counter rows and deletes the hold. It counts only while the hold row exists,
+ *   so a second run of the same statements, a commit after the user was deleted, or a commit more than 24 hours after
+ *   expiry counts nothing. An expired hold no longer counts as pending, but its row stays for 24 hours, so a late
+ *   commit counts once. The commit first updates the hold row, so on Postgres a batch and a commit of one hold at the
+ *   same time wait for each other.
  * - A `when` condition becomes an insert that the `vitehub_quota_holds_when` CHECK refuses, so the whole batch rolls
  *   back. The same batch deletes the inserted row when the condition is true.
  * - A stock meter counts only in pending holds. After the commit, the rows of the app are the truth. A `per` meter counts
@@ -44,6 +46,8 @@ export interface CreateQuotasOptions {
 
 /** How long a hold that nobody settles keeps its amounts. */
 export const quotaHoldTtlMs = 15 * 60 * 1000
+
+const expiredHoldKeepMs = 24 * 60 * 60 * 1000
 
 type Rows = Record<string, unknown>[]
 type Amounts = Record<string, number>
@@ -140,8 +144,13 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   const defined = (name: string) => Object.hasOwn(meters, name) ? undefined : `No meter is named \`${name}\`.`
 
   async function planOf(subject: string): Promise<Result<{ plan: string, limits: Readonly<Record<string, number | null>> }>> {
-    const [error, plan] = await attempt("read the plan", async () => await definition.plan(subject))
-    if (error) return [error, undefined]
+    let plan: string
+    try {
+      plan = await definition.plan(subject)
+    }
+    catch (cause) {
+      return [quotasErrors.QUOTAS_PLAN_FAILED({ cause }), undefined]
+    }
     const limits = Object.hasOwn(definition.plans, plan) ? definition.plans[plan] : undefined
     if (!limits) return [quotasErrors.QUOTAS_PLAN_UNKNOWN({ plan: String(plan) }), undefined]
     return [undefined, { plan, limits }]
@@ -170,7 +179,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     return Object.fromEntries(names.map((name, index) => [name, Number(row?.[`m${index}`] ?? 0)]))
   }
 
-  /** With `hold`, the count needs the row of that hold, for a hold that has not expired. */
+  /** With `hold`, the count needs the row of that hold. */
   function countQueries(subject: string, amounts: Amounts, time: number, hold?: string): SQL[] {
     return Object.entries(amounts).flatMap(([name, amount]) => {
       const period = periodOf(meterFor(name))
@@ -199,7 +208,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     const queries = (counted: Amounts, when?: SQL) => [
       ...when ? [sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) VALUES (${`${id}:when`}, ${subject}, NULL, '{}', ${createdAt}, CASE WHEN (${when}) THEN 0 ELSE -1 END)`] : [],
       sql`UPDATE vitehub_quota_holds SET expires_at = expires_at WHERE id = ${id}`,
-      ...countQueries(subject, counted, createdAt, Date.now() < expiresAt ? id : undefined),
+      ...countQueries(subject, counted, createdAt, id),
       remove,
     ]
     const release = async () => {
@@ -263,7 +272,8 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
           const limited = Object.entries(amounts).filter(([name, amount]) => amount > 0 && limits[name] !== null)
           const condition = limited.length ? sql.join(limited.map(([name, amount]) => sql`${used(db.postgres, subject, name, now)} + ${amount} <= ${limits[name]}`), sql` AND `) : sql`1 = 1`
           rows = await db.reserve(subject, [
-            sql`DELETE FROM vitehub_quota_holds WHERE subject = ${subject} AND expires_at <= ${now}`,
+            sql`DELETE FROM vitehub_quota_holds WHERE subject = ${subject} AND expires_at <= ${now - expiredHoldKeepMs}`,
+            sql`UPDATE vitehub_quota_holds SET key = NULL WHERE subject = ${subject} AND key IS NOT NULL AND expires_at <= ${now}`,
             sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) SELECT ${id}, ${subject}, ${key ?? null}, ${JSON.stringify(amounts)}, ${now}, ${now + quotaHoldTtlMs} WHERE ${condition} RETURNING id`,
           ])
           if (!rows.length && key !== undefined) {
@@ -333,12 +343,17 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
   }
 }
 
-/** Removes the counters and holds of a subject, for the user-data hook. */
+/**
+ * Removes the holds and counters of a subject in one transaction, for the user-data hook. The holds go first, so a
+ * commit that runs at the same time counts nothing or is deleted with the counters.
+ */
 export async function deleteQuotaSubject(db: QuotasDatabase, subject: string): Promise<void> {
-  const queries = [sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject}`, sql`DELETE FROM vitehub_quota_holds WHERE subject = ${subject}`]
+  const queries = [sql`DELETE FROM vitehub_quota_holds WHERE subject = ${subject}`, sql`DELETE FROM vitehub_quota_usage WHERE subject = ${subject}`]
   if (is(db, PgAsyncDatabase)) {
-    for (const query of queries) await db.execute(query)
+    await db.transaction(async (tx) => {
+      for (const query of queries) await tx.execute(query)
+    })
     return
   }
-  for (const query of queries) await db.run(query)
+  await db.batch(queries.map(query => db.run(query)))
 }

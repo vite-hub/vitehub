@@ -93,6 +93,10 @@ export const consoleFeatureOperations = {
     fix: setFeature("queue"),
     operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "outbox-list", "outbox-retry", "outbox-sweep", "send"] },
   },
+  quotasOperations: {
+    fix: `Add a Quotas Definition in \`server/quotas.ts\`, and set \`database\` ${inViteHub}.`,
+    operations: { quotas: ["list", "read", "reset"] },
+  },
   rateLimitOperations: {
     fix: setFeature("rateLimit"),
     operations: { "rate-limit": ["peek", "reset"] },
