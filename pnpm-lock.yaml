@@ -316,6 +316,9 @@ catalogs:
     proper-lockfile:
       specifier: 4.1.2
       version: 4.1.2
+    tla:
+      specifier: 0.0.22
+      version: 0.0.22
     unlogo:
       specifier: 0.1.1
       version: 0.1.1
@@ -872,6 +875,9 @@ importers:
       semver:
         specifier: ^7.8.6
         version: 7.8.6
+      tla:
+        specifier: 'catalog:'
+        version: 0.0.22
       tsrs:
         specifier: 7.1.0-beta.tsrs4
         version: 7.1.0-beta.tsrs4
@@ -1493,6 +1499,9 @@ importers:
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.5
+      '@types/react':
+        specifier: ^18 || ^19
+        version: 19.3.4
       '@vite-hub/env':
         specifier: workspace:*
         version: link:../env
@@ -1511,12 +1520,18 @@ importers:
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
+      react:
+        specifier: ^18 || ~19.0.1 || ~19.1.2 || ^19.2.1
+        version: 19.3.1
       rou3:
         specifier: ^1.0.0
         version: 1.0.0
       scule:
         specifier: ^1.3.0
         version: 1.3.0
+      svelte:
+        specifier: ^5.31.0
+        version: 5.63.0
       unrouting:
         specifier: ^0.3.2
         version: 0.3.2
@@ -2336,6 +2351,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      aws4fetch:
+        specifier: catalog:storage
+        version: 1.0.20
       jose:
         specifier: catalog:auth
         version: 6.3.1
@@ -3911,6 +3929,54 @@ importers:
         specifier: catalog:runtime
         version: 4.6.7
 
+  packages/onmax-lock:
+    devDependencies:
+      '@types/node':
+        specifier: catalog:tooling
+        version: 24.19.5
+      esbuild:
+        specifier: catalog:tooling
+        version: 0.28.2
+      proper-lockfile:
+        specifier: 'catalog:'
+        version: 4.1.2
+      typescript:
+        specifier: catalog:tooling
+        version: 6.0.3
+      vite-plus:
+        specifier: catalog:tooling
+        version: 1.10.0(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vitest@5.1.2)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)
+      vitest:
+        specifier: catalog:tooling
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(happy-dom@21.0.4)
+
+  packages/onmax-sync:
+    devDependencies:
+      '@types/node':
+        specifier: catalog:tooling
+        version: 24.19.5
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+      esbuild:
+        specifier: catalog:tooling
+        version: 0.28.2
+      typescript:
+        specifier: catalog:tooling
+        version: 6.0.3
+      vite-plus:
+        specifier: catalog:tooling
+        version: 1.10.0(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vitest@5.1.2)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)
+      vitest:
+        specifier: catalog:tooling
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(happy-dom@21.0.4)
+      ws:
+        specifier: 8.23.2
+        version: 8.23.2
+      yjs:
+        specifier: catalog:realtime
+        version: 13.6.33
+
   packages/presets:
     dependencies:
       '@vite-hub/channels':
@@ -5191,6 +5257,9 @@ importers:
       '@vite-hub/web-container':
         specifier: workspace:*
         version: link:../web-container
+      '@vite-hub/web-push':
+        specifier: workspace:*
+        version: link:../web-push
       '@vite-hub/webhooks':
         specifier: workspace:*
         version: link:../webhooks
@@ -5363,6 +5432,52 @@ importers:
       vue:
         specifier: 3.5.47
         version: 3.5.47(typescript@6.0.3)
+
+  packages/web-push:
+    dependencies:
+      '@vite-hub/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      nostics:
+        specifier: catalog:runtime
+        version: 1.4.0
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
+      '@libsql/client':
+        specifier: catalog:database
+        version: 0.18.0
+      '@types/node':
+        specifier: catalog:tooling
+        version: 24.19.5
+      '@vite-hub/database':
+        specifier: workspace:*
+        version: link:../database
+      '@vite-hub/env':
+        specifier: workspace:*
+        version: link:../env
+      '@vite-hub/internal':
+        specifier: workspace:*
+        version: link:../internal
+      drizzle-orm:
+        specifier: catalog:database
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
+      publint:
+        specifier: catalog:tooling
+        version: 0.3.25
+      typescript:
+        specifier: catalog:tooling
+        version: 6.0.3
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
+      vite-plus:
+        specifier: catalog:tooling
+        version: 1.10.0(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vitest@5.1.2)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)
+      vitest:
+        specifier: catalog:tooling
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(happy-dom@21.0.4)
 
   packages/webhooks:
     dependencies:
@@ -6247,6 +6362,9 @@ importers:
         specifier: ^5.10.1
         version: 5.10.1(c3d0f6ce1385e6311cb0333e2de0f273)
     devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -6270,14 +6388,14 @@ importers:
         version: link:../../../packages/vite-hub
     devDependencies:
       '@types/node':
-        specifier: ^24.19.2
-        version: 24.19.2
+        specifier: ^24.19.5
+        version: 24.19.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
 
   test/fixtures/nuxt-ui-host:
     devDependencies:
@@ -12292,6 +12410,9 @@ packages:
   '@types/proper-lockfile@4.1.4':
     resolution: {integrity: sha512-uo2ABllncSqg9F1D4nugVl9v93RmjxF6LJzQLMLDdPaXCUIDPeOJ21Gbqi43xNKzBi/WQ0Q0dICqufzQbMjipQ==}
 
+  '@types/react@19.3.4':
+    resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
+
   '@types/resolve@1.20.2':
     resolution: {integrity: sha512-60BCwRFOZCQhDncwQdxxeOEEkbc5dIMccYLwbxsS4TUNeVECQ/pBJ0j09mrHOl/JJvpRPGwO9SvE4nR2Nb/a4Q==}
 
@@ -12537,6 +12658,10 @@ packages:
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
+
+  '@typescript/typescript6@6.0.2':
+    resolution: {integrity: sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w==}
+    hasBin: true
 
   '@typespec/ts-http-runtime@0.3.9':
     resolution: {integrity: sha512-edSdeAqkdxBVzA1yL1LrLCml1YjyCVvPMtMqJpbF+6K609tHe8V6sQUzFQSGcYNhcuhOceZtjvN32+mpIth30A==}
@@ -19923,6 +20048,10 @@ packages:
   tinyrainbow@3.2.0:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
+
+  tla@0.0.22:
+    resolution: {integrity: sha512-uQfnqeSJRuQrx47RytYnSRiyPpDk0AaV0y92c1+YB8H1eFX+PufhAMy5bCsnuogHrEtKE10LThpQFSq4l+pRKg==}
+    hasBin: true
 
   tlds@1.261.0:
     resolution: {integrity: sha512-QXqwfEl9ddlGBaRFXIvNKK6OhipSiLXuRuLJX5DErz0o0Q0rYxulWLdFryTkV5PkdZct5iMInwYEGe/eR++1AA==}
@@ -33733,6 +33862,10 @@ snapshots:
     dependencies:
       '@types/retry': 0.12.5
 
+  '@types/react@19.3.4':
+    dependencies:
+      csstype: 3.2.4
+
   '@types/resolve@1.20.2': {}
 
   '@types/retry@0.12.0': {}
@@ -33989,6 +34122,10 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
+
+  '@typescript/typescript6@6.0.2':
+    dependencies:
+      '@typescript/old': typescript@6.0.3
 
   '@typespec/ts-http-runtime@0.3.9(supports-color@10.2.2)':
     dependencies:
@@ -48714,6 +48851,10 @@ snapshots:
   tinypool@2.2.0: {}
 
   tinyrainbow@3.2.0: {}
+
+  tla@0.0.22:
+    dependencies:
+      '@typescript/typescript6': 6.0.2
 
   tlds@1.261.0: {}
 

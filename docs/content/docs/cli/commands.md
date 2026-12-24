@@ -101,6 +101,7 @@ Root help shows the first sentence of each description. `vitehub <command> --hel
 | `vitehub unlink` | Available | ViteHub CLI | Remove `.vitehub/link.json`, or only one host target with `--host`. Does not load the project config. |
 | `vitehub deploy` | Available | ViteHub CLI | Create the missing host resources, build the app for the default host target, or the one of `--host`, and run the host deploy that the build wrote, with your local login. Pushes the checkout folders of `vitehub.lock`. Loads the project config only after the deploy question, to read the Provision Steps. |
 | `vitehub deployments` | Available | ViteHub CLI | List the deployments of the linked project from the host, and mark the one that receives production traffic. `--host` picks a target. Does not load the project config. |
+| `vitehub plugin` | Available | ViteHub CLI | `vitehub plugin emit --from <url> --out <dir>` writes the Agent Plugins package that an app serves with `servePlugin()` to a directory. `vitehub plugin validate <source>` checks a package directory, a `.tar.gz` file, or a URL against Agent Plugins 1.0.0 and 1.1.0. Both exit with `1` when the package is not valid. Does not load the project config. |
 | `vitehub drain` | Available | ViteHub CLI | Drain a running Node server before it stops, for systemd `ExecStop`. Does not load the project config. |
 | `vitehub login` | Available | ViteHub CLI | Sign in to a ViteHub Console with the device flow and save an API key for this machine. The key acts on every team that you are in. `--console` names a self-hosted Console. Put `--team <id|slug>` before a command to pick the team of a Console call. Does not load the project config. |
 | `vitehub logout` | Available | ViteHub CLI | Revoke the saved API key on the Console and remove it from this machine. Does not load the project config. |
@@ -139,6 +140,7 @@ Root help shows the first sentence of each description. `vitehub <command> --hel
 | `vitehub content schema` | Available | Content Package | Show the fields and metadata of one collection. Use `--json` to include its JSON Schema. |
 | `vitehub content list` | Available | Content Package | List the documents of one collection with their state, title, and field issues. |
 | `vitehub content get` | Available | Content Package | Print the stored file of one document and its field issues. |
+| `vitehub content tenants` | Available | Content Package | List the tenants that have content and that you may read the drafts of. |
 | `vitehub content status` | Available | Content Package | Show whether each document is draft, published, changed, or deleted, with field issues and schedules. |
 | `vitehub content diff` | Available | Content Package | Print a unified diff of one document from published to draft. |
 | `vitehub content share` | Available | Content Package | Print the page link that opens the draft of one document. |
@@ -147,6 +149,8 @@ Root help shows the first sentence of each description. `vitehub <command> --hel
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content trash` | Available | Content Package | List the documents deleted from the draft and not restored. |
+| `vitehub content purge` | Available | Content Package | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content revert` | Available | Content Package | In a tenant, drop the tenant's change to a base document from the draft, pinned to the draft digest that it read. |
 | `vitehub content rebase` | Available | Content Package | In a tenant, merge the base changes into the tenant's change to a base document. Prints the clashes and saves nothing when both changed the same part. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |

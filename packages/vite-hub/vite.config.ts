@@ -67,6 +67,8 @@ const runtimeEntries = [
   "src/internal/framework-astro.ts",
   "src/internal/framework-host.ts",
   "src/internal/framework-sveltekit.ts",
+  "src/internal/framework-vike.ts",
+  "src/internal/framework-waku.ts",
   "src/internal/test-loader.ts",
   "src/internal/test-server.ts",
   "src/_internal/runtime/redirects.ts",
@@ -130,7 +132,7 @@ const runtimeEntries = [
   "src/console/runtime/server/site.ts",
 ];
 
-const configurationOwners = /^@vite-hub\/(?:agent|analytics|auth|blob|browser|channels|comments|compress|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
+const configurationOwners = /^@vite-hub\/(?:agent|analytics|auth|blob|browser|channels|comments|compress|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|web-push|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
 
 export default defineConfig({

@@ -39,7 +39,7 @@ const usage = `vitehub init <dir> --host <host> --features <id,id,...> [--option
        vitehub init <dir> --template ${initTemplates.join("|")} [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]
        vitehub init <dir> --from <url|file.zip> [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]`
 
-const initHosts = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly ViteHubHost[]
+const initHosts = ["cloudflare", "vercel", "netlify", "deno", "node", "aws-lambda"] as const satisfies readonly ViteHubHost[]
 type InitHost = typeof initHosts[number]
 type InitFramework = "vite" | "nuxt"
 const frameworks: readonly InitFramework[] = ["vite", "nuxt"]
@@ -56,7 +56,7 @@ export const initPackages: Readonly<Record<InitFramework, { prod: readonly strin
 }
 
 const nuxtNitroRange = "^3.0.261103-rc"
-const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc"
+const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc || ^3.0.261221-rc"
 export const nuxtNitroPackage = `nitro@${nuxtNitroRange}`
 const nuxt47ViteHub = "vite-hub@>=0.5.1 <1"
 
