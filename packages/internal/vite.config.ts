@@ -41,6 +41,7 @@ export default defineConfig({
       "src/inspect.ts",
       "src/nuxt-server-imports.ts",
       "src/invariant.ts",
+      "src/loopback.ts",
       "src/object.ts",
       "src/windows-1252.ts",
       "src/owner-plugins.ts",

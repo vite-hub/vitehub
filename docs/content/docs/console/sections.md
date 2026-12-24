@@ -7,7 +7,7 @@ navigation.group: Use the Console
 icon: i-lucide-layout-list
 ---
 
-The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
+The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP, Logs, Content, Comments, Analytics, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
 
 [Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, [MCP client](/docs/console/mcp-client) covers the account MCP client and an app's **MCP** section, [Console apps](/docs/console/console-apps) adds custom Vue pages, and [plugin sections](/docs/console/plugin-sections) adds read-only tables and detail panels under **More**.
 
@@ -40,6 +40,7 @@ None of these use the Agent journal. Workflow and Queue show no run or message h
 | --- | --- | --- |
 | **Content** | `server/content.ts` defines document collections. | [Saves drafts, publishes and restores revisions](/docs/content/console), as `content.can()` allows each user. |
 | **Comments** | The app turns on [Comments](/docs/comments/configure#turn-comments-on-in-a-vitehub-app). | Lists the threads that people left on the app's pages. |
+| **Analytics** | The app sets [`analytics`](/docs/analytics). | Shows visitors, page views and sessions with a chart, and the pages, sources, events and countries behind them. Select a row to filter the whole page by it. It changes nothing. |
 | **Channels** | The app has Agents. | Lists your Agents' Channels and threads, and each conversation with its attachments and runs, which you can [export](/docs/channels/conversations#see-and-export-a-conversation) as Markdown or JSON. |
 | **Served skills** | The app has `server/skills.ts`. | Lists the [Agent Skills that the app serves](/docs/console/skills#turn-skills-on-and-off), with a switch for each. |
 | **Site access** | The app has [Auth](/docs/auth). | [Signs browsers in](/docs/console/site-access) to the app for you. |
@@ -97,3 +98,5 @@ pnpm vitehub project get [--url https://app.example.com]
 `comments` is `{ open }`, the number of open threads among the 500 latest threads that `comments.list` lets the caller read. The count is omitted if the caller cannot open the Comments section or the app cannot list its threads. The Console shows the count on the **Comment** button on Home and on the **Comments** card in the app Overview.
 
 The Console page also gets `navigation`, the answer of `sections.list`, so it opens a project with one call. `vitehub project get` and MCP clients do not get it.
+
+With the input `{ "reference": true }`, the answer has `reference`: the kind, description, and input JSON Schema of each operation that an Agent may call. MCP clients always get it.

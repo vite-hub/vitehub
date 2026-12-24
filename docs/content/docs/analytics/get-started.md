@@ -18,6 +18,10 @@ In this tutorial, you turn on Analytics, create its tables, open a page in the b
 ::tutorial-step{title="Install and enable Analytics"}
 ## Install and enable Analytics
 
+:::copy-prompt
+Install ViteHub Analytics and its Database dependencies in this app and set `analytics: true` without changing existing ViteHub plugins or options. Follow https://vitehub.dev/docs/analytics/get-started#install-and-enable-analytics
+:::
+
 Install Analytics with the Database packages that store its tables and run migrations:
 
 ```bash pm [commands/install]
@@ -166,5 +170,9 @@ Track custom browser events, see what the browser route refuses, and wire other 
 
 :::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/analytics/hosts"}
 Check country headers, waitUntil, driver capabilities, and hosted driver setup.
+:::
+
+:::card{title="Console, Agents and dashboards" icon="i-lucide-chart-line" to="/docs/analytics/console"}
+Read reports in the Console, build a Console app dashboard, and query events from Agents, CLI, or MCP.
 :::
 ::

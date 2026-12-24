@@ -1,13 +1,7 @@
-import type { Result } from "@vite-hub/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { createAuthConsole, describeAuthConsoleFields } from "../src/console-runtime.ts";
 import { fixture } from "./fixtures/console.ts";
-
-async function data<T>(operation: Promise<Result<T>>): Promise<T> {
-  const [error, value] = await operation;
-  if (error) throw error;
-  return value;
-}
+import { unwrap as data } from "./support/http.ts";
 
 describe("Auth Console with real Better Auth plugins", () => {
   it("binds bearer Auth changes to their user's live session and keeps impersonation session-only", async () => {

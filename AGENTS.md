@@ -77,6 +77,7 @@ Read the nearest package README. Trace a contract change from configuration thro
 - Use a conventional title. Keep the body to a few plain paragraphs that say what a user saw and what changes. See [Write the body](CONTRIBUTING.md#write-the-body).
 - Push each fix to the branch of the open pull request for that change. Open a new pull request only for a new concern.
 - The Babysitter (`vite-hub[bot]`) merges a pull request once a maintainer approves it. Do not merge, force push, or deploy yourself without explicit authorization.
+- A draft is not a hold. The Babysitter marks a reviewed draft from a trusted author ready for review, and then it can merge. To hold a pull request, add the `babysitter:skip` label and remove it when the hold ends.
 
 ## Review guidelines
 
