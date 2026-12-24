@@ -55,7 +55,7 @@ export function checksSummary(pull: PullRequestViewThread | undefined, checks: r
   const list = checks ?? [];
   const failed = list.filter(check => check.state === "failure").length;
   const fromList: PullRequestViewChecksSummary | undefined = list.length
-    ? { state: failed ? "failure" : list.some(check => check.state === "pending") ? "pending" : "success", total: list.length, failed }
+    ? { state: failed ? "failure" : list.some(check => check.state === "pending") ? "pending" : list.some(check => check.state === "unknown") ? "unknown" : "success", total: list.length, failed }
     : undefined;
   const summary = pull?.checks ?? fromList;
   if (!summary) return undefined;

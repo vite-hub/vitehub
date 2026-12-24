@@ -79,6 +79,7 @@
   const checksId = `${titleId}-checks`;
 
   let local = $state(untrack(() => defaultSummary));
+  const owned = untrack(() => summary === undefined);
   const text = $derived(summary ?? local);
   const body = $derived(text.trim());
   const needsText = $derived(!body && !pending);
@@ -91,7 +92,7 @@
 
   function send(event: PullRequestViewReviewEvent) {
     onSubmit?.({ event, body });
-    if (summary === undefined || summary === local) {
+    if (owned) {
       local = "";
       summary = "";
     }

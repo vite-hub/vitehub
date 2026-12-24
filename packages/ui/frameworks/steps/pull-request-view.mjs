@@ -173,6 +173,7 @@ export default named([
       assert.equal(await label("closed"), "Checks failed")
       assert.equal(await label("both"), "Checks are running")
       assert.equal(await label("unknown"), "Checks have no state yet")
+      assert.equal(await label("unknown-list"), "Checks have no state yet")
       assert.equal(await page.getAttribute(`[data-slot="example-merged"] [data-slot="pull-request-view-checks"]`, "data-checks"), "success")
     },
   },
@@ -184,6 +185,15 @@ export default named([
       await page.fill(field("bound"), "Hello")
       await page.waitForFunction(selector => document.querySelector(selector).textContent === "Hello", value)
       assert.equal(await page.inputValue(field("bound")), "Hello")
+    },
+  },
+  {
+    name: "a binding that starts with text keeps it after Approve",
+    run: async (page) => {
+      await page.fill(field("owned"), "Mine")
+      await page.click(actions("owned") + ":nth-child(3)")
+      await page.waitForTimeout(300)
+      assert.equal(await page.inputValue(field("owned")), "Mine")
     },
   },
   {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { PullRequestView } from "../../../registry/pull-request-view/index.ts";
-import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown } from "./data.ts";
+import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown, unknownChecks } from "./data.ts";
 
 const log = ref<string[]>([]);
 const bound = ref<string>();
+const owned = ref("");
 const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.stringify(payload)}`);
 </script>
 
@@ -22,6 +23,7 @@ const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.
     <div data-slot="example-merged"><PullRequestView :pull="merged" /></div>
     <div data-slot="example-closed"><PullRequestView :pull="closed" merge-state="conflicts" /></div>
     <div data-slot="example-both"><PullRequestView :pull="both" :checks="checks.slice(4, 6)" :max-checks="2" merge-state="behind" /></div>
+    <div data-slot="example-unknown-list"><PullRequestView :pull="draft" :checks="unknownChecks" /></div>
     <div data-slot="example-unknown"><PullRequestView :pull="unknown" /></div>
     <div data-slot="example-empty"><PullRequestView><p data-slot="example-default">Nothing selected</p></PullRequestView></div>
     <div data-slot="example-loading"><PullRequestView :pull="full" loading can-review /></div>
@@ -48,6 +50,7 @@ const note = (name: string, payload: unknown) => log.value.push(`${name} ${JSON.
       <PullRequestView :pull="draft" can-review v-model:summary="bound" />
       <output data-slot="example-bound-value">{{ bound ?? "unset" }}</output>
     </div>
+    <div data-slot="example-owned"><PullRequestView :pull="draft" can-review v-model:summary="owned" /></div>
     <output data-slot="example-log">{{ log.join(" | ") }}</output>
   </div>
 </template>

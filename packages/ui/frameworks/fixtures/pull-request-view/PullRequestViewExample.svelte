@@ -1,9 +1,10 @@
 <script lang="ts">
   import { PullRequestView } from "../../.generated/svelte/components/vitehub/pull-request-view/index.ts";
-  import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown } from "./data.ts";
+  import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown, unknownChecks } from "./data.ts";
 
   let log = $state<string[]>([]);
   let bound = $state<string>();
+  let owned = $state("");
   const note = (name: string) => (payload: unknown) => log.push(`${name} ${JSON.stringify(payload)}`);
 </script>
 
@@ -21,6 +22,7 @@
   <div data-slot="example-merged"><PullRequestView pull={merged} /></div>
   <div data-slot="example-closed"><PullRequestView pull={closed} mergeState="conflicts" /></div>
   <div data-slot="example-both"><PullRequestView pull={both} checks={checks.slice(4, 6)} maxChecks={2} mergeState="behind" /></div>
+  <div data-slot="example-unknown-list"><PullRequestView pull={draft} checks={unknownChecks} /></div>
   <div data-slot="example-unknown"><PullRequestView pull={unknown} /></div>
   <div data-slot="example-empty"><PullRequestView><p data-slot="example-default">Nothing selected</p></PullRequestView></div>
   <div data-slot="example-loading"><PullRequestView pull={full} loading canReview /></div>
@@ -47,5 +49,6 @@
     <PullRequestView pull={draft} canReview bind:summary={bound} />
     <output data-slot="example-bound-value">{bound ?? "unset"}</output>
   </div>
+  <div data-slot="example-owned"><PullRequestView pull={draft} canReview bind:summary={owned} /></div>
   <output data-slot="example-log">{log.join(" | ")}</output>
 </div>

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { PullRequestView } from "../../.generated/react/components/vitehub/pull-request-view/index.ts";
-import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown } from "./data.ts";
+import { both, checks, closed, draft, full, hostile, hostileChecks, hostileMerge, merged, unknown, unknownChecks } from "./data.ts";
 
 export function PullRequestViewExample() {
   const [log, setLog] = useState<string[]>([]);
   const [bound, setBound] = useState<string>();
+  const [owned, setOwned] = useState("");
   const note = (name: string) => (payload: unknown) => setLog((list) => [...list, `${name} ${JSON.stringify(payload)}`]);
   return (
     <div data-slot="example-pull-request-view" style={{ maxWidth: "44rem" }}>
@@ -30,6 +31,7 @@ export function PullRequestViewExample() {
       <div data-slot="example-merged"><PullRequestView pull={merged} /></div>
       <div data-slot="example-closed"><PullRequestView pull={closed} mergeState="conflicts" /></div>
       <div data-slot="example-both"><PullRequestView pull={both} checks={checks.slice(4, 6)} maxChecks={2} mergeState="behind" /></div>
+      <div data-slot="example-unknown-list"><PullRequestView pull={draft} checks={unknownChecks} /></div>
       <div data-slot="example-unknown"><PullRequestView pull={unknown} /></div>
       <div data-slot="example-empty"><PullRequestView><p data-slot="example-default">Nothing selected</p></PullRequestView></div>
       <div data-slot="example-loading"><PullRequestView pull={full} loading canReview /></div>
@@ -56,6 +58,7 @@ export function PullRequestViewExample() {
         <PullRequestView pull={draft} canReview summary={bound} onSummaryChange={setBound} />
         <output data-slot="example-bound-value">{bound ?? "unset"}</output>
       </div>
+      <div data-slot="example-owned"><PullRequestView pull={draft} canReview summary={owned} onSummaryChange={setOwned} /></div>
       <output data-slot="example-log">{log.join(" | ")}</output>
     </div>
   );
