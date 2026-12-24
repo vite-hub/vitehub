@@ -1,6 +1,6 @@
 ---
 title: Compress hosts
-description: See which side compresses on Node, Cloudflare, Vercel, Netlify, and Deno in each mode, and how static files and dev behave.
+description: See which side compresses on Node, Cloudflare, Vercel, Netlify, Deno, and AWS Lambda in each mode, and how static files and dev behave.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
@@ -8,7 +8,7 @@ icon: i-lucide-cloud-cog
 
 ## Compare the modes
 
-This table shows who compresses, for each host and `mode`, in a built app. "Server" means the code that ViteHub adds to your Nitro output. "Host" means the platform edge. "None" means that nobody compresses.
+This table shows who compresses, for each host and `mode`, in a built app. "Server" means the code that ViteHub adds to your Nitro output. "Host" means the platform edge. "None" means that nobody compresses. "Unsupported" means the build rejects the mode.
 
 | Host | `auto` | `always` | `off` |
 | --- | --- | --- | --- |
@@ -17,8 +17,9 @@ This table shows who compresses, for each host and `mode`, in a built app. "Serv
 | `vercel` | Host | Server: brotli, gzip | None |
 | `netlify` | Host | Server: brotli, gzip | None |
 | `deno` | Host | Server: gzip | None |
+| `aws-lambda` | None | Unsupported | None |
 
-In `always` mode, ViteHub drops codings that the host cannot run from `encodings`. If no coding is left, the build fails with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported) (for example, `encodings: ["zstd"]` outside Node).
+In `always` mode, ViteHub drops codings that the host cannot run from `encodings`. If no coding is left, the build fails with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported) (for example, `encodings: ["zstd"]` outside Node, or any `encodings` on AWS Lambda).
 
 In every mode, on every host, and in dev, ViteHub adds the weak ETag and 304 wrapper while `etag` is `true`. ViteHub adds no code when `compress` is `false` or omitted, or when `etag` is `false` and ViteHub does not compress (`off`, `auto` outside Node, or `auto` in dev).
 
@@ -31,6 +32,7 @@ In every mode, on every host, and in dev, ViteHub adds the weak ETag and 304 wra
 | `vercel` | None | Server: brotli, gzip | None |
 | `netlify` | None | Server: brotli, gzip | None |
 | `deno` | None | Server: gzip | None |
+| `aws-lambda` | None | Unsupported | None |
 
 In dev, `auto` does not compress on any host, because the host edge does not exist. The ETag and 304 wrapper still runs when `etag` is `true`. Static precompression is off in dev.
 
@@ -47,6 +49,14 @@ On Node, `auto` compresses in your server with `node:zlib`, which flushes live s
 Static precompression is off by default. Nitro can omit `Vary: Accept-Encoding` on the uncompressed variant and `ETag` on a 304 for an encoded variant. Check your cache behavior before you turn this on.
 
 With `static: true`, ViteHub sets `nitro.compressPublicAssets` to `{ gzip: true, brotli: true, zstd: true }`. Nitro writes `.gz`, `.br`, and `.zst` files next to each static file at build time, and serves them without compressing again.
+
+## Deploy to AWS Lambda
+
+Nitro's AWS Lambda adapter (`srvx`) returns text responses as UTF-8 strings instead of base64, which corrupts compressed text responses.
+
+Because of this, `auto` and `off` return uncompressed responses while keeping weak ETag and 304 validation when `etag` is `true`. `mode: "always"` fails the build with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported) in both dev and production.
+
+Static precompression is not enabled on AWS Lambda. `static: true` does not set `nitro.compressPublicAssets`.
 
 ## Deploy to Cloudflare
 
