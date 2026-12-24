@@ -2,23 +2,13 @@
 
 import "../../core/vitehub.css";
 import "../avatar-stack.css";
-import { rollNumber } from "@vite-hub/ui/motion";
-import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, HTMLAttributes } from "react";
 import type { ReactProps } from "../../core/react/props.ts";
+import { RollNumber } from "../../motion/react/index.ts";
 import { initials } from "../initials.ts";
 import type { AvatarStackProps as AvatarStackContract } from "../types.ts";
 
 export type AvatarStackProps = ReactProps<AvatarStackContract> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
-
-function Count({ value }: { value: number }) {
-  const element = useRef<HTMLSpanElement>(null);
-  const [seed] = useState(value);
-  useEffect(() => {
-    if (element.current) rollNumber(element.current, value);
-  }, [value]);
-  return <span ref={element} data-slot="roll-number" style={{ fontVariantNumeric: "tabular-nums" }}>{seed}</span>;
-}
 
 function colorOf(color: string): CSSProperties & { "--vh-avatar-color": string } {
   return { "--vh-avatar-color": color };
@@ -37,7 +27,7 @@ export function AvatarStack({ people, max = 3, size = "md", variant = "solid", .
           {person.image ? <img data-slot="avatar-stack-image" alt="" src={person.image} /> : <span data-slot="avatar-stack-fallback">{initials(person.name)}</span>}
         </span>
       ))}
-      {hidden.length ? <span data-slot="avatar-stack-count" aria-hidden="true" title={hidden.map((person) => person.name).join(", ")}>+<Count value={hidden.length} /></span> : null}
+      {hidden.length ? <span data-slot="avatar-stack-count" aria-hidden="true" title={hidden.map((person) => person.name).join(", ")}>+<RollNumber value={hidden.length} /></span> : null}
     </div>
   );
 }

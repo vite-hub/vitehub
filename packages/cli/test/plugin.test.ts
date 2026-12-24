@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { describe, expect, it } from "vitest"
 
 import { definePlugin, pluginArchive, servePlugin } from "../../vite-hub/src/agent-plugins.ts"
@@ -82,6 +83,24 @@ describe("vitehub plugin emit", () => {
 })
 
 describe("vitehub plugin validate", () => {
+  it("normalizes relative hook commands before looking up executables", async () => {
+    const cwd = await createProject()
+    const files = {
+      "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }),
+      "hooks.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", hooks: { Stop: [{ command: "./bin/./stop" }] } }),
+      "bin/stop": "#!/bin/sh",
+    }
+    await writePackage(cwd, files)
+    const archive = await tarGzip(Object.entries(files).map(([path, text]) => tarEntry(path, new TextEncoder().encode(text))!))
+    await writeFile(join(cwd, "tools.tar.gz"), archive)
+    for (const source of [".", "tools.tar.gz"]) {
+      const run = await runSetup<PluginValidation>(["plugin", "validate", source, "--json"], cwd)
+      expect(run.json.executables).toEqual(["bin/stop"])
+      expect(run.exitCode).toBe(1)
+      expect(run.json.reports).toContainEqual(expect.objectContaining({ code: "hooks.command-not-executable" }))
+    }
+  })
+
   it("reads a .tar.gz", async () => {
     const cwd = await createProject()
     await writeFile(join(cwd, "release-tools.tar.gz"), await pluginArchive(plugin, { origin: "https://app.example.com" }))

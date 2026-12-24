@@ -18,6 +18,7 @@
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
+import type { ModelMessage } from "ai"
 import type { AgentToolExecutionContext } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -25,7 +26,7 @@ import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/i
 export interface PluginHooks {
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
   run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal) => Promise<PluginHookEventRun<TEvent> | undefined>
-  report: (plugin: string, report: PluginReport) => void
+  report: (plugin: string, report: PluginReport) => Promise<void>
   close: () => Promise<void>
 }
 
@@ -41,6 +42,8 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
+  acceptedSteering: (texts: string[]) => void
+  fallbackPrompt: () => string
   submit: (prompt: string) => Promise<void>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
@@ -59,6 +62,16 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
+export function submittedPrompt(input: { prompt?: string, messages?: ModelMessage[] }) {
+  if (!input.messages) return input.prompt ?? ""
+  const lastAssistant = input.messages.findLastIndex(message => message.role === "assistant")
+  return input.messages.slice(lastAssistant + 1).flatMap(message => {
+    if (message.role !== "user") return []
+    if (typeof message.content === "string") return [message.content]
+    return [message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")]
+  }).join("\n\n")
+}
+
 export interface PluginHookTurnOptions {
   /** Absolute working directory of the Agent. */
   cwd: string
@@ -75,6 +88,11 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
+  const fallback: string[] = []
+  function addContext(texts: string[]) {
+    fallback.push(...texts)
+    options.addContext(texts)
+  }
   let continuations = 0
   const review = async (prompt: string): Promise<PluginPromptReview> => {
     const result = (await run("UserPromptSubmit", { prompt }))?.result
@@ -82,11 +100,14 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     return { context: result?.additionalContext ?? [] }
   }
   return {
+    acceptedSteering(texts) { fallback.push(...texts) },
+    fallbackPrompt: () => fallback.join("\n\n"),
     async submit(prompt) {
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      options.addContext([...started, ...reviewed.context])
+      fallback.push(prompt)
+      addContext([...started, ...reviewed.context])
     },
     review,
     async beforeTool(call) {
@@ -109,7 +130,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         tool_result: "output" in call ? call.output ?? null : { error: call.error instanceof Error ? call.error.message : String(call.error) },
         tool_use_id: call.id,
       }))?.result
-      options.addContext(result ?? [])
+      addContext(result ?? [])
     },
     async stop() {
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
@@ -119,12 +140,12 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       }
       if (continuations === maxContinuations) {
         for (const handler of stopped.handlers) {
-          if (handler.outcome.kind === "output") hooks.report(handler.plugin, { code: "hooks.continuation-limit", message: `The Stop hook asked for more than ${maxContinuations} continuations in a row. The Agent stopped.`, path: ["hooks", "Stop"] })
+          if (handler.outcome.kind === "output") await hooks.report(handler.plugin, { code: "hooks.continuation-limit", message: `The Stop hook asked for more than ${maxContinuations} continuations in a row. The Agent stopped.`, path: ["hooks", "Stop"] })
         }
         return
       }
       continuations++
-      options.addContext(stopped.result.reasons)
+      addContext(stopped.result.reasons)
       return stopped.result.reasons
     },
   }

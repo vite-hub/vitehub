@@ -111,6 +111,7 @@ describe("public package export contracts", () => {
       "node-import",
       "provider-specific",
       "static-asset",
+      "svelte-source",
     ]))
   })
 
@@ -148,6 +149,7 @@ describe("public package export contracts", () => {
       ["vite-hub/markdown-template", "@vite-hub/markdown-template"],
       ["vite-hub/mcp/eval", "@ai-sdk/mcp"],
       ["vite-hub/nuxt", "vite"],
+      ["vite-hub/web-push", "@vite-hub/web-push"],
       ["vite-hub/queue", "@vite-hub/queue"],
       ["vite-hub/rate-limit/drivers/kv", "@vite-hub/rate-limit"],
       ["vite-hub/sandbox/task", "@vite-hub/sandbox"],
@@ -245,6 +247,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/browser/vite", "vite"],
       ["@vite-hub/compress/vite", "vite"],
       ["@vite-hub/kv/vite", "vite"],
+      ["@vite-hub/web-push/vite", "vite"],
       ["@vite-hub/queue/vite", "vite"],
       ["@vite-hub/realtime/vite", "vite"],
       ["@vite-hub/sandbox/task/vite", "vite"],

@@ -4,7 +4,7 @@ import * as v from "valibot"
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { Result } from "@vite-hub/runtime"
 import type { FlagSummary } from "./runtime.ts"
-import type { FlagExplanation, FlagRule } from "./types.ts"
+import type { FlagExplanation, FlagRule, FlagUser } from "./types.ts"
 
 const runtime = () => import("./runtime.ts")
 
@@ -30,9 +30,12 @@ function formatList(rows: FlagSummary[]): string {
   ])}\n`
 }
 
-function formatExplain(row: FlagExplanation): string {
+type ExplainRow = FlagExplanation & { user: FlagUser | null }
+
+function formatExplain(row: ExplainRow): string {
   const why = { everyone: "the stored rule for everyone", choice: "the user's own choice", users: "the stored rule, which names the user", roles: "the stored rule, which names a role of the user", percent: "the stored rule, which includes the user in its percent", default: "the default in code" }[row.source]
-  return `${row.flag} is ${JSON.stringify(row.value)} from ${why}.\nRule: ${text(row.rule)}\nChoice: ${text(row.choice)}\n`
+  const role = row.user && !row.user.role ? "Role: not given, so a rule or default that reads a role sees none. Pass --role to check it.\n" : ""
+  return `${row.flag} is ${JSON.stringify(row.value)} from ${why}.\nRule: ${text(row.rule)}\nChoice: ${text(row.choice)}\n${role}`
 }
 
 const list = defineFlagsOperation<Record<string, never>, FlagSummary[]>({
@@ -73,7 +76,7 @@ const clear = defineFlagsOperation<{ flag: string }, { flag: string, cleared: bo
   report: row => row.cleared ? `Cleared the rule of ${row.flag}.` : `${row.flag} has no stored rule.`,
 })
 
-const explain = defineFlagsOperation<{ flag: string, user?: string, role?: string }, FlagExplanation>({
+const explain = defineFlagsOperation<{ flag: string, user?: string, role?: string }, ExplainRow>({
   cli: { format: formatExplain, positional: ["flag", "user"] },
   description: "Show the value of a flag for one user and where it comes from. Without a user, it shows the value for a visitor who is not signed in.",
   input: v.object({
@@ -84,7 +87,10 @@ const explain = defineFlagsOperation<{ flag: string, user?: string, role?: strin
   kind: "read",
   mcp: { catalog: true },
   name: "flags.explain",
-  run: async input => await unwrap((await runtime()).explainFlag(input.flag, input.user ? { id: input.user, role: input.role ?? null } : null)),
+  run: async (input) => {
+    const user = input.user ? { id: input.user, role: input.role ?? null } : null
+    return { ...await unwrap((await runtime()).explainFlag(input.flag, user)), user }
+  },
 })
 
 /** The `flags.*` operations: list, set, clear, and explain. The Console, `vitehub flags`, and MCP run them. */

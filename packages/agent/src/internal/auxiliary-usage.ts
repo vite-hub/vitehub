@@ -30,6 +30,15 @@ export function invocationUsageWithAuxiliaryCalls(context: AgentInvocationContex
   const auxiliary = auxiliaryUsage.get(context) ?? []
   if (!driver.length && !auxiliary.length) return primary
   const calls = [...(primary ? [primary] : driver.length ? [] : [{}]), ...driver, ...auxiliary]
+  const usage = completeUsageTotals(calls)
+  const models = new Set(calls.map(call => call.model))
+  const model = !primary && models.size === 1 ? calls[0]?.model : undefined
+  const aggregate = { calls, ...(model ? { model } : {}), usage, ...(primary?.cost ? { cost: primary.cost } : {}), ...(primary?.run ? { run: primary.run } : {}) }
+  auxiliaryUsageAggregates.add(aggregate)
+  return aggregate
+}
+
+export function completeUsageTotals(calls: AgentUsageRecord[]) {
   const usage: NonNullable<AgentUsageRecord["usage"]> = {}
   for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
     const values = calls.map(call => call.usage?.[key])
@@ -37,9 +46,5 @@ export function invocationUsageWithAuxiliaryCalls(context: AgentInvocationContex
       usage[key] = values.reduce((total, value) => total + value, 0)
     }
   }
-  const models = new Set(calls.map(call => call.model))
-  const model = !primary && models.size === 1 ? calls[0]?.model : undefined
-  const aggregate = { calls, ...(model ? { model } : {}), usage, ...(primary?.cost ? { cost: primary.cost } : {}), ...(primary?.run ? { run: primary.run } : {}) }
-  auxiliaryUsageAggregates.add(aggregate)
-  return aggregate
+  return usage
 }

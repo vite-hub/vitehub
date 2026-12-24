@@ -2,6 +2,147 @@
   "version": 1,
   "invocations": [
     {
+      "id": "ainv_chat_spans",
+      "traceId": "trace_chat_spans",
+      "agentName": "interface-engineer",
+      "title": "Trim the report table",
+      "status": "completed",
+      "origin": "console",
+      "createdAt": "2026-12-19T09:00:00.000Z",
+      "startedAt": "2026-12-19T09:00:00.000Z",
+      "updatedAt": "2026-12-19T09:00:14.000Z",
+      "completedAt": "2026-12-19T09:00:14.000Z",
+      "observations": [
+        {
+          "name": "agent.invocation.start",
+          "type": "run",
+          "sequence": 0,
+          "timestamp": "2026-12-19T09:00:00.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "agent.invocation.id": "ainv_chat_spans"
+          }
+        },
+        {
+          "name": "agent.model.call.start",
+          "type": "run",
+          "sequence": 1,
+          "timestamp": "2026-12-19T09:00:01.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "model.call.id": "g1:1",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "claude-sonnet-5-5"
+          }
+        },
+        {
+          "name": "agent.model.call.finish",
+          "type": "run",
+          "sequence": 2,
+          "timestamp": "2026-12-19T09:00:04.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "model.call.id": "g1:1",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "claude-sonnet-5-5",
+            "gen_ai.usage.input_tokens": 2140,
+            "gen_ai.usage.output_tokens": 260,
+            "gen_ai.usage.cache_read.input_tokens": 1800
+          }
+        },
+        {
+          "name": "agent.tool.start",
+          "type": "run",
+          "sequence": 3,
+          "timestamp": "2026-12-19T09:00:04.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "tool.id": "read-report",
+            "tool.name": "read_file",
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "read_file"
+          }
+        },
+        {
+          "name": "agent.tool.finish",
+          "type": "run",
+          "sequence": 4,
+          "timestamp": "2026-12-19T09:00:05.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "tool.id": "read-report",
+            "tool.name": "read_file",
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "read_file"
+          }
+        },
+        {
+          "name": "agent.model.call.start",
+          "type": "run",
+          "sequence": 5,
+          "timestamp": "2026-12-19T09:00:05.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "model.call.id": "g1:2",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "claude-sonnet-5-5"
+          }
+        },
+        {
+          "name": "agent.model.call.finish",
+          "type": "run",
+          "sequence": 6,
+          "timestamp": "2026-12-19T09:00:13.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "model.call.id": "g1:2",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "claude-sonnet-5-5",
+            "gen_ai.usage.input_tokens": 2890,
+            "gen_ai.usage.output_tokens": 940,
+            "gen_ai.usage.cache_read.input_tokens": 2400
+          }
+        },
+        {
+          "name": "agent.invocation.finish",
+          "type": "lifecycle",
+          "sequence": 7,
+          "timestamp": "2026-12-19T09:00:14.000Z",
+          "trace": {
+            "id": "trace_chat_spans"
+          },
+          "attributes": {
+            "agent.invocation.id": "ainv_chat_spans",
+            "usage.record": {
+              "model": "claude-sonnet-5-5",
+              "usage": {
+                "inputTokens": 5030,
+                "outputTokens": 1200,
+                "totalTokens": 6230,
+                "inputTokenDetails": {
+                  "cacheReadTokens": 4200
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "ainv_capabilities_mcp_title",
       "traceId": "trace_capabilities_mcp_title",
       "agentName": "product-reviewer",

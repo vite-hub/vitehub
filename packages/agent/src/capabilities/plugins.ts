@@ -132,16 +132,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         return await loadPlugin({ ...await pending, components, key })
       }))
       setLoadedPlugins(context.context, plugins)
-      const hooks = createPluginHooks(plugins)
-      if (hooks) setPluginHooks(context.context, hooks)
       await mcp.resolve(context)
 
-      const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
-      if (reports.length) {
-        const input = context.input.get()
-        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: [...getPluginReports(input), ...reports] } })
-      }
-      await context.inspection.set({
+      const refreshInspection = async () => await context.inspection.set({
         empty: plugins.length ? "" : "No plugins configured.",
         plugins: plugins.map(plugin => ({
           hookHandlers: plugin.hooks ? Object.values(plugin.hooks.hooks).flat().length : 0,
@@ -156,6 +149,18 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           version: plugin.manifest.version ?? "",
         })),
       })
+      const reports = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
+      const input = context.input.get()
+      const published = [...getPluginReports(input), ...reports]
+      const hooks = createPluginHooks(plugins, async (plugin, report) => {
+        published.push({ ...report, plugin })
+        await refreshInspection()
+      })
+      if (hooks) setPluginHooks(context.context, hooks)
+      if (hooks || reports.length) {
+        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: published } })
+      }
+      await refreshInspection()
     },
     async workspace(context) {
       const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))

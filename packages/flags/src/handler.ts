@@ -5,7 +5,7 @@
  */
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 
-import { readPublicFlags, setBrowserFlagChoice, type FlagsRequest } from "./runtime.ts"
+import { readBrowserFlags, readPublicFlags, setBrowserFlagChoice, type FlagsRequest } from "./runtime.ts"
 import { flagsRoute } from "./table-names.ts"
 
 const headers = { "cache-control": "private, no-store", "content-type": "application/json", "vary": "cookie" }
@@ -40,7 +40,10 @@ function flagName(request: Request): string | undefined {
 export async function handleFlagsRequest(request: Request, session: FlagsRequest = request): Promise<Response> {
   const name = flagName(request)
   if (name === undefined) return json({ message: "The flag name in the path is not valid percent-encoding." }, 400)
-  if (request.method === "GET" && !name) return json(await readPublicFlags(session))
+  if (request.method === "GET" && !name) {
+    const [error, data] = await readBrowserFlags(session)
+    return error ? json(error.toJSON(), error.status) : json(data)
+  }
   if (request.method !== "PUT" || !name) return json({ message: "Use GET for the flags or PUT <name> for a choice." }, 405)
   const origin = request.headers.get("origin")
   if ((origin && origin !== applicationRequestOrigin(request)) || request.headers.get("sec-fetch-site") === "cross-site") return json({ message: "A choice must come from the same origin." }, 403)

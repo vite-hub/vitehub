@@ -47,8 +47,11 @@ export function isModelEmulationRequested(context: BuiltInEnvContext = {}): bool
   return readHostEnv([modelEmulationEnv], hostContext(context)) === "emulate"
 }
 
+// SAFETY: Vite sets env.PROD. Node and Nitro can leave env undefined.
+const viteProduction = (import.meta as { env?: { PROD?: boolean } }).env?.PROD === true
+
 function isProduction(host: BuiltInEnvContext): boolean {
-  if (import.meta.dev === false) return true
+  if (import.meta.dev === false || viteProduction) return true
   return readHostEnv(["NODE_ENV"], host) === "production"
 }
 
@@ -138,8 +141,9 @@ export function withNamedToolChoice(options: LanguageModelV4CallOptions): Langua
  * the emulator calls that tool, unless a rule matches first.
  */
 export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext, url = emulatorUrl(context)): Promise<LanguageModelV4> {
-  const { languageModel } = await import("@vite-hub/gateways/ai-sdk")
-  const model = languageModel(emulate(url ? { url } : {}), modelId, { api })
+  const sdk = import.meta.dev === false || viteProduction ? undefined : await import("@vite-hub/gateways/ai-sdk")
+  if (!sdk) throw agentDiagnostics.AGENT_MODELS_EMULATE_IN_PRODUCTION()
+  const model = sdk.languageModel(emulate(url ? { url } : {}), modelId, { api })
   const emulated: LanguageModelV4 = {
     specificationVersion: model.specificationVersion,
     provider: model.provider,

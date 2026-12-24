@@ -7,10 +7,6 @@ const dynamicError = {
 export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
-    INTERNAL_TAR_INVALID: {
-      why: ({ field }: { field: string }) => `Invalid tar ${field}.`,
-      fix: "Recreate the archive with tar and check that the download completed before reading it.",
-    },
     INTERNAL_R0012: { ...dynamicError, fix: "Check the URL, the headers, and the credentials of the HTTP request. `error.status` holds the status that the server sent." },
     INTERNAL_R0013: { ...dynamicError, fix: "Check that the provider token can manage the resource in the path that the message names. `error.kind` and `error.codes` hold the provider failure." },
     INTERNAL_R0014: {
@@ -145,6 +141,10 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     INTERNAL_SQLITE_INTEGER_UNSAFE: {
       why: "Received integer which cannot be safely represented as a JavaScript number",
       fix: "Create the client with `intMode: \"bigint\"` or `intMode: \"string\"`, or read the column with `CAST(column AS TEXT)` in the query.",
+    },
+    INTERNAL_TAR_INVALID: {
+      why: ({ field }: { field: string }) => `Invalid tar ${field}.`,
+      fix: "Recreate the archive with tar and check that the download completed before reading it.",
     },
     INTERNAL_VALIBOT_JSON_SCHEMA_TARGET_UNSUPPORTED: {
       why: ({ target }: { target: string }) => `[vitehub] Valibot cannot convert a schema to the ${target} JSON Schema target.`,

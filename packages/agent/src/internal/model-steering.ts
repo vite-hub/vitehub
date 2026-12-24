@@ -21,6 +21,7 @@ export interface ModelSteering {
 }
 
 export interface ModelSteeringOptions {
+  acceptedSteering?: (texts: string[]) => void
   /** Takes steering text, as plugin `UserPromptSubmit` hooks do: denies it, or gives context to send after it. */
   review?: (text: string) => Promise<{ denied: string } | { context: string[] }>
 }
@@ -60,7 +61,7 @@ export function agentSteeringInput(input: AgentRunInput): { text: string } | { i
  * to the model as a user message, and the caller learns it was accepted only then. Without an Invocation ID,
  * only `inject` adds messages.
  */
-export function openModelSteering(invocationId: string | undefined, { review }: ModelSteeringOptions = {}): ModelSteering {
+export function openModelSteering(invocationId: string | undefined, { acceptedSteering, review }: ModelSteeringOptions = {}): ModelSteering {
   const pending: PendingSteering[] = []
   const injected: Array<{ index: number, message: UserModelMessage }> = []
   let closed = false
@@ -75,7 +76,14 @@ export function openModelSteering(invocationId: string | undefined, { review }: 
       if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
       if (closed) return "unavailable"
       return await new Promise<AgentInvocationControlOutcome>((settle) => {
-        pending.push({ messages: [text, ...reviewed.context].map(content => ({ content, role: "user" })), settle })
+        const texts = [text, ...reviewed.context]
+        pending.push({
+          messages: texts.map(content => ({ content, role: "user" })),
+          settle(outcome) {
+            if (outcome === "accepted") acceptedSteering?.(texts)
+            settle(outcome)
+          },
+        })
       })
     },
     get support() { return { steer: !closed } },
