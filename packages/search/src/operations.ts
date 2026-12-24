@@ -52,6 +52,7 @@ const list = defineSearchOperation<Record<string, never>, SearchIndexSummary[]>(
 const count = v.pipe(v.number(), v.integer(), v.minValue(0))
 
 const rebuildCursor = v.object({
+  index: v.pipe(v.string(), v.minLength(1)),
   upTo: count,
   mark: v.pipe(v.number(), v.integer(), v.minValue(1)),
   after: v.optional(v.string()),
