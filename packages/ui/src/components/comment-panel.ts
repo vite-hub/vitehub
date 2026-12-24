@@ -3,6 +3,7 @@ import { type Component, computed, defineComponent, h, nextTick, type PropType, 
 import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
@@ -17,8 +18,7 @@ import { ViteHubButton } from "../ui-sdk/components.ts";
 
 export type CommentPanelVariant = "docked" | "floating";
 
-/** Turns files into attachment keys, such as Blob keys, before a comment or a reply is sent. */
-export type CommentUpload = (files: File[]) => Promise<string[]>;
+export type { CommentUpload };
 
 /** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
 export interface CommentGroupSlotScope {
@@ -181,11 +181,14 @@ export const CommentPanel = defineComponent({
 
     const subjectKey = () => `${state.subject.value.kind}\u0000${state.subject.value.id}`;
     let sending = 0;
-    watch(subjectKey, () => {
-      sending++;
+    const clearDraft = () => {
       body.value = "";
       mentions.value = [];
       files.value = [];
+    };
+    watch(subjectKey, () => {
+      sending++;
+      clearDraft();
       failure.value = undefined;
       busy.value = false;
     });
@@ -197,9 +200,7 @@ export const CommentPanel = defineComponent({
       const submitted = { body: body.value, files: files.value, mentions: mentions.value };
       const queuedFiles = queued(submit.files);
       if (queuedFiles) {
-        body.value = "";
-        mentions.value = [];
-        files.value = [];
+        clearDraft();
         try {
           await state.create({ files: queuedFiles, body: submit.body, mentions: submit.mentions });
         } catch (cause) {
@@ -218,11 +219,7 @@ export const CommentPanel = defineComponent({
         const attached = await prepare(submit.files);
         if (run !== sending) return;
         await state.create({ ...attached, body: submit.body, mentions: submit.mentions });
-        if (run === sending && body.value === submitted.body && files.value === submitted.files && mentions.value === submitted.mentions) {
-          body.value = "";
-          mentions.value = [];
-          files.value = [];
-        }
+        if (run === sending && body.value === submitted.body && files.value === submitted.files && mentions.value === submitted.mentions) clearDraft();
       } catch (cause) {
         if (run === sending) failure.value = reason(cause);
       } finally {

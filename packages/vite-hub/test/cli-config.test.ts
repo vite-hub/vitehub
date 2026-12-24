@@ -503,7 +503,7 @@ describe("shipped ViteHub CLI production discovery", () => {
 
     if (!throwingConfig) {
       const result = await execFileAsync(process.execPath, [bin, "content", "check", "--json"], { cwd: root }).catch((error: { code: number, stderr: string }) => error);
-      expect(result).toMatchObject({ code: 1, stderr: expect.stringContaining("Unknown ViteHub CLI namespace: content") });
+      expect(result).toMatchObject({ code: 1, stderr: expect.stringContaining("Unknown ViteHub CLI command: content") });
       await writeFile(join(root, "content/guide.md"), "[Broken link](/guide/missing)\n");
       const failed = await execFileAsync(process.execPath, [bin, "content", "check", "--dir", "content", "--json"], { cwd: root }).catch((error: { code: number, stdout: string }) => error);
       expect(failed).toMatchObject({ code: 1 });

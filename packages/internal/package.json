@@ -138,6 +138,11 @@
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",
@@ -353,10 +358,20 @@
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
     },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
+    },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",
       "import": "./dist/runtime/random.js",
       "default": "./dist/runtime/random.js"
+    },
+    "./runtime/bounded-body": {
+      "types": "./dist/runtime/bounded-body.d.ts",
+      "import": "./dist/runtime/bounded-body.js",
+      "default": "./dist/runtime/bounded-body.js"
     },
     "./runtime/cache-bypass": {
       "types": "./dist/runtime/cache-bypass.d.ts",
@@ -407,6 +422,11 @@
       "types": "./dist/runtime/client-rate-limit.d.ts",
       "import": "./dist/runtime/client-rate-limit.js",
       "default": "./dist/runtime/client-rate-limit.js"
+    },
+    "./runtime/primitive-analytics": {
+      "types": "./dist/runtime/primitive-analytics.d.ts",
+      "import": "./dist/runtime/primitive-analytics.js",
+      "default": "./dist/runtime/primitive-analytics.js"
     },
     "./runtime/request-log": {
       "types": "./dist/runtime/request-log.d.ts",
@@ -532,6 +552,11 @@
       "types": "./dist/build/scan-module.d.ts",
       "import": "./dist/build/scan-module.js",
       "default": "./dist/build/scan-module.js"
+    },
+    "./build/suffix-definitions": {
+      "types": "./dist/build/suffix-definitions.d.ts",
+      "import": "./dist/build/suffix-definitions.js",
+      "default": "./dist/build/suffix-definitions.js"
     },
     "./build/provider-output-sources": {
       "types": "./dist/build/provider-output-sources.d.ts",

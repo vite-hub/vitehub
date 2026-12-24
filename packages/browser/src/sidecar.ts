@@ -13,6 +13,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { createServer } from "node:http"
 import { connect } from "node:net"
 
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { localBrowserWithEgress } from "./drivers/local.ts"
@@ -51,7 +52,7 @@ function authorizes(token: string | undefined): (request: IncomingMessage) => bo
 }
 
 function isLoopback(host: string): boolean {
-  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)
+  return host === "::1" || isLoopbackHostname(host)
 }
 
 function refuseUpgrade(socket: Duplex, status: string): void {

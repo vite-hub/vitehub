@@ -1200,6 +1200,19 @@ describe("workflow runtime", () => {
     expect(openWorkflowMock.connect).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ runMigrations, schema: "jobs" }))
   })
 
+  it("migrates on a session and runs without prepared statements behind Supabase's transaction pooler", async () => {
+    const host = "aws-1-eu-west-1.pooler.supabase.com"
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: `postgres://app:pass@${host}:6543/postgres` }, driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect.mock.calls).toEqual([
+      [`postgres://app:pass@${host}:5432/postgres`, { namespaceId: "production", schema: "openworkflow" }],
+      [`postgres://app:pass@${host}:6543/postgres?prepare=false`, { namespaceId: "production", runMigrations: false, schema: "openworkflow" }],
+    ])
+
+    openWorkflowMock.connect.mockClear()
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { runMigrations: false, schema: "jobs", url: `postgres://app:pass@${host}:6543/postgres` }, driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenCalledOnce()
+  })
+
   it("reports the OPENWORKFLOW_POSTGRES_URL backend used by the runtime and permits three instances", async () => {
     vi.stubEnv("OPENWORKFLOW_POSTGRES_URL", " postgres://localhost/shared-workflows ")
     const config = { driver: "openworkflow" as const }

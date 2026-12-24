@@ -28,6 +28,14 @@ Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `h
 
 Add the AI SDK model provider you pass to `model`.
 
+When Vite bundles Gateways, it keeps all three AI SDK providers by default so an Agent can choose one at runtime. If you know which providers you need, list them in `vitehub({ agent: { models: { providers: ["openai"] } } })`.
+
+- `openai` handles Responses and Chat Completions through the `openai()` preset.
+- `anthropic` handles Messages.
+- `openai-compatible` handles Chat Completions through other gateways.
+
+Use `[]` to omit all three from Gateways. If an Agent requests an excluded provider, the error tells you which name to add before you rebuild. The list does not affect `vite dev`, direct SDK imports, or the ChatGPT model through Connections.
+
 Provider Drivers use [ai-harnesses](https://github.com/onmax/ai-harnesses) for sessions, turns and events. The Agent package bundles this library and the ACP SDK. ViteHub stores the native session cursor in SQLite and reads existing provider sessions on upgrade. If you set Codex launch arguments in `driver.env`, use `VITEHUB_CODEX_LAUNCH_ARGS`.
 
 Install only the provider packages an Agent uses:

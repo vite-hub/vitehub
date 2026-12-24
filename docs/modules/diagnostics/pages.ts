@@ -2,6 +2,7 @@ import type { DiagnosticCode } from "./catalog.ts"
 
 export const diagnosticSections: Record<string, string> = {
   "agent": "agents",
+  "analytics": "analytics",
   "auth": "auth",
   "blob": "blob",
   "browser": "browser",
@@ -22,6 +23,7 @@ export const diagnosticSections: Record<string, string> = {
   "docs": "docs-site",
   "email": "email",
   "env": "env",
+  "flags": "flags",
   "forms": "forms",
   "forge": "forge",
   "gateways": "gateways",
@@ -31,6 +33,7 @@ export const diagnosticSections: Record<string, string> = {
   "markdown-template": "markdown-template",
   "mcp": "mcp",
   "presets": "presets",
+  "web-push": "web-push",
   "queue": "queue",
   "rate-limit": "rate-limit",
   "realtime": "realtime",

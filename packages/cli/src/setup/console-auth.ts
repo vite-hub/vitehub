@@ -4,6 +4,7 @@ import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -80,7 +81,7 @@ export function consoleOrigin(value: string): string {
   catch {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be a URL, such as ${defaultConsoleUrl}. Got ${JSON.stringify(value)}.` })
   }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  const local = isLoopbackHostname(url.hostname)
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be an https:// URL. Plain http:// is only for a Console on localhost. Got ${url.origin}.` })
   }
@@ -230,7 +231,8 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
 const loginUsage = "vitehub login [--console <url>] [--no-open] [--json]"
 
 export const loginCommand: ViteHubCliCommand = {
-  description: `Sign in to a ViteHub Console with the device flow, and save an API key for this machine. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  description: `Sign in to a ViteHub Console and save an API key for this machine. It uses the device flow. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  group: "console",
   name: "login",
   usage: loginUsage,
   run: async (args, context) => {
@@ -264,7 +266,8 @@ export const loginCommand: ViteHubCliCommand = {
 const logoutUsage = "vitehub logout [--console <url>] [--json]"
 
 export const logoutCommand: ViteHubCliCommand = {
-  description: "Revoke the API key of `vitehub login` on the Console and remove it from this machine.",
+  description: "Revoke the API key of `vitehub login` and remove it from this machine. The Console stops accepting the key.",
+  group: "console",
   name: "logout",
   usage: logoutUsage,
   run: async (args, context) => {
