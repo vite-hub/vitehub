@@ -73,7 +73,7 @@ export default defineQuotas({
 })
 ```
 
-A plan that omits a meter, or sets a limit for an unknown meter, is a type error and fails at start with [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid). If `plan()` returns a name that is not in `plans` at runtime, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_DATABASE_FAILED`](/docs/quotas/diagnostics/quotas_database_failed) (`503`).
+A plan that omits a meter, or sets a limit for an unknown meter, is a type error and fails at start with [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid). If `plan()` returns a name that is not in `plans` at runtime, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_PLAN_FAILED`](/docs/quotas/diagnostics/quotas_plan_failed) (`503`) with the thrown error in `error.cause`.
 
 ## Commit with your writes
 
@@ -148,6 +148,7 @@ export default defineEventHandler(async (event) => {
   const [page] = await db.select().from(schema.pages)
     .where(and(eq(schema.pages.id, id), eq(schema.pages.owner, userId)))
   if (!page) throw new HTTPError({ status: 404, message: 'Page not found.' })
+  if (page.version !== version) throw new HTTPError({ status: 409, message: 'Page was updated by another request.' })
   const size = new TextEncoder().encode(body).byteLength
   const [error, hold] = await quotas.reserve(userId, { publishes: 1, bytes: Math.max(0, size - page.size) })
   if (error) throw error
@@ -170,7 +171,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-The route reserves only the byte growth (`Math.max(0, size - page.size)`) because the stock meter's `current` query already includes the page's current size. The update changes no row when another request wrote first, so the `when` condition is false. Put the hold statements after your writes so the condition reads them. `quotas.aborted()` returns [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`) for a false `when`. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
+Checking `page.version !== version` first stops a stale client from reserving against an outdated size, and keeping `version` in the `UPDATE` catches a concurrent write that lands after the read. The route reserves only the byte growth (`Math.max(0, size - page.size)`) because the stock meter's `current` query already includes the page's current size. When another request writes first, the update changes no row, the `when` condition is false, and `quotas.aborted()` returns [`QUOTAS_ABORTED`](/docs/quotas/diagnostics/quotas_aborted) (`409`). Put the hold statements after your writes so the condition reads them. Your own statement can also fail on purpose, such as an update that a unique index refuses. `when` is for a condition that no constraint expresses.
 
 ## Commit the real amount
 

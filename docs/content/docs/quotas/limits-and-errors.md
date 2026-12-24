@@ -1,6 +1,6 @@
 ---
 title: Quotas limits and errors
-description: Fixed limits of Quotas, expired hold statement behavior, and where to find every error code.
+description: Fixed limits of Quotas, hold expiry and late commits, and where to find every error code.
 navigation.title: Limits and errors
 navigation.order: 6
 icon: i-lucide-circle-alert
@@ -13,8 +13,8 @@ Check the fixed limits of Quotas and how its errors behave.
 | Limit | Value |
 | --- | --- |
 | Subject | Non-empty string. An empty string or non-string returns [`QUOTAS_INPUT_INVALID`](/docs/quotas/diagnostics/quotas_input_invalid) (`400`) before `plan()` runs. |
-| Hold time to live | 15 minutes. After 15 minutes the hold stops counting toward new reserves, though a later commit still counts in the reserve's window. |
-| Re-running hold statements | Before expiry, `hold.statements()` checks that the hold row exists, so running the same statements twice counts once. After the 15-minute expiry, `hold.statements()` counts without checking the hold row, so running those statements again counts twice. |
+| Hold time to live | 15 minutes. After 15 minutes the hold stops counting toward limits and its key is free again. |
+| Late commits | An expired hold's row stays for 24 more hours. A commit always needs that row: within 24 hours a late commit counts once in the reserve's window and re-running the same statements counts nothing; after 24 hours, or after user deletion, a commit counts nothing. |
 | Windows | UTC hour, day, and month. |
 | Amounts | Whole numbers of 0 or more. `0` always passes. |
 | `quotas.list` page (`limit`) | Default `20`, range `1` to `500`. |

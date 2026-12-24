@@ -12,7 +12,7 @@ Check the signatures, options, and return values of `@vite-hub/quotas`.
 
 | Import path | Exports |
 | --- | --- |
-| `vite-hub/quotas` | `defineQuotas()`, `quotas`, and the types |
+| `vite-hub/quotas` | `defineQuotas()`, `quotas`, `quotasErrors`, and the types |
 | `vite-hub/quotas/operations` | `quotasOperations` |
 
 ViteHub writes `.vitehub/quotas.d.ts` from `server/quotas.ts` and the default Database dialect. Meter names are typed in `reserve()`, `hold.commit()`, `record()`, `list()`, and `reset()`. `record()`, `list()`, and `reset()` accept only `per` meters, and `hold.statements()` matches the Database dialect (`sqlite` or `pg`). In Nuxt with server auto-imports enabled, `defineQuotas` and `quotas` are auto-imported.
@@ -27,7 +27,7 @@ Default-export `defineQuotas()` from `server/quotas.ts`.
 | `plans` | `Record<string, Record<meter, number \| null>>` | A limit for each meter in each plan. `null` is no limit. |
 | `plan` | `(subject: string) => string \| Promise<string>` | The plan name of a subject. |
 
-An invalid definition throws [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid) at start. If `plan()` returns a name that is not in `plans`, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_DATABASE_FAILED`](/docs/quotas/diagnostics/quotas_database_failed) (`503`).
+An invalid definition throws [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid) at start. If `plan()` returns a name that is not in `plans`, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_PLAN_FAILED`](/docs/quotas/diagnostics/quotas_plan_failed) (`503`) with the thrown error in `error.cause`.
 
 ## Reserve
 
@@ -39,7 +39,7 @@ An invalid definition throws [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnost
 | `amounts` | `Record<meter, number>` | Whole numbers of 0 or more. An amount of 0 always passes. |
 | `options.key` | `string` | Only one pending hold of the subject can have this key. A second pending hold with the same key returns [`QUOTAS_BUSY`](/docs/quotas/diagnostics/quotas_busy) (`409`). [Keep one hold per record](/docs/quotas/configure#keep-one-hold-per-record) |
 
-A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit, or fails with [`QUOTAS_EXCEEDED`](/docs/quotas/diagnostics/quotas_exceeded). `used` is the counter of the current window plus pending holds created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also removes expired holds of the subject.
+A reserve passes when `used + amount <= limit` for each meter with an amount above 0 and a limit, or fails with [`QUOTAS_EXCEEDED`](/docs/quotas/diagnostics/quotas_exceeded). `used` is the counter of the current window plus pending holds created in that window, or the `current` value of a stock meter plus all pending holds of the subject. A reserve also frees the keys of expired holds of the subject and deletes holds that expired more than 24 hours ago.
 
 ## The hold
 
@@ -54,7 +54,7 @@ A reserve passes when `used + amount <= limit` for each meter with an amount abo
 
 `hold.statements()` is synchronous and throws [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) (`409`) if the hold is already committed or released. `hold.commit()` returns `[error, undefined]` with [`QUOTAS_HOLD_SETTLED`](/docs/quotas/diagnostics/quotas_hold_settled) in the same case.
 
-A commit counts in the window of the reserve, even after the 15-minute expiry. Before the hold expires, `statements()` checks that the hold row exists, so running the same statements in a second batch, or committing after the user was deleted, counts nothing extra. After the hold expires, `statements()` counts without checking the hold row, so running those statements again counts twice.
+A hold stops counting toward limits after 15 minutes and its key is free again, while its row stays for 24 more hours. A commit always needs that row and counts in the reserve's window: within those 24 hours a late commit counts once and running the same statements again counts nothing; later than 24 hours after expiry, or after the user was deleted, a commit counts nothing.
 
 With `transaction`, `hold.statements({ transaction: tx })` builds statements on that Drizzle transaction so you can `await` them inside `db.transaction()`. The hold stays pending in memory, so keep `await using _ = hold`: after a commit its release query finds no row, and after a rollback it removes the hold right away. See [Commit inside a transaction](/docs/quotas/configure#commit-inside-a-transaction).
 

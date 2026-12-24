@@ -6,7 +6,7 @@
 
 | Entry | Purpose |
 | --- | --- |
-| `@vite-hub/quotas` | `defineQuotas()`, `quotas`, and the types |
+| `@vite-hub/quotas` | `defineQuotas()`, `quotas`, `quotasErrors`, and the types |
 | `@vite-hub/quotas/database` | `quotasSchema`, `quotasPostgresSchema`, `quotasTables`, `quotasPostgresTables`, `quotasTableNames` |
 | `@vite-hub/quotas/operations` | `quotasOperations` for `quotas.list`, `quotas.read`, and `quotas.reset` |
 | `@vite-hub/quotas/runtime` | `installQuotas()`, `installedQuotas()`, `quotas` |
@@ -40,6 +40,6 @@ await db.batch([db.insert(schema.pages).values(page), ...hold.statements()])
 ```
 
 - A refused reserve returns `QUOTAS_EXCEEDED` with status `429` and `Retry-After` for a `per` meter, or `403` for a stock meter. Concurrent reserves never pass the limit together on SQLite, libSQL, D1, or Postgres.
-- An empty subject returns `QUOTAS_INPUT_INVALID` (`400`) before `plan()` runs. A plan name outside `plans` returns `QUOTAS_PLAN_UNKNOWN` (`500`).
+- An empty subject returns `QUOTAS_INPUT_INVALID` (`400`) before `plan()` runs. A plan name outside `plans` returns `QUOTAS_PLAN_UNKNOWN` (`500`), and a throwing `plan()` returns `QUOTAS_PLAN_FAILED` (`503`).
 - Pass `{ transaction: tx }` to `hold.statements()` to run inside `db.transaction()` on SQLite, libSQL, or Postgres (keep `await using _ = hold`). Calling `hold.statements()` on an already settled hold throws `QUOTAS_HOLD_SETTLED` (`409`).
-- Holds expire after 15 minutes. Statements built after expiry count without checking the hold row, so running them again counts twice.
+- Holds stop counting after 15 minutes and free their key, while their row stays for 24 more hours. A commit always needs that row: within 24 hours a late commit counts once and re-running statements counts nothing; after 24 hours, or after user deletion, a commit counts nothing.
