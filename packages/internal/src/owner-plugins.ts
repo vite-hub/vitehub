@@ -19,6 +19,7 @@ export interface OwnerPlugin {
  */
 export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubAgent: { sources: ["@vite-hub/agent/vite", "vite-hub/agent/vite"], key: "agent", form: "feature" },
+  hubAnalytics: { sources: ["@vite-hub/analytics/vite"], key: "analytics", form: "feature" },
   hubAuth: { sources: ["@vite-hub/auth/vite"], key: "auth", form: "boolean" },
   hubBlob: { sources: ["@vite-hub/blob/vite"], key: "blob", form: "feature" },
   hubBrowser: { sources: ["@vite-hub/browser/vite"], key: "browser", form: "feature" },
@@ -33,11 +34,13 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubDaemon: { sources: ["@vite-hub/daemon/vite"], key: "daemon", form: "feature" },
   hubEmail: { sources: ["@vite-hub/email/vite"], key: "email", form: "feature" },
   hubEnv: { sources: ["@vite-hub/env/vite", "vite-hub/env/vite"], key: "env", form: "off-or-object" },
+  hubFlags: { sources: ["@vite-hub/flags/vite"] },
   hubForms: { sources: ["@vite-hub/forms/vite"] },
   hubI18n: { sources: ["@vite-hub/i18n/vite"], key: "i18n", form: "object" },
   hubKV: { sources: ["@vite-hub/kv/vite"], key: "kv", form: "feature" },
   hubMarkdownTemplate: { sources: ["@vite-hub/markdown-template/vite"] },
   hubMcp: { sources: ["@vite-hub/mcp/vite"], key: "mcp", form: "feature" },
+  hubWebPush: { sources: ["@vite-hub/web-push/vite"], key: "webPush", form: "feature" },
   hubQueue: { sources: ["@vite-hub/queue/vite"], key: "queue", form: "feature" },
   hubRateLimit: { sources: ["@vite-hub/rate-limit/vite"], key: "rateLimit", form: "feature" },
   hubRealtime: { sources: ["@vite-hub/realtime/vite"], key: "realtime", form: "feature" },

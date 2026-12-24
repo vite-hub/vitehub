@@ -64,6 +64,19 @@ function expectOk<T>(result: Result<T, BlobErrorCode>): T {
 export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { path?: typeof defaultPath, signedLinksReachable?: boolean } = {}): void {
   const path = options.path ?? defaultPath
   describe("round trips", () => {
+    it.runIf(capabilities.createOnly && capabilities.ifMatch)("writes only when the condition holds", async () => {
+      const key = path("condition.txt")
+      const code = async (body: string, options: Parameters<BlobStorage["put"]>[2]) => (await storage().put(key, body, options))[0]?.code
+      expect(await code("zero", { ifMatch: "\"missing\"" })).toBe("BLOB_CONFLICT")
+      const created = expectOk(await storage().put(key, "one", { cacheControl: "no-store", contentType: "text/x-note", metadata: { owner: "ana" }, overwrite: false }))
+      expect(expectOk(await storage().head(key))).toMatchObject({ contentType: "text/x-note", etag: created.etag, metadata: { owner: "ana" }, size: 3 })
+      expect(await code("two", { overwrite: false })).toBe("BLOB_CONFLICT")
+      const attempts = await Promise.all(["a", "b", "c"].map(body => code(body, { ifMatch: created.etag })))
+      expect(attempts.toSorted()).toEqual(["BLOB_CONFLICT", "BLOB_CONFLICT", undefined])
+      expect(await code("late", { ifMatch: created.etag })).toBe("BLOB_CONFLICT")
+      expect(await expectOk(await storage().get(key))?.text()).toBe(["a", "b", "c"][attempts.indexOf(undefined)])
+    })
+
     it.runIf(capabilities.multipart)("uploads two parts, resumes the upload, and completes it", async () => {
       const first = new Uint8Array(partSize).fill(1)
       const upload = expectOk(await storage().createMultipartUpload(path("multipart-round-trip.bin"), { contentType: "application/octet-stream" }))
