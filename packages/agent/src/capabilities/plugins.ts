@@ -78,7 +78,7 @@ export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
 }
 
 function nativePluginKeys(driver: unknown): ReadonlySet<string> {
-  return new Set(isRecord(driver) && driver.kind === "provider" && Array.isArray(driver.plugins) ? driver.plugins : [])
+  return new Set(isRecord(driver) && driver.kind === "provider" && driver.provider === "claude-code" && Array.isArray(driver.plugins) ? driver.plugins : [])
 }
 
 function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry is AgentPluginOptions {
@@ -125,7 +125,10 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
       const native = nativePluginKeys(context.agentDriver)
-      const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
+      const plugins = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
+        if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
+          throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
+        }
         const cacheKey = `${agent}\0${key}`
         let pending = opened.get(cacheKey)
         if (!pending) {

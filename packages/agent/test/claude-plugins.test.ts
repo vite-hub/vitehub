@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { agentPlugins } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
-import { claudeCodeDriver } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { claudeBuiltinPlugins, stageClaudePlugins } from "../src/internal/claude-plugin.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
@@ -174,23 +174,32 @@ describe("claudeCodeDriver({ plugins })", () => {
     expect(() => normalizeAgentDriver({ driver: { ...claudeCodeDriver(), kind: "provider", provider: "gemini", plugins: ["release"] } } as never)).toThrow()
   })
 
-  it("leaves the Skills and MCP servers of a native plugin to Claude Code", async () => {
+  it("rejects native Claude plugins with an MCP Connection before launch", async () => {
+    const capability = agentPlugins({ plugins: { release: { source: root, mcp: { remote: { connection: "team" } } } } })
+    const agentDriver = normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never)
+    await expect(capability.resolve!({ agentDriver } as never)).rejects.toMatchObject({ code: "AGENT_PLUGIN_DRIVER_UNSUPPORTED" })
+  })
+
+  it.each([
+    { provider: "Claude Code", driver: claudeCodeDriver({ plugins: ["release"] }), native: true },
+    { provider: "Codex", driver: codexDriver({ isolated: true, plugins: ["release"] }), native: false },
+  ])("resolves plugin Skills for $provider", async ({ driver, native }) => {
     const name = `claude-plugins-${crypto.randomUUID()}`
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: {} })
     registerWorkspace(name, definition)
     const context = createAgentInvocationContextStore()
     const host = { agentIdentity: createAgentEnvIdentity({ name: "agent" }), capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
-    const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: root } })
+    const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: native ? root : { source: root, components: { mcp: false } } } })
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, host, {}, useWorkspaceFacade(name, { mode: "write" }) as never, "write", {
       context,
-      driver: normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never),
+      driver: normalizeAgentDriver({ driver } as never),
       driverKind: "provider",
       invocationKind: "run",
       workspaceDefinition: { ...definition, name },
     })
     try {
-      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native: true })])
-      await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(false)
+      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native })])
+      await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(!native)
       expect(Object.keys(resolved.tools ?? {}).filter(tool => tool.startsWith("plugin_"))).toEqual([])
     }
     finally {
