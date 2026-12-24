@@ -60,6 +60,7 @@ describe("feature catalog", () => {
       }
     }
     expect(installSpecifier("@vite-hub/database")).toBe("@vite-hub/database")
+    expect(installSpecifier("constructor")).toBe("constructor")
   })
 
   it("lists drizzle-orm for Auth, which requires it as a peer", () => {
@@ -134,9 +135,10 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "flags", "forge", "forms", "gateways", "payments", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 13)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "flags", "forge", "forms", "gateways", "payments", "quotas", "search", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 15)
     expect(features.flags.enabledByDiscovery).toEqual(["flags.ts", "flags.mts", "flags.js", "flags.mjs"])
+    expect(features.search.enabledByDiscovery).toEqual(["search"])
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -149,6 +151,8 @@ describe("feature catalog", () => {
     expect(impliedFeatures(["flags"])).toEqual(["database"])
     expect(features.flags.definition?.file("")).toBe("server/flags.ts")
     expect(impliedFeatures(["forms"])).toEqual(["database"])
+    expect(impliedFeatures(["search"])).toEqual(["database"])
+    expect(features.search.definition?.file("posts")).toBe("server/search/posts.ts")
     expect(features.forms.definition?.defaultName).toBe("contact")
     expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
 
@@ -209,6 +213,15 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Quotas as a Definition file that turns on the Database", () => {
+    expect(features.quotas.configKey).toBe(false)
+    expect(features.quotas.enabledByDiscovery).toEqual(["quotas.ts", "quotas.mts", "quotas.js", "quotas.mjs", "quotas.cts", "quotas.cjs"])
+    expect(featurePackages("quotas", undefined, "node")).toEqual(["@vite-hub/quotas"])
+    expect(impliedFeatures(["quotas"])).toEqual(["database"])
+    expect(features.quotas.definition?.named).toBe(false)
+    expect(features.quotas.definition?.file("")).toBe("server/quotas.ts")
   })
 
   it("registers Analytics as an opt-in feature that keeps events in the Database", () => {

@@ -36,6 +36,8 @@ const labels = {
   "markdown-template": "`.template.md` imports",
   "payments": "`server/payments.ts`",
   "presets": "`vite-hub/presets/*`",
+  "quotas": "`server/quotas.ts`",
+  "search": "`server/search/`",
   "sync": "Sync",
   "ui": "`vite-hub/ui`",
   "webContainer": "`vite-hub/web-container`",

@@ -847,6 +847,26 @@
       "import": "./dist/queue/vercel.js",
       "default": "./dist/queue/vercel.js"
     },
+    "./quotas": {
+      "types": "./dist/quotas.d.ts",
+      "import": "./dist/quotas.js",
+      "default": "./dist/quotas.js"
+    },
+    "./quotas/database": {
+      "types": "./dist/quotas/database.d.ts",
+      "import": "./dist/quotas/database.js",
+      "default": "./dist/quotas/database.js"
+    },
+    "./quotas/operations": {
+      "types": "./dist/quotas/operations.d.ts",
+      "import": "./dist/quotas/operations.js",
+      "default": "./dist/quotas/operations.js"
+    },
+    "./quotas/runtime": {
+      "types": "./dist/quotas/runtime.d.ts",
+      "import": "./dist/quotas/runtime.js",
+      "default": "./dist/quotas/runtime.js"
+    },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js",
@@ -946,6 +966,21 @@
       "types": "./dist/schedule/os.d.ts",
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./search/operations": {
+      "types": "./dist/search/operations.d.ts",
+      "import": "./dist/search/operations.js",
+      "default": "./dist/search/operations.js"
+    },
+    "./search/runtime": {
+      "types": "./dist/search/runtime.d.ts",
+      "import": "./dist/search/runtime.js",
+      "default": "./dist/search/runtime.js"
     },
     "./shell": {
       "types": "./dist/shell.d.ts",
@@ -1382,10 +1417,12 @@
     "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1475,10 +1512,12 @@
     "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1643,6 +1682,9 @@
     "@vite-hub/queue": {
       "optional": true
     },
+    "@vite-hub/quotas": {
+      "optional": true
+    },
     "@vite-hub/rate-limit": {
       "optional": true
     },
@@ -1653,6 +1695,9 @@
       "optional": true
     },
     "@vite-hub/schedule": {
+      "optional": true
+    },
+    "@vite-hub/search": {
       "optional": true
     },
     "@vite-hub/shell": {

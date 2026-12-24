@@ -97,6 +97,10 @@ export const consoleFeatureOperations = {
     fix: setFeature("queue"),
     operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "outbox-list", "outbox-retry", "outbox-sweep", "send"] },
   },
+  quotasOperations: {
+    fix: `Add a Quotas Definition in \`server/quotas.ts\`, and set \`database\` ${inViteHub}.`,
+    operations: { quotas: ["list", "read", "reset"] },
+  },
   rateLimitOperations: {
     fix: setFeature("rateLimit"),
     operations: { "rate-limit": ["peek", "reset"] },
@@ -104,6 +108,10 @@ export const consoleFeatureOperations = {
   scheduleOperations: {
     fix: setFeature("schedule"),
     operations: { schedule: ["attempts", "cancel", "list", "run", "runs", "start"] },
+  },
+  searchOperations: {
+    fix: `Add a Search Definition in \`server/search/\`, such as \`server/search/posts.ts\`, and set \`database\` ${inViteHub}.`,
+    operations: { "search-index": ["list", "rebuild", "test"] },
   },
   servedSkillsOperations: {
     fix: "Define served skills in `server/skills.ts`.",

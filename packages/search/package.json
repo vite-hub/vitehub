@@ -1,0 +1,95 @@
+{
+  "name": "@vite-hub/search",
+  "version": "0.17.0",
+  "description": "Full-text search in the app Database: one defineSearch() file per index, writes in the same batch as the row, and a Drizzle subquery that keeps the app's access rule in the same query.",
+  "keywords": [
+    "fts5",
+    "full-text-search",
+    "search",
+    "tsvector",
+    "vitehub"
+  ],
+  "homepage": "https://vitehub.dev",
+  "bugs": "https://github.com/vite-hub/vitehub/issues",
+  "license": "Apache-2.0",
+  "author": "onmax <maximogarciamtnez@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vite-hub/vitehub.git",
+    "directory": "packages/search"
+  },
+  "files": [
+    "dist",
+    "migrations",
+    "package.json"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./operations": {
+      "types": "./dist/operations.d.ts",
+      "import": "./dist/operations.js",
+      "default": "./dist/operations.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js",
+      "default": "./dist/runtime.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "typecheck": "vp run --cache -t @vite-hub/search#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/search#build && vp test"
+  },
+  "dependencies": {
+    "@valibot/to-json-schema": "catalog:runtime",
+    "@vite-hub/runtime": "workspace:*",
+    "nostics": "catalog:runtime",
+    "valibot": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "catalog:database",
+    "@libsql/client": "catalog:database",
+    "@types/node": "catalog:tooling",
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/internal": "workspace:*",
+    "drizzle-orm": "catalog:database",
+    "miniflare": "4.20260730.0",
+    "postgres": "catalog:database",
+    "publint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite": "catalog:vite",
+    "vite-plus": "catalog:tooling",
+    "vitest": "catalog:tooling"
+  },
+  "peerDependencies": {
+    "@vite-hub/database": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
+    "vite": "catalog:vite-compat"
+  },
+  "peerDependenciesMeta": {
+    "@vite-hub/database": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

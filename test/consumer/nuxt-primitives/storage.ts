@@ -70,6 +70,8 @@ export const storage: PrimitiveRow[] = [
     },
     async probe({ fetch }) {
       await expectJson(await fetch("/api/primitives/payments"), { code: "PAYMENTS_INPUT_INVALID" })
+      const response = await fetch("/_vitehub/payments/webhook")
+      if (response.status !== 405 || response.headers.get("allow") !== "POST") throw new Error("The Payments webhook must accept POST only.")
     },
   },
   {
