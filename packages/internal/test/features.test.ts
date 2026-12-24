@@ -19,6 +19,11 @@ function manifest(name: string): OwnerManifest {
 const presets: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
 
 describe("feature catalog", () => {
+  it("uses the S3 and Postgres clients for Supabase on Vercel", () => {
+    expect(featurePackages("blob", { driver: "supabase" }, "vercel")).toEqual(featurePackages("blob", { driver: "s3" }, "vercel"))
+    expect(featurePackages("database", { driver: "supabase" }, "vercel")).toContain("postgres")
+  })
+
   it.each([
     ["queue", "postgres", "@vercel/queue"],
     ["workflow", "openworkflow", "@vercel/functions"],
@@ -215,6 +220,12 @@ describe("feature catalog", () => {
     expect(features.analytics.enabledByDefault).toBe(false)
     expect(features.analytics.packages).toEqual(["@vite-hub/analytics"])
     expect(featureSupport("analytics", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
+  })
+
+  it("registers Web Push as an opt-in feature that keeps subscriptions in the Database", () => {
+    expect(features.webPush.enabledByDefault).toBe(false)
+    expect(features.webPush.packages).toEqual(["@vite-hub/web-push"])
+    expect(featureSupport("webPush", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
