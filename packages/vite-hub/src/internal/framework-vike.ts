@@ -20,10 +20,10 @@ import { dirname, resolve } from "node:path"
 import type { Plugin, PluginOption } from "vite"
 
 import type { ViteHubOptions } from "../index.ts"
-import { frameworkHost, writeBothPageFiles } from "./framework-host.ts"
+import { frameworkHost, writeBothPageFiles, type FrameworkHost } from "./framework-host.ts"
 import { flattenPlugins } from "./vite-config-file.ts"
 
-export function vitehub(options: ViteHubOptions = {}, host = frameworkHost(options)): PluginOption {
+export function vitehub(options: ViteHubOptions = {}, host: FrameworkHost = frameworkHost(options)): PluginOption {
   const build: Plugin = {
     name: "vite-hub/vike",
     apply: "build",
