@@ -17,6 +17,7 @@ import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nit
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { isRecord } from "@vite-hub/internal/object"
+import { fileErrorCode } from "@vite-hub/internal/source-files"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import { installContentTypesWriter } from "./internal/content-types-writer.ts"
@@ -164,7 +165,7 @@ interface GeneratedSourceArtifactsSnapshot {
 }
 
 function isEnoent(error: unknown): boolean {
-  return isRecord(error) && error.code === "ENOENT"
+  return fileErrorCode(error) === "ENOENT"
 }
 
 function copyNitroConfig(value: unknown): NitroGeneratedConfig {
