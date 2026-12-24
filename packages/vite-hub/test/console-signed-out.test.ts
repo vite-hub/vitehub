@@ -3,9 +3,9 @@ import { Window } from "happy-dom"
 import { createApp, defineComponent, h, ref, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ requestConsole: vi.fn() }))
+const mocks = vi.hoisted(() => ({ requestConsole: vi.fn(), refresh: vi.fn() }))
 vi.mock("vite-hub/source/client", () => ({
-  useCollection: () => ({ error: ref(), items: ref([]), pending: ref(false), refresh: vi.fn() }),
+  useCollection: () => ({ error: ref(), items: ref([]), pending: ref(false), refresh: mocks.refresh }),
 }))
 vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "vitehub-console", params: {} }),
@@ -79,6 +79,22 @@ afterEach(() => {
   setConsoleProject(pageProject)
   vi.clearAllMocks()
   vi.unstubAllGlobals()
+})
+
+it("refreshes session counts when the overview becomes visible again", async () => {
+  const tab = stubDocument()
+  mocks.requestConsole.mockResolvedValue({ sections: ["agents"] })
+  const { app } = mount(ConsoleHome, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/poll/sections",
+  })
+  try {
+    await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
+    tab.show()
+    expect(mocks.refresh).toHaveBeenCalledTimes(2)
+  }
+  finally {
+    app.unmount()
+  }
 })
 
 it("shows the deployed commit subject in the deployment widget", async () => {

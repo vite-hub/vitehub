@@ -2,7 +2,7 @@
 import { Button } from "@ui-sdk/vue/button";
 import { Status, type StatusTone } from "@vite-hub/ui";
 import { useCollection } from "vite-hub/source/client";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { AgentInvocationStatus } from "./invocation";
@@ -11,7 +11,7 @@ import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route
 import type { ConsoleNavigation } from "../client/sections";
 import { consoleSectionDetails, groupConsoleSections, isConsoleToolSection } from "../sections";
 import { consoleAddablePrimitives, openConsoleAddPrimitive } from "../client/add-primitive";
-import { isConsoleSignInRequired, requestConsole } from "../client/request";
+import { isConsoleSignInRequired, isRetryableConsoleRequestError, requestConsole } from "../client/request";
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections";
 import { recentTimestamp } from "../client/format";
 import { accountAppStatusLabels } from "../client/account";
@@ -28,6 +28,7 @@ import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
+import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
@@ -125,8 +126,23 @@ const kpis = computed(() => {
       { id: "failed", label: "Sessions failed", value: sessionCounts.value.failed, hint, tone: sessionCounts.value.failed ? "error" : undefined, to: agents },
     );
   }
-  if (build.value) items.push({ id: "deployed", label: "Last deploy", value: recentTimestamp(build.value.time, sessionsLoadedAt.value) || "now", hint: build.value.commit?.branch });
+  if (build.value) items.push({ id: "deployed", label: "Last deploy", value: build.value.time, hint: build.value.commit?.branch });
   return items;
+});
+
+const pageVisible = ref(false);
+watchEffect((onCleanup) => {
+  if (!pageVisible.value || loading.value || !agentsEnabled.value || recentSessions.pending.value) return;
+  const failure = recentSessions.error.value;
+  const interval = resolveConsoleInvocationListPollInterval({
+    enabled: true,
+    error: failure,
+    hasActiveInvocations: hasActiveConsoleInvocations(recentSessions.items.value, []),
+    retryableError: Boolean(failure) && isRetryableConsoleRequestError(failure),
+  });
+  if (!interval) return;
+  const timer = setTimeout(loadRecentSessions, interval);
+  onCleanup(() => clearTimeout(timer));
 });
 
 async function loadRecentSessions(): Promise<void> {
@@ -171,9 +187,11 @@ async function checkSession(asked: boolean): Promise<void> {
 
 let returnedDuringRequest = false;
 function checkOnReturn(): void {
-  if (document.visibilityState !== "visible") return;
+  pageVisible.value = document.visibilityState === "visible";
+  if (!pageVisible.value) return;
   if (loading.value || checking.value) returnedDuringRequest = true;
   else if (signedOut.value) void checkSession(false);
+  else if (agentsEnabled.value && !recentSessions.pending.value) void loadRecentSessions();
 }
 
 function checkIfReturned(): void {
@@ -194,6 +212,7 @@ async function openSession(agentName: string, invocation: string): Promise<void>
 }
 
 onMounted(() => {
+  pageVisible.value = document.visibilityState === "visible";
   void loadSections().then(checkIfReturned);
   document.addEventListener("visibilitychange", checkOnReturn);
   window.addEventListener("focus", checkOnReturn);
@@ -277,7 +296,10 @@ onBeforeUnmount(() => {
               <li v-for="kpi in kpis" :key="kpi.id" class="vitehub-overview__kpi">
                 <component :is="kpi.to ? 'RouterLink' : 'div'" :to="kpi.to" class="vitehub-overview__kpi-body" :data-tone="kpi.tone" :data-focus-inset="kpi.to ? '' : undefined">
                   <span class="text-xs text-muted">{{ kpi.label }}</span>
-                  <span class="vitehub-overview__kpi-value">{{ kpi.value }}</span>
+                  <span class="vitehub-overview__kpi-value">
+                    <ConsoleRelativeTime v-if="kpi.id === 'deployed' && build" :value="build.time" />
+                    <template v-else>{{ kpi.value }}</template>
+                  </span>
                   <span v-if="kpi.hint" class="truncate text-xs text-muted">{{ kpi.hint }}</span>
                 </component>
               </li>
@@ -340,6 +362,7 @@ onBeforeUnmount(() => {
                           <span class="vitehub-console__overview-name" :title="session.agentName">{{ session.agentName || "Agent Invocation" }}</span>
                           <span class="vitehub-console__overview-description font-mono text-xs" :title="session.context">{{ session.context }}</span>
                           <span class="vitehub-console__overview-meta">
+                            <span>{{ session.status }}</span>
                             <span v-if="session.time" class="text-right tabular-nums">{{ session.time }}</span>
                           </span>
                         </button>
