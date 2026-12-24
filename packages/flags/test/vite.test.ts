@@ -50,6 +50,7 @@ it("reports a session store that Auth cannot read as a server error, not as a vi
 
   const [error] = await setFlagChoice(request, "newEditor", true)
   expect(error).toMatchObject({ code: "FLAGS_USER_FAILED", status: 503 })
+  expect((error?.cause as Response).status).toBe(503)
   await expect(useFlags(request)).resolves.toMatchObject({ newEditor: false })
   expect(log).toHaveBeenCalledWith(expect.stringContaining("could not read the signed-in user"), expect.objectContaining({ code: "FLAGS_USER_FAILED" }))
   log.mockRestore()

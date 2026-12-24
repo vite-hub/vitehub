@@ -75,7 +75,7 @@ export function renderFlagsInstall(file: string, options: { imports: FlagsImport
       "const session = authDefinition && withAnonymousAuthorization(() => true, (_, { user }) => user ?? null, authDefinition)",
       "const readUser = session && (async (request) => {",
       "  const user = await session(request)",
-      "  if (user instanceof Response) throw new Error(`[vitehub] Auth answered ${user.status} when Flags read the session.`, { cause: user })",
+      "  if (user instanceof Response) throw user",
       "  return user",
       "})",
     ] : [],
