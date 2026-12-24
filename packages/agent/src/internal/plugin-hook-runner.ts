@@ -17,7 +17,7 @@ import type { SandboxProcess, SandboxSession } from "@vite-hub/sandbox"
 import { combinePluginHookContext, combinePreToolUse, combineStop, combineUserPromptSubmit, expandPluginArgs, parsePluginHookOutput } from "@vite-hub/internal/agent-plugins"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
-import { createBoundedTextAccumulator } from "./bounded-text.ts"
+import { type BoundedTextAccumulator, createBoundedTextAccumulator } from "./bounded-text.ts"
 import { resolvePluginCommand, spawnPluginProcess } from "./plugin-stdio-transport.ts"
 
 /** One enabled plugin and its handlers for the event. Paths are paths in the session. */
@@ -157,25 +157,43 @@ async function runProcess<TEvent extends PluginHookEvent>(
 ): Promise<ProcessExit> {
   const signal = options.signal
   if (signal?.aborted) return { failure: "aborted before launch", stderr: "" }
-  let child: SandboxProcess
-  try {
-    child = await spawnPluginProcess(options.session, { args, command, cwd, directories })
-  }
-  catch (error) {
-    return { failure: `could not launch: ${error instanceof Error ? error.message : String(error)}`, stderr: "" }
-  }
-  let stopped: string | undefined
+  let resolveStop!: (exit: ProcessExit) => void
+  const stopped = new Promise<ProcessExit>((resolve) => { resolveStop = resolve })
+  const tail = createBoundedTextAccumulator(stderrLimit)
+  let child: SandboxProcess | undefined
+  let cancelled = false
   const stop = (reason: string) => {
-    stopped ??= reason
-    child.kill("KILL").catch(() => undefined)
+    if (cancelled) return
+    cancelled = true
+    resolveStop({ failure: reason, stderr: tail.value() })
+    child?.kill("KILL").catch(() => undefined)
   }
   const timeout = options.timeout ?? 60_000
   const timer = setTimeout(() => stop(`timed out after ${timeout} ms`), timeout)
   const onAbort = () => stop("aborted")
   signal?.addEventListener("abort", onAbort, { once: true })
   try {
+    return await Promise.race([stopped, execute()])
+  }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    stop(child ? message : `could not launch: ${message}`)
+    return stopped
+  }
+  finally {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", onAbort)
+  }
+
+  async function execute(): Promise<ProcessExit> {
+    child = await spawnPluginProcess(options.session, { args, command, cwd, directories })
+    if (cancelled) {
+      await child.kill("KILL")
+      return stopped
+    }
     if (!child.stdin) {
       stop("the Sandbox does not forward stdin")
+      return stopped
     }
     else {
       const writer = child.stdin.getWriter()
@@ -184,15 +202,10 @@ async function runProcess<TEvent extends PluginHookEvent>(
     const maxOutputBytes = options.maxOutputBytes ?? 1_048_576
     const [stdout, stderr, exit] = await Promise.all([
       readCapped(child.stdout, maxOutputBytes, () => stop(`stdout passed ${maxOutputBytes} bytes`)),
-      readTail(child.stderr),
+      readTail(child.stderr, tail),
       child.wait(),
     ])
-    if (stopped) return { failure: stopped, code: exit.code, stderr }
     return { code: exit.code, stdout, stderr }
-  }
-  finally {
-    clearTimeout(timer)
-    signal?.removeEventListener("abort", onAbort)
   }
 }
 
@@ -216,8 +229,7 @@ async function readCapped(stream: ReadableStream<Uint8Array>, limit: number, exc
   return bytes
 }
 
-async function readTail(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const tail = createBoundedTextAccumulator(stderrLimit)
+async function readTail(stream: ReadableStream<Uint8Array>, tail: BoundedTextAccumulator): Promise<string> {
   const decoder = new TextDecoder()
   for await (const chunk of stream) tail.append(decoder.decode(chunk, { stream: true }))
   tail.append(decoder.decode())

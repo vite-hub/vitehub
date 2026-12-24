@@ -70,6 +70,28 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 
 `@vite-hub/forge/build/node` exports `readForgeBuild(root, env)`, the commit, branch, repository and pull request of a build, from the CI or host, else Git. `VITEHUB_BUILD_COMMIT`, `VITEHUB_BUILD_BRANCH` and `VITEHUB_BUILD_REPOSITORY` each replace their own field. `@vite-hub/forge/build` has no Node code and exports `buildMetaName`, `buildMetaContent(build)` and `parseBuildMeta(content)` for the `<meta name="vitehub:build">` tag. The tag is a claim; check it against the Forge. See [Name the build of a page](https://vitehub.dev/docs/forge/server-api#name-the-build-of-a-page).
 
+## Tickets
+
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker. `githubTickets(provider)` reads GitHub Issues, `linearTickets({ apiKey })` reads Linear issues, and `airtableTickets(options)` reads records from an Airtable table. See [Read the ticket of a pull request](https://vitehub.dev/docs/forge/server-api#read-the-ticket-of-a-pull-request).
+
+| Call | Returns |
+| --- | --- |
+| `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `linearTickets({ apiKey, provider? })` | A `TicketProvider` for Linear. Pass `accessToken` for an OAuth token. Its `source` is `"linear"`, and the key of a ticket is the identifier, such as `NOR-142`. `forPullRequest()` needs `provider`, a `forges` provider that reads the pull request, and finds the Linear keys in its branch and title, and the issues that attach its URL. |
+| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. On GitHub, the number of a pull request is not a ticket. |
+| `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
+| `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
+| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id, and rejects any other id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
+| `tickets.setChecklistItem(ref, item, done)` | Ticks or clears one item of `ticket.checklist`, by id. On GitHub, it edits the task list in the issue body. |
+| `airtableTickets(options)` | A `TicketProvider` for one Airtable table, over plain `fetch`. Its `source` is `"airtable"`. |
+| `tickets.capabilities` | `{ events, setState, setChecklistItem }`. A tracker without one of the writes has `false` and no method, so check it before you show the control. |
+
+A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body outside code blocks and HTML comments, which `description` also holds, and `priority` is absent.
+
+`airtableTickets({ token, baseId, table, fields, states?, pullRequestUrl?, fetch? })` reads a table through the Airtable REST API. `fields` names the columns: `key` and `title` are required, and `description`, `state`, `assignee`, `priority`, `labels`, `pullRequest` and `updatedAt` are optional, so a ticket has no state or priority without its column. A key that looks like a record id (`rec` and 14 characters) reads the record by id, and any other key is looked up in the key column. The ordered states are the choices of the state column, read with the `schema.bases:read` scope. When the token cannot read the schema, pass `states` (names, or `{ name, type }`), or `setState()` rejects. The id of a state is its name. Airtable keeps no history, so `events()` has only the creation time and, with an `updatedAt` column, the last change. `forPullRequest()` finds the records whose `pullRequest` column equals the URL of the pull request, a github.com URL unless `pullRequestUrl` says otherwise. `setState()` needs a `state` column and `setChecklistItem()` a `description` column, and each is absent without it. A 401 rejects with `TokenRevokedError`, a 403 with `InsufficientScopeError` and a 429 with `RateLimitedError`, and none carries the token.
+
+To add a tracker, return a `TicketProvider`: `source`, `name`, `capabilities`, `get()`, `events()` and `forPullRequest()`, plus `setState()` and `setChecklistItem()` where the tracker can write. Map each state of the tracker to a `type`, and its priority to `urgent`, `high`, `medium` or `low`.
+
 ## Public imports
 
 `useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.
@@ -115,6 +137,7 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 | `FORGE_R0007` | `githubBranchRuleDetails()` got branch rules that are not complete GitHub rulesets or classic protection. |
 | `FORGE_R0009` | A GitHub-only helper got a reference that is not a numbered pull request, or an empty input. |
 | `FORGE_ARCHIVE_TOO_LARGE` | `readForgeArchive()` read more than `maxBytes`. It stops the download at the limit. |
+| `FORGE_LINEAR_CREDENTIAL_MISSING` | `linearTickets()` received neither `apiKey` nor `accessToken`. |
 | `FORGE_RESPONSE_INVALID` | A Forge request returned missing or invalid data. Read the error message for the specific problem. |
 | `FORGE_UNSUPPORTED` | The `forge` value of a Forge connection is not `github`, `gitlab`, `forgejo`, or `gitea`. |
 

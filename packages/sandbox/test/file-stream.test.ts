@@ -1,21 +1,16 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { fileChunkSize, readFileStream } from "../src/internal/file-stream.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { SandboxExecResult } from "../src/index.ts"
 
 const run = promisify(execFile)
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
-})
 
 async function exec(command: string, args: readonly string[] = []): Promise<SandboxExecResult> {
   try {
@@ -30,8 +25,7 @@ async function exec(command: string, args: readonly string[] = []): Promise<Sand
 
 describe("readFileStream", () => {
   it("reads one chunk for each pull, so a slow reader never fills an output buffer", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-file-stream-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-file-stream-")
     const bytes = Uint8Array.from({ length: fileChunkSize * 8 + 5 }, (_, index) => index * 7 % 256)
     await writeFile(join(root, "big.bin"), bytes)
     let calls = 0

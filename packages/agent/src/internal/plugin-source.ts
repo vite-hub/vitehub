@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
 import { isRecord } from "@vite-hub/internal/object"
-import { readTarGzip } from "@vite-hub/internal/tar"
+import { readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -69,7 +69,9 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
   }
   const { source } = normalizeWorkspaceSourceMetadata(key, input)
   const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : source.name !== "fetch"
+  const pinned = source.name === "github"
+    ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref)
+    : source.name !== "fetch" && source.name !== "mcpResources"
   if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }
@@ -83,11 +85,11 @@ function addPluginFile(files: PluginFiles, key: string, path: string, file: Plug
 }
 
 async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<PluginFiles> {
-  const entries = (await readTarGzip(bytes)).map(({ path, ...file }) => ({ file, path }))
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = entries.every(entry => entry.path.startsWith(`${first}/`))
+  const entries = await readTarGzip(bytes).catch(() => {
+    throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
+  })
   const files: PluginFiles = new Map()
-  for (const entry of entries) addPluginFile(files, key, wrapped ? entry.path.slice(first!.length + 1) : entry.path, entry.file)
+  for (const entry of unwrapTarFiles(entries)) addPluginFile(files, key, entry.path, { bytes: entry.bytes, mode: entry.mode })
   return files
 }
 
@@ -109,9 +111,9 @@ async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource
   const encoder = new TextEncoder()
   for (const item of items) {
     if (item.content === undefined) continue
-    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content })
+    addPluginFile(files, key, item.path ?? item.key, { bytes: typeof item.content === "string" ? encoder.encode(item.content) : item.content, mode: item.metadata?.gitMode === "100755" ? 0o755 : 0o644 })
   }
-  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.bytes.byteLength}\0`), file.bytes])
+  const listing = [...files].sort(([left], [right]) => left < right ? -1 : 1).map(([path, file]) => [encoder.encode(`${path}\0${file.mode}\0${file.bytes.byteLength}\0`), file.bytes])
   return { digest: hex(await sha256(new Uint8Array(await new Blob(listing.flat()).arrayBuffer()))), files }
 }
 

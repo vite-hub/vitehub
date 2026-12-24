@@ -1,26 +1,19 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
 import { clearFolderWitnessCache, folderWitnessPath } from "../src/internal/fs-folder-index.ts"
+import { fsDriver } from "./support/storage.ts"
 
-const tempDirs: string[] = []
 const readOnlyDirs: string[] = []
 const canTestReadOnly = process.platform !== "win32" && process.getuid?.() !== 0
 
 afterEach(async () => {
   await Promise.all(readOnlyDirs.splice(0).map(dir => chmod(dir, 0o755)))
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function createStore() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-folder-index-"))
-  tempDirs.push(base)
-  return { base, driver: createDriver({ base, driver: "fs" }) }
-}
+const createStore = () => fsDriver("vitehub-blob-folder-index-")
 
 describe("fs blob driver folded list folder index", () => {
   it("omits empty and nested empty directories while listing non-empty folders", async () => {

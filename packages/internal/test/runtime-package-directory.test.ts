@@ -1,39 +1,37 @@
-import { mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, readFile, rename } from "node:fs/promises"
 import { basename, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { copyVercelFunctionRuntimePackages } from "../src/build/vercel-runtime-packages.ts"
+import { tempDir, writeFiles, writePackage } from "./support/temp.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
   return { ...actual, rename: vi.fn(actual.rename) }
 })
 
-const roots: string[] = []
-
 afterEach(async () => {
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
   vi.mocked(rename).mockReset().mockImplementation(actual.rename)
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 async function fixture(existing = true) {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-runtime-package-directory-"))
-  roots.push(rootDir)
+  const rootDir = await tempDir("vitehub-runtime-package-directory-")
   const outputRoot = join(rootDir, "output")
   const functionDir = join(outputRoot, "functions", "__server.func")
   const directory = join(functionDir, "node_modules")
-  const source = join(rootDir, "node_modules", "runtime-package")
-  await mkdir(source, { recursive: true })
-  await writeFile(join(source, "package.json"), JSON.stringify({ name: "runtime-package", version: "1.0.0", main: "index.js" }))
-  await writeFile(join(source, "index.js"), "export default 'new'\n")
+  await writePackage(join(rootDir, "node_modules", "runtime-package"), {
+    name: "runtime-package",
+    version: "1.0.0",
+    main: "index.js",
+  }, { "index.js": "export default 'new'\n" })
   await mkdir(functionDir, { recursive: true })
   if (existing) {
-    await mkdir(join(directory, "runtime-package"), { recursive: true })
-    await writeFile(join(directory, "runtime-package", "index.js"), "export default 'old'\n")
-    await writeFile(join(directory, "unrelated.txt"), "preserved")
+    await writeFiles(directory, {
+      "runtime-package/index.js": "export default 'old'\n",
+      "unrelated.txt": "preserved",
+    })
   }
   return { rootDir, outputRoot, functionDir, directory, packages: [{ name: "runtime-package" }] }
 }

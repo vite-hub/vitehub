@@ -8,6 +8,8 @@ import { decryptEnvValues, envPrivateKeyName } from "../src/setup/env-encrypted.
 import { readLocalEnvValues } from "../src/setup/env.ts"
 import { cliProcess, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { hostTokens, seedHostState } from "./support/host.ts"
+import { readLink } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { SetupError } from "../src/setup/index.ts"
@@ -58,10 +60,6 @@ async function linkedProject(hosts: readonly Host[], files: Record<string, strin
   })
 }
 
-async function seed(hosts: FakeHosts, state: object): Promise<void> {
-  await writeFile(hosts.env.FAKE_HOST_STATE!, JSON.stringify({ deploys: 0, secrets: {}, ...state }))
-}
-
 function netlifyApi(hosts: FakeHosts): { fetch: typeof fetch, requests: { method: string, url: string, body?: unknown }[] } {
   const requests: { method: string, url: string, body?: unknown }[] = []
   const fakeFetch: typeof fetch = async (input, init) => {
@@ -107,7 +105,6 @@ const hostEnv: Record<Host, NodeJS.ProcessEnv> = {
   netlify: { NETLIFY_AUTH_TOKEN: "netlify-token-1" },
   vercel: { VERCEL_TOKEN: "vercel-token-1" },
 }
-const tokens = ["cf-token-1", "deno-token-1", "netlify-token-1", "vercel-token-1"]
 
 const seeded: Record<Host, object> = {
   cloudflare: { secrets: { OLD_TOKEN: "x", VITEHUB_SECRET: "x" } },
@@ -120,7 +117,7 @@ describe("vitehub env diff", () => {
   it.each(["cloudflare", "vercel", "netlify", "deno"] as const)("reports missing required, missing optional, and extra names on %s", async (host) => {
     const root = await linkedProject([host])
     const hosts = await fakeHosts(hostEnv[host])
-    await seed(hosts, seeded[host])
+    await seedHostState(hosts, seeded[host])
     const result = await envCommand<DiffJson>(["diff"], root, hosts.env)
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(1)
@@ -151,7 +148,7 @@ describe("vitehub env diff", () => {
   it("passes when the host has an alias, a prefix name, and every required name, and prints names only", async () => {
     const root = await linkedProject(["cloudflare"])
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts, { secrets: { GITHUB_TOKEN: "x", SENTRY_DSN: "x", VITEHUB_CONSOLE_KEY_CI: "x", VITEHUB_SECRET: "x" } })
+    await seedHostState(hosts, { secrets: { GITHUB_TOKEN: "x", SENTRY_DSN: "x", VITEHUB_CONSOLE_KEY_CI: "x", VITEHUB_SECRET: "x" } })
     const result = await runSetup(["env", "diff"], root, hosts.env)
 
     expect(result.exitCode, result.stderr).toBe(0)
@@ -187,14 +184,14 @@ describe("vitehub env diff", () => {
   it("--host picks the target of link.json v2, and several targets without a default need --host", async () => {
     const root = await linkedProject(["cloudflare", "vercel"])
     const hosts = await fakeHosts({ ...hostEnv.cloudflare, ...hostEnv.vercel })
-    await seed(hosts, { vercel: { production: { VITEHUB_SECRET: "x" } } })
+    await seedHostState(hosts, { vercel: { production: { VITEHUB_SECRET: "x" } } })
     const result = await envCommand<DiffJson>(["diff", "--host", "vercel"], root, hosts.env)
 
     expect(result.json).toMatchObject({ host: "vercel", project: "my-app" })
     const calls = await hosts.calls()
     expect(calls.map(call => [call.name, call.argv])).toEqual([["vercel", ["env", "ls", "--environment", "production", "--json", "--project", "prj_1", "--scope", "team_1"]]])
 
-    const link = JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8")) as Record<string, unknown>
+    const link = await readLink<Record<string, unknown>>(root)
     await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ ...link, default: undefined }))
     const ambiguous = await envCommand<DiffJson>(["diff"], root, hosts.env)
     expect(ambiguous.exitCode).toBe(2)
@@ -213,7 +210,7 @@ describe("vitehub env diff", () => {
   it("maps --stage preview to the Vercel preview environment and refuses it on Cloudflare", async () => {
     const root = await linkedProject(["vercel", "cloudflare"])
     const hosts = await fakeHosts({ ...hostEnv.vercel, ...hostEnv.cloudflare })
-    await seed(hosts, { vercel: { preview: { GITHUB_TOKEN: "x", VITEHUB_SECRET: "x" }, production: {} } })
+    await seedHostState(hosts, { vercel: { preview: { GITHUB_TOKEN: "x", VITEHUB_SECRET: "x" }, production: {} } })
     const preview = await envCommand<DiffJson>(["diff", "--stage", "preview"], root, hosts.env)
     expect(preview.exitCode, preview.stdout).toBe(0)
     expect(preview.json).toMatchObject({ ok: true, stage: "preview", target: "preview" })
@@ -248,7 +245,7 @@ describe("vitehub env push", () => {
         }
         expect([String(input), init?.method]).toEqual([workerUrl, "POST"])
         expect(init?.body).toBe(JSON.stringify({ name: "my-app" }))
-        await seed(hosts, { missingWorker: true })
+        await seedHostState(hosts, { missingWorker: true })
         return Response.json({ success: true, result: { id: "worker-1", name: "my-app" } })
       },
     })
@@ -278,7 +275,7 @@ describe("vitehub env push", () => {
   it("lists the secrets of a linked Cloudflare Worker that has no deploy yet as empty in `env diff`", async () => {
     const root = await linkedProject(["cloudflare"], local)
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts, { missingWorker: true })
+    await seedHostState(hosts, { missingWorker: true })
     const result = await envCommand<DiffJson>(["diff", "--host", "cloudflare"], root, hosts.env)
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(1)
@@ -296,7 +293,7 @@ describe("vitehub env push", () => {
   it.each(["cloudflare", "vercel", "deno"] as const)("sends values on stdin only on %s, and never prints them", async (host) => {
     const root = await linkedProject([host], local)
     const hosts = await fakeHosts({ ...hostEnv[host], VITEHUB_GITHUB_TOKEN: "gh-from-shell" })
-    await seed(hosts, seeded[host])
+    await seedHostState(hosts, seeded[host])
     const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
@@ -312,7 +309,7 @@ describe("vitehub env push", () => {
     expect(writes).toHaveLength(4)
     if (host === "deno") expect(writes.map(call => call.stdin)).toEqual([`VITEHUB_SECRET='${canary}'\n`, "VITEHUB_GITHUB_TOKEN='gh-from-shell'\n", "SENTRY_DSN='https://sentry.example/1'\n", "VITEHUB_CONSOLE_KEY_CI='console-key-ci'\n"])
     else expect(writes.map(call => call.stdin)).toEqual([canary, "gh-from-shell", "https://sentry.example/1", "console-key-ci"])
-    expectNoLeak(calls, result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...tokens])
+    expectNoLeak(calls, result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...hostTokens])
     expect(JSON.stringify(result.json)).not.toContain(canary)
   })
 
@@ -323,7 +320,7 @@ describe("vitehub env push", () => {
 
     expect(result.code, result.stderr).toBe(0)
     expect((await hosts.calls()).filter(call => call.stdin).map(call => call.stdin)).toContain(canary)
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...tokens])
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...hostTokens])
   })
 
   it("passes the secret flag the way each host CLI takes it", async () => {
@@ -337,7 +334,7 @@ describe("vitehub env push", () => {
 
     const denoRoot = await linkedProject(["deno"], local)
     const deno = await fakeHosts(hostEnv.deno)
-    await seed(deno, seeded.deno)
+    await seedHostState(deno, seeded.deno)
     await envCommand(["push", "--yes", "--only", "VITEHUB_SECRET", "--only", "SENTRY_DSN"], denoRoot, deno.env)
     expect((await deno.calls()).filter(call => call.argv[2] === "load").map(call => call.argv)).toEqual([
       ["deploy", "env", "load", "/dev/stdin", "--replace", "--json", "--non-interactive", "--org", "acme", "--app", "my-app"],
@@ -350,7 +347,7 @@ describe("vitehub env push", () => {
       ...manifest("deno", [{ names: ["DATABASE_URL"], required: true, secret: true, hasDefault: false }]),
     })
     const hosts = await fakeHosts({ ...hostEnv.deno, DATABASE_URL: canary })
-    await seed(hosts, { denoApp: true, secrets: existing ? { DATABASE_URL: "previous-secret" } : {} })
+    await seedHostState(hosts, { denoApp: true, secrets: existing ? { DATABASE_URL: "previous-secret" } : {} })
     const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
     expect(result.exitCode).not.toBe(0)
     expect(result.json.error?.code).toBe("SETUP_ENV_VALUE_UNSUPPORTED")
@@ -361,7 +358,7 @@ describe("vitehub env push", () => {
   it("lists only Netlify Functions variables", async () => {
     const root = await linkedProject(["netlify"], local)
     const hosts = await fakeHosts(hostEnv.netlify)
-    await seed(hosts, { netlify: { production: { VITEHUB_SECRET: "build-only" } }, netlifyScopes: { VITEHUB_SECRET: ["builds"] } })
+    await seedHostState(hosts, { netlify: { production: { VITEHUB_SECRET: "build-only" } }, netlifyScopes: { VITEHUB_SECRET: ["builds"] } })
     const diff = await envCommand<DiffJson>(["diff"], root, hosts.env)
     expect(diff.exitCode).toBe(1)
     expect((await hosts.calls()).find(call => call.argv[0] === "env:list")?.argv).toContain("functions")
@@ -417,7 +414,7 @@ describe("vitehub env push", () => {
   it("sends Netlify values in an API body for the production context, never in argv", async () => {
     const root = await linkedProject(["netlify"], local)
     const hosts = await fakeHosts(hostEnv.netlify)
-    await seed(hosts, seeded.netlify)
+    await seedHostState(hosts, seeded.netlify)
     const api = netlifyApi(hosts)
     const result = await envCommand<PushJson>(["push", "--yes", "--only", "VITEHUB_SECRET", "--only", "GITHUB_TOKEN"], root, hosts.env, { fetch: api.fetch })
 
@@ -428,7 +425,7 @@ describe("vitehub env push", () => {
       ["GET", "https://api.netlify.com/api/v1/accounts/acct-1/env/GITHUB_TOKEN?site_id=site-1", undefined],
       ["POST", "https://api.netlify.com/api/v1/accounts/acct-1/env?site_id=site-1", [{ is_secret: true, key: "GITHUB_TOKEN", scopes: ["functions"], values: [{ context: "production", value: "gh-from-file" }] }]],
     ])
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-file", ...tokens])
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-file", ...hostTokens])
   })
 
   it("refuses a secret from a file that git tracks, before it calls the host", async () => {
@@ -497,7 +494,7 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
       const calls = await hosts.calls()
       expect(calls.filter(call => call.stdin).map(call => call.stdin)).toEqual(plaintext)
       expect((await hosts.state()).secrets).toEqual({ GITHUB_TOKEN: "gh-enc-4d2e", SENTRY_DSN: "https://sentry.example/enc", VITEHUB_SECRET: canary })
-      expectNoLeak(calls, result.stdout + result.stderr, [...plaintext, privateKey, ...tokens])
+      expectNoLeak(calls, result.stdout + result.stderr, [...plaintext, privateKey, ...hostTokens])
     })
 
     it("keeps the ciphertext origin through cross-file references when only the alias is pushed", async () => {
@@ -599,7 +596,7 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
   it("lists entries without a local value, rejects unknown --only names, and never deletes", async () => {
     const root = await linkedProject(["cloudflare"], { ".env.production": "SENTRY_DSN=https://sentry.example/2\n" })
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts, seeded.cloudflare)
+    await seedHostState(hosts, seeded.cloudflare)
     const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
     expect(result.json.pushed.map(item => item.name)).toEqual(["SENTRY_DSN"])
     expect(result.json.skipped).toEqual([
@@ -617,7 +614,7 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
   it.each(["cloudflare", "vercel", "netlify", "deno"] as const)("diff, push, diff is clean on %s", async (host) => {
     const root = await linkedProject([host], local)
     const hosts = await fakeHosts({ ...hostEnv[host], VITEHUB_GITHUB_TOKEN: "gh-from-shell" })
-    if (host === "deno") await seed(hosts, { denoApp: true })
+    if (host === "deno") await seedHostState(hosts, { denoApp: true })
     const api = netlifyApi(hosts)
     const before = await envCommand<DiffJson>(["diff"], root, hosts.env, { fetch: api.fetch })
     expect(before.json.missing.required.length).toBe(2)
@@ -626,7 +623,7 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
     const after = await envCommand<DiffJson>(["diff"], root, hosts.env, { fetch: api.fetch })
     expect(after.exitCode, after.stdout).toBe(0)
     expect(after.json).toMatchObject({ extra: [], missing: { optional: [], required: [] }, ok: true })
-    expectNoLeak(await hosts.calls(), [before, pushed, after].map(run => run.stdout + run.stderr).join(""), [canary, "gh-from-shell", ...tokens])
+    expectNoLeak(await hosts.calls(), [before, pushed, after].map(run => run.stdout + run.stderr).join(""), [canary, "gh-from-shell", ...hostTokens])
   })
 
   it("pushes preview values to the Vercel preview environment from .env.preview", async () => {

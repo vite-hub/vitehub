@@ -23,22 +23,12 @@ verify the provider behavior that local checks cannot exercise.
 
 ## Run application checks
 
-Run the application's tests before inspecting generated host output. Tests establish the behavior exercised by their assertions. A production build checks that the selected integrations can generate their artifacts; it does not verify live credentials, access policy, or recovery after a host restart.
-
-```bash [Terminal]
-pnpm test
-pnpm build
-```
+Run `pnpm test` before inspecting generated host output. Tests establish the behavior exercised by their assertions. A `pnpm build` checks that the selected integrations can generate their artifacts; it does not verify live credentials, access policy, or recovery after a host restart.
 
 ## Verify Provider Output
 
-Provider Output Contracts inspect generated files rather than cloud state.
+Provider Output Contracts inspect generated files (`pnpm build` then `pnpm vitehub inspect output --json`) rather than cloud state.
 Use them when the change affects bindings, worker bundles, Vercel Build Output, generated functions, cron entries, or runtime imports.
-
-```bash [Terminal]
-pnpm build
-pnpm vitehub inspect output --json
-```
 
 The [Provider output reference](/docs/reference/provider-output) lists the expected artifact families.
 
@@ -46,9 +36,4 @@ The [Provider output reference](/docs/reference/provider-output) lists the expec
 
 A deployment smoke exercises the same application behavior as the local checks. Keep the deployed check narrow, but verify every provider binding or hosted service that local adapters cannot reproduce.
 
-## Next steps
-
-- Use [Production deployment](/docs/hosts/production) to verify application access, persistence, retries, and recovery before rollout.
-- Use [Provider output](/docs/reference/provider-output) for generated artifact families.
-- Use [Generated files](/docs/development/generated-files) to inspect local output.
-- Use [Troubleshooting](/docs/development/troubleshooting) when a proof fails.
+See [Production deployment](/docs/hosts/production) for rollout checks, [Generated files](/docs/development/generated-files) for local output, and [Troubleshooting](/docs/development/troubleshooting) when a proof fails.

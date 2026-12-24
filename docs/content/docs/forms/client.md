@@ -56,6 +56,7 @@ export async function sendContact(email: string, message: string) {
   const [error, data] = await submitForm('contact', { email, message })
   if (error) return {
     ok: false as const,
+    status: error.status,
     fields: fieldErrors(error),
     formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
     message: error.message,
@@ -88,22 +89,6 @@ On failure, `submitForm()` returns a `FormSubmitError` with `error.code`, `error
 - `error.status` is the HTTP status code, or `0` if the request got no answer or the browser hid a redirect's status.
 - `fieldErrors(error)` maps dot-joined field paths (such as `email` or `address.city`) to their first message. Read whole-form issues from `error.issues` where `path` is empty. Keep `error.message` for failures without issues, such as a malformed `Idempotency-Key`.
 
-```ts [app/lib/handle-contact.ts]
-import { fieldErrors, submitForm } from 'vite-hub/forms/client'
-
-export async function submitWithErrors(form: HTMLFormElement) {
-  const [error, data] = await submitForm('contact', new FormData(form))
-  if (!error) return { id: typeof data.id === 'string' ? data.id : undefined }
-
-  return {
-    status: error.status,
-    fields: fieldErrors(error),
-    formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
-    message: error.message,
-  }
-}
-```
-
 ## Call the route yourself
 
 Send a `POST` request directly with `curl` or any HTTP client. Add a UUID in `Idempotency-Key` so retries of the same message do not create duplicates:
@@ -119,12 +104,7 @@ See [Responses](/docs/forms/server-api#responses) for every status code and [Ret
 
 ## Send the page and the selected text
 
-The route strips two reserved fields before validation:
-
-- `_page`: the app path where the form lives. Defaults to the same-origin `Referer` header.
-- `_anchor`: `{ selector, exact, prefix, suffix }` as an object in JSON or a JSON string in form data.
-
-Pass `anchor` to `submitForm()` to attach the selected page text:
+The route strips `_page` and `_anchor` before validation (see [The form route](/docs/forms/server-api#the-form-route)). Pass `page` and `anchor` to `submitForm()` to attach the selected page text:
 
 ```ts [app/lib/report-text.ts]
 import { submitForm } from 'vite-hub/forms/client'

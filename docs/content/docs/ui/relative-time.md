@@ -19,11 +19,7 @@ Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). Th
 import { provideRelativeNow, RelativeTime } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/relative-time/` and adds `@vite-hub/ui`, which keeps the clock:
-
-```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/relative-time.json
-```
+To own the source, run `npx shadcn-vue@latest add https://vitehub.dev/r/relative-time.json`. It installs to `components/vitehub/relative-time/` and adds `@vite-hub/ui` for the clock.
 
 ## Usage
 
@@ -110,4 +106,4 @@ Gives every `RelativeTime` below the clock, in milliseconds. Call it in `setup()
 
 ## Related
 
-- [Comments](/docs/ui/comments) show the time of each thread and reply with `RelativeTime`.
+See [Comments](/docs/ui/comments), which shows the time of each thread and reply with `RelativeTime`.

@@ -161,7 +161,7 @@ function elicitationUnsupportedHost({ dev, preset }: { dev: boolean, preset: str
   return oneProcessPresets.has(normalized) ? undefined : normalized
 }
 
-interface RenderOptions extends Pick<McpOptions, "instructions" | "serverInfo"> {
+interface RenderOptions extends Pick<McpOptions, "allowedOrigins" | "cache" | "instructions" | "serverInfo"> {
   rootDir: string
   auth: boolean | "optional"
   authMcp: string
@@ -196,6 +196,8 @@ function renderHandler(files: McpDefinitionFiles, options: RenderOptions): strin
     ...options.publicRoute ? [`  publicRoute: ${JSON.stringify(options.publicRoute)},`] : [],
     ...options.instructions === undefined ? [] : [`  instructions: ${JSON.stringify(options.instructions)},`],
     ...options.serverInfo === undefined ? [] : [`  serverInfo: ${JSON.stringify(options.serverInfo)},`],
+    ...options.allowedOrigins?.length ? [`  allowedOrigins: ${JSON.stringify(options.allowedOrigins.map(origin => new URL(origin).origin))},`] : [],
+    ...options.cache?.ttlMs ? [`  cacheTtlMs: ${JSON.stringify(options.cache.ttlMs)},`] : [],
     ...options.elicitationUnsupportedHost ? [`  elicitationUnsupportedHost: ${JSON.stringify(options.elicitationUnsupportedHost)},`] : [],
     field("tools", "tool"),
     ...files.prompts.length ? [field("prompts", "prompt")] : [],
@@ -243,6 +245,10 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
   if (publicRoute === route) {
     throw mcpErrorDiagnostics.MCP_B0001({ message: `[vitehub] mcp.publicRoute must differ from mcp.route. Both are ${JSON.stringify(route)}.` })
   }
+  const ttlMs = options.cache?.ttlMs
+  if (ttlMs !== undefined && !(Number.isSafeInteger(ttlMs) && ttlMs >= 0)) {
+    throw mcpErrorDiagnostics.MCP_CACHE_TTL_INVALID({ ttlMs })
+  }
   const auth = options.auth ?? true
   if (mcpPublicRouteNeedsSignedAuth(publicRoute, auth)) {
     throw mcpErrorDiagnostics.MCP_B0003({ message: `[vitehub] mcp.publicRoute needs auth: true. With mcp: { auth: ${JSON.stringify(auth)} }, the tools with access: "public" are public on ${JSON.stringify(route)} already.` })
@@ -257,7 +263,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
   const publicHandlerFile = () => resolve(projectRoot, generatedDir, "public.ts")
   const typesFile = () => resolve(projectRoot, ".vitehub/types/mcp.d.ts")
   const name = () => options.name ?? packageName(projectRoot) ?? "app"
-  const server = () => ({ instructions: options.instructions, serverInfo: options.serverInfo, elicitationUnsupportedHost: unsupportedHost })
+  const server = () => ({ allowedOrigins: options.allowedOrigins, cache: options.cache, instructions: options.instructions, serverInfo: options.serverInfo, elicitationUnsupportedHost: unsupportedHost })
   const write = (writer: (file: string, contents: string) => unknown) => {
     const files = discoverAll({ rootDir: projectRoot, serverDirs })
     const publicPath = publicRoute ? `${base}${publicRoute}` : undefined

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import postgres from "postgres"
@@ -7,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { installMigrateOnDeploy, migratePostgresOnDeploy } from "../src/internal/migrate-on-deploy.ts"
+import { tempDir, testDir, writeMigrations } from "./support/temp.ts"
 
 import type { DatabaseBuildOptions } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
-const roots: string[] = []
 
 async function createDatabase(admin: postgres.Sql, name: string) {
   await admin`create database ${admin(name)}`
@@ -20,17 +19,15 @@ async function createDatabase(admin: postgres.Sql, name: string) {
   return target.href
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
 })
 
 async function postgresProject(options: DatabaseBuildOptions = { dialect: "postgresql" }) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".migrate-on-deploy-"))
-  roots.push(rootDir)
-  const migration = join(rootDir, "server/databases/default/migrations/20260101000000_init")
-  await mkdir(migration, { recursive: true })
-  await writeFile(join(migration, "migration.sql"), "CREATE TABLE \"deploy_notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n")
+  const rootDir = await tempDir(".migrate-on-deploy-", testDir)
+  await writeMigrations(join(rootDir, "server/databases/default/migrations"), {
+    "20260101000000_init": "CREATE TABLE \"deploy_notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n",
+  })
   return resolveDBViteConfig(options, rootDir, { implicitDefault: true })!
 }
 

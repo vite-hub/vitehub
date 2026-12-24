@@ -16,57 +16,17 @@ copy its URL and auth token.
 
 ## Configure the hosted connection
 
-Read the values from the environment at runtime, not the build config.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-  	database: {
-  		connection: {
-  			url: env({ source: env.source('TURSO_DATABASE_URL') }),
-  			authToken: env({ secret: true, source: env.source('TURSO_AUTH_TOKEN') }),
-  		},
-  	},
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-	plugins: [vitehub({
-		database: {
-			connection: {
-				url: env({ source: env.source('TURSO_DATABASE_URL') }),
-				authToken: env({ secret: true, source: env.source('TURSO_AUTH_TOKEN') }),
-			},
-		},
-	})],
-})
-```
-:::
-::
+Read `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` from the environment at runtime
+with `database.connection` in `nuxt.config.ts` or `vite.config.ts`, as shown in
+[Select a hosted database for Vercel](/docs/database/hosts#select-a-hosted-database-for-vercel).
 
 A connection in the Database Definition wins over these options. If the app
 still reads SQLite, remove the old connection from the Definition.
 
 Set the variables in the migration shell and the server environment. For a
-Cloudflare build without a usable D1 resource for this Database, also set
-`TURSO_DATABASE_URL` to a remote URL in the shell that runs the build. Otherwise
-the build fails validation with
-[`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource).
-This check does not decide whether the build includes the libSQL client. The
-build does not copy the URL into the output:
+Cloudflare build without a usable D1 resource, also set `TURSO_DATABASE_URL` in
+the build shell (see
+[`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource)):
 
 ```bash [Terminal]
 export TURSO_DATABASE_URL='libsql://your-database.turso.io'
@@ -87,16 +47,10 @@ pnpm vitehub database migrate
 pnpm dev
 ```
 
-In another terminal, call the notes routes:
-
-```bash [Terminal]
-curl --fail-with-body http://localhost:3000/api/notes \
-  -H 'content-type: application/json' -d '{"title":"Stored in Turso"}'
-curl --fail-with-body http://localhost:3000/api/notes
-```
-
-The read includes the note. Restart, repeat the GET, and find the row in Turso.
-An older database can return more rows.
+Call the `notes` `POST` and `GET` routes from
+[Save your first Database row](/docs/database/get-started). The read includes
+the note. Restart, repeat the `GET`, and find the row in Turso. An older
+database can return more rows.
 
 ## Diagnose connection errors
 

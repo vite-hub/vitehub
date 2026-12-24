@@ -20,18 +20,11 @@ The methods of `useWorkflow()` return these codes as `error.code` in `[error, da
 - `WORKFLOW_RUN_NOT_FOUND`: The host has no run with that id.
 - `WORKFLOW_PROVIDER_OPERATION_FAILED`: The host failed the call. See [Host failures](#host-failures).
 
-```ts [server/api/imports.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { useWorkflow } from 'vite-hub/workflow'
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ url: string }>(event)
-  if (!body) return Response.json({ message: 'Send a JSON body.' }, { status: 400 })
-  const [error, run] = await useWorkflow('import-csv').start(body)
-  if (error?.code === 'WORKFLOW_PAYLOAD_INVALID') return Response.json(error.data, { status: 400 })
-  if (error) throw error
-  return { id: run.id }
-})
+```ts fragment
+const [error, run] = await useWorkflow('import-csv').start(body)
+if (error?.code === 'WORKFLOW_PAYLOAD_INVALID') return Response.json(error.data, { status: 400 })
+if (error) throw error
+return { id: run.id }
 ```
 
 ### Host failures

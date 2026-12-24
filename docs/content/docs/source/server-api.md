@@ -72,17 +72,7 @@ export default github({
 })
 ```
 
-```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useSource } from 'vite-hub/source'
-
-export default defineEventHandler(async () => {
-  const [error, files] = await useSource('handbook').keys()
-  if (error) throw error
-
-  return { files }
-})
-```
+Read it from server code with `useSource('handbook').keys()`, as shown under [Source reader API](#source-reader-api).
 
 - You can create the reader at module scope. Read from it in a handler or plugin callback. The first read looks up the name and loads the file. It rejects with `SOURCE_NOT_FOUND` if the name is not registered.
 - The generated `.vitehub` types map each name to the type of its Source. A name without a file is a type error.
@@ -278,8 +268,7 @@ ViteHub finds modules in `server/collections` and generates their types and read
 - Export a Collection named like the file: `articles.ts` exports `articles` and serves `/api/articles`. Do not add a matching `server/api` handler.
 - Nuxt auto-imports `useCollection`. Elsewhere, import it from `vite-hub/source/client`.
 - Restart Nuxt after you add, remove, or rename a Collection, so Nitro rebuilds its handler list.
-- Each routed Collection must set `authorize` or `access: 'public'`. Without one, `defineCollection()` throws `SOURCE_COLLECTION_ACCESS_REQUIRED`.
-- Set `route: false` to keep a Collection server-only. Then neither is needed. Write it as a literal in the exported call, for example `export const drafts = defineCollection({ source, route: false })`. The build reads the file and does not run it. For any other form, it still writes the route, and the route answers `404`.
+- Set `route: false` to keep a Collection server-only without `authorize` or `access`. Write it as a literal in the exported call, for example `export const drafts = defineCollection({ source, route: false })`. The build reads the file and does not run it. For any other form, it still writes the route, and the route answers `404`.
 
 To serve a Collection from another route, export `defineCollectionHandler(collection)` from the route file. It returns a Fetchable, `{ fetch(request) }`, that reads `cursor`, `limit`, and the filters from the request URL. A bad query or cursor returns JSON `400` and a stale cursor returns `409`, both as `{ status, message }`:
 
@@ -290,14 +279,14 @@ import { articles } from '../collections/articles'
 export default defineCollectionHandler(articles)
 ```
 
-A Collection with `authorize: true` or a callback also needs `withAuthorization` from `vite-hub/auth/server`: `defineCollectionHandler(meals, { withAuthorization })`. A Collection object without `authorize` or `access: 'public'` throws `SOURCE_COLLECTION_ACCESS_REQUIRED`.
+A Collection with `authorize: true` or a callback also needs `withAuthorization` from `vite-hub/auth/server`: `defineCollectionHandler(meals, { withAuthorization })`.
 
 `useCollection()` accepts `filter`, `limit`, `all`, `immediate`, and `request`. `filter` stays fixed while `loadMore()` moves the cursor. For a small Collection, `all: true` fetches every page in the background. It returns `items`, `pending`, `error`, `hasMore`, `loadMore()`, and `refresh()`, plus `total` and `facets` from the latest page when present.
 
 ### Protect a Collection
 
 ::warning
-A routed Collection must set `authorize` or `access: 'public'`. `access: 'public'` lets anyone read the route, so set it only when every item is safe for anyone to read.
+Each routed Collection must set `authorize` or `access: 'public'`, or `defineCollection()` throws `SOURCE_COLLECTION_ACCESS_REQUIRED`. `access: 'public'` lets anyone read the route, so set it only when every item is safe for anyone to read.
 ::
 
 `authorize: true` requires a signed-in [Auth](/docs/auth) session. A callback gets `{ request, session, user }` and returns `true`, `false`, or a `Response`. `access: 'public'` needs no Auth.

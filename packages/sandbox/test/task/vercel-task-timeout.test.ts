@@ -23,15 +23,11 @@ vi.mock("@vercel/sandbox", () => ({
           const handler = args[1]?.includes("import(process.argv[1])")
           if (handler) vercel.handlerStarted = true
           const exit = handler ? stopped().then(() => ({ exitCode: 143 })) : delay(vercel.setupLatency).then(() => ({ exitCode: 0 }))
-          return {
-            async closeStdin() {},
-            async kill() {},
-            async *logs() {},
+          return vercelCommand("", {
             async stderr() { await exit; return "" },
             async stdout() { await exit; return "" },
             async wait() { return await exit },
-            async writeStdin() {},
-          }
+          })
         },
         async stop() {},
         async writeFiles() { await delay(vercel.setupLatency) },
@@ -45,36 +41,22 @@ vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
   return { loadSandboxTaskRuntimeProvider: async () => ({ resolveTaskSandbox: resolveVercelTaskSandbox }) }
 })
 
+import { vercelCommand } from "../support/providers.ts"
+import { projectTaskBundle, registerSandboxTask, taskBundle } from "../support/task.ts"
 import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
 import type { SandboxTaskRunResult } from "../../src/task/module-types.ts"
-import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 
 function registerTask(options: { timeout?: number }, installs = false) {
-  setSandboxTaskRuntimeConfig({ driver: "vercel", token: "token", teamId: "team", projectId: "project" })
-  setSandboxTaskRuntimeRegistry({
-    slow: {
-      bundle: {
-        entry: "index.mjs",
-        modules: { "index.mjs": "export default () => new Promise(() => {})" },
-        ...(installs
-          ? {
-              project: {
-                digest: "d".repeat(64),
-                files: { "package.json": { contents: Buffer.from("{\"type\":\"module\"}").toString("base64"), encoding: "base64" as const } },
-                install: { args: ["install"], command: "npm" as const, cwd: "." },
-                packagePath: ".",
-              },
-            }
-          : {}),
-      },
-      options: options.timeout === undefined ? {} : { timeout: `${options.timeout}ms` as const },
-    },
-  })
+  const source = "export default () => new Promise(() => {})"
+  const taskOptions = options.timeout === undefined ? {} : { timeout: `${options.timeout}ms` as const }
+  registerSandboxTask(
+    { driver: "vercel", token: "token", teamId: "team", projectId: "project" },
+    { slow: installs ? projectTaskBundle(source, { digest: "d".repeat(64), options: taskOptions }) : taskBundle(source, taskOptions) },
+  )
 }
 
 afterEach(() => {
   vi.useRealTimers()
-  resetSandboxTaskRuntimeState()
   vercel.createOptions.length = 0
   vercel.setupLatency = 0
   vercel.handlerStarted = false

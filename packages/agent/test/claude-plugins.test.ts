@@ -169,7 +169,7 @@ describe("stageClaudePlugins()", () => {
 
 describe("claudeCodeDriver({ plugins })", () => {
   it("accepts plugin keys on Claude Code and Codex only", () => {
-    expect(normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"] }) } as never)).toMatchObject({ plugins: ["release"], provider: "claude-code" })
+    expect(normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"], reasoningEffort: "high" }) } as never)).toMatchObject({ plugins: ["release"], reasoningEffort: "high", provider: "claude-code" })
     expect(() => normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["../up"] }) } as never)).toThrow(expect.objectContaining({ code: "AGENT_R0454" }))
     expect(() => normalizeAgentDriver({ driver: { ...claudeCodeDriver(), kind: "provider", provider: "gemini", plugins: ["release"] } } as never)).toThrow()
   })

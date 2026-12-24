@@ -121,6 +121,29 @@ describe("codexDriver({ plugins })", () => {
     expect(argv).toContain("skills.bundled.enabled=false")
   })
 
+  posix("rejects conflicting manifest names before staging either plugin", async () => {
+    const home = await mkdtemp(join(scratch, "collision-"))
+    const stage = join(home, "stage")
+    const plugins = [await load("first", await pluginRoot("demo")), await load("second", await pluginRoot("demo"))]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_INSTALL_FAILED" })
+    expect(existsSync(stage)).toBe(false)
+  })
+
+  posix("rejects a missing hook even when another plugin has a hook", async () => {
+    const home = await mkdtemp(join(scratch, "missing-"))
+    const root = await pluginRoot("demo")
+    await writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: schema("hooks"), hooks: {
+      SessionStart: [{ command: "./bin/hook.mjs" }],
+      PreToolUse: [{ command: "./bin/hook.mjs" }],
+      Stop: [{ command: "./bin/hook.mjs" }],
+    } }))
+    const plugins = [await load("demo", root)]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage: join(home, "stage") }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_HOOKS_UNLISTED" })
+    expect(await readFile(join(home, "config.toml"), "utf8")).not.toContain("trusted_hash")
+  })
+
   posix("rejects a plugin that agentPlugins() did not load", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const agent = defineAgent({ runtime: false, driver: codexDriver({ isolated: true, plugins: ["missing"], providerSettings: { binaryPath: await fakeCodex(directory) } }) })
@@ -143,7 +166,7 @@ describe("the Codex hook shim", () => {
     await writeFile(join(root, "bin/handler.mjs"), `#!${process.execPath}
 import { writeFileSync } from "node:fs"
 let input = ""
-for await (const chunk of process.stdin) input += chunk
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk
 writeFileSync(process.argv[2], JSON.stringify({ input: JSON.parse(input), env: process.env, cwd: process.cwd() }))
 process.stdout.write(${JSON.stringify(stdout)})
 process.exit(${exitCode})
@@ -185,6 +208,13 @@ process.exit(${exitCode})
   ])("maps %s output %s", async (event, stdout, expected) => {
     const { command } = await shim(event, stdout)
     await expect(runHook(command, { ...nativeInput, hook_event_name: event, prompt: "p", stop_hook_active: true })).resolves.toEqual({ code: 0, stdout: JSON.stringify(expected) })
+  })
+
+  posix("preserves UTF-8 prompts across input chunks", async () => {
+    const { command, data } = await shim("UserPromptSubmit", "")
+    const prompt = "界".repeat(100_000)
+    await expect(runHook(command, { prompt })).resolves.toEqual({ code: 0, stdout: "" })
+    expect(await readJson(join(data, "seen.json"))).toMatchObject({ input: { prompt } })
   })
 
   posix("renames tool_response and stop_hook_active", async () => {

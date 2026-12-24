@@ -1,21 +1,18 @@
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
 import { describe, expect, it } from "vitest"
 
 import { consoleEditorEmbedFrameAncestor } from "../src/editor-embed.ts"
 import { consolePageHeaders } from "../src/page.ts"
-
-const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, `archived_at` integer, `archived_by` text, UNIQUE (`team_id`, `url`))"
+import { consoleExampleOrigin, openProjectsDatabase } from "./support/database.ts"
 
 async function database() {
-  const client = createClient({ url: ":memory:" })
-  await client.execute(table)
-  await client.execute({ sql: "INSERT INTO console_projects VALUES ('p-1', 'team', 'https://app.example.com/portal', NULL, 'sealed', 'key', 'user', 0, NULL, NULL)", args: [] })
-  await client.execute({ sql: "INSERT INTO console_projects VALUES ('p-2', 'team', 'https://old.example.com/portal', NULL, 'sealed', 'key', 'user', 0, 1, 'user')", args: [] })
-  return drizzle({ client })
+  const { db } = await openProjectsDatabase([
+    "INSERT INTO console_projects VALUES ('p-1', 'team', 'https://app.example.com/portal', NULL, 'sealed', 'key', 'user', 0, NULL, NULL)",
+    "INSERT INTO console_projects VALUES ('p-2', 'team', 'https://old.example.com/portal', NULL, 'sealed', 'key', 'user', 0, 1, 'user')",
+  ])
+  return db
 }
 
-const open = (search: string, path = "/open") => new Request(`https://console.example.com${path}?${search}`)
+const open = (search: string, path = "/open") => new Request(`${consoleExampleOrigin}${path}?${search}`)
 const embed = "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2Fposts%2Fhello&embed=editor"
 
 describe("the editor embed framing rule", () => {

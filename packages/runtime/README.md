@@ -37,39 +37,9 @@ Trace payload inspection uses the host's platform intrinsics, such as
 `WebAssembly.Module.exports` and the `SharedArrayBuffer` `byteLength` getter. It
 is not an isolation boundary for code that replaces these intrinsics.
 
-ViteHub packages use the private `/internal/node` entry. `createProcessReconciler()`
-lets a long-lived Node service coalesce event-driven work, run periodic repair, stop admission, and await
-tracked work during a graceful drain. Set `signal: "SIGUSR2"` when the service
-manager should trigger that drain through `vitehub drain MAINPID [STATUS_URL]`
-from the `vite-hub` package, for example in systemd `ExecStop`. Lifecycle callbacks
-must return before an external caller starts `drain()`; calling `drain()` from an
-active callback rejects to prevent that callback from waiting on itself. `close()`
-removes the configured signal listener after the drain settles, including a failed
-drain. Keep the
-status endpoint available until `vitehub drain` observes the terminal `drained`
-status; process exit or endpoint loss before that acknowledgement is a failed drain.
+ViteHub packages use the private `/internal/node` entry for `createProcessReconciler()`. See [Node process lifecycle](https://vitehub.dev/docs/reference/runtime-server-api#node-process-lifecycle) for its drain and signal contract.
 
-ViteHub packages register their stop work with `onShutdown(nitroApp, name, drain)`
-from the private `/internal/shutdown` entry, in a Nitro plugin. Applications do not call it. When a server
-that owns stop signals gets `SIGTERM` or `SIGINT`, ViteHub runs every registered drain
-in parallel and keeps HTTP open. Each drain gets the shared budget from
-`VITEHUB_SHUTDOWN_DRAIN_MS` (default 0) and an `AbortSignal` that aborts when the
-budget ends. A drain that does not settle 15 seconds after the budget ends is
-reported as `timeout`. Then the server closes HTTP, ViteHub waits until Nitro's
-`close` hooks end, and the releases from `onShutdownRelease(name, release)` run
-for up to 5 seconds. Releases close what the drains and `close` hooks still use,
-such as the Postgres clients of the Database package. Registering a release also
-makes ViteHub handle stop signals. Then the process exits once with code 0. If server
-close fails, ViteHub logs the error and exits with code 1 without running releases.
-Give the host a termination grace period longer than the budget plus 25 seconds plus
-the time the `close` hooks take. The Node, Bun, and
-Deno server presets own stop signals. In development, during prerender, on
-serverless and Cloudflare hosts, and when the server's graceful shutdown is off,
-ViteHub does not handle signals; the drains run when the Nitro app calls its
-`close` hooks, and releases do not run. `shutdownState()` (also
-`process.__vitehubShutdown`) shows the registered drains and releases, the signal,
-and each drain result. The logs have the events
-`shutdown.draining`, `shutdown.drained`, and `shutdown.exited`.
+ViteHub packages register stop work with `onShutdown(nitroApp, name, drain)` and release hooks with `onShutdownRelease(name, release)` from the private `/internal/shutdown` entry, in a Nitro plugin. Registering a release also makes ViteHub handle stop signals. If server close fails, ViteHub logs the error and exits with code 1 without running releases. `shutdownState()` reads `process.__vitehubShutdown`. See [Shutdown](https://vitehub.dev/docs/reference/runtime-server-api#shutdown) for the drain order, budget, and host behavior.
 
 ## Get a first result
 
@@ -99,95 +69,14 @@ node:health
 
 ## Understand the boundaries
 
-### Runtime Host Context
+User reference for Runtime Host Context, host bindings, Runtime Capabilities, policy and approvals, traces, execution authority, and `ViteHubError` lives in the docs:
 
-`createExecutionContext()` normalizes a complete object supplied by the host.
-`createRuntimeContext()` also supplies memo storage and background-work tracking.
-The host still owns the runtime name, request or event data, provider bindings,
-background-work lifetime, and cleanup. Runtime does not discover framework globals, propagate an
-ambient context, or isolate concurrent requests.
-
-Treat every value on the context as available to code that receives it. Runtime
-does not clone, redact, encrypt, or restrict `request`, `event`, `cloudflare.env`,
-`runtimeConfig`, or Runtime Capability values. Pass only the bindings and secrets
-needed by that operation, and do not copy secrets into traces or approval input.
-
-### Host bindings
-
-`getHostBinding(name, event?)` reads one raw binding of a Cloudflare Worker, such
-as an R2 bucket or a `send_email` binding, for host features that no ViteHub
-primitive covers. It reads the bindings of the request event, else the bindings
-that Nitro or ViteHub installed for the current request, Schedule, Queue
-message, or Workflow step. It returns `[error, binding]`:
-
-- `RUNTIME_HOST_BINDINGS_UNAVAILABLE` when the code runs without host bindings,
-  for example on Node.
-- `RUNTIME_HOST_BINDING_NOT_FOUND` when the Worker has no binding with that name.
-
-Run `wrangler types` to type the binding from `Cloudflare.Env`. Without it, the
-binding is `unknown`.
-
-```ts fragment
-import { getHostBinding } from "vite-hub/runtime"
-
-const [error, email] = getHostBinding("REVIEW_EMAIL", event)
-if (error) throw new HTTPError({ status: 503, message: error.why })
-await email.send(message)
-```
-
-`detectHost()` returns the host that `vitehub()` builds for when `host` is
-omitted, or `"cloudflare"` inside a Worker. It returns `undefined` when nothing
-names a host.
-
-### Runtime Capabilities
-
-`defineCapability()` and `getCapability()` pass a named implementation between
-packages. Lookup accepts only own properties of `context.capabilities`; inherited
-properties do not register capabilities. A handle is not a permission boundary: code that receives its `value`
-can call that implementation. Keep authentication, tenant checks, input
-validation, rate limits, and provider credentials at the application or provider
-boundary that owns the operation.
-
-### Policy and approvals
-
-`resolveCapabilityPolicy()` evaluates a decision. An omitted policy resolves to
-`allow`; `deny` and `require-approval` have an effect only when the calling
-feature checks the decision before performing work. The approval interfaces are
-records, not a durable approval queue or trusted approver service. The host must
-authenticate the actor, persist and correlate decisions when required, prevent
-replay, and resume or reject the operation.
-
-### Traces
-
-`createTraceEventLog()` is an in-memory log. Its default `metadata` policy omits
-known content-bearing attribute keys such as `input`, `prompt`, `body`, and
-`output`, including nested keys. This is bounded omission by key, not general
-secret detection. Arbitrary names such as `token` or `authorization` are not
-automatically redacted, and `error.message` is retained. `{ content: "content" }`
-retains all supplied attributes.
-
-Attribute projection reads own data properties. It does not invoke attribute
-getters. In `metadata` mode this also applies to nested objects and array entries;
-accessor-backed content keys are recorded as omitted, and other accessors are
-skipped. In `content` mode nested attribute values remain unchanged.
-
-Own trace access, retention, size limits, redaction, and durable export in the
-host. `entries()` returns the current in-memory entries; it does not persist or
-stream them by itself.
-
-### Execution authority and public errors
-
-`ExecutionAuthority` is an immutable snapshot of the filesystem, network,
-environment, credentials, process, and isolation properties reported when an
-execution surface is resolved. It describes those properties; it does not enforce
-them. `unknown` means the provider did not prove a dimension; it never means
-`none`. An isolation label such as `container` or `microvm` is not a security rank.
-
-`ViteHubError` snapshots its JSON-safe public `name`, `code`, `message`, `details`,
-and `requestId` at construction, and freezes the serialized snapshot and its
-details. Never put secrets in those fields; keep raw provider failures in `cause`.
-A `cause` is excluded from `toJSON()`, but remains available to code and loggers
-that inspect the Error instance.
+- [Runtime Context](https://vitehub.dev/docs/reference/context) and [Know what Runtime does not do](https://vitehub.dev/docs/reference/runtime#know-what-runtime-does-not-do)
+- [Host bindings](https://vitehub.dev/docs/reference/runtime-server-api#host-bindings)
+- [Runtime Capabilities](https://vitehub.dev/docs/reference/runtime-server-api#runtime-capabilities)
+- [Policy and approvals](https://vitehub.dev/docs/reference/runtime-server-api#policy-and-approvals)
+- [Traces](https://vitehub.dev/docs/reference/runtime-server-api#traces) (in `metadata` mode, nested objects and array entries also skip getters and record accessor-backed content keys as omitted; in `content` mode, nested values stay unchanged)
+- [Execution authority](https://vitehub.dev/docs/reference/runtime-server-api#execution-authority) and [Operational errors](https://vitehub.dev/docs/reference/errors-diagnostics#operational-errors)
 
 ### Grants
 
@@ -217,44 +106,7 @@ export function writeSource(grant: ReturnType<typeof checkSourceWrite>, data: st
 
 ### Errors
 
-Every primitive follows one error contract:
-
-1. A runtime operation returns `[error, data]`. Errors before a stream starts are in the tuple; errors after it starts go into the stream.
-2. Definition and config errors throw, at build time, at define time, or when an operation starts.
-3. A package defines a small catalog with `defineErrors()`. Each code has a guessable name, a `why`, and a `fix`.
-4. Each method type lists the union of the codes that it can return.
-5. Each code has a heading on the `limits-and-errors` docs page of the package, so `error.docs` opens it.
-
-```ts
-import { defineErrors, type Result } from "@vite-hub/runtime"
-
-const errors = defineErrors({
-  docs: "https://vitehub.dev/docs/kv/limits-and-errors",
-  codes: {
-    KV_INVALID_LIMIT: { why: "`limit` must be a positive integer.", fix: "Pass a positive integer." },
-  },
-})
-
-async function list(limit: number): Promise<Result<string[], "KV_INVALID_LIMIT">> {
-  if (!Number.isInteger(limit) || limit <= 0) return [errors.KV_INVALID_LIMIT(), undefined]
-  return [undefined, []]
-}
-
-const [error, keys] = await list(0)
-if (error) error.code // "KV_INVALID_LIMIT"
-if (errors.KV_INVALID_LIMIT.is(error)) error.data // data of KV_INVALID_LIMIT
-```
-
-Check an error with the catalog. `errors.is(error)` accepts any code of the catalog, and `errors.KV_INVALID_LIMIT.is(error)` accepts one code. Both narrow `code` and `data`. They read `code` from a live Nostics error, so they also accept an error from another bundled copy or realm. `is` is not enumerable, so `Object.keys(errors)` gives only the codes, and no code can be named `is`. `InferDiagnosticCodes<typeof errors>` from `nostics` is the union of the codes.
-
-A `ResultError` is a Nostics diagnostic with `code`, `why`, `fix`, `docs`, and `cause`. Catalog definitions can also provide static or computed `data`. `defineErrors()` infers that data for each code; `ResultError<Code, Data>` can name its type explicitly. A bare `ResultError` or `ResultError<Code>` keeps data as `unknown` so it can accept any catalog error. Codes without data infer `undefined`.
-
-Its `toJSON()` returns only `name`, `code`, `why`, `fix`, and `docs`. The code and name keep their literal types. For compatibility with Nostics consumers such as `formatDiagnostic()`, its return type retains Nostics serializer fields, including required `data`; those metadata fields are not present at runtime. Read metadata from the error itself. Cause, stack, sources, and diagnostic data stay in memory and are absent from public JSON.
-
-`toResultError()` gives an allowed diagnostic this public serializer. It keeps the
-same object when its `name` and `toJSON` properties can be replaced. Otherwise it
-creates a new diagnostic with the same code, text, cause, data, sources, and stack,
-and leaves the original unchanged. The caller owns code allowlisting and public text.
+Every primitive follows the [error contract](https://vitehub.dev/docs/reference/errors-diagnostics#the-error-contract) with `defineErrors()`, `Result`, `ResultError`, and `toResultError()`. On a catalog returned by `defineErrors()`, `is` is not enumerable, so `Object.keys(errors)` lists only the codes, and no code can be named `is`. See [Developer diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics#developer-diagnostics) for `normalizeRuntimeDiagnosticError()`, `formatRuntimeDiagnosticError()`, and `isRuntimeDiagnostic()`.
 
 ### Durability
 
@@ -286,81 +138,16 @@ and throws `RUNTIME_R0017` when `VITEHUB_INSTANCES` (or `node.instances`) is
 greater than 1 and a primitive is `host` or `process` scoped. A new driver
 reports itself in its owner package's `durability.ts`.
 
-### Developer diagnostics
-
-Runtime-owned API and contract defects use Nostics diagnostics with stable `RUNTIME_R####` codes. Packages that do not follow the error contract yet keep the `ViteHubError` public contract for expected portable failures. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
-
-`normalizeRuntimeDiagnosticError(error)` creates a bounded diagnostic record. It
-preserves Nostics codes, fixes, documentation links, and source locations from
-Error instances and JSON records. Causes, aggregate errors, details, and source
-locations share a node budget. All strings share a size budget. Stacks require
-`{ includeStack: true }`.
-
-Use `formatRuntimeDiagnosticError(error)` for terminal output or Agent tool error
-text. It prints the code, message, fix, source locations, and documentation link
-with Nostics formatting. It omits causes and stacks. Plain errors return their
-message. Both helpers accept `unknown` and handle failed property reads.
-
-Use `isRuntimeDiagnostic(error)` to recognize a live Nostics error from another bundled copy. It checks the native Error and diagnostic fields without requiring the same `Diagnostic` constructor. It rejects serialized records; use `normalizeRuntimeDiagnosticError()` to inspect those. Recognition does not make diagnostic text safe for a public response. Keep the owning package's code allowlist and public error mapping.
-
-These helpers produce developer diagnostics. They do not make arbitrary errors
-safe for public responses. Use the `ViteHubError` public contract at that boundary.
-
 ### Leases
 
-A lease gives one caller at a time a key, such as one Schedule occurrence or one leader. It ends at `release()` or when its TTL passes, so a holder that crashes blocks the key only until then.
+See [Leases](https://vitehub.dev/docs/reference/runtime-server-api#leases) for `createMemoryLeaseStore()`, `createSqlLeaseStore()`, error codes, SQLite contention behavior, and PostgreSQL role grants.
 
-| Store | Use it for | Atomic across |
-| --- | --- | --- |
-| `createMemoryLeaseStore()` | One process and tests | One process |
-| `createSqlLeaseStore(client)` | Several instances on one Database | Every process on the Database |
+- In a ViteHub app, `useLeases()` from `@vite-hub/database` returns a SQL store on the app's Database on every driver, including D1.
+- The SQL store deletes expired rows at most once a minute.
+- Do not use a local `@libsql/client` 0.18 `file:` client from more than one process: after `SQLITE_BUSY`, it keeps the transaction of the failed statement open and can lose writes it reported as done.
+- There is no KV lease store yet: it needs atomic compare-and-delete for `release()` and atomic compare-and-set with a TTL for `renew()` on every supported KV driver.
 
-In a ViteHub app, `useLeases()` from `@vite-hub/database` returns a SQL store on the app's Database, on every driver including D1. Use `createSqlLeaseStore()` for a SQL client outside ViteHub Database.
-
-```ts fragment
-import { createSqlLeaseStore } from '@vite-hub/runtime'
-import postgres from 'postgres'
-
-const sql = postgres(process.env.DATABASE_URL!)
-const leases = createSqlLeaseStore({
-  dialect: 'postgresql',
-  query: async (text, params) => await sql.unsafe(text, params),
-})
-
-const [error, lease] = await leases.acquire('report:2026-11-09', { ttl: '1m', owner: 'instance-a' })
-if (error) throw error
-// `lease` is null when another instance holds the key.
-if (lease) {
-  try {
-    await sendReport()
-  }
-  finally {
-    await lease.release()
-  }
-}
-```
-
-On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.execute({ sql, args })).rows }`. On `node:sqlite`, pass `{ dialect: 'sqlite', query: async (sql, params) => db.prepare(sql).all(...params) }`. A local libSQL `file:` client is for one process only. See the note on SQLite below.
-
-- `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is a duration such as `"30s"` or `"1m"`. A number is refused with `RUNTIME_DURATION_INVALID`. Leases are not reentrant: the same `owner` also gets `null`.
-- Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only when the stored `id` is still this one. `renew()` returns `false` when the lease expired, also when no other caller took the key, and `release()` returns `false` when another caller holds the key now. `renew()` updates `lease.expiresAt`. A renew never moves the end earlier. Use `release()` to end early.
-- `get(key)` returns the live lease with its `owner` and `expiresAt`, or `null`. Use it to inspect who holds a key.
-- `owner` is a label for inspection. Acquire does not compare it.
-- Errors: `RUNTIME_DURATION_INVALID` when `ttl` is not a duration, such as a number, `RUNTIME_LEASE_INVALID_TTL` when it is 0, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
-
-The SQL store keeps leases in the `vitehub_leases` table and creates it when it is missing. Each operation is one statement. Acquire is one `INSERT ... ON CONFLICT ("key") DO UPDATE ... WHERE expires_at <= now RETURNING`, so of many processes that acquire one key at the same time, exactly one gets it. Expiry uses the clock of the Database, not the clocks of the hosts. Postgres and SQLite 3.35 or later work. The store deletes expired rows at most once a minute.
-
-There is no KV lease store yet. A KV lease store needs atomic compare-and-delete for `release()` and atomic compare-and-set with a TTL for `renew()` on every KV driver it supports, so it can check the holder in the same step. These are follow-ups.
-
-On SQLite, a statement that fails with `SQLITE_BUSY` because another process holds the lock runs again for up to 5 seconds, without blocking the event loop. Contention gives a `null` lease, not `RUNTIME_LEASE_FAILED`.
-
-When several processes share leases, use Postgres, remote libSQL, or `node:sqlite` on one file. Do not use a local libSQL `file:` client in more than one process. After `SQLITE_BUSY`, `@libsql/client` 0.18 keeps the transaction of the failed statement open, and it can lose writes that it reported as done. A busy `timeout` makes this less frequent but does not stop it under load.
-
-#### Provision the SQL table
-
-On PostgreSQL, automatic table creation needs `CREATE` privilege on the schema. If migrations use a separate role, create the table and index before the application uses the store. An accessible existing table skips DDL, so the application role does not need `CREATE`.
-
-These statements work on both PostgreSQL and SQLite 3.35 or later:
+If the application role cannot run `CREATE TABLE`, create the table in a migration (PostgreSQL and SQLite 3.35 or later):
 
 ```sql
 CREATE TABLE IF NOT EXISTS vitehub_leases (
@@ -371,13 +158,6 @@ CREATE TABLE IF NOT EXISTS vitehub_leases (
 );
 CREATE INDEX IF NOT EXISTS vitehub_leases_expires_at
   ON vitehub_leases (expires_at);
-```
-
-`expires_at` stores milliseconds since the Unix epoch. Create the table in the schema that the application connection resolves. On PostgreSQL, the application role needs `USAGE` on that schema and `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the table. For example, for the `public` schema and an application role named `lease_app`, run this as the migration role:
-
-```sql
-GRANT USAGE ON SCHEMA public TO lease_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app;
 ```
 
 ## Public entry points

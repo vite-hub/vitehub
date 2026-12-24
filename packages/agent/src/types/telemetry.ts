@@ -83,13 +83,29 @@ export type AgentTelemetry<TRuntimeConfig extends AgentRuntimeConfig = AgentRunt
 }["bivarianceHack"]
 
 export interface AgentTelemetryContentOptions {
+  /** Capability inspection state and other free-form content. */
+  content?: boolean
+  /** Full error messages and stacks. Without it, messages are cut to 500 characters and stacks are dropped. */
+  errors?: boolean
+  /** User, assistant and tool messages, and run input and output. */
+  messages?: boolean
+  /** System messages and Agent instructions. */
+  systemInstructions?: boolean
+  /** Tool definitions in the Agent configuration. */
+  tools?: boolean
+  /** Tool call input and output. */
+  toolCalls?: boolean
+  /** @deprecated Use `messages`, `toolCalls` and `content`. */
   inputs?: boolean
+  /** @deprecated Use `systemInstructions` and `tools`. */
   instructions?: boolean
+  /** @deprecated Use `messages`, `toolCalls` and `content`. */
   outputs?: boolean
 }
 
 export interface AgentTelemetryRegistration<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> {
-  content?: AgentTelemetryContentOptions
+  /** `true` exports every category. */
+  content?: AgentTelemetryContentOptions | boolean
   exporter: AgentTelemetry<TRuntimeConfig>
   /** Export append-only LogRecords while the invocation is still running. */
   live?: boolean

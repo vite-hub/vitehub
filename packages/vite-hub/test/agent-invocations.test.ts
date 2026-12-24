@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { readFile, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
 
@@ -17,6 +16,7 @@ import { consoleStateKey, resolveConsoleInvocations } from "../src/console/inter
 import { getConsoleInvocations, installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 import { getConsoleAgentDefinition, installConsoleAgentDefinitions } from "../src/console/runtime/server/agents.ts"
 import { vitehub } from "../src/index.ts"
+import { runConfigHook, tempDir, writeFiles } from "./support/temp-dir.ts"
 
 import type { AgentInvocationStore } from "@vite-hub/agent/server"
 import type { Plugin } from "vite"
@@ -31,6 +31,8 @@ const context = () => ({ memo: vi.fn(), runtime: "unknown" as const, waitUntil: 
 afterEach(() => {
   installAgentInvocations({})
   Reflect.deleteProperty(globalThis, consoleStateKey)
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
 })
 
 async function recordedAgents(agent: { invocations?: unknown }): Promise<string[]> {
@@ -138,53 +140,41 @@ describe("defineAgent({ invocations })", () => {
 
 describe("Default Agent journal", () => {
   it("records with the Console off, and the Console reads the same records when it is on", { timeout: 30_000 }, async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-default-journal-"))
+    const projectRoot = await tempDir("vitehub-default-journal-")
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
-    try {
-      installAgentInvocations({ journal: { libsql, projectRoot } })
-      const agent = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
-      await runAgentWithContext(agent, { ...context(), run: { runId: "console-off" } }, { prompt: "Record me" })
-      await vi.waitFor(async () => {
-        await expect(agent.invocations!.getByRunId("console-off", "support")).resolves.toMatchObject({ status: "completed" })
-      })
-      expect(resolveConsoleInvocations()).toBeUndefined()
-      await expect(readFile(join(projectRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
+    installAgentInvocations({ journal: { libsql, projectRoot } })
+    const agent = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
+    await runAgentWithContext(agent, { ...context(), run: { runId: "console-off" } }, { prompt: "Record me" })
+    await vi.waitFor(async () => {
+      await expect(agent.invocations!.getByRunId("console-off", "support")).resolves.toMatchObject({ status: "completed" })
+    })
+    expect(resolveConsoleInvocations()).toBeUndefined()
+    await expect(readFile(join(projectRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
 
-      Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.invocations.default"))
-      installAgentInvocations({ journal: { libsql, projectRoot } })
-      const restarted = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
-      installConsoleAgentDefinitions([{ definition: { default: restarted }, fallbackName: "support" }], { projectRoot })
-      const consoleJournal = resolveConsoleInvocations()
-      expect(consoleJournal).toBe(resolveDefaultAgentInvocations())
-      expect(restarted.invocations).toBe(consoleJournal)
-      const record = await consoleJournal!.getByRunId("console-off", "support")
-      expect(record).toMatchObject({ agentName: "support", status: "completed" })
-      expect(JSON.stringify(record?.observations)).toContain("Record me")
-    }
-    finally {
-      vi.unstubAllEnvs()
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.invocations.default"))
+    installAgentInvocations({ journal: { libsql, projectRoot } })
+    const restarted = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
+    installConsoleAgentDefinitions([{ definition: { default: restarted }, fallbackName: "support" }], { projectRoot })
+    const consoleJournal = resolveConsoleInvocations()
+    expect(consoleJournal).toBe(resolveDefaultAgentInvocations())
+    expect(restarted.invocations).toBe(consoleJournal)
+    const record = await consoleJournal!.getByRunId("console-off", "support")
+    expect(record).toMatchObject({ agentName: "support", status: "completed" })
+    expect(JSON.stringify(record?.observations)).toContain("Record me")
   })
 
   it("records a run of an Agent from @vite-hub/agent in the Console journal", { timeout: 30_000 }, async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-owner-journal-"))
+    const projectRoot = await tempDir("vitehub-owner-journal-")
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
-    try {
-      installAgentInvocations({ journal: { libsql, projectRoot } })
-      const agent = defineUpstreamAgent({ driver: { run: () => "recorded" }, name: "owner" })
-      installConsoleAgentDefinitions([{ definition: { default: agent }, fallbackName: "owner" }], { projectRoot })
-      const consoleJournal = resolveConsoleInvocations()
-      expect(consoleJournal).toBe(resolveDefaultAgentInvocations())
-      await runAgentWithContext(agent, { ...context(), run: { runId: "owner-run" } }, { prompt: "Record the owner Agent" })
-      await vi.waitFor(async () => {
-        await expect(consoleJournal!.getByRunId("owner-run", "owner")).resolves.toMatchObject({ agentName: "owner", status: "completed" })
-      })
-    }
-    finally {
-      vi.unstubAllEnvs()
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    installAgentInvocations({ journal: { libsql, projectRoot } })
+    const agent = defineUpstreamAgent({ driver: { run: () => "recorded" }, name: "owner" })
+    installConsoleAgentDefinitions([{ definition: { default: agent }, fallbackName: "owner" }], { projectRoot })
+    const consoleJournal = resolveConsoleInvocations()
+    expect(consoleJournal).toBe(resolveDefaultAgentInvocations())
+    await runAgentWithContext(agent, { ...context(), run: { runId: "owner-run" } }, { prompt: "Record the owner Agent" })
+    await vi.waitFor(async () => {
+      await expect(consoleJournal!.getByRunId("owner-run", "owner")).resolves.toMatchObject({ agentName: "owner", status: "completed" })
+    })
   })
 
   it("reads an empty journal in the Console when the app turns journals off", async () => {
@@ -242,21 +232,15 @@ function agentInvocationsPlugin(options: Parameters<typeof vitehub>[0]): Plugin 
 
 describe("vitehub({ agent: { invocations } })", () => {
   it("generates a Nitro plugin that loads before the other Nitro plugins", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-"))
-    try {
-      const plugin = agentInvocationsPlugin({ agent: { invocations: { database: "journal", store: "database" } }, database: true, host: "node" })
-      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      const config = { nitro: { plugins: ["/app/server/plugins/app.mjs"] }, root }
-      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object) => Promise<void>
-      await hook(config)
-      await hook(config)
-      const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
-      expect(config.nitro.plugins).toEqual([generated, "/app/server/plugins/app.mjs"])
-      await expect(readFile(generated, "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ database: true, default: { database: "journal", store: "database" } }))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-agent-invocations-")
+    const plugin = agentInvocationsPlugin({ agent: { invocations: { database: "journal", store: "database" } }, database: true, host: "node" })
+    if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+    const config = { nitro: { plugins: ["/app/server/plugins/app.mjs"] }, root }
+    await runConfigHook(plugin, config)
+    await runConfigHook(plugin, config)
+    const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
+    expect(config.nitro.plugins).toEqual([generated, "/app/server/plugins/app.mjs"])
+    await expect(readFile(generated, "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ database: true, default: { database: "journal", store: "database" } }))
   })
 
   it("renders the default journal for an app that sets no journal", () => {
@@ -268,85 +252,62 @@ describe("vitehub({ agent: { invocations } })", () => {
   })
 
   it.each([false, true])("generates the same journal plugin with the Console on: %s", async (consoleOn) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-console-"))
-    try {
-      const plugin = agentInvocationsPlugin({ agent: true, host: "node", ...(consoleOn ? { comments: false, console: { auth: false } } : {}) })
-      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object, environment: object) => Promise<void>
-      await hook({ root }, { command: "build", mode: "production" })
-      await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ build: true, database: false, projectRoot: root }))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-agent-invocations-console-")
+    const plugin = agentInvocationsPlugin({ agent: true, host: "node", ...(consoleOn ? { comments: false, console: { auth: false } } : {}) })
+    if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+    await runConfigHook(plugin, { root })
+    await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ build: true, database: false, projectRoot: root }))
   })
 
   it("writes the journal of a moved Node build under the working directory of the server, not the build directory", { timeout: 30_000 }, async () => {
-    const buildRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-build-"))
-    const runtimeRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-runtime-"))
+    const buildRoot = await tempDir("vitehub-journal-build-")
+    const runtimeRoot = await tempDir("vitehub-journal-runtime-")
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", undefined)
     vi.stubEnv("VITEHUB_AGENT_STATE_URL", undefined)
-    try {
-      const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
-      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object, environment: object) => Promise<void>
-      await hook({ root: buildRoot }, { command: "build", mode: "production" })
-      const generated = await readFile(join(buildRoot, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
-      const moved = join(runtimeRoot, "server/invocations.mjs")
-      await mkdir(dirname(moved), { recursive: true })
-      await writeFile(moved, generated)
-      await rm(buildRoot, { force: true, recursive: true })
+    const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
+    if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+    await runConfigHook(plugin, { root: buildRoot })
+    const generated = await readFile(join(buildRoot, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
+    const moved = join(runtimeRoot, "server/invocations.mjs")
+    await writeFiles(runtimeRoot, { "server/invocations.mjs": generated })
+    await rm(buildRoot, { force: true, recursive: true })
 
-      vi.spyOn(process, "cwd").mockReturnValue(runtimeRoot)
-      await import(pathToFileURL(moved).href)
-      const agent = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
-      await runAgentWithContext(agent, { ...context(), run: { runId: "moved-build" } }, { prompt: "Record me" })
-      await vi.waitFor(async () => {
-        await expect(agent.invocations!.getByRunId("moved-build", "support")).resolves.toMatchObject({ status: "completed" })
-      })
-      await expect(readFile(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
-      await expect(readFile(join(buildRoot, ".vitehub/data/agent-invocations.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
-      vi.unstubAllEnvs()
-      vi.restoreAllMocks()
-      await rm(buildRoot, { force: true, recursive: true })
-      await rm(runtimeRoot, { force: true, recursive: true })
-    }
+    vi.spyOn(process, "cwd").mockReturnValue(runtimeRoot)
+    await import(pathToFileURL(moved).href)
+    const agent = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
+    await runAgentWithContext(agent, { ...context(), run: { runId: "moved-build" } }, { prompt: "Record me" })
+    await vi.waitFor(async () => {
+      await expect(agent.invocations!.getByRunId("moved-build", "support")).resolves.toMatchObject({ status: "completed" })
+    })
+    await expect(readFile(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
+    await expect(readFile(join(buildRoot, ".vitehub/data/agent-invocations.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it.each(["implicit", "config", "env"] as const)("resolves the %s journal file of a production build", async (source) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-build-root-"))
+    const root = await tempDir("vitehub-agent-invocations-build-root-")
     const databaseUrl = "file:var/journal.sqlite"
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", source === "env" ? databaseUrl : undefined)
     vi.stubEnv("VITEHUB_AGENT_STATE_URL", undefined)
-    try {
-      const plugin = agentInvocationsPlugin({ agent: source === "config" ? { invocations: { databaseUrl } } : true, host: "node" })
-      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object, environment: object) => Promise<void>
-      const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
-      await hook({ root }, { command: "serve", mode: "development" })
-      await expect(readFile(generated, "utf8")).resolves.toContain(`projectRoot: ${JSON.stringify(root)}`)
-      await hook({ root }, { command: "build", mode: "production" })
-      const built = source === "env"
-        ? renderAgentInvocationsNitroPlugin({ build: true, database: true, journalDatabase: "default", projectRoot: root })
-        : await readFile(generated, "utf8")
-      const stop = new Error("Stop before opening the journal.")
-      const openDefaultLibsqlJournal = vi.fn(() => { throw stop })
-      const install = built.split("\n").find(line => line.startsWith("installAgentInvocations("))!
-      runInNewContext(install, {
-        installAgentInvocations: (options: Parameters<typeof installAgentInvocations>[0]) => {
-          installAgentInvocations({ ...options, journal: { ...options.journal!, libsql: async () => ({ openDefaultLibsqlJournal }) } })
-        },
-      })
-      await expect(resolveDefaultAgentInvocations()!.list({ limit: 1 })).rejects.toBe(stop)
-      const file = source === "implicit" ? join(process.cwd(), ".vitehub/data/agent-invocations.sqlite") : join(root, "var/journal.sqlite")
-      expect(openDefaultLibsqlJournal).toHaveBeenCalledWith({ file, url: pathToFileURL(file).href }, undefined)
-    }
-    finally {
-      vi.unstubAllEnvs()
-      await rm(root, { force: true, recursive: true })
-    }
+    const plugin = agentInvocationsPlugin({ agent: source === "config" ? { invocations: { databaseUrl } } : true, host: "node" })
+    if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+    const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
+    await runConfigHook(plugin, { root }, { command: "serve", mode: "development" })
+    await expect(readFile(generated, "utf8")).resolves.toContain(`projectRoot: ${JSON.stringify(root)}`)
+    await runConfigHook(plugin, { root })
+    const built = source === "env"
+      ? renderAgentInvocationsNitroPlugin({ build: true, database: true, journalDatabase: "default", projectRoot: root })
+      : await readFile(generated, "utf8")
+    const stop = new Error("Stop before opening the journal.")
+    const openDefaultLibsqlJournal = vi.fn(() => { throw stop })
+    const install = built.split("\n").find(line => line.startsWith("installAgentInvocations("))!
+    runInNewContext(install, {
+      installAgentInvocations: (options: Parameters<typeof installAgentInvocations>[0]) => {
+        installAgentInvocations({ ...options, journal: { ...options.journal!, libsql: async () => ({ openDefaultLibsqlJournal }) } })
+      },
+    })
+    await expect(resolveDefaultAgentInvocations()!.list({ limit: 1 })).rejects.toBe(stop)
+    const file = source === "implicit" ? join(process.cwd(), ".vitehub/data/agent-invocations.sqlite") : join(root, "var/journal.sqlite")
+    expect(openDefaultLibsqlJournal).toHaveBeenCalledWith({ file, url: pathToFileURL(file).href }, undefined)
   })
 
   it("renders only the configured parts", () => {
@@ -365,65 +326,53 @@ describe("vitehub({ agent: { invocations } })", () => {
   })
 
   it("adds the Postgres journal tables to the migrations of a Postgres target Database only", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-postgres-"))
+    const root = await tempDir("vitehub-agent-invocations-postgres-", {
+      "server/agents/support.ts": agentDefinitionSource,
+      "server/databases/default.ts": `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ dialect: "postgresql", schema: {} })\n`,
+    })
     const definition = (body: string) => writeFile(join(root, "server/databases/default.ts"), `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ ${body}schema: {} })\n`)
-    try {
-      await mkdir(join(root, "server/databases"), { recursive: true })
-      await mkdir(join(root, "server/agents"), { recursive: true })
-      await writeFile(join(root, "server/agents/support.ts"), agentDefinitionSource)
-      await definition(`dialect: "postgresql", `)
-      const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-      const plugins = vitehub({ agent: true, database: true, host: "node" })
-      const context = { plugins, projectRoot: root, root, rootDir: root }
-      const { tables } = await collectDatabaseContributions(plugins, context)
-      expect(tables.filter(table => table.name === "agent-invocations")).toEqual([expect.objectContaining({
-        database: "default",
-        definition: { export: "agentInvocationsPostgresSchema", module: "vite-hub/agent/invocations/postgres" },
-        dialect: "postgresql",
-        plugin: "vite-hub/agent-invocations",
-      })])
-      const { agentDefaultJournalPostgresSchema, agentInvocationsPostgresSchema } = await import("@vite-hub/agent/invocations/postgres")
-      const { getTableName } = await import("drizzle-orm")
-      expect(tables.find(table => table.name === "agent-default-journal")).toMatchObject({
-        database: "default",
-        definition: { export: "agentDefaultJournalPostgresSchema", module: "vite-hub/agent/invocations/postgres" },
-        tables: Object.fromEntries(Object.entries(agentDefaultJournalPostgresSchema).map(([key, table]) => [key, getTableName(table)])),
-      })
-      await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([expect.objectContaining({
-        tables: Object.fromEntries(Object.entries(agentInvocationsPostgresSchema).map(([key, table]) => [key, getTableName(table)])),
-      })])
-      await expect(agentInvocationsDatabaseContributions(context, { database: "journal", store: "database" })).resolves.toEqual([])
-      await definition("")
-      await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([])
-      await rm(join(root, "server/databases/default.ts"))
-      const postgresUse = { name: "feature/vite", vitehub: { databases: [{ name: "feature", dialect: "postgresql", reason: "Test." }] } }
-      await expect(agentInvocationsDatabaseContributions({ ...context, plugins: [...plugins, postgresUse] }, undefined)).resolves.toEqual([expect.objectContaining({ database: "default", dialect: "postgresql" })])
-      await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+    const plugins = vitehub({ agent: true, database: true, host: "node" })
+    const context = { plugins, projectRoot: root, root, rootDir: root }
+    const { tables } = await collectDatabaseContributions(plugins, context)
+    expect(tables.filter(table => table.name === "agent-invocations")).toEqual([expect.objectContaining({
+      database: "default",
+      definition: { export: "agentInvocationsPostgresSchema", module: "vite-hub/agent/invocations/postgres" },
+      dialect: "postgresql",
+      plugin: "vite-hub/agent-invocations",
+    })])
+    const { agentDefaultJournalPostgresSchema, agentInvocationsPostgresSchema } = await import("@vite-hub/agent/invocations/postgres")
+    const { getTableName } = await import("drizzle-orm")
+    expect(tables.find(table => table.name === "agent-default-journal")).toMatchObject({
+      database: "default",
+      definition: { export: "agentDefaultJournalPostgresSchema", module: "vite-hub/agent/invocations/postgres" },
+      tables: Object.fromEntries(Object.entries(agentDefaultJournalPostgresSchema).map(([key, table]) => [key, getTableName(table)])),
+    })
+    await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([expect.objectContaining({
+      tables: Object.fromEntries(Object.entries(agentInvocationsPostgresSchema).map(([key, table]) => [key, getTableName(table)])),
+    })])
+    await expect(agentInvocationsDatabaseContributions(context, { database: "journal", store: "database" })).resolves.toEqual([])
+    await definition("")
+    await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([])
+    await rm(join(root, "server/databases/default.ts"))
+    const postgresUse = { name: "feature/vite", vitehub: { databases: [{ name: "feature", dialect: "postgresql", reason: "Test." }] } }
+    await expect(agentInvocationsDatabaseContributions({ ...context, plugins: [...plugins, postgresUse] }, undefined)).resolves.toEqual([expect.objectContaining({ database: "default", dialect: "postgresql" })])
+    await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([])
   })
 
   it("adds no journal tables to an app without Agent Definitions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-no-agent-"))
-    try {
-      await mkdir(join(root, "server/databases"), { recursive: true })
-      await mkdir(join(root, "server/channels"), { recursive: true })
-      await writeFile(join(root, "server/databases/default.ts"), `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ dialect: "postgresql", schema: {} })\n`)
-      await writeFile(join(root, "server/channels/alerts.ts"), `import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { kind: "log", send: () => ({}) } })\n`)
-      const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-      const formsTable = { name: "forms/vite", vitehub: { databases: [{ name: "forms", dialect: "postgresql", reason: "Test." }] } }
-      const plugins = [...vitehub({ agent: true, database: true, host: "node" }), formsTable]
-      const context = { plugins, projectRoot: root, root, rootDir: root }
-      const { tables, uses } = await collectDatabaseContributions(plugins, context)
-      expect(tables.map(table => table.name)).toEqual([])
-      expect(uses.map(use => use.name)).toEqual(["forms"])
-      await expect(agentInvocationsDatabaseContributions(context, undefined, "node")).resolves.toEqual([])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-agent-invocations-no-agent-", {
+      "server/databases/default.ts": `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ dialect: "postgresql", schema: {} })\n`,
+      "server/channels/alerts.ts": `import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { kind: "log", send: () => ({}) } })\n`,
+    })
+    const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+    const formsTable = { name: "forms/vite", vitehub: { databases: [{ name: "forms", dialect: "postgresql", reason: "Test." }] } }
+    const plugins = [...vitehub({ agent: true, database: true, host: "node" }), formsTable]
+    const context = { plugins, projectRoot: root, root, rootDir: root }
+    const { tables, uses } = await collectDatabaseContributions(plugins, context)
+    expect(tables.map(table => table.name)).toEqual([])
+    expect(uses.map(use => use.name)).toEqual(["forms"])
+    await expect(agentInvocationsDatabaseContributions(context, undefined, "node")).resolves.toEqual([])
   })
 
   it("requires Database for the Database journal and a Nitro Agent host", () => {

@@ -7,7 +7,7 @@ import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import type { AgentUIMessageStreamProjection, AgentUsageRecord, MaybePromise } from "./types.ts"
 import type { InferUIMessageChunk, UIMessage, UIMessageChunk, UIMessageStreamOnEndCallback, UIMessageStreamOutcome, UIMessageStreamWriterWithOutcome } from "ai"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 interface FinalizedStreamOutput<T> {
   deferFinish: boolean

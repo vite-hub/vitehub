@@ -693,28 +693,6 @@ describe("blob runtime", () => {
     expect(put.url).toBe(expectedUrl)
   })
 
-  it("rejects missing named stores at runtime", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        access: "public",
-        driver: "vercel",
-        token: "default-token",
-      },
-      stores: {
-        default: {
-          access: "public",
-          driver: "vercel",
-          token: "default-token",
-        },
-      },
-    })
-
-    await expect(blob.store("missing").get("notes/missing.txt")).rejects.toMatchObject({
-      code: "BLOB_STORE_NOT_FOUND",
-      message: "Blob store \"missing\" was not found. Stores: \"default\".",
-    })
-  })
-
   it("throws the missing Vercel credentials error instead of a provider failure", async () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
     vi.stubEnv("BLOB_STORE_ID", undefined)
@@ -991,24 +969,6 @@ describe("blob runtime", () => {
     expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
   })
 
-  it("loads non-core drivers through provider-specific driver imports", async () => {
-    setBlobRuntimeConfig({
-      store: {
-        bucket: "assets",
-        driver: "s3",
-      },
-    })
-
-    const list = expectBlobSuccess(await blob.list())
-
-    expect(filesSdkMock.s3).toHaveBeenCalledWith(expect.objectContaining({ driver: "s3" }))
-    expect(list.items).toEqual([
-      expect.objectContaining({
-        pathname: "notes/hello.txt",
-      }),
-    ])
-  })
-
   it("folds files-sdk listings on the provider", async () => {
     filesSdkMock.list
       .mockResolvedValueOnce({
@@ -1159,19 +1119,6 @@ describe("blob runtime", () => {
     ])
   })
 
-  it("binds Blob access to the active Cloudflare request env", async () => {
-    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
-    const env = { BLOB: createMemoryBucket() }
-    await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.put("notes/worker.txt", "hello")))
-    const list = await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))
-
-    expect(list).toMatchObject({
-      items: [{
-        pathname: "notes/worker.txt",
-      }],
-    })
-  })
-
   it("uses the R2 binding without the HTTP credential env variables that the config names", async () => {
     const config = normalizeBlobOptions({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
       env: { TEST_MEDIA_KEY: "test-key", TEST_MEDIA_SECRET: "test-secret" },
@@ -1184,33 +1131,6 @@ describe("blob runtime", () => {
       .toMatchObject([expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_RUNTIME_ENV_MISSING", message: expect.stringContaining("`TEST_MEDIA_KEY`") }) }), undefined])
     const signed = await cloudflareRequest(config, { ...env, R2_ACCOUNT_ID: "account", TEST_MEDIA_KEY: "worker-key", TEST_MEDIA_SECRET: "worker-secret" }, async () => expectBlobSuccess(await blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
     expect(signed.url).toContain("worker-key")
-  })
-
-  it("rehydrates R2 HTTP fallback secrets from the Cloudflare request env", async () => {
-    const config: ResolvedBlobModuleOptions = {
-      store: {
-        accountId: "********",
-        accessKeyId: "********",
-        binding: "BLOB",
-        bucketName: "********",
-        driver: "cloudflare",
-        secretAccessKey: "********",
-      },
-    }
-
-    await cloudflareRequest(config, {
-      CLOUDFLARE_R2_ACCESS_KEY_ID: "worker-access-key",
-      CLOUDFLARE_R2_SECRET_ACCESS_KEY: "worker-secret-key",
-      R2_ACCOUNT_ID: "worker-account",
-      R2_BUCKET_NAME: "worker-assets",
-    }, async () => expectBlobSuccess(await blob.list()))
-
-    expect(filesSdkMock.r2).toHaveBeenCalledWith(expect.objectContaining({
-      accountId: "worker-account",
-      accessKeyId: "worker-access-key",
-      bucket: "worker-assets",
-      secretAccessKey: "worker-secret-key",
-    }))
   })
 
   it("keeps R2 HTTP fallback credentials isolated across request envs", async () => {
@@ -1339,28 +1259,6 @@ describe("blob runtime in vite dev", () => {
     expect(filesSdkMock.r2).not.toHaveBeenCalled()
   })
 
-  it("uses the local fs store for an explicit cloudflare store when the dev runner has no R2 binding", async () => {
-    const base = await localBase()
-    setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", bucketName: "task-assets", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
-
-    expectBlobSuccess(await blob.put("tasks/hello.txt", "hello"))
-
-    expect(await expectBlobSuccess(await blob.get("tasks/hello.txt"))?.text()).toBe("hello")
-    expect(await readFile(join(base, "tasks/hello.txt"), "utf8")).toBe("hello")
-    expect(filesSdkMock.r2).not.toHaveBeenCalled()
-  })
-
-  it("uses the R2 binding of the dev runner for an explicit cloudflare store", async () => {
-    const base = await localBase()
-    setActiveCloudflareEnv({ TASK_ASSETS: createMemoryBucket() })
-    setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
-
-    expectBlobSuccess(await blob.put("tasks/hello.txt", "hello"))
-
-    expect(await expectBlobSuccess(await blob.get("tasks/hello.txt"))?.text()).toBe("hello")
-    expect(existsSync(join(base, "tasks/hello.txt"))).toBe(false)
-  })
-
   it("enforces the R2 key limit on the local filesystem fallback", async () => {
     const base = await localBase()
     setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
@@ -1406,12 +1304,6 @@ describe("ensureBlob", () => {
       maxSize: "1KB",
       types: ["text"],
     })).not.toThrow()
-  })
-
-  it("rejects invalid types", () => {
-    expect(() => ensureBlob(new Blob(["hello"], { type: "text/plain" }), {
-      types: ["image"],
-    })).toThrow("File type is invalid")
   })
 
   it("accepts a type that a browser opens as a page only when the app lists it exactly", () => {

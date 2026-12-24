@@ -37,39 +37,7 @@ Node and Vercel, and `cloudflare` works only on Cloudflare.
 
 ## Share rooms across Node instances
 
-Run several Node instances behind one load balancer, with a Postgres Default
-Database or `REDIS_URL` on each of them. A client on instance A and a client
-on instance B then edit the same document and see each other.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    // `server/databases/default.ts` defines the Default Database with `dialect: 'postgresql'`
-    database: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      // `server/databases/default.ts` defines the Default Database with `dialect: 'postgresql'`
-      database: true,
-    }),
-  ],
-})
-```
-:::
-::
+Run several Node instances behind one load balancer, with `database: true` and a Postgres Default Database (`dialect: 'postgresql'`, see [Postgres](/docs/database/postgres)) or `REDIS_URL` on each of them. A client on instance A and a client on instance B then edit the same document and see each other.
 
 How it works:
 
@@ -162,11 +130,7 @@ driver, use a single-writer flow, or a Workspace or Content lease.
 
 Vercel Functions serve WebSockets on [Fluid compute](https://vercel.com/docs/functions/websockets). Realtime sets `nitro.vercel.entryFormat` to `'node'`, the entry of Nitro's `vercel` preset that passes the upgrade to the Realtime route. The client and the public API stay the same. Each connection stays on the function instance that accepted it, and two clients can land on two instances. So, like Node with several instances, the instances share each room through Redis or Postgres.
 
-`driver: 'auto'` picks the bus when the function starts:
-
-1. `REDIS_URL`, which the Redis integration of the Vercel Marketplace sets.
-2. `KV_URL` when it is a `redis://` or `rediss://` URL, which Upstash Redis sets.
-3. `REALTIME_POSTGRES_URL`, or a Default Database with `dialect: 'postgresql'` and no `driver` override.
+`driver: 'auto'` picks the bus in the same order as [Choose a driver](#choose-a-driver): `REDIS_URL` (from the Vercel Marketplace Redis integration), then a `redis://` or `rediss://` `KV_URL` (from Upstash Redis), then `REALTIME_POSTGRES_URL` or a Postgres Default Database without a `driver` override.
 
 With none of them, the first connection fails with `REALTIME_MISSING_SHARED_BUS`, because rooms in the memory of one instance would split the clients. `driver: 'memory'` fails the build with `REALTIME_DRIVER_CONFLICT`. Postgres needs a direct or session-mode connection for `LISTEN`.
 
@@ -220,17 +184,7 @@ export default defineRealtime({
   is evicted with unsaved edits, they stay in SQLite until the next client
   wakes the room and it saves them.
 
-## Limits
-
-| Boundary | Limit |
-| --- | --- |
-| WebSocket message | 1 MiB |
-| Document updates per client | Bursts of 40, refilled at 20 per second. A client that keeps sending faster is disconnected. |
-| Document state per room | 8 MiB |
-| Awareness state per room | 8 MiB |
-| Awareness clients per peer | 1,024 |
-| Active rooms per Node instance | 128, with inactive saved rooms reclaimed first |
-| Save lock on Redis | Renewed every 10 seconds while the save runs. It expires 30 seconds after an instance stops. An instance waits at most 30 seconds for it. |
+See [Realtime limits](/docs/realtime/limits-and-errors#limits) for message size, room count, update rate, and Redis lock limits.
 
 ## Inspect definitions
 

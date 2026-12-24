@@ -27,43 +27,22 @@ icon: i-lucide-files
 
 `encoding` picks the form of the contents: `'utf8'` is the default and returns a string, `'binary'` returns a `Uint8Array`, and `'stream'` returns a `ReadableStream<Uint8Array>`.
 
-```ts [server/utils/read-report.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function readReport(id: string) {
-  const sandbox = useSandbox(id)
-  try {
-    const [error, text] = await sandbox.fs.readFile('report.json')
-    if (error) throw error
-    const [binaryError, bytes] = await sandbox.fs.readFile('report.png', { encoding: 'binary' })
-    if (binaryError) throw binaryError
-    return { report: JSON.parse(text), image: bytes.byteLength }
-  }
-  finally {
-    await sandbox.close()
-  }
-}
+```ts [server/utils/read-report.ts] fragment
+const [error, text] = await sandbox.fs.readFile('report.json')
+if (error) throw error
+const [binaryError, bytes] = await sandbox.fs.readFile('report.png', { encoding: 'binary' })
+if (binaryError) throw binaryError
 ```
 
 ## Write a file
 
 `writeFile()` takes text, bytes, or a stream. Set `recursive: true` to create the missing parent folders.
 
-```ts [server/utils/upload.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function upload(id: string, body: ReadableStream<Uint8Array>) {
-  const sandbox = useSandbox(id)
-  try {
-    const [textError] = await sandbox.fs.writeFile('src/index.ts', 'export default 1', { recursive: true })
-    if (textError) throw textError
-    const [streamError] = await sandbox.fs.writeFile('data/upload.bin', body, { recursive: true })
-    if (streamError) throw streamError
-  }
-  finally {
-    await sandbox.close()
-  }
-}
+```ts [server/utils/upload.ts] fragment
+const [textError] = await sandbox.fs.writeFile('src/index.ts', 'export default 1', { recursive: true })
+if (textError) throw textError
+const [streamError] = await sandbox.fs.writeFile('data/upload.bin', body, { recursive: true })
+if (streamError) throw streamError
 ```
 
 ## Stream a large file
@@ -116,23 +95,12 @@ A stream read pulls 384 KiB at a time with `dd` and `base64`, so the image of th
 
 ## List and move files
 
-```ts [server/utils/tidy.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function tidy(id: string) {
-  const sandbox = useSandbox(id)
-  try {
-    const [error, entries] = await sandbox.fs.list('.', { recursive: true })
-    if (error) throw error
-    const logs = entries.filter(entry => entry.type === 'file' && entry.name.endsWith('.log'))
-    for (const log of logs) await sandbox.fs.rm(log.path, { force: true })
-    await sandbox.fs.rename('dist', 'release')
-    return logs.length
-  }
-  finally {
-    await sandbox.close()
-  }
-}
+```ts [server/utils/tidy.ts] fragment
+const [error, entries] = await sandbox.fs.list('.', { recursive: true })
+if (error) throw error
+const logs = entries.filter(entry => entry.type === 'file' && entry.name.endsWith('.log'))
+for (const log of logs) await sandbox.fs.rm(log.path, { force: true })
+await sandbox.fs.rename('dist', 'release')
 ```
 
 ## Keep files

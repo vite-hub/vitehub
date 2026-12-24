@@ -44,8 +44,6 @@ npx @vite-hub/codemods nuxthub
 
 The codemod updates `nuxt.config.ts`, `package.json`, your Drizzle schema location, `hub:*` and `@nuxthub/*` imports, and KV and Blob calls. On Nuxt 4.7, it adds `nitro` when missing. If your app allows a Nuxt version before 4.7, run `pnpm add nuxt@^4.7.0 nitro` first, or pass `--nuxt-nightly` to move to Nuxt 5. See [Codemods](/docs/codemods/get-started).
 
-**Local PGlite:** PGlite 0.5 cannot open NuxtHub's 0.3 data directory. Use the [PGlite upgrade guide](https://pglite.dev/docs/upgrade) to dump with `pgDump` on 0.3, keeping `_hub_migrations` in the dump, and restore into a fresh 0.5 database at `.vitehub/data/database/pglite`.
-
 **Postgres migrations:** Keep your NuxtHub migration files. Do not write a baseline. The codemod can move the app's `server/db/migrations/` history to `server/databases/default/migrations/` with the names that `_hub_migrations` lists, and change `-- nuxthub:no-transaction` to `-- vitehub:no-transaction`. Follow the report to reconcile any files left in place or found in custom migration directories, layers, or hooks. Preserve the SQL, journal, and snapshots without overwriting existing history. If NuxtHub set `hub.db.migrationsSchema`, set `migrationsSchema` to the same schema as a string literal in the Database Definition. Then run `pnpm vitehub database up` to convert flat SQL to migration folders. ViteHub reads `_hub_migrations` and does not run the migrations that it lists again. Check with `pnpm vitehub database migrate --dry-run` that only new migrations are pending. Until then, set `vitehub: { database: { migrateOnStart: false } }`.
 
 ```diff [nuxt.config.ts]
@@ -94,7 +92,7 @@ ViteHub does not emulate `hub:*` imports or `hub:db:*` hooks. Both the codemod a
 ViteHub stores local data in `.vitehub/data/` instead of `.data/`. Stop the old app first:
 
 - **SQLite.** Run `mkdir -p .vitehub/data/database && cp .data/db/sqlite.db* .vitehub/data/database/` so `-wal` and `-shm` files come along.
-- **Postgres PGlite.** Do not copy NuxtHub's `.data/db/pglite` folder. Dump with `pgDump` on 0.3, including `_hub_migrations`, and restore into a fresh database at `.vitehub/data/database/pglite`.
+- **Postgres PGlite.** PGlite 0.5 cannot open NuxtHub's 0.3 data directory, so do not copy `.data/db/pglite`. Use the [PGlite upgrade guide](https://pglite.dev/docs/upgrade) to dump with `pgDump` on 0.3, including `_hub_migrations`, and restore into a fresh 0.5 database at `.vitehub/data/database/pglite`.
 - **KV.** Copy `.data/kv` into `.vitehub/data/kv` for `fs-lite`, or `.vitehub/data/kv-cloudflare/KV` for Cloudflare on the Node dev runner without a binding.
 - **Blob.** Start `pnpm nuxt dev` and re-upload each file with `pnpm vitehub blob put <pathname> .data/blob/<pathname> --content-type <type>`.
 - **Redis and Upstash KV.** Keep the same `base` if NuxtHub set one; otherwise rename confirmed NuxtHub KV root keys to `vitehub:kv:default:` with `RENAMENX` before cutting over.

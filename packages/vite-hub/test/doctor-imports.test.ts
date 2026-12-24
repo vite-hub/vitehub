@@ -1,19 +1,16 @@
 import { describe, expect, it, vi } from "vitest"
-import { runRuleFixture } from "vite-doctor/testkit"
 
 import { preferViteHubImports } from "../src/doctor.ts"
-import { doctorTestTimeout } from "./doctor-helpers.ts"
+import { doctorTestTimeout, packageManifest as manifest, reportRule, viteHubManifest } from "./support/doctor-fixtures.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
-const manifest = (fields: Record<string, unknown>) => JSON.stringify({ type: "module", ...fields })
-const app = manifest({ dependencies: { "vite": "^8.0.0", "vite-hub": "*", "@vite-hub/blob": "*", "@vite-hub/rate-limit": "*" } })
+const app = viteHubManifest({ dependencies: { "@vite-hub/blob": "*", "@vite-hub/rate-limit": "*" } })
 
 async function report(files: Record<string, string>) {
-  const result = await runRuleFixture({ rule: preferViteHubImports, framework: "vite", files })
-  return result.diagnostics
+  return (await reportRule(preferViteHubImports, files))
     .filter(diagnostic => diagnostic.ruleId === preferViteHubImports.meta.id)
-    .map(diagnostic => diagnostic.suggestion)
+    .map(diagnostic => diagnostic.fix)
 }
 
 describe("vitehub/prefer-vite-hub-imports", () => {

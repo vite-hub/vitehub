@@ -6,7 +6,7 @@ import { durableRoomRequest, roomsBinding } from "./request.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RealtimeLogFields } from "./log.ts"
-import type { RealtimeDurableObjectNamespace } from "./request.ts"
+import type { RealtimeDurableObjectNamespace, RealtimeNoticeTarget } from "./request.ts"
 import type { RealtimePerson, RealtimeRoomErrorCode } from "./types.ts"
 
 export const internalRefreshHeader = "x-vitehub-realtime-refresh"
@@ -117,7 +117,10 @@ export async function readRoomPeople(definition: string, documentId: string, use
   return [undefined, [...people.values()]]
 }
 
-export type LocalConnections = (definitionName: string, documentId: string, user: string | null | undefined) => Promise<number>
+interface LocalConnections {
+  count(definition: string, documentId: string, user: string | null | undefined): Promise<number>
+  users(definition: string, documentId: string, user: string | null | undefined): (string | null)[]
+}
 
 const localConnectionsKey: unique symbol = Symbol.for("vitehub.realtime.local-connections")
 // SAFETY: Each bundled handler adds its connection counter to this one process slot, so a caller in another bundle reads them.
@@ -143,16 +146,77 @@ export async function countRoomConnections(definition: string, documentId: strin
     }
   }
   let connections = 0
-  let reached = false
+  const readers = connectionReaders()
+  if (!readers.length && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  for (const reader of readers) connections += await reader.count(definition, documentId, user)
+  return [undefined, connections]
+}
+
+function connectionReaders(): LocalConnections[] {
+  const readers: LocalConnections[] = []
   for (const reference of localConnectionCounters()) {
-    const count = reference.deref()
-    if (!count) {
-      localConnectionCounters().delete(reference)
+    const reader = reference.deref()
+    if (reader) readers.push(reader)
+    else localConnectionCounters().delete(reference)
+  }
+  return readers
+}
+
+export async function readConnectedUsers(definition: string, documentId: string, user: string | null | undefined): Promise<Result<(string | null)[], RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
+  if (binding) {
+    try {
+      const response = await durableRoomRequest(binding, definition, documentId, "connectedUsers=1", { body: JSON.stringify({ user }) })
+      const reply: unknown = response.ok ? await response.json() : undefined
+      if (reply && typeof reply === "object" && "users" in reply && Array.isArray(reply.users) && reply.users.every(id => typeof id === "string" || id === null)) return [undefined, reply.users]
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "connectedUsers", status: response.status }), undefined]
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "connectedUsers" }), undefined]
+    }
+  }
+  const readers = connectionReaders()
+  if (!readers.length && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  const users = readers.flatMap(reader => reader.users(definition, documentId, user))
+  return [undefined, [...new Set(users)]]
+}
+
+export type LocalClose = (definitionName: string, documentId: string, user: RealtimeNoticeTarget) => Promise<number>
+
+const localCloseKey: unique symbol = Symbol.for("vitehub.realtime.local-close")
+// SAFETY: Each bundled handler adds its closer to this one process slot, so a caller in another bundle reaches it.
+const closeScope = globalThis as typeof globalThis & { [localCloseKey]?: Set<WeakRef<LocalClose>> }
+
+export function localClosers(): Set<WeakRef<LocalClose>> {
+  closeScope[localCloseKey] ??= new Set()
+  return closeScope[localCloseKey]
+}
+
+/** Closes the WebSockets open to one room, or to the listed user rooms, on this server. */
+export async function closeRoomSockets(definition: string, documentId: string, user: RealtimeNoticeTarget): Promise<Result<{ closed: number }, RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
+  if (binding) {
+    try {
+      const response = await durableRoomRequest(binding, definition, documentId, "close=1", { body: JSON.stringify(user !== undefined ? { user } : {}) })
+      const reply: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
+      if (reply && typeof reply === "object" && "closed" in reply && typeof reply.closed === "number") return [undefined, { closed: reply.closed }]
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "close", status: response.status }), undefined]
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "close" }), undefined]
+    }
+  }
+  let closed = 0
+  let reached = false
+  for (const reference of localClosers()) {
+    const close = reference.deref()
+    if (!close) {
+      localClosers().delete(reference)
       continue
     }
     reached = true
-    connections += await count(definition, documentId, user)
+    closed += await close(definition, documentId, user)
   }
   if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
-  return [undefined, connections]
+  return [undefined, { closed }]
 }

@@ -34,6 +34,13 @@ async function startupImports(entry: string): Promise<Set<string>> {
 }
 
 describe("@vite-hub/content package contract", () => {
+  it("keeps the optional Workspace peer out of declaration side-effect imports", async () => {
+    for (const file of await readdir(dist)) {
+      if (!file.endsWith(".d.ts")) continue
+      expect(await readFile(new URL(file, dist), "utf8"), file).not.toMatch(/^import\s+["']@vite-hub\/workspace(?:\/|["'])/m)
+    }
+  })
+
   it("loads documented exports from built package targets", async () => {
     await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/content", [
       ".",
@@ -85,7 +92,7 @@ describe("@vite-hub/content package contract", () => {
 
   it.each([
     ["editor", `const { createContentEditorCodec } = await import("@vite-hub/content/editor"); const codec = createContentEditorCodec()`],
-    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); const codec = await contentRealtime({ collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) }).editor({ documentId: "posts/intro" })`],
+    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); const codec = await contentRealtime({ base: { collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) } }).editor({ documentId: "posts/intro" })`],
   ])("names missing Tiptap peers and protects reference links with the bundled ./%s codec", async (_entry, load) => {
     const app = await mkdtemp(join(tmpdir(), "content-editor-peers-"))
     try {

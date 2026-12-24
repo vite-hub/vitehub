@@ -1,9 +1,7 @@
 import Collaboration from "@tiptap/extension-collaboration"
 import { useUserSession } from "@vite-hub/auth/vue"
 import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
-import * as decoding from "lib0/decoding"
-import * as encoding from "lib0/encoding"
-import * as awarenessProtocol from "y-protocols/awareness"
+import type * as decoding from "lib0/decoding"
 import { computed, getCurrentInstance, markRaw, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from "vue"
 import { WebsocketProvider } from "y-websocket"
 import * as Y from "yjs"
@@ -19,7 +17,7 @@ import { RealtimeCaret } from "./caret.ts"
 import { createWorkspaceConnection } from "./client/workspace.ts"
 import { createRealtimeEditorExtensions } from "./editor.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
-import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
+import { onRoomStatus, sendOwnAwarenessUpdates, showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -29,7 +27,6 @@ import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
   decodeRealtimeControlPayload,
   isRetryableRealtimeRequestCode,
-  messageAwareness,
   messageRealtimeControl,
   realtimeInvalidDocumentCode,
   realtimeReadOnlyCode,
@@ -241,16 +238,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
         }
         reset(id, control.reason, control.epoch)
       }
-      nextProvider.awareness.off("update", nextProvider._awarenessUpdateHandler)
-      nextProvider.awareness.on("update", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
-        const own = [...added, ...updated, ...removed].filter(client => client === nextDocument.clientID)
-        const socket = nextProvider.ws
-        if (!own.length || !nextProvider.wsconnected || !socket || socket.readyState !== socket.OPEN) return
-        const encoder = encoding.createEncoder()
-        encoding.writeVarUint(encoder, messageAwareness)
-        encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(nextProvider.awareness, own))
-        socket.send(encoding.toUint8Array(encoder))
-      })
+      sendOwnAwarenessUpdates(nextProvider)
       showPeersAfterReconnect(nextProvider)
     }
     nextProvider.awareness.setLocalStateField("user", currentPerson(nextDocument.clientID))
@@ -363,27 +351,27 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     return accepts(data) ? [undefined, revive(data)] : [realtimeErrorDiagnostics.REALTIME_INVALID_RESPONSE({ action }), undefined]
   }
 
-  async function save(): Promise<RealtimeRequestResult<RealtimeSaved>> {
-    if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action: "save" }), undefined]
-    saveRequests.value++
+  async function trackedRequest<TJson, TData>(
+    counter: Ref<number>,
+    action: RealtimeRequestAction,
+    accepts: (data: unknown) => data is TJson,
+    revive: (data: TJson) => TData,
+  ): Promise<RealtimeRequestResult<TData>> {
+    if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action }), undefined]
+    counter.value++
     try {
-      return await requestResult("save", isRealtimeSaved, reviveSaved)
+      return await requestResult(action, accepts, revive)
     }
     finally {
-      saveRequests.value--
+      counter.value--
     }
   }
 
-  async function checkpoint(): Promise<RealtimeRequestResult<RealtimeCheckpoint>> {
-    if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action: "checkpoint" }), undefined]
-    checkpointRequests.value++
-    try {
-      return await requestResult("checkpoint", isRealtimeCheckpoint, json => ({ ...reviveSaved(json), digest: json.digest, snapshot: { ...json.snapshot, createdAt: new Date(json.snapshot.createdAt) } }))
-    }
-    finally {
-      checkpointRequests.value--
-    }
-  }
+  const save = (): Promise<RealtimeRequestResult<RealtimeSaved>> =>
+    trackedRequest(saveRequests, "save", isRealtimeSaved, reviveSaved)
+
+  const checkpoint = (): Promise<RealtimeRequestResult<RealtimeCheckpoint>> =>
+    trackedRequest(checkpointRequests, "checkpoint", isRealtimeCheckpoint, json => ({ ...reviveSaved(json), digest: json.digest, snapshot: { ...json.snapshot, createdAt: new Date(json.snapshot.createdAt) } }))
 
   async function refresh(): Promise<RealtimeRequestResult<{ digest: string | null, reseeded: boolean }>> {
     return await requestResult("refresh", isRefreshResult, result => result)

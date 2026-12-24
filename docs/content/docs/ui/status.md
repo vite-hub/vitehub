@@ -31,13 +31,7 @@ import { Status, StatusIndicator, StatusLabel } from "vite-hub/ui";
 
 ## Parts
 
-```text
-Status
-├── StatusIndicator
-└── StatusLabel
-```
-
-Without children, `Status` renders the indicator, and the label when `label` is set. Put the parts in the default slot to change the order or wrap the label:
+Without children, `Status` renders `StatusIndicator`, and `StatusLabel` when `label` is set. Put the parts in the default slot to change the order or wrap the label:
 
 ```vue
 <template>
@@ -105,5 +99,4 @@ The text beside the dot, from its default slot. No props. Renders a `span` with 
 
 ## Related
 
-- [Connection Status](/docs/ui/connection-status) shows the connection of a realtime editor.
-- [Sync Status](/docs/ui/sync-status) shows whether edits are saved.
+See [Connection Status](/docs/ui/connection-status) and [Sync Status](/docs/ui/sync-status).

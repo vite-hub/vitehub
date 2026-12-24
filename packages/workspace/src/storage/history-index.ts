@@ -52,6 +52,10 @@ export interface HistoryPublishInput {
 export interface HistoryIndex {
   /** Return the stored identity: the current one, or the legacy one when only that exists. Creates the current one. */
   claim(current: string, legacy: string | undefined): Promise<string>
+  /** Create the identity of a partition and record it under its parent. Returns `workspace`. */
+  claimPartition(parent: string, partition: string, workspace: string): Promise<string>
+  /** The partitions of `parent` that are not deleted. With `ref`, only partitions where that ref has a head. With `deleted`, also the deleted ones. */
+  partitions(parent: string, options?: { ref?: string, deleted?: boolean }): Promise<string[]>
   /** `undefined` when the identity does not exist. */
   deleted(workspace: string): Promise<boolean | undefined>
   ref(workspace: string, ref: string): Promise<HistoryRefRow | undefined>

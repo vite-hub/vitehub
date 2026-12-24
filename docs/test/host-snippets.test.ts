@@ -45,7 +45,7 @@ describe("launch-critical documentation snippets", () => {
     const contracts = await readContracts()
     const pages = [...new Set(contracts.map(contract => contract.page))]
 
-    expect(contracts).toHaveLength(18)
+    expect(contracts).toHaveLength(16)
 
     for (const page of pages) {
       const markdown = await readFile(resolve(docsRoot, "content/docs", page), "utf8")

@@ -80,16 +80,7 @@ These failures happen before the Email driver runs, so no message went out:
 | Empty `to`, `subject`, or `text` | The tool call fails before it calls the Email primitive. |
 | Recipient outside `recipients` | Policy denies the whole tool call before it calls the Email primitive. |
 
-After the Email primitive runs, handle each `EMAIL_*` code like this:
-
-| Failure | What to do |
-| --- | --- |
-| `EMAIL_NOT_CONFIGURED` | The tool call throws. Set up Email with one provider. |
-| `EMAIL_INVALID_MESSAGE` | Correct the message. Do not retry it unchanged. |
-| `EMAIL_AUTHENTICATION` | Fix provider credentials or sender authorization before you retry. |
-| `EMAIL_RATE_LIMITED` | Use your own backoff or queue policy. |
-| `EMAIL_NETWORK` or `EMAIL_TIMEOUT` | Delivery is uncertain. The provider may have accepted the message, so check its delivery logs before you retry. |
-| `EMAIL_PROVIDER_FAILED` | Check protected server logs and provider delivery records. Never show `cause` to the model. |
+After the Email primitive runs, `EMAIL_NOT_CONFIGURED` throws and the other `EMAIL_*` codes return `[error, sent]`. See [Handle delivery errors](/docs/email/limits-and-errors#handle-delivery-errors) for retry guidance on each code.
 
 You can safely return the `why` and `fix` of an `EMAIL_*` error.
 Provider failures stay in `cause` for server-side debugging only. They can contain addresses, credentials, or response content. Custom drivers must follow the same rule.
@@ -109,51 +100,7 @@ Do not pass free model output into a trusted HTML fragment.
 - The provider must allow the `from` address.
 - Generated Agent routes get the Email runtime (`email` from `vite-hub/email`) only while the Email Vite plugin is on.
 
-Set one built-in Email provider in the config. The server reads the credential on every send.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    email: {
-      driver: 'resend',
-      options: {
-        apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      email: {
-        driver: 'resend',
-        options: {
-          apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }),
-        },
-      },
-    }),
-  ],
-})
-```
-:::
-::
-
-Follow [Configure Resend](/docs/email/get-started#configure-resend), or pick `cloudflare` with the same `driver` option.
-Keep credentials in Server Env or your host's secret store, and use an `env()` declaration without a default. Plain options and non-secret defaults go into build output. ViteHub rejects defaults on secrets. The Capability never shows credentials to the model.
+Configure one provider in `nuxt.config.ts` or `vite.config.ts` with [Email configuration](/docs/email/configure#configure-vite) or [Configure Resend](/docs/email/get-started#configure-resend), or pick `cloudflare` with the same `driver` option. The Capability never shows credentials to the model.
 
 ## Security and approval
 
@@ -161,16 +108,6 @@ The Agent can send plain-text email from the `from` address. It cannot change th
 
 `recipients` is the allowlist of exact addresses the Agent can write to.
 Every address in `email_send.to` must be on it. One address outside the list denies the whole call before the Email primitive runs, so ViteHub never sends a message to only some recipients.
-
-```ts [server/agents/support.ts] fragment
-email({
-  from: 'support@example.com',
-  recipients: [
-    'customer@example.net',
-    'owner@example.com',
-  ],
-})
-```
 
 ViteHub puts this list in the Capability metadata and the `email_send` tool description, so the Agent picks a valid address without guessing.
 
@@ -211,8 +148,4 @@ Read [Runtime policy, approvals, and traces](/docs/agents/runtime-policy) before
 | `recipients` | `readonly string[]` | `undefined` (no allowlist) | Exact recipient allowlist. Every `to` address must match. An empty list denies all sends. |
 | `policy` | `AgentToolPolicyDecision \| (context) => AgentToolPolicyDecision \| Promise<AgentToolPolicyDecision>` | none (allowed recipients send) | Optional approval or authorization policy for `email_send`. Runs after the `recipients` check. |
 
-## Related pages
-
-- [Email primitive](/docs/email)
-- [Official capabilities](/docs/agents/capabilities/official)
-- [Runtime policy, approvals, and traces](/docs/agents/runtime-policy)
+See [Official capabilities](/docs/agents/capabilities/official) for the other built-in Capabilities.

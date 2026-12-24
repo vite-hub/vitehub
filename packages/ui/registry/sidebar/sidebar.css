@@ -186,15 +186,11 @@
     rotate: 180deg;
   }
 
-  :is([data-slot="sidebar-header"], [data-slot="sidebar-footer"]) {
+  [data-slot="sidebar-header"] {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     padding: 0.5rem;
-  }
-
-  [data-slot="sidebar-footer"] {
-    margin-top: auto;
   }
 
   [data-slot="sidebar-content"] {

@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -12,11 +11,11 @@ import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../../queue/src/
 import { hubQueue } from "../../queue/src/vite.ts"
 import { setChannelRuntimeRegistry, useChannel } from "../src/server.ts"
 import { hubChannels } from "../src/vite.ts"
+import { tempDir, writeFiles } from "./support/fs.ts"
 
 import type { QueueDefinitionRegistry } from "../../queue/src/types.ts"
 import type { AgentChannelLoader, ChannelDefinitionRegistry, ChannelEventJob, ChannelStore } from "../src/types.ts"
 
-const roots: string[] = []
 const queueName = "vitehub-channels"
 const queueHex = Buffer.from(queueName).toString("hex")
 const imports = {
@@ -25,33 +24,32 @@ const imports = {
 }
 const definitionImport = pathToFileURL(resolve(import.meta.dirname, "../src/index.ts")).href
 
-afterEach(async () => {
+afterEach(() => {
   closeLocalQueues()
   setQueueRuntimeConfig(undefined)
   setQueueRuntimeRegistry(undefined)
   setChannelRuntimeRegistry(undefined)
   vi.unstubAllGlobals()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function createProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channels-receive-hosts-"))
-  roots.push(root)
-  await mkdir(join(root, "server", "channels"), { recursive: true })
-  await writeFile(join(root, "server", "channels", "bluesky.ts"), [
-    `import { defineChannel } from ${JSON.stringify(definitionImport)}`,
-    "",
-    "export default defineChannel({",
-    "  adapter: { kind: 'firehose', receive: post => ({ name: 'mention', id: post.uri, data: post }) },",
-    "  on: {",
-    "    mention: (event) => {",
-    "      globalThis.__mentions.push(event.id)",
-    "      if (globalThis.__mentions.length === 1) throw new Error('model is down')",
-    "    },",
-    "  },",
-    "})",
-    "",
-  ].join("\n"))
+  const root = await tempDir("vitehub-channels-receive-hosts-")
+  await writeFiles(root, {
+    "server/channels/bluesky.ts": [
+      `import { defineChannel } from ${JSON.stringify(definitionImport)}`,
+      "",
+      "export default defineChannel({",
+      "  adapter: { kind: 'firehose', receive: post => ({ name: 'mention', id: post.uri, data: post }) },",
+      "  on: {",
+      "    mention: (event) => {",
+      "      globalThis.__mentions.push(event.id)",
+      "      if (globalThis.__mentions.length === 1) throw new Error('model is down')",
+      "    },",
+      "  },",
+      "})",
+      "",
+    ].join("\n"),
+  })
   return root
 }
 

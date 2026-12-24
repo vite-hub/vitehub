@@ -55,7 +55,7 @@ if (command.startsWith("./")) {
 }
 const args = (handler.args ?? []).map(arg => arg.replace(/\\$\\{PLUGIN_(ROOT|DATA)\\}/g, (_, name) => name === "ROOT" ? root : config.data))
 let raw = ""
-for await (const chunk of process.stdin) raw += chunk
+for await (const chunk of process.stdin.setEncoding("utf8")) raw += chunk
 const native = JSON.parse(raw)
 const fields = { UserPromptSubmit: ["prompt"], PreToolUse: ["tool_use_id", "tool_name", "tool_input"], PostToolUse: ["tool_use_id", "tool_name", "tool_input", "tool_result"], Stop: ["continuation_active"] }
 const portable = { ...native, tool_result: native.tool_response, continuation_active: native.stop_hook_active }
@@ -179,6 +179,12 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
   const env = { ...options.env, CODEX_HOME: home }
   const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(options.signal ? [options.signal] : [])])
   const fail = (plugin: string, error: unknown) => pluginDiagnostics.AGENT_PLUGIN_CODEX_INSTALL_FAILED({ plugin, problem: error instanceof Error ? error.message : String(error) })
+  const names = new Set<string>()
+  for (const plugin of plugins) {
+    const name = plugin.manifest.name
+    if (names.has(name)) throw fail(plugin.key, `More than one selection uses the Codex plugin name "${name}". Select each name once.`)
+    names.add(name)
+  }
   await mkdir(join(stage, ".agents", "plugins"), { recursive: true })
   await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(stage, "plugins", plugin.manifest.name))))
   await writeFile(join(stage, ".agents", "plugins", "marketplace.json"), JSON.stringify({
@@ -190,11 +196,16 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
     await run(codex, ["plugin", "add", `${plugin.manifest.name}@${codexPluginMarketplace}`, "--json"], { cwd, env, signal }).catch((error: unknown) => { throw fail(plugin.key, error) })
   }
   if (!plugins.some(plugin => plugin.hooks)) return
-  const ids = new Set(plugins.map(plugin => `${plugin.manifest.name}@${codexPluginMarketplace}`))
   const hooks = await listCodexHooks(codex, cwd, env, signal).catch((error: unknown) => { throw fail(plugins[0]!.key, error) })
-  const trusted = hooks.filter(hook => hook.pluginId && ids.has(hook.pluginId))
-    .map(hook => `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash.split("/")[0])}\n`)
+  const trusted = plugins.flatMap((plugin) => {
+    const id = `${plugin.manifest.name}@${codexPluginMarketplace}`
+    const expected = Object.values(plugin.hooks?.hooks ?? {}).flat().length
+    const listed = hooks.filter(hook => hook.pluginId === id)
+    if (listed.length !== expected || new Set(listed.map(hook => hook.key)).size !== expected) {
+      throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: `Expected ${expected} distinct hooks for "${id}", received ${listed.length} entries.` })
+    }
+    return listed.map(hook => `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash.split("/")[0])}\n`)
+  })
   const config = join(home, "config.toml")
   await writeFile(config, `${await readFile(config, "utf8")}${trusted.join("")}`)
 }
-

@@ -130,6 +130,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/ui/vite", "vite"],
       ["@vite-hub/workflow/vite", "vite"],
       ["vite-hub", "vite"],
+      ["vite-hub/analytics", "@vite-hub/analytics"],
       ["vite-hub/blob", "@vite-hub/blob"],
       ["vite-hub/browser", "@vite-hub/browser"],
       ["vite-hub/choices/testing", "@vite-hub/choices"],
@@ -196,7 +197,7 @@ describe("public package export contracts", () => {
 
   it("classifies MarkdownEditor's eager editor peers, without Nuxt UI", () => {
     const manifest = readPackageManifest("ui")
-    for (const specifier of ["@vite-hub/ui/editor", "@vite-hub/ui/markdown-editor"]) {
+    for (const specifier of ["@vite-hub/ui/editor", "@vite-hub/ui/editor-preview", "@vite-hub/ui/markdown-editor"]) {
       const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)
       for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name === "@floating-ui/dom" || name.startsWith("@tiptap/"))) {
         expect(contract?.optionalRuntimePeers, `${peer} is needed to import ${specifier}`).toContain(peer)
@@ -237,6 +238,8 @@ describe("public package export contracts", () => {
     const lazyPeerExports = new Map<string, string>([
       ["@vite-hub/agent", "@vite-hub/workflow"],
       ["@vite-hub/agent/server/internal", "@vite-hub/workflow"],
+      ["@vite-hub/analytics/drivers/kv", "@vite-hub/kv"],
+      ["@vite-hub/analytics/vite", "vite"],
       ["@vite-hub/blob/vite", "vite"],
       ["@vite-hub/browser/controllers/playwright", "playwright-core"],
       ["@vite-hub/browser/vite", "vite"],

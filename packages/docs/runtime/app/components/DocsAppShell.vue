@@ -2,7 +2,7 @@
 import { Toast, ToastAction, ToastClose, ToastDescription, ToastRegion, ToastTitle } from "@ui-sdk/vue/toast"
 import { Icon } from "@vite-hub/ui"
 import { docsCanonicalUrl } from "#docs/navigation"
-import { ownsApp } from "#docs/shell"
+import { embed, ownsApp } from "#docs/shell"
 const props = defineProps<{
   layout?: boolean
 }>()
@@ -34,12 +34,13 @@ if (active) {
 </script>
 
 <template>
-  <div v-if="active" class="vh-docs-root ui-sdk flex">
+  <!-- Without the header, sticky offsets and full-height columns reserve no space for it. -->
+  <div v-if="active" class="vh-docs-root ui-sdk flex" :style="embed.header ? undefined : { '--ui-header-height': '0px' }">
     <div class="min-w-0 flex-1">
-      <AppHeader v-if="$route.meta.header !== false" />
+      <AppHeader v-if="embed.header && $route.meta.header !== false" />
       <slot />
 
-      <ClientOnly>
+      <ClientOnly v-if="embed.search === 'own'">
         <AppSearch />
       </ClientOnly>
       <DocsAssistant />

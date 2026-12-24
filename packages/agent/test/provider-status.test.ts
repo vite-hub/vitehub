@@ -63,44 +63,37 @@ describe("provider inspection", () => {
     const identityFile = join(root, "identity")
     for (const path of [hostKeyFile, identityFile]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path])
     const serverOptions = { hostKeyFile, authorizedKeyFile: `${identityFile}.pub`, user: "agent", cwd: root, host: "127.0.0.1" }
-    let server = await serveSsh({ ...serverOptions, port: 0 })
-    const port = server.port
-    await server.close()
-    const restarting = new Promise<void>((resolve, reject) => setTimeout(() => {
-      serveSsh({ ...serverOptions, port }).then(value => { server = value; resolve() }, reject)
-    }, 22_000))
-    const started = Date.now()
-    const probeStarts: number[] = []
+    const server = await serveSsh({ ...serverOptions, port: 0 })
+    const events: string[] = []
     inspectProvider.mockImplementation(async options => {
-      probeStarts.push(Date.now())
-      try {
-        const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
-          env: options.environment, timeout: 20_000,
-        })
-        expect(result.stdout).toBe("ssh-provider-1\n")
-        return ready()
-      }
-      catch {
-        return { ...ready(), status: "error", message: "Provider probe timed out" }
-      }
+      events.push("probe started")
+      const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
+        env: options.environment, timeout: 20_000,
+      })
+      expect(result.stdout).toBe("ssh-provider-1\n")
+      return ready()
     })
-    const executable = join(root, "provider")
-    await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
     try {
-      const launch = sshLaunch({ host: "127.0.0.1", port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
-      const withoutPreparation = inspectAgentProvider({
+      const executable = join(root, "provider")
+      await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
+      const launch = sshLaunch({ host: "127.0.0.1", port: server.port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
+      const result = await inspectAgentProvider({
         provider, providerSettings: { binaryPath: executable },
-        launch: context => { const command = launch(context); return { command: command.command, args: command.args } },
+        launch: context => {
+          const command = launch(context)
+          return {
+            ...command,
+            async prepare(options: { abortSignal?: AbortSignal }) {
+              await command.prepare(options)
+              events.push("SSH ready")
+            },
+          }
+        },
       }, context())
-      const result = await inspectAgentProvider({ provider, providerSettings: { binaryPath: executable }, launch }, context())
-      expect(await withoutPreparation).toMatchObject({ readiness: "unavailable", reason: expect.stringContaining("Provider status check failed: Provider probe timed out") })
+      expect(events).toEqual(["SSH ready", "probe started"])
       expect(result.readiness).toBe("ready")
-      expect(probeStarts).toHaveLength(2)
-      expect(probeStarts[0]! - started).toBeLessThan(20_000)
-      expect(probeStarts[1]! - started).toBeGreaterThanOrEqual(22_000)
     }
     finally {
-      await restarting
       await server.close()
       await rm(root, { recursive: true, force: true })
     }
@@ -184,6 +177,29 @@ describe("provider inspection", () => {
     const result = await inspectAgentProvider({ provider: "codex" }, context())
     expect(result.readiness).toBe(readiness)
     expect(JSON.stringify(result)).not.toContain("secret diagnostic")
+  })
+
+  it.each([
+    ["another model", "claude-sonnet-5-5", "seven_day_fable", "unknown"],
+    ["its own model", "claude-fable-5-2", "seven_day_fable", "unavailable"],
+    ["no configured model", undefined, "seven_day_fable", "unavailable"],
+    ["an account-wide window", "claude-sonnet-5-5", "seven_day", "unavailable"],
+  ] as const)("counts a full weekly window of %s", async (_, model, id, readiness) => {
+    inspectProvider.mockResolvedValue({ ...ready(), usageLimits: { checkedAt: new Date().toISOString(), windows: [{ id, kind: "weekly", label: "Weekly", usedPercent: 100 }] } })
+    const result = await inspectAgentProvider({ provider: "claude-code", ...(model ? { model } : {}) }, context())
+    expect(result.readiness).toBe(readiness)
+    expect(result.reason === "Subscription quota is exhausted.").toBe(readiness === "unavailable")
+  })
+
+  it("checks the resolved model quota for a configured alias", async () => {
+    inspectProvider.mockResolvedValue({
+      ...ready(),
+      models: [{ slug: "claude-fable-5-2", aliases: ["default"] }],
+      usageLimits: { checkedAt: new Date().toISOString(), windows: [{ id: "seven_day_fable", kind: "weekly", label: "Weekly", usedPercent: 100 }] },
+    })
+    const result = await inspectAgentProvider({ provider: "claude-code", model: "default" }, context())
+    expect(result.reason).toBe("Subscription quota is exhausted.")
+    expect(result.usageLimits?.windows[0]?.model).toBe("fable")
   })
 
   it("rejects a configured model before preparation when the provider model catalogue excludes it", async () => {

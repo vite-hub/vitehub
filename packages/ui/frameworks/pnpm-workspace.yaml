@@ -1,0 +1,9 @@
+# This folder has its own install and lockfile. In the main workspace, React and Svelte change the peers that pnpm
+# resolves for other packages.
+packages:
+  - "."
+# The Vue items run on this patch, so the ports must run on it too.
+minimumReleaseAgeExclude:
+  - svelte-check@4.8.2
+patchedDependencies:
+  "@ui-sdk/core@0.1.0-beta.25": ../../../patches/@ui-sdk__core@0.1.0-beta.25.patch

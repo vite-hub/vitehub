@@ -1,64 +1,22 @@
-import { readdir, readFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { pickableFeatures } from "../src/setup/init-wizard.ts"
 import { runInit } from "../src/setup/init.ts"
 import { createProject, runSetup, viteConfig } from "./setup-helpers.ts"
+import { createCliContext, fakePrompts } from "./support/cli.ts"
+import { readText, snapshot } from "./support/temp.ts"
 
-import type { ViteHubCliContext } from "@vite-hub/internal/cli"
-import type { InitPrompts } from "../src/setup/init-wizard.ts"
+import type { FakePromptAnswers } from "./support/cli.ts"
 
-interface Answers {
-  text?: string[]
-  select?: string[]
-  multiselect?: string[][]
-  confirm?: boolean[]
-}
-
-function fakePrompts(answers: Answers) {
-  const asked: string[] = []
-  const errors: string[] = []
-  const next = <T>(queue: T[] | undefined, message: string): T => {
-    asked.push(message)
-    if (!queue?.length) throw new Error(`no answer for "${message}"`)
-    return queue.shift()!
-  }
-  const prompts: InitPrompts = {
-    confirm: async ({ initialValue, message }) => next(answers.confirm, `${message} (${initialValue ? "Y/n" : "y/N"})`),
-    error: (message) => { errors.push(message) },
-    multiselect: async ({ message }) => next(answers.multiselect, message) as never,
-    select: async ({ message, options }) => {
-      const value = next(answers.select, message)
-      if (!options.some(option => option.value === value)) throw new Error(`"${value}" is not a choice of "${message}"`)
-      return value as never
-    },
-    text: async ({ message }) => next(answers.text, message),
-  }
-  return { asked, errors, prompts }
-}
-
-async function runWizard(args: string[], cwd: string, answers: Answers) {
-  const fake = fakePrompts(answers)
-  let stdout = ""
-  let stderr = ""
-  const context: ViteHubCliContext = {
-    cwd,
-    env: {},
-    rootDir: cwd,
+async function runWizard(args: string[], cwd: string, answers: FakePromptAnswers) {
+  const fake = fakePrompts(answers, { confirmHint: true })
+  const { context, stderr, stdout } = createCliContext(cwd, {
     spawn: async (command) => { throw new Error(`the wizard test must not spawn ${command}`) },
-    stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
-  }
+  })
   const exitCode = await runInit(["--no-install", ...args], context, async () => fake.prompts)
-  return { ...fake, exitCode, stderr, stdout }
-}
-
-async function snapshot(root: string): Promise<Record<string, string>> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true })
-  const files = entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
-  return Object.fromEntries(await Promise.all(files.map(async file => [relative(root, file), await readFile(file, "utf8")] as const)))
+  return { ...fake, exitCode, stderr: stderr(), stdout: stdout() }
 }
 
 describe("vitehub init wizard", () => {
@@ -89,7 +47,7 @@ describe("vitehub init wizard", () => {
     const wizard = await runWizard(["app", "--framework", "vite", "--host", "vercel", "--features", "email", "--yes"], parent, { select: ["resend"] })
     expect(wizard.exitCode, wizard.stderr).toBe(0)
     expect(wizard.asked).toEqual(["Choose email.driver"])
-    expect(await readFile(join(parent, "app", "vite.config.ts"), "utf8")).toContain("email: { driver: \"resend\" }")
+    expect(await readText(parent, "app/vite.config.ts")).toContain("email: { driver: \"resend\" }")
   })
 
   it("asks for both a provider choice and locale input", async () => {
@@ -97,7 +55,7 @@ describe("vitehub init wizard", () => {
     const wizard = await runWizard(["app", "--framework", "vite", "--host", "vercel", "--features", "email,i18n", "--yes"], parent, { select: ["resend"], text: ['["en","es"]'] })
     expect(wizard.exitCode, wizard.stderr).toBe(0)
     expect(wizard.asked).toEqual(["Choose email.driver", 'Enter i18n.locales as a JSON array, such as ["en","es"]'])
-    const config = await readFile(join(parent, "app", "vite.config.ts"), "utf8")
+    const config = await readText(parent, "app/vite.config.ts")
     expect(config).toContain('driver: "resend"')
     expect(config).toContain('locales: ["en", "es"]')
   })

@@ -46,7 +46,7 @@ export default defineNuxtConfig({
 
 `vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts, so they need the kit styles. When the app installs `@vite-hub/kit`, `vite-hub/nuxt` loads them: the kit tokens, the kit `default` family, and the ViteHub UI core styles. The tokens go in the `theme` layer, so your own tokens, such as a pasted shadcn theme, win. A stylesheet that still imports these files keeps working. If the app also renders Nuxt UI, see [Nuxt UI apps](#nuxt-ui-apps).
 
-For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
+For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`), `EditorPreview` (`vite-hub/ui/editor-preview`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
 
 ## Install in Vue with Vite
 
@@ -258,7 +258,7 @@ The stylesheet maps its CSS variables to Nuxt UI tokens. Override them on any el
 }
 ```
 
-The variables are `--vh-ui-radius`, `--vh-ui-border`, `--vh-ui-border-accented`, `--vh-ui-text`, `--vh-ui-muted`, `--vh-ui-dimmed`, `--vh-ui-highlighted`, `--vh-ui-inverted`, `--vh-ui-bg`, `--vh-ui-bg-muted`, `--vh-ui-bg-elevated`, `--vh-ui-bg-accented`, `--vh-ui-primary`, `--vh-ui-ring`, `--vh-ui-error`, `--vh-ui-info`, `--vh-ui-success`, and `--vh-ui-warning`. The stylesheet sets none of them. Unset, each follows its Nuxt UI token, such as `--ui-border`, where the part renders. So an element that sets Nuxt UI tokens, such as one with the `dark` class, themes the parts inside it.
+The variables are `--vh-ui-radius`, `--vh-ui-border`, `--vh-ui-border-accented`, `--vh-ui-text`, `--vh-ui-muted`, `--vh-ui-dimmed`, `--vh-ui-highlighted`, `--vh-ui-inverted`, `--vh-ui-bg`, `--vh-ui-bg-muted`, `--vh-ui-bg-elevated`, `--vh-ui-bg-accented`, `--vh-ui-primary`, `--vh-ui-ring`, `--vh-ui-error`, `--vh-ui-info`, `--vh-ui-success`, and `--vh-ui-warning`. The stylesheet sets none of them. Unset, each follows its Nuxt UI token, such as `--ui-border`, where the part renders. Without a Nuxt UI token, it follows the matching kit token, such as `--border` or `--background`, so an app that loads the kit styles themes the parts with no extra variables. So an element that sets Nuxt UI tokens, such as one with the `dark` class, themes the parts inside it.
 
 `--vh-ui-radius` is the corner radius of framed parts, such as `CodeBlock` and `CodeView`. It defaults to Nuxt UI's `rounded-lg`, twice `--ui-radius`. Other corners, such as those of `Bubble` and `PromptInput`, derive from it, so one value changes them all.
 

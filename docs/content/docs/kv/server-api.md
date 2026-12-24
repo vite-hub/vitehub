@@ -21,31 +21,9 @@ icon: i-lucide-code-2
 
 ## Use it at runtime
 
-Import `kv` in server code to save and read values.
+Import `kv` from `vite-hub/kv` in server code. See [Store your first KV value](/docs/kv/get-started) for `kv.set()` and `kv.get()` route examples.
 
-```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { kv } from 'vite-hub/kv'
-
-export default defineEventHandler(async (event) => {
-  const [error] = await kv.set('settings', await readBody(event))
-  if (error) throw error
-  return { ok: true }
-})
-```
-
-```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { kv } from 'vite-hub/kv'
-
-export default defineEventHandler(async () => {
-  const [error, settings] = await kv.get('settings')
-  if (error) throw error
-  return { settings }
-})
-```
-
-When your config has more than one store, select one by name.
+When your config has more than one store, select one by name:
 
 ```ts [server/tenant-preferences.ts]
 import { kv } from 'vite-hub/kv'
@@ -232,26 +210,18 @@ finally {
 | `kv.deleteIfEquals<T>(key, expected)` | Atomically deletes the key when it holds `expected`. Returns `true` when this call deleted it. On `redis`, `database`, Upstash, and `fs-lite` (one host). |
 | `kv.ttl(key)` | Returns `{ expiresAt }`, with `null` when the key does not expire, or `null` when the key is missing. Needs `capabilities.readExpiry`. |
 | `kv.list({ prefix?, limit?, cursor?, values? })` | Returns a page `{ items, cursor }`. Each item is `{ key, value?, metadata?, expiresAt? }`. It lists the keys that start with `prefix`, as text: `'user'` matches `users:alice`, and `'users:'` matches only the keys below `users`. Without `limit`, it returns every key and a `null` cursor. `values: true` reads the value of each key into `item.value`. With `limit`, it reads one page; pass the returned `cursor` to read the next page. On Cloudflare KV, each binding request returns at most 1,000 keys, so a bounded `limit` above 1,000 returns at most 1,000 keys per page; pass the returned `cursor` when present to read the rest. |
-| `kv.clear({ prefix? })` | Deletes the keys that start with `prefix`, with the same text match as `list()`. `kv.clear({ prefix: 'users:' })` deletes `users:alice` and keeps `users-old:alice`. Without `prefix`, it deletes every key of the store. The `database` driver uses one statement. Redis and Upstash delete up to 1000 keys per command. Cloudflare KV deletes one key per call. |
+| `kv.clear({ prefix? })` | Deletes the keys that start with `prefix`, with the same text match as `list()`. `kv.clear({ prefix: 'users:' })` deletes `users:alice` and keeps `users-old:alice`. Without `prefix`, it deletes every key of the store. The `database` driver uses one statement. Redis and Upstash delete up to 1000 keys per command. Cloudflare KV and Deno KV delete one key per call, 16 calls at a time. |
 | `kv.store(name, options?)` | Selects a named KV Store. `{ mode: 'read' }` returns a [read-only handle](#read-only-handles). |
 
 Every async method returns `[error, value]`, so you need no `try/catch`. `error.code` is typed per method, and `why`, `fix`, and `docs` explain it. Provider failures are `KV_OPERATION_FAILED`, with the provider error in `cause`. Configuration errors, such as an unknown store, throw. Read [Limits and errors](/docs/kv/limits-and-errors) for each code.
 
-Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separate segments. A key needs at least one segment, no `.` or `..` segment, and no NUL character, so `''`, `':'`, `'a/../b'`, and `'a\u0000b'` return `KV_INVALID_KEY` before any provider call. A key above 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` on every driver ([Limits](/docs/kv/limits-and-errors#limits)).
+Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separate segments. A `list()` or `clear()` prefix must not contain `?` either. A key needs at least one segment, no `.` or `..` segment, no NUL character, and no `?` (use `encodeURIComponent()` for request text), so `''`, `':'`, `'a/../b'`, `'a?b'`, and `'a\u0000b'` return `KV_INVALID_KEY` before any provider call. A key above 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` on every driver ([Limits](/docs/kv/limits-and-errors#limits)).
 
 A string value with a NUL character, such as `'a\u0000b'`, returns `KV_INVALID_VALUE` from `set()`, `setMany()`, and `setIfAbsent()` on drivers that support the operation. In `setMany()`, this rule applies only to the last entry for each normalized key. Postgres cannot store the character and SQLite cuts the string. A NUL character inside JSON data is valid because JSON writes it as `\u0000`.
 
 ## Typed reads
 
-`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output:
-
-```ts [server/settings.ts] fragment
-import * as v from 'valibot'
-
-const settings = v.object({ theme: v.string() })
-const [error, value] = await kv.get('settings', { schema: settings })
-// value is { theme: string } | null
-```
+`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output (see the Valibot example in [Store your first KV value](/docs/kv/get-started)).
 
 A stored value that does not match returns `KV_INVALID_VALUE`, with the schema issues in `error.cause`. A missing key is `null` and the schema does not run.
 

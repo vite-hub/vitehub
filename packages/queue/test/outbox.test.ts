@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
@@ -147,18 +147,14 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
 
   it("rejects a transaction from another Database before writing", async () => {
     const billing = new PGlite()
-    try {
-      const named = tracked(drizzlePglite({ client: billing }))
-      const outbox = createOutbox(named)
-      await named.transaction(async (tx) => {
-        expect(await audit.send({}, { transaction: tx })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") }, undefined])
-      })
-      expect(await outbox.list()).toEqual([])
-      expect(send).not.toHaveBeenCalled()
-    }
-    finally {
-      await billing.close()
-    }
+    onTestFinished(() => billing.close())
+    const named = tracked(drizzlePglite({ client: billing }))
+    const outbox = createOutbox(named)
+    await named.transaction(async (tx) => {
+      expect(await audit.send({}, { transaction: tx })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") }, undefined])
+    })
+    expect(await outbox.list()).toEqual([])
+    expect(send).not.toHaveBeenCalled()
   })
 
   it("rejects Cloudflare binary and v8 payloads on both outbox paths", async () => {
