@@ -9,7 +9,7 @@ import type {
   AgentRunMetadata,
   AgentRuntimeConfig,
 } from "./types.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 
 export const agentInvokerContextKey = "invoker"

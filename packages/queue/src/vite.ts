@@ -558,7 +558,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
         resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) },
       }
     },
-    async handleHotUpdate(context) {
+    async hotUpdate(context) {
       const file = context.file.replace(/\\/g, "/")
       const isDirectoryDefinition = /\.(?:c|m)?[jt]s$/i.test(file)
         && (/\/server\/queues\//.test(file) || nuxtServerQueueDirs.some(dir => file.startsWith(dir)))
@@ -567,6 +567,10 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       const outputRoot = nuxtProjectRoot || frameworkProjectRoot(resolved) || resolve(resolved.root)
       const definitions = resolveNuxtDefinitions?.() ?? discoverViteQueueDefinitions(resolved.root, outputRoot, contributions)
       writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
+      const environment = this.environment
+      if (context.type === "update" || environment.config.consumer !== "server") return
+      for (const module of environment.moduleGraph.getModulesByFile(resolve(outputRoot, queueGeneratedPaths(generatedOwner).registry)) ?? []) environment.moduleGraph.invalidateModule(module)
+      environment.hot.send({ type: "full-reload" })
     },
     async buildStart() {
       const databaseConfig = databasePlugin?.api?.getConfig?.()

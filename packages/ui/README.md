@@ -53,6 +53,9 @@ Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links 
 | `@vite-hub/ui/workspace` | A live app in the browser: editor, terminal, preview, boot checklist, Connect, and `Workspace` with the `webContainer()` and `render()` runners, with CodeMirror and xterm | Files, tokens, and the cross-origin isolated route |
 | `@vite-hub/ui/motion` | The motion layer: press, toggle, select, drag, and appear motion by role, the shared spring engine, and reduced motion. No Vue, so a plain TypeScript page or a shadow root can use it | Nothing: `createViteHubUI()` and the Nuxt module install it |
 | `@vite-hub/ui/motion/core` | The same layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those | Which effects the script runs |
+| `@vite-hub/ui/highlight/core` | The Shiki highlighting behind Code-block with no Vue in it: `highlightCode`, and `createCodeHighlight`, where the last code you set wins | Where the lines go |
+| `@vite-hub/ui/diffs/core` | The Pierre diff and file views with no Vue in it: `createPierreDiff`, `createPierreFile`, `createPierreUnresolvedFile` and `createPierreCodeView` render into a host element and skip input with the same content | The host element and when to render |
+| `@vite-hub/ui/file-tree/core` | The Pierre file tree with no Vue in it: `createPierreFileTree` and `createFileTree` | The host element and the selected path |
 | `@vite-hub/ui/playground` | Share links and zips for any playground, with no UI. It runs in Node too | Where the links and zips go |
 | `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Comark Vite plugin                                                              |
 | `@vite-hub/ui/styles.css` | The styles of every part | The `@vite-hub/kit` style family: `default.css`, or `default.scoped.css` next to Nuxt UI |
@@ -63,7 +66,7 @@ Import components from the root. A production build keeps only the components th
 
 `vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, `PrimitiveRailLayout`, and `PrimitiveRailSidebar` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
 
-Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height, unless the layout is a `drawer`. Omit the sidebar slot when the section has no list.
+Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height, unless the layout is a `drawer`. Omit the sidebar slot when the section has no list. Set `pinned` on the rail to keep its labels open in a column of its own width.
 
 ```vue
 <PrimitiveRailLayout>
@@ -473,7 +476,7 @@ The `@vitehub` registry in the shadcn-vue format is built from the same files as
 The builder reads `registry/registry.json`. An item without `files` publishes every file in `registry/<item>/` to `components/vitehub/<item>/`. It derives the rest from the imports:
 
 - `../<name>` becomes the registry dependency `@vitehub/<name>`. An item can depend only on `@vitehub` items, because a stock shadcn-vue item installs Reka UI.
-- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, `@vite-hub/ui/message-parts`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
+- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Edit those two pins by hand: `pnpm add` rewrites them to `catalog:`, because the workspace sets `catalogMode: prefer`, and re-sorts the file. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, `@vite-hub/ui/message-parts`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. In a React or Svelte item that lowest range is `>=0.6.1 <1.0.0`, and an import of a `/core` entry requires `>0.17.0 <1.0.0`: the CLIs keep one range per package for all items they install together, so the ranges must have a version in common. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
 - `registry.json` carries no file content. Each `<item>.json` does.
 
 | Item | Type | What `shadcn-vue add` writes |
@@ -492,6 +495,28 @@ An item component follows one contract: compound parts, `data-slot` on the root,
 `core` also writes `:where([data-slot]) { box-sizing: border-box }` in `@layer components` into the app's CSS. That rule changes nothing, but it keeps the `components` layer after `base`. Without it, Tailwind 4 emits an empty `components` layer as the statement `@layer components;`, and when the app's CSS keeps an external `@import`, such as the Google Fonts line from `shadcn-vue init`, Vite's postcss-import (16.2.0 in Vite 8.4) moves that statement to the top. Then `components` is the first layer, and Tailwind's Preflight in `base` removes the padding and background of a button.
 
 `node --test test/registry-install/install.mjs` (from the repository root) runs `build:registry` and serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui`, `@vite-hub/comments`, and their required workspace dependencies from tarballs packed from this checkout, builds each app, and renders every example in Chromium. Build UI and its workspace dependencies first with `corepack pnpm exec vp run --cache -t @vite-hub/ui#build`. The check fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
+
+### React and Svelte ports
+
+The registry has one more output for each port: `https://vitehub.dev/r/react/{name}.json` for `shadcn` and `https://vitehub.dev/r/svelte/{name}.json` for `shadcn-svelte`. `build:registry` writes the three outputs. Vue stays the source: the Vue item fixes the DOM, the `data-*` attributes, the CSS, and the props.
+
+A port of an item is the folder `registry/<item>/react/` or `registry/<item>/svelte/`. The builder adds the files at the root of `registry/<item>/` that are not `.vue` and import no Vue package, such as `types.ts` and the CSS, and it installs the port flat in `components/vitehub/<item>/`. So `../types.ts` in a port file becomes `./types.ts` in the app. An item is ported when it has that folder; no list names the ports. The example is `registry/example-<item>/<port>/<Name>Example.tsx` or `.svelte`, with the same name as the Vue example.
+
+```bash
+cd packages/ui/frameworks
+corepack pnpm install --frozen-lockfile
+corepack pnpm test button     # parity of one example, client and SSR
+corepack pnpm test            # every ported example and the self-test
+corepack pnpm run typecheck   # tsc for React, svelte-check for Svelte
+```
+
+The parity check renders each example in Chromium with Vue and with each port, on load and after each keyboard step, and compares the DOM, the accessibility attributes, the focused element, and the computed style of each `data-slot` element. A difference that a framework forces goes in `frameworks/allowed-differences.json` with a reason; `example` names one item or a list of them. `frameworks/steps/<example>.mjs` replaces the default steps, two Tab presses, with the keys of that example.
+
+`frameworks/` is outside the pnpm workspace and has its own lockfile. As a workspace member, its React and Svelte packages changed the peers that pnpm resolves for other packages. The checks read the ports from `frameworks/.generated/`, in the layout that the CLI writes, so they check the code that installs.
+
+`shadcn-svelte` has no registry namespaces. A Svelte item names its dependencies as relative URLs, and a project adds an item by its URL: `shadcn-svelte add https://vitehub.dev/r/svelte/button.json`. A React project adds `"@vitehub": "https://vitehub.dev/r/react/{name}.json"` to `registries` in `components.json`, then runs `shadcn add @vitehub/button`.
+
+The code and diff ports (Code-block, Code-view, Review-diff, File-tree) use the `/core` entries above, so React and Svelte are not peers of `@vite-hub/ui`. Two things differ from Vue. In Svelte, `CodeBlockContent` cannot read its children, so `lineNumbers` numbers only the `CodeBlockLine` parts you render; `CodeBlockLine` takes one highlighted line in `tokens`. In every framework you can write `options` inline: the views compare them by content, call the latest `on*` option without rendering again, and File-tree keeps its model, with its open folders and search text. File-tree calls the latest function that answers an event or a question (`on*`, `canDrag`, `canDrop`, `canRename`, and `render` of the context menu and the header), and a new `sort` sorts the same tree again. A function that draws must stay stable: a new `render*` on a diff view renders the diff again, and a new `renderRowDecoration` on File-tree makes a new model, which closes the folders the viewer opened. In Svelte, keep large diff data in `$state.raw`.
 
 ## Verify the setup
 

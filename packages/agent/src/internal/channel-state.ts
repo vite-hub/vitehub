@@ -17,7 +17,7 @@ import type { AgentStateCacheMutation } from "./state-lock.ts"
 import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
 import { hasWebhookQueue } from "@vite-hub/channels/server/internal"
 import { isResponse } from "./response.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export const channelStateLockTtlMs: number = 60_000
 export const channelStateLockWaitMs: number = 10_000

@@ -40,13 +40,13 @@ export const initTemplateInfo: Readonly<Record<InitTemplate, { adminPath?: strin
   starter: { description: starter.description, framework: "vite", title: starter.title },
 }
 
-/** The pnpm build approvals of a bundled template. A repository template has its own `pnpm-workspace.yaml`. */
-export const templatePnpmWorkspace: Readonly<Record<BundledTemplate, string>> = {
-  agent: 'allowBuilds:\n  esbuild: false\n  "@mongodb-js/zstd": false\n  node-liblzma: false\n',
-  cms: "allowBuilds:\n  esbuild: false\n",
-  dashboard: "allowBuilds:\n  esbuild: false\n",
-  jobs: 'allowBuilds:\n  esbuild: false\n  "@swc/core": false\n  cbor-extract: false\n',
-  starter: "allowBuilds:\n  esbuild: false\n",
+/** The dependency builds that a bundled template declines. A repository template has its own `pnpm-workspace.yaml`. */
+export const templateDeclinedBuilds: Readonly<Record<BundledTemplate, readonly string[]>> = {
+  agent: ["esbuild", "@mongodb-js/zstd", "node-liblzma"],
+  cms: ["esbuild"],
+  dashboard: ["esbuild"],
+  jobs: ["esbuild", "@swc/core", "cbor-extract"],
+  starter: ["esbuild"],
 }
 
 /** The pinned giget that downloads a template folder from GitHub. */
