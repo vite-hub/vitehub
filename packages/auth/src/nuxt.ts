@@ -95,8 +95,9 @@ function registerOnce(nuxt: object, key: string): boolean {
 }
 
 function addNuxtHook<TArgs extends unknown[]>(nuxt: NuxtLike, name: string, handler: (...args: TArgs) => unknown): void {
-  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the core hooks that every caller passes; Nuxt invokes these additional lifecycle hooks with the handler signatures checked in nuxt.test.ts.
-  ;(nuxt.hook as unknown as ((hookName: string, fn: (...args: TArgs) => unknown) => void) | undefined)?.(name, handler)
+  type LifecycleHook = (hookName: string, fn: (...args: TArgs) => unknown) => void
+  // SAFETY: Nuxt uses the same hook registrar for the core hooks in NuxtLike and the lifecycle hooks tested in nuxt.test.ts.
+  ;(nuxt.hook as (NonNullable<NuxtLike["hook"]> & LifecycleHook) | undefined)?.(name, handler)
 }
 
 type NitroBuild = {

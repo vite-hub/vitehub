@@ -468,10 +468,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     })
   }
 
-  const invalidateAuthModules = (graph: { getModuleById: (id: string) => unknown, invalidateModule: (module: never) => void }) => {
+  const invalidateAuthModules = <T>(graph: { getModuleById: (id: string) => T | undefined, invalidateModule: (module: T) => void }) => {
     for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
       const module = graph.getModuleById(id)
-      if (module) graph.invalidateModule(module as never)
+      if (module) graph.invalidateModule(module)
     }
   }
   const refreshGenerated = (projectRoot: string, config: ResolvedAuthViteConfig | undefined) =>
