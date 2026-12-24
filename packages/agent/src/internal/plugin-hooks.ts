@@ -19,7 +19,7 @@ import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
 import type { ModelMessage } from "ai"
-import type { AgentToolExecutionContext } from "../types.ts"
+import type { AgentToolExecutionContext, AgentToolSet } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
@@ -149,4 +149,33 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return stopped.result.reasons
     },
   }
+}
+
+
+/** Review the SDK's effective first prompt and wrap executable tools added by prepareCall on every generation. */
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet) {
+  const reviewedInput: { messages?: ModelMessage[], prompt?: string } = {}
+  const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
+  const preparePluginCall = async (input: Record<string, unknown>) => {
+    // SAFETY: prepareCall returns the SDK call settings, including the effective conversation and executable tools.
+    const call = (typeof prepare === "function" ? await prepare(input) ?? input : input) as {
+      messages?: ModelMessage[], prompt?: string | ModelMessage[], tools?: AgentToolSet
+    }
+    const continuation = reviewedInput.messages !== undefined || reviewedInput.prompt !== undefined
+    if (!continuation) {
+      if (typeof call.prompt === "string") reviewedInput.prompt = call.prompt
+      else reviewedInput.messages = call.prompt ?? call.messages ?? []
+      await plugins.submit(submittedPrompt(reviewedInput))
+    }
+    const tools = call.tools
+    const replacements = Object.fromEntries(Object.entries(tools ?? {}).filter(([name, tool]) =>
+      typeof tool?.execute === "function" && tool.execute !== executors.get(name)))
+    const wrapped = wrap(replacements)
+    return {
+      ...call,
+      ...(tools ? { tools: { ...tools, ...wrapped } } : {}),
+      ...(continuation ? { messages: input.messages, prompt: undefined } : {}),
+    }
+  }
+  return { preparePluginCall, reviewedInput }
 }

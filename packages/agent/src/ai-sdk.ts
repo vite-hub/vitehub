@@ -25,7 +25,7 @@ import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } fro
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, submittedPrompt, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, preparePluginCalls, type PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
 import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -1395,7 +1395,6 @@ async function stepLogDefinition(model: unknown, tools: Record<string, unknown>)
 }
 
 async function createAgent(
-  callInput: Awaited<ReturnType<typeof getCallInput>>,
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
@@ -1644,11 +1643,14 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
-  await plugins?.submit(submittedPrompt(callInput))
+  const prepared = plugins && preparePluginCalls(plugins, commonSettings.prepareCall, toolSet, replacements =>
+    prepareAiSdkTools(withPluginToolHooks(replacements, plugins, context.input.abortSignal), fallbackCapture, jsonSchema))
 
   return {
     agent: new ToolLoopAgent({
       ...commonSettings,
+      // SAFETY: The wrapper preserves all SDK settings and the tool signatures returned by prepareCall.
+      ...(prepared ? { prepareCall: prepared.preparePluginCall as never } : {}),
       instructions,
       model: agentModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
@@ -1661,7 +1663,7 @@ async function createAgent(
     }),
     // SAFETY: The resolved driver model and its middleware wrappers implement the AI SDK model contract.
     model: instrumentedModel as ToolLoopAgentSettings["model"],
-    repairOutput,
+    repairOutput, reviewedInput: prepared?.reviewedInput,
     auxiliaryCalls, trackCall,
     tools: Object.keys(toolSet).length ? toolSet : undefined,
   }
@@ -1681,7 +1683,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model, repairOutput, auxiliaryCalls, trackCall, tools } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model, repairOutput, reviewedInput, auxiliaryCalls, trackCall, tools } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1769,7 +1771,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
         originalGenerated = generated
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, async (input) => {
+        if (turn.plugins) generated = await continueAfterStop(turn.plugins, { ...originalCallInput, prompt: undefined, messages: undefined, ...reviewedInput }, generated, async (input) => {
           fallbackCapture?.startContinuation()
           const capture = createUsageCapture(context.executionBudget)
           const call = trackCall(capture)
@@ -1861,7 +1863,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const callInput = await getCallInput(context, execution?.attachments)
       const turn = openAgentSteering(context)
       const { steering } = turn
-      const { agent, model } = await createAgent(callInput, options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
+      const { agent, model } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })

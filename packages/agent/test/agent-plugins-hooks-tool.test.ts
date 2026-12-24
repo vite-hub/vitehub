@@ -142,8 +142,13 @@ it("uses the corrected lookup when the continuation fills the fallback limit", a
 it("retains completed tool calls and results when Stop continues the turn", async () => {
   plugin = await hookedPlugin({ Stop: 'if (!input.continuation_active) print({ decision: "continue", reason: "Verify the answer." })' })
   const { agent, lookup } = hookedAgent(plugin.root)
-  const [error] = await runAgent(agent, { prompt: "Weather in Paris?" })
+  const [error, result] = await runAgent(agent, { prompt: "Weather in Paris?" })
   expect(error).toBeUndefined()
+  expect(result?.raw).toMatchObject({
+    text: "Verified.",
+    toolCalls: [{ toolName: "lookup" }],
+    toolResults: [{ toolName: "lookup" }],
+  })
   const calls = await ai.calls()
   expect(calls.map(call => call.matched?.id)).toEqual(["call", "answer", "verify"])
   const parts = calls[2]!.messages.flatMap(message => message.parts)
