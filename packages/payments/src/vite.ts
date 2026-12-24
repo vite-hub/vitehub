@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
@@ -21,15 +21,11 @@ export const paymentsRoute = "/_vitehub/payments"
 
 const entryNames = ["payments.ts", "payments.mts", "payments.js", "payments.mjs"]
 
-/** The first `<serverDir>/payments.ts` of the app. */
+/** The `<serverDir>/payments.ts` of the app. Two such files are an error. */
 export function findPaymentsEntry(projectRoot: string, serverDirs: readonly string[] = ["server"]): string | undefined {
-  for (const directory of serverDirs) {
-    for (const name of entryNames) {
-      const file = resolve(projectRoot, directory, name)
-      if (existsSync(file)) return file
-    }
-  }
-  return undefined
+  const files = serverDirs.flatMap(directory => entryNames.map(name => resolve(projectRoot, directory, name))).filter(file => existsSync(file))
+  if (files.length > 1) throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: `two files define the payments: ${files.map(file => relative(projectRoot, file)).join(" and ")}. Keep one server/payments.ts.` })
+  return files[0]
 }
 
 /** Whether the app has `server/payments.ts`. `vite-hub` uses it to turn the Database on. */
