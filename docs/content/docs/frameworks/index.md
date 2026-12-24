@@ -1,6 +1,6 @@
 ---
 title: Frameworks
-description: Choose how to register ViteHub in Nuxt, TanStack Start, SolidStart, React Router, Analog, Vite, or an existing Nitro app, and see where each framework keeps its options.
+description: Register ViteHub and set its options in Nuxt, TanStack Start, SolidStart, React Router, Analog, Vite, or an existing Nitro app.
 navigation.title: Overview
 navigation.order: 1
 navigation.group: Build
