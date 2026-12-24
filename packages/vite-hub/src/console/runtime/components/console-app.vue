@@ -250,7 +250,7 @@ const selectedSummary = computed(() =>
 const deletedInvocations = createConsoleInvocationDeletion();
 const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
 const firstMatchingInvocation = computed(() => {
-  const first = list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id));
+  const first = list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id) && matchesSessionSearch({ id: item.id, title: agentInvocationTitle(item) }));
   return first?.origin === "otlp" && !routableAgentName(first.agentName) ? { ...first, agentName: undefined } : first;
 });
 const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);

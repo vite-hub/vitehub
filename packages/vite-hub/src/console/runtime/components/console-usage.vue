@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import * as v from "valibot";
 
 import { useRoute, useRouter } from "vue-router";
-import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
+import { encodeAgentRouteParam, resolveConsoleRouteName, routableAgentName } from "../console-route";
 import { requestConsole, requestConsoleUsage } from "../client/request";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -302,7 +302,7 @@ const agentOptions = computed(() => [
     .map((value) => ({ label: value, value: `agent:${value}` })),
 ]);
 function runRoute(run: { id: string; agent: string }) {
-  if (!run.agent) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
+  if (!routableAgentName(run.agent)) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
   try {
     return { name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"), params: { agent: encodeAgentRouteParam(run.agent), invocation: run.id } };
   } catch { return undefined; }
