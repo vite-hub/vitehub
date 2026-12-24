@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { defineAuth } from "../src/index.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { openSignUps } from "./open-sign-ups.ts"
+import { authRequest, cookieHeader } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 
@@ -18,18 +19,14 @@ async function setup(options: { adminUserIds?: string[] } = {}) {
   const create = async (email: string, role: string) => {
     const response = await auth.api.signUpEmail({ body: { email, name: email, password: "correct-horse-battery" } })
     await context.internalAdapter.updateUser(response.user.id, { role })
-    const headers = (await auth.api.signInEmail({ body: { email, password: "correct-horse-battery" }, returnHeaders: true })).headers
-    return { id: response.user.id, cookie: headers.getSetCookie().map(value => value.split(";")[0]).join("; ") }
+    const signedIn = await auth.api.signInEmail({ body: { email, password: "correct-horse-battery" }, returnHeaders: true })
+    return { id: response.user.id, cookie: cookieHeader(signedIn) }
   }
   return { auth, context, create }
 }
 
 async function post(auth: Auth, path: string, cookie: string, body: object): Promise<Response> {
-  return await auth.handler(new Request(`${origin}/api/auth${path}`, {
-    body: JSON.stringify(body),
-    headers: { "content-type": "application/json", cookie, origin },
-    method: "POST",
-  }))
+  return await auth.handler(authRequest(origin, path, body, { cookie }))
 }
 
 describe("last admin", () => {

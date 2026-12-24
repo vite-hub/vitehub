@@ -1,11 +1,13 @@
 import { serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { contentReadDenied, contentReadResponse } from "./read-gate.ts"
 import { siteOrigin } from "./sitemap.ts"
+import { serveContentTenant } from "./tenant-request.ts"
 
 import type { McpServer, McpTool, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { ContentHandler } from "./index.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 import type { ContentRoutedPage, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
+import type { ContentTenants } from "./tenants.ts"
 
 /** `defineContent({ seo: { mcp } })`. */
 export interface ContentMcpOptions {
@@ -89,6 +91,7 @@ export interface ContentMcpRuntime extends ContentReadAccess {
   readonly seo: DefineContentSeoOptions | undefined
   pages(options?: ContentPagesOptions): Promise<ContentPageSummary[]>
   page(path: string, options?: ContentSitemapOptions): Promise<ContentPageMarkdown | null>
+  readonly tenants?: Pick<ContentTenants, "run">
 }
 
 const pageCatalogs = new WeakMap<ContentMcpRuntime, (site: string) => Promise<ContentPageSummary[]>>()
@@ -200,9 +203,11 @@ export function defineContentMcpHandler(content: ContentMcpRuntime, options: Con
     async fetch(request) {
       const mcp = content.seo?.mcp
       if (mcp === undefined || mcp === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      })
     },
   }
 }

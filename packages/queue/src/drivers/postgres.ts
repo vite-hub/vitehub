@@ -741,7 +741,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         count(*) filter (where status = 'running' and locked_until >= now())::int as running,
         count(*) filter (where status = 'pending' or (status = 'running' and locked_until < now()))::int as pending
         from ${t} group by queue`)
-      const queues: LocalQueueStatus["queues"] = {}
+      const queues: LocalQueueStatus["queues"] = Object.create(null)
       for (const { queue, dead, pending, running } of counts) {
         queues[String(queue)] = { dead: Number(dead), pending: Number(pending), running: Number(running) }
       }
