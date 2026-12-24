@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 import { parse as parseYaml } from "yaml"
 
 import { selectJobs } from "../.github/scripts/select-ci-jobs.mjs"
+import { tempDirSync } from "./utils/temp-dir.ts"
 
 const workflowSchema = object({ permissions: record(string(), string()), jobs: record(string(), object({
   name: optional(string()),
@@ -67,6 +68,47 @@ describe("CI merge gate", () => {
       "${{ !inputs.stacked &&",
       "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}",
     ].join(" "))
+  })
+
+  it.each([
+    ["publish preview packages", "success", true],
+    ["publish preview packages", "failure", false],
+    ["publish preview packages", "skipped", false],
+    ["ci", "success", false],
+  ] as const)("reuses a release preview only after a successful upload (%s, %s)", (name, conclusion, reuse) => {
+    const output = join(tempDirSync("vitehub-release-preview-"), "output")
+    writeFileSync(output, "")
+    const steps = workflow.jobs["publish-preview"]!.steps
+    const lookup = steps.find(step => step.name === "Find a successful release preview")
+    expect(lookup?.if).toBe("startsWith(github.head_ref || github.ref_name, 'release/v')")
+    expect(steps.find(step => step.name === "Publish preview packages")?.if).toBe("steps.preview.outputs.published != 'true'")
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `
+      gh() {
+        case "$3" in
+          */workflows/ci.yml/runs?head_sha=candidate'&'*) echo "$RUNS" ;;
+          */runs/42/jobs?filter=all'&'*) echo "$JOBS" ;;
+          *) return 1 ;;
+        esac
+      }
+      ${lookup?.run}
+    `], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "vite-hub/vitehub",
+        RELEASE_BRANCH: "release/v0.5.0",
+        PREVIEW_SHA: "candidate",
+        RUNS: JSON.stringify({ workflow_runs: [
+          { id: 40, head_repository: { full_name: "fork/vitehub" }, head_branch: "release/v0.5.0" },
+          { id: 41, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "main" },
+          { id: 42, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "release/v0.5.0" },
+        ] }),
+        JOBS: JSON.stringify({ jobs: [{ name, conclusion, html_url: "preview-url" }] }),
+      },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(readFileSync(output, "utf8")).toBe(reuse ? "published=true\n" : "")
   })
 
   it.each(["pull_request", "push", "workflow_dispatch"])("accepts successful checks on %s", (event) => {
