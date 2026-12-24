@@ -2,7 +2,7 @@ import { Redis } from "ioredis"
 import postgres from "postgres"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { closeRealtimeBuses, createRealtimeNodeBus, inspectRealtimeBus, logRealtimeNodeDriver, resolveRealtimeNodeDriver, useRealtimeBus } from "../src/bus.ts"
+import { closeRealtimeBuses, createRealtimeNodeBus, inspectRealtimeBus, logRealtimeNodeDriver, postgresBusOptions, resolveRealtimeNodeDriver, useRealtimeBus } from "../src/bus.ts"
 import { resetTrackedRealtimeBusStatus } from "../src/bus-status.ts"
 import { inspectRealtimeBus as inspectFromInspect } from "../src/inspect.ts"
 import { inspectRealtimeBus as inspectFromServer } from "../src/server.ts"
@@ -38,6 +38,12 @@ describe("the Realtime driver of a Node server", () => {
   it("rejects a Default Database whose client is not postgres.js", async () => {
     await expect(createRealtimeNodeBus("auto", { databases: defaultDb({}), env: {} }))
       .rejects.toMatchObject({ code: "REALTIME_MISSING_BUS_CONNECTION" })
+  })
+
+  it("prepares no statements when REALTIME_POSTGRES_URL is a Supabase transaction pooler", () => {
+    const host = "postgres://app:pass@aws-0-eu-west-1.pooler.supabase.com"
+    expect(postgresBusOptions(`${host}:6543/postgres`)).toMatchObject({ prepare: false })
+    expect(postgresBusOptions(`${host}:5432/postgres`)).not.toHaveProperty("prepare")
   })
 
   it("reads a Redis KV_URL after REDIS_URL", () => {
@@ -236,7 +242,7 @@ describe("useRealtimeBus() singleton options", () => {
         begin: async <T>(task: (transaction: unknown) => Promise<T>) => await task(query),
         end: async () => {},
         listen: async () => ({ unlisten: async () => {} }),
-        options: {},
+        options: postgres().options,
       })
     }
     const firstClient = createClient()

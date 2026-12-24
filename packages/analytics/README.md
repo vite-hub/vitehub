@@ -1,6 +1,6 @@
 # @vite-hub/analytics
 
-`@vite-hub/analytics` records events from the server and the browser and queries them back. Events live in the app's own Database or KV, or go to PostHog. An app that uses `vite-hub` turns it on with `vitehub({ analytics: true })` and imports from `vite-hub/analytics`. See the [Analytics docs](https://vitehub.dev/docs/analytics).
+`@vite-hub/analytics` records events from the server and the browser and queries them back. Events live in the app's own Database or KV, or go to Cloudflare, Plausible, PostHog, or Umami. An app that uses `vite-hub` turns it on with `vitehub({ analytics: true })` and imports from `vite-hub/analytics`. See the [Analytics docs](https://vitehub.dev/docs/analytics).
 
 ## Exports
 
@@ -9,10 +9,13 @@
 | `@vite-hub/analytics` | `analytics` with `track()`, `query()`, and `funnel()`, and `createAnalytics(driver)` for a script or a test |
 | `@vite-hub/analytics/client` | `track()` and `trackPageviews()` for the browser |
 | `@vite-hub/analytics/database` | `analyticsTables` and `analyticsPostgresTables`, the Drizzle table of the `database` driver |
+| `@vite-hub/analytics/drivers/cloudflare` | `createCloudflareAnalyticsDriver()` for Workers Analytics Engine |
 | `@vite-hub/analytics/drivers/database` | `createDatabaseAnalyticsDriver()` for SQLite, D1, libSQL, and Postgres |
 | `@vite-hub/analytics/drivers/kv` | `createKVAnalyticsDriver()` |
 | `@vite-hub/analytics/drivers/memory` | `createMemoryAnalyticsDriver()` for tests |
+| `@vite-hub/analytics/drivers/plausible` | `createPlausibleAnalyticsDriver()` |
 | `@vite-hub/analytics/drivers/posthog` | `createPostHogAnalyticsDriver()` |
+| `@vite-hub/analytics/drivers/umami` | `createUmamiAnalyticsDriver()` |
 | `@vite-hub/analytics/operations` | `analyticsOperations` for `analytics.query` and `analytics.funnel` |
 | `@vite-hub/analytics/runtime` | `createAnalyticsHandler()`, the route of the browser events |
 | `@vite-hub/analytics/vite` | `hubAnalytics()`, which `vitehub()` adds for you |

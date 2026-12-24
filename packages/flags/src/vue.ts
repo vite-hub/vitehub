@@ -16,7 +16,9 @@ import type { InjectionKey } from "vue"
 import type { FlagValue, PublicChoiceFlagName, RegisteredFlags } from "./types.ts"
 
 /** The `public: true` flags of `server/flags.ts`. A value is `undefined` until the browser reads it. */
-export type PublicFlagValues = { readonly [K in keyof RegisteredFlags as RegisteredFlags[K] extends { public: true } ? K : never]?: FlagValue<RegisteredFlags[K]> }
+export type PublicFlagValues = string extends keyof RegisteredFlags
+  ? Readonly<Record<string, boolean | string | undefined>>
+  : { readonly [K in keyof RegisteredFlags as RegisteredFlags[K] extends { public: true } ? K : never]?: FlagValue<RegisteredFlags[K]> }
 
 /** What the flags route answers. */
 export interface FlagsPayload {
@@ -73,50 +75,77 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
   const values = reactive<Record<string, boolean | string>>({ ...options.initial?.values })
   let started = 0
   let applied = 0
-  const latest = async (send: () => Promise<Response>): Promise<ResultError | undefined> => {
+  let previousUserThrough = 0
+  let completedChoices = 0
+  const latest = async (send: () => Promise<Response>, kind: "choice" | "refresh" | "read"): Promise<ResultError | boolean> => {
     const ticket = ++started
+    const choicesAtStart = completedChoices
     let payload: FlagsPayload | ResultError
     try {
       payload = await readPayload(await send())
     }
     catch (cause) {
-      return flagsErrors.FLAGS_REQUEST_FAILED({ cause })
+      payload = flagsErrors.FLAGS_REQUEST_FAILED({ cause })
     }
-    if (payload instanceof Error) return payload
-    if (ticket > applied) {
-      applied = ticket
-      apply(payload)
+    if (payload instanceof Error) {
+      if (kind === "refresh") reset(ticket)
+      return payload
     }
-    return undefined
+    if (ticket <= previousUserThrough) return true
+    const overlapsCompletedChoice = completedChoices !== choicesAtStart
+    if (kind === "choice") completedChoices++
+    if (ticket <= applied) return kind !== "choice"
+    if (overlapsCompletedChoice) return false
+    applied = ticket
+    apply(payload)
+    return true
   }
   const apply = (payload: FlagsPayload) => {
     for (const key of Object.keys(values)) if (!Object.hasOwn(payload.flags, key)) Reflect.deleteProperty(values, key)
     Object.assign(values, payload.flags)
     state.personal = true
   }
+  const reset = (ticket = started) => {
+    if (ticket < applied) return
+    applied = ticket
+    for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
+    state.personal = false
+  }
+  const read = async (kind: "read" | "refresh" = "read") => {
+    let result: ResultError | boolean
+    do {
+      result = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }), kind)
+    } while (result === false)
+    return result
+  }
+  const refresh = async (kind: "read" | "refresh") => {
+    const result = await read(kind)
+    if (result instanceof Error) throw result
+  }
   const state: FlagsState = reactive({
     values,
     personal: options.initial?.personal ?? false,
-    async refresh() {
-      const error = await latest(() => request(options.url, { credentials: "same-origin", headers: { accept: "application/json" } }))
-      if (error) throw error
-    },
+    refresh: () => refresh("read"),
     async switchUser() {
-      applied = started
-      for (const key of Object.keys(values)) Reflect.deleteProperty(values, key)
-      state.personal = false
+      previousUserThrough = started
+      reset()
       await state.refresh()
     },
     async choose(name, value) {
-      const error = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
+      const result = await latest(() => request(`${options.url}/${encodeURIComponent(name)}`, {
         body: JSON.stringify({ value }),
         credentials: "same-origin",
         headers: { "accept": "application/json", "content-type": "application/json" },
         method: "PUT",
-      }))
-      return error ? [error, undefined] : [undefined, { flag: name, value }]
+      }), "choice")
+      if (result === false) {
+        const error = await read()
+        if (error instanceof Error) console.error(error)
+      }
+      return result instanceof Error ? [result, undefined] : [undefined, { flag: name, value }]
     },
   })
+  explicitRefreshes.set(state, () => refresh("refresh"))
   if ("window" in globalThis) browserState = state
   return state
 }
@@ -124,6 +153,7 @@ export function createFlagsState(options: CreateFlagsStateOptions): FlagsState {
 declare const __VITEHUB_APP_BASE_URL__: string | undefined
 
 let browserState: FlagsState | undefined
+const explicitRefreshes = new WeakMap<FlagsState, () => Promise<void>>()
 
 function currentState(): FlagsState | undefined {
   const provided = getCurrentInstance() ? inject(flagsStateKey, undefined) : undefined
@@ -146,9 +176,13 @@ export function useFlags(): PublicFlagValues {
   return (state ? readonly(state.values) : empty) as PublicFlagValues
 }
 
-/** Read the flags again, such as after the app's own route called `setFlagChoice()` on the server. */
+/**
+ * Read the flags again, such as after sign-out or after the app's own route called `setFlagChoice()` on the server.
+ * When the read fails, the record is empty until a later read, so the values of a previous user do not stay.
+ */
 export async function refreshFlags(): Promise<void> {
-  await currentState()?.refresh()
+  const state = currentState()
+  if (state) await (explicitRefreshes.get(state)?.() ?? state.refresh())
 }
 
 /**

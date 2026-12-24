@@ -53,7 +53,7 @@ export type FeatureId = FeatureConfigKey | (typeof unkeyedFeatures)[number]
 export const featureIds: readonly FeatureId[] = [...featureConfigKeys, ...unkeyedFeatures].sort()
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
-export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
+export const featureHosts = ["dev", "aws-lambda", "cloudflare", "vercel", "netlify", "deno", "node"] as const
 export type FeatureHost = (typeof featureHosts)[number]
 
 export interface NativeHostSupport {
@@ -165,7 +165,7 @@ function unsupported(detail: string): HostSupport {
 
 function everywhere(driver: string, display: string, detail = noHostLimit): Record<FeatureHost, HostSupport> {
   const support = native(driver, display, detail)
-  return { cloudflare: support, deno: support, dev: support, netlify: support, node: support, vercel: support }
+  return { "aws-lambda": support, cloudflare: support, deno: support, dev: support, netlify: support, node: support, vercel: support }
 }
 
 type DefaultFields = "devPackages" | "enabledByDefault" | "implies" | "packages"
@@ -221,6 +221,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
+const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]
+
 const definitions: { [K in FeatureId]: FeatureInput<K> } = {
   agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
@@ -242,11 +244,11 @@ export default defineAgent({
   },
   analytics: {
     docs: "/docs/analytics",
-    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV, Cloudflare Analytics Engine, Plausible, PostHog, or Umami instead."),
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
     packages: ["@vite-hub/analytics"],
-    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog, Umami, Plausible, or Cloudflare.",
     title: "Analytics",
   },
   auth: {
@@ -260,6 +262,7 @@ export default defineAgent({
   blob: {
     docs: "/docs/blob",
     hosts: {
+      "aws-lambda": explicit("blob.driver", "S3", "Set `blob: { driver: \"s3\", bucket: \"my-bucket\" }` and grant the execution role access to the bucket."),
       cloudflare: native("cloudflare", "R2", "Cloudflare R2 binding or S3-compatible HTTP access."),
       deno: explicit("blob.driver", "S3", "Set `blob: { driver: \"s3\", bucket: \"my-bucket\" }` with a remote S3-compatible store. No Deno-native Blob driver is provided."),
       dev: native("fs", "fs", "Local filesystem storage for development.", "single-host"),
@@ -268,7 +271,7 @@ export default defineAgent({
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
     packages: ["@vite-hub/blob"],
-    providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
+    providerPackages: { driver: { s3: s3Packages, supabase: s3Packages } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
@@ -278,6 +281,7 @@ export default defineAgent({
     docs: "/docs/browser",
     discovery: { entries: ["browsers"] },
     hosts: {
+      "aws-lambda": unsupported("Set BROWSER_CDP_URL to connect to a remote browser."),
       cloudflare: native("cloudflare", "Browser Run", "Cloudflare Browser Run binding and provider output."),
       deno: unsupported("Browser Definitions can connect to `BROWSER_CDP_URL`, which is not tested on Deno yet."),
       dev: native("local", "Local Chromium", "Starts a Chromium on this machine, from `BROWSER_EXECUTABLE_PATH`, Playwright, or the system. `BROWSER_CDP_URL` connects to a remote Chromium. Set `browser: { remote: true }` to use Browser Run in Cloudflare dev.", "single-host"),
@@ -294,6 +298,7 @@ export default defineAgent({
     developmentOverrides: ["cloudflare", "deno", "vercel"],
     docs: "/docs/reference/config-options",
     hosts: {
+      "aws-lambda": explicit("cache.driver", "KV", "Set `cache: { driver: \"kv\" }` and configure a shared KV store."),
       cloudflare: native("cloudflare", "Workers KV", "Workers KV binding `CACHE`."),
       deno: native("deno-kv", "Deno KV", "Native Deno KV."),
       dev: native("fs-lite", "fs-lite", "`.vitehub/data/cache` during development.", "single-host"),
@@ -325,6 +330,7 @@ export default defineAgent({
     definition: editableContentStarter,
     docs: "/docs/cms",
     hosts: {
+      "aws-lambda": explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
       cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
       deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
       dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
@@ -347,9 +353,10 @@ export default defineAgent({
     title: "Comments",
   },
   compress: {
-    developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/compress",
     hosts: {
+      "aws-lambda": native("etag", "ETag only", "The buffered Lambda handler serves uncompressed responses with ETag validation."),
       cloudflare: native("host", "Edge + ETag", "Cloudflare compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the Worker with gzip."),
       deno: native("host", "Edge + ETag", "Deno Deploy compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the server with Brotli or gzip."),
       dev: native("etag", "ETag only", "Development skips response compression by default and keeps ETag handling on. Set `compress: { mode: \"always\" }` to compress during development."),
@@ -390,6 +397,7 @@ export default defineDaemon({
     docs: "/docs/daemon",
     discovery: { entries: ["daemons"], layout: "daemon" },
     hosts: {
+      "aws-lambda": unsupported("A Lambda invocation cannot run a persistent Daemon."),
       cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
       deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
       dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
@@ -406,6 +414,7 @@ export default defineDaemon({
     docs: "/docs/content/get-started",
     discovery: { entries: sourceFiles("content") },
     hosts: {
+      "aws-lambda": explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
       cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
       deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
       dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
@@ -440,11 +449,12 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
 })
 `,
     },
-    developmentOverrides: ["deno", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "deno", "netlify", "vercel"],
     devPackages: ["drizzle-kit"],
     docs: "/docs/database",
     discovery: { entries: ["databases"], layout: "database" },
     hosts: {
+      "aws-lambda": explicit("database.connection", "libSQL / D1 / Postgres", "Use hosted libSQL, authenticated D1 HTTP, or Postgres."),
       cloudflare: native("cloudflare", "D1", "Cloudflare D1 binding, with authenticated HTTP available for development. A PostgreSQL Database Definition connects through Hyperdrive or `connection.url`."),
       deno: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. No Deno-native database driver is provided."),
       dev: native("sqlite", "SQLite", "Local SQLite through libSQL and Drizzle.", "single-host"),
@@ -453,6 +463,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
     packages: ["@vite-hub/database", "drizzle-orm"],
+    providerPackages: { driver: { supabase: ["postgres"] } },
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   },
@@ -467,6 +478,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
   email: {
     docs: "/docs/email",
     hosts: {
+      "aws-lambda": explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver. Both send with fetch."),
       cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend and PostHog are also supported."),
       deno: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver. Both send with fetch."),
       dev: native("log", "Log", "`email: true` keeps each message in the development outbox and sends nothing. Set `email.driver` for a production build.", "process-local"),
@@ -474,7 +486,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       node: explicit("email.driver", "Resend / PostHog / SMTP / custom", "Configure Resend, PostHog, `smtp` with the `nodemailer` package, or a driver module for another provider."),
       vercel: explicit("email.driver", "Resend / PostHog", "Configure the built-in Resend or PostHog driver."),
     },
-    developmentOverrides: ["deno", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "deno", "netlify", "vercel"],
     packages: ["@vite-hub/email"],
     summary: "Send email from server code and Agents, with a development outbox.",
     title: "Email",
@@ -561,9 +573,10 @@ export default defineForm({
     title: "I18n",
   },
   kv: {
-    developmentOverrides: ["netlify"],
+    developmentOverrides: ["aws-lambda", "netlify"],
     docs: "/docs/kv",
     hosts: {
+      "aws-lambda": explicit("kv.driver", "Upstash / Redis", "Configure Upstash, Redis, or a shared database for KV."),
       cloudflare: native("cloudflare", "Workers KV", "Cloudflare Workers KV binding."),
       deno: native("deno-kv", "Deno KV", "Native Deno KV through Deno.openKv()."),
       dev: native("fs-lite", "fs-lite", "Local filesystem-backed KV for development.", "single-host"),
@@ -612,6 +625,7 @@ export default defineQueue<{ id: string }>({
     docs: "/docs/queue",
     discovery: { entries: ["queues"] },
     hosts: {
+      "aws-lambda": unsupported("ViteHub has no AWS Lambda Queue driver."),
       cloudflare: native("cloudflare", "Queues", "Cloudflare Queues bindings and consumers."),
       deno: unsupported("No Deno Queue driver is provided."),
       dev: native("local", "Local driver", "The local driver stores jobs in .vitehub/data/queue and runs them in the dev server process.", "single-host"),
@@ -629,6 +643,7 @@ export default defineQueue<{ id: string }>({
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
+      "aws-lambda": unsupported("ViteHub has no native AWS Lambda Rate Limit driver."),
       cloudflare: native("durable-object", "Durable Object", "Counts in the `ViteHubRateLimit` Durable Object. Every Worker isolate and location shares one exact counter for each Rate Limit ID and key."),
       deno: unsupported("ViteHub has no native Deno Rate Limit driver."),
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
@@ -649,10 +664,11 @@ export default defineRealtime({
   document: { workspace: "${name}" },
 })
 `),
-    developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/realtime",
     discovery: { entries: ["realtime"] },
     hosts: {
+      "aws-lambda": unsupported("Lambda functions cannot keep a shared room in memory."),
       cloudflare: native("cloudflare", "Durable Objects", "Cloudflare Durable Objects run the production rooms."),
       deno: unsupported("Realtime has no distributed Deno driver, and process memory is rejected for the Deno host."),
       dev: native("memory", "memory", "Process-memory driver for local development.", "process-local"),
@@ -669,6 +685,7 @@ export default defineRealtime({
     developmentOverrides: ["cloudflare", "vercel"],
     docs: "/docs/sandbox",
     hosts: {
+      "aws-lambda": unsupported("AWS Lambda has no built-in Sandbox driver."),
       cloudflare: native("cloudflare", "CF Sandbox", "Cloudflare Sandbox execution provider."),
       deno: unsupported("No Deno Sandbox driver is provided."),
       dev: native("container", "Docker", "`vite dev` runs each Sandbox Task in a local Docker container. Without Docker, the run fails with a fix. `sandbox: { tasks: { remote: true } }` uses the host's Sandbox instead, and `tasks.unsafeHostProcess: true` runs trusted tasks on this machine with no isolation.", "single-host"),
@@ -691,10 +708,11 @@ export default defineSchedule({
   },
 })
 `, { suffix: "schedule" }),
-    developmentOverrides: ["cloudflare", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "cloudflare", "netlify", "vercel"],
     docs: "/docs/schedule",
     discovery: { entries: ["schedules"] },
     hosts: {
+      "aws-lambda": unsupported("ViteHub does not configure EventBridge to wake Lambda functions."),
       cloudflare: native("cloudflare", "Cron triggers", "Cloudflare scheduled events and Nitro Provider Wake."),
       deno: native("deno", "Deno.cron", "`Deno.cron` output that the generated `.output/main.ts` loads before the Nitro server."),
       dev: native("local", "Local / process", "Local development runner and the explicit process runtime.", "single-host"),
@@ -771,6 +789,7 @@ export default defineWebhook({
     discovery: { entries: ["webhooks"], layout: "flat" },
     hosts: {
       ...everywhere("queue", "Queue + Database", "Stores deliveries in a SQLite Default Database and sends them through Queue."),
+      "aws-lambda": unsupported("Outgoing Webhooks require a Queue driver."),
       deno: unsupported("Webhooks requires Queue. No Deno Queue driver is provided."),
     },
     implies: [{ feature: "database" }, { feature: "queue" }],
@@ -791,8 +810,9 @@ export default defineWorkflow<{ id: string }>({
     docs: "/docs/workflow",
     discovery: { entries: ["workflows"] },
     hosts: {
+      "aws-lambda": explicit("workflow.driver", "OpenWorkflow", "Configure OpenWorkflow with Postgres and run its worker in a separate process."),
       cloudflare: native("cloudflare", "CF Workflows", "Cloudflare Workflows provider."),
-      deno: explicit("workflow.driver", "OpenWorkflow", "Set `workflow.driver` to \"openworkflow\" with `workflow.postgres.url`, and start its worker. A build without a driver fails."),
+      deno: explicit("workflow.driver", "OpenWorkflow", "Set `workflow.driver` to \"openworkflow\" with `workflow.postgres.url`, and start its worker. The Postgres URL alone also selects OpenWorkflow."),
       dev: native("openworkflow", "OpenWorkflow", "The Node host runs OpenWorkflow and its worker in the dev server, on .vitehub/data/openworkflow.sqlite.db. workflow.remote lets it use the Postgres Default Database or OPENWORKFLOW_POSTGRES_URL."),
       netlify: explicit("workflow.driver", "OpenWorkflow", "Use OpenWorkflow explicitly. No Netlify-native Workflow driver is provided."),
       node: {
@@ -809,10 +829,11 @@ export default defineWorkflow<{ id: string }>({
     title: "Workflow",
   },
   workspace: {
-    developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
+    developmentOverrides: ["aws-lambda", "cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/workspace",
     discovery: { entries: ["workspaces"] },
     hosts: {
+      "aws-lambda": explicit("workspace.store", "GitHub", "Select the GitHub Workspace Store explicitly for durable state."),
       cloudflare: native("memory", "Artifacts / GitHub", "Memory by default, or Cloudflare Artifacts beta and GitHub for durable state.", "process-local"),
       deno: explicit("workspace.store", "GitHub", "Select the GitHub Workspace Store explicitly for durable state."),
       dev: native("local", "local / memory", "Local filesystem or in-memory Workspace Store.", "single-host"),
@@ -936,7 +957,7 @@ export function featureSupport(id: FeatureId, host: FeatureHost, appHost?: ViteH
   const definition = features[id]
   if (host !== "dev") return definition.hosts[host]
   invariant(appHost, "every caller of featureSupport() for the dev host passes the configured ViteHub host")
-  if (id === "workflow" && appHost === "deno") return native("vercel", "Inline", "Development runs each Workflow inline unless OpenWorkflow storage or a provider is configured.", "process-local")
+  if (id === "workflow" && (appHost === "deno" || appHost === "aws-lambda")) return native("vercel", "Inline", "Development runs each Workflow inline unless OpenWorkflow storage or a provider is configured.", "process-local")
   return definition.hosts[appHost === "node" || definition.developmentOverrides?.includes(appHost) ? "dev" : appHost]
 }
 

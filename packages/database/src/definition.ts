@@ -3,6 +3,8 @@ import { defineRelations } from "drizzle-orm"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { DatabaseDefinition, DatabaseDefinitionOptions, PostgresDatabaseDefinition, PostgresDatabaseDefinitionOptions, SchemaRelations } from "./types.ts"
+import { supabaseDatabaseUrl } from "./config-value.ts"
+import { isPostgresDriver } from "./runtime/postgres-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 
 const allowedDefinitionKeys = new Set(["cloudflare", "connection", "name", "relations", "remote", "schema"])
@@ -83,7 +85,7 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
   }
 
   if (options.dialect === "postgresql") {
-    if (options.driver !== undefined && options.driver !== "pglite" && options.driver !== "node-postgres" && options.driver !== "drizzle-postgres" && options.driver !== "postgres-js") {
+    if (options.driver !== undefined && !isPostgresDriver(options.driver)) {
       throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({})
     }
     if (options.migrationsSchema !== undefined && (typeof options.migrationsSchema !== "string" || !options.migrationsSchema.trim())) {
@@ -108,7 +110,10 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
       schema: options.schema,
     }
     if (options.cloudflare) postgresDefinition.cloudflare = options.cloudflare
-    if (options.connection) postgresDefinition.connection = options.connection
+    if (options.driver === "supabase") {
+      postgresDefinition.connection = { url: supabaseDatabaseUrl(), ...options.connection }
+    }
+    else if (options.connection) postgresDefinition.connection = options.connection
     if (options.driver) postgresDefinition.driver = options.driver
     if (options.migrationsSchema !== undefined) postgresDefinition.migrationsSchema = options.migrationsSchema
     return postgresDefinition

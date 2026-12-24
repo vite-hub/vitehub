@@ -34,6 +34,11 @@
     "test/console-app-pages.test.ts",
     "test/console-form-controls.test.ts",
     "test/console-database-browse.test.ts",
+    "src/console/runtime/client/editor.ts",
+    "src/console/runtime/client/editor-paste.ts",
+    "test/console-editor.test.ts",
+    "test/console-editor-paste.test.ts",
+    "test/console-markdown-editor.test.ts",
     "test/console-stored-boot.test.ts",
     "test/vue.d.ts",
     "test/console-invocation-views/**/*.ts"
