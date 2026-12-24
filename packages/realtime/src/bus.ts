@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
 
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
+
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
 import {
   beginTrackedRealtimeBus,
@@ -353,6 +355,11 @@ function toRecord(row: Record<string, unknown> | undefined): RealtimeRoomRecord 
   return { epoch: row.epoch, digest: typeof row.digest === "string" ? row.digest : null, state, pending: row.pending === true }
 }
 
+/** The options of a bus that opens its own client. A Supabase transaction pooler cannot keep prepared statements. */
+export function postgresBusOptions(url: string) {
+  return { max: postgresConnections, onnotice: () => {}, ...isSupabaseTransactionPooler(url) && { prepare: false } }
+}
+
 /**
  * Shares rooms through Postgres: `LISTEN`/`NOTIFY` carries room traffic, `vitehub_realtime_rooms` holds the shared
  * room records, and a transaction-scoped advisory lock orders saves. Creates its two tables when it connects. With
@@ -367,16 +374,20 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   if ("url" in connection) {
     const { default: postgres } = await import("postgres")
     // SAFETY: postgres.js returns a tagged-template client with these methods; the interface names the part used here.
-    sql = postgres(connection.url, { max: postgresConnections, onnotice: () => {} }) as unknown as PostgresClient
+    sql = postgres(connection.url, postgresBusOptions(connection.url)) as unknown as PostgresClient
   }
   else if (isPostgresClient(connection.client)) sql = connection.client
   else throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
   const { default: postgres } = await import("postgres")
   // SAFETY: postgres.js accepts its own parsed options through their internal `shared` field, preserving resolved
   // hosts, credentials and socket hooks. Its constructor types describe only unparsed options.
-  const locks = postgres({ ...sql.options, max: postgresLockedSaves, onnotice: () => {} } as unknown as import("postgres").Options<{}>)
+  const connect = (options: { max: number, port?: number[] }) => postgres({ ...sql.options, onnotice: () => {}, ...options } as unknown as import("postgres").Options<{}>)
+  const locks = connect({ max: postgresLockedSaves })
+  const sessionListener = isSupabaseTransactionPooler(`postgres://${sql.options.host[0]}:${sql.options.port[0]}`)
+    ? connect({ max: 1, port: [5432] })
+    : undefined
   const end = async () => {
-    await locks.end({ timeout: 5 })
+    await Promise.all([locks.end({ timeout: 5 }), sessionListener?.end({ timeout: 5 })])
     if (owned) await sql.end({ timeout: 5 })
   }
   try {
@@ -387,7 +398,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     })
   }
   catch (error) {
-    await locks.end({ timeout: 1 }).catch(() => {})
+    await Promise.all([locks.end({ timeout: 1 }), sessionListener?.end({ timeout: 1 })]).catch(() => {})
     if (owned) await sql.end({ timeout: 1 }).catch(() => {})
     throw error
   }
@@ -404,7 +415,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     return bytes(row?.payload)
   }, async (resubscribed) => {
     let started = false
-    listening = await sql.listen(channel, payload => delivery.push(payload), () => {
+    listening = await (sessionListener ?? sql).listen(channel, payload => delivery.push(payload), () => {
       if (started) resubscribed()
       started = true
     })

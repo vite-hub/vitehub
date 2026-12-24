@@ -1,4 +1,4 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, webPushPluginOptions, withWebPush } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
@@ -18,7 +18,7 @@ import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
 import { collectDeploymentEnv, collectDeploymentWriteTargets, describeDeploymentPlanOutput, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
@@ -76,6 +76,7 @@ import { consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, 
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
 import { writeDockerfile, type DockerfileBuild } from "./dockerfile.ts"
 import { resolveSystemdUnit, systemdUnitName, writeSystemdUnit, type SystemdOptions } from "./systemd.ts"
+import { applyCloudflareCompatibilityDate, applyCloudflareNodeCompatOptOut, type NitroCompatibilityDateOptions } from "./cloudflare-compatibility.ts"
 import { cloudflareCustomDomainConfig, readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertCloudflareResources } from "./cloudflare-resources.ts"
 import { addCloudflareVars, cloudflareServerEnvVars } from "./cloudflare-vars.ts"
@@ -210,6 +211,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
   "@vite-hub/presets": true,
+  "@vite-hub/web-push": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
   "@vite-hub/realtime": true,
@@ -603,7 +605,7 @@ export interface ViteHubOptions {
   /**
    * Page views and the events that `analytics.track()` and `track()` of `vite-hub/analytics/client` record. `true` keeps
    * them in the default Database and enables `database` when it is unset. `{ driver: "kv" }` keeps them in KV, and
-   * `{ driver: "posthog" }` sends them to PostHog.
+   * `{ driver: "posthog" }`, `"cloudflare"`, `"plausible"`, and `"umami"` send them to that platform.
    */
   analytics?: boolean | AnalyticsOptions
   /** `false` turns Auth off. `server/auth.ts` turns it on, and `defineAuth()` in that file holds every Auth option. */
@@ -694,6 +696,11 @@ export interface ViteHubOptions {
    * Request logs through Evlog, and, with `service`, Agent telemetry and papercut reports through `useObservability()`.
    */
   observability?: boolean | ObservabilityOptions
+  /**
+   * Notifications to the browsers and native apps of a user, which `webPush.send()` of `vite-hub/web-push` sends. It keeps its
+   * data in the default Database and enables `database` when it is unset. The browser client needs `auth`.
+   */
+  webPush?: boolean
   /**
    * Queue Definitions in `server/queues/`. On Node, `true` uses Postgres with a Postgres Default Database, else local
    * files. An object sets Queue options, such as `cache`, or selects the Node driver with `driver`.
@@ -947,31 +954,6 @@ type ResolvedBuildConfig = {
 
 interface BundlerConfig { plugins?: unknown }
 
-interface NitroCompatibilityDateOptions {
-  _c12?: { layers?: ReadonlyArray<{ config?: { compatibilityDate?: unknown } | null }> }
-  _config?: { compatibilityDate?: unknown }
-  compatibilityDate: Record<string, string>
-}
-
-function applyCloudflareCompatibilityDate(options: NitroCompatibilityDateOptions): void {
-  if (options._config?.compatibilityDate !== undefined
-    || options._c12?.layers?.some(layer => layer.config?.compatibilityDate !== undefined)) return
-  const value = process.env.NITRO_COMPATIBILITY_DATE || process.env.SERVER_COMPATIBILITY_DATE || process.env.COMPATIBILITY_DATE
-  const date = value === "latest" ? new Date() : new Date(value ?? "")
-  const cloudflare = process.env.COMPATIBILITY_DATE_CLOUDFLARE && options.compatibilityDate.cloudflare
-  options.compatibilityDate = {
-    default: Number.isNaN(date.getTime()) ? defaultCloudflareCompatibilityDate : date.toISOString().slice(0, 10),
-    ...(cloudflare ? { cloudflare } : {}),
-  }
-}
-
-export function applyCloudflareNodeCompatOptOut(cloudflare: Record<string, unknown>, rootDir: string): void {
-  if (cloudflare.nodeCompat === false) return
-  const inline = isRecordOrFunction(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
-  const project = readProjectWranglerConfig(rootDir)?.compatibility_flags
-  if ([inline, project].some(flags => Array.isArray(flags) && flags.includes("no_nodejs_compat"))) cloudflare.nodeCompat = false
-}
-
 function deploymentNitroModule(
   plan: DeploymentPlan,
   services: DeploymentServicesManifest,
@@ -1196,6 +1178,9 @@ function deploymentPlugins(
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
           for (const service of requestedServices) assertHostService(plan, service)
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          if (building && plan.host === "aws-lambda" && options.schedule) {
+            throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: "[vitehub] ViteHub cannot wake Schedules on AWS Lambda. Disable Schedule or use a host with a Schedule driver." })
+          }
           const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
@@ -1647,6 +1632,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["email", options.email],
     ["i18n", options.i18n],
     ["kv", options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")],
+    ["webPush", options.webPush],
     ["queue", queueEnabled && plan.services.queue.supported],
     ["rateLimit", options.rateLimit],
     ["mcp", options.mcp],
@@ -2085,6 +2071,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       },
     }))
   }
+  if (options.webPush) plugins.push(requireOptionalOwner(ownerModules.webPushVite, "webPush").hubWebPush(webPushPluginOptions(options)))
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2169,7 +2156,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withAnalytics(withComments(resolved)), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withWebPush(withAnalytics(withComments(resolved))), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

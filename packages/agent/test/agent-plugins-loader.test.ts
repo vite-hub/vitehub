@@ -224,11 +224,14 @@ describe("plugin sources", () => {
     expect(() => agentPlugins({ plugins: { "../up": example } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_INVALID" }))
   })
 
-  it("loads a pluginArchive() whose integrity matches into root@<digest>", async () => {
+  it("loads a verified archive even when the previous cache has a wrapper directory", async () => {
     const archive = serveArchive(example)
     const dataDir = join(scratch, "archive-good")
+    const previous = join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`, "package")
+    await mkdir(previous, { recursive: true })
+    await writeFile(join(previous, "plugin.json"), await readFile(join(example, "plugin.json")))
     const plugin = await load(pluginArchive(archive), { dataDir })
-    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`))
+    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`))
     expect(plugin.data).toBe(join(dataDir, "plugins/agent/plugin/data"))
     expect(names(plugin)).toEqual(["migrate-agent-plugin"])
     expect(existsSync(plugin.data)).toBe(false)

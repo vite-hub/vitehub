@@ -121,7 +121,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
@@ -229,6 +229,7 @@ const config: KnipConfiguration = {
         "scripts/bench/primitives/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/formal/*.mjs",
+        "test/formal/*.tla.ts",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
@@ -243,6 +244,7 @@ const config: KnipConfiguration = {
         "@vercel/blob",
         "@vite-hub/source",
         "sharp",
+        "tla",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
     },

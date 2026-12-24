@@ -12,6 +12,7 @@
   { "page": "hosts/vercel.md", "label": "server/databases/default/index.ts", "fixture": "vercel/server/databases/default/index.ts", "verification": "typecheck" },
   { "page": "hosts/vercel.md", "label": "vite.config.ts", "fixture": "vercel/vite.config.ts", "verification": "build", "framework": "Vite" },
   { "page": "hosts/netlify.md", "label": "vite.config.ts", "fixture": "netlify/vite.config.ts", "verification": "build", "framework": "Vite" },
+  { "page": "hosts/index.md", "label": "vite.config.ts", "fixture": "aws-lambda/vite.config.ts", "verification": "build", "framework": "Vite" },
   { "page": "hosts/deno.md", "label": "main.ts", "fixture": "deno/main.ts", "verification": "typecheck" },
   { "page": "hosts/deno.md", "label": "vite.config.ts", "fixture": "deno/vite.config.ts", "verification": "build", "framework": "Vite" },
   { "page": "hosts/node-self-hosted.md", "label": "vite.config.ts", "fixture": "node-self-hosted/vite.config.ts", "verification": "build", "framework": "Vite" }

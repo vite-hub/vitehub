@@ -78,6 +78,7 @@ interface ConsoleDocumentSearchItem {
 const pageKeywords: Readonly<Record<string, readonly string[]>> = {
   "document-dashboard": ["home", "overview", "stats", "activity", "scheduled", "schedule"],
   "document-settings": ["settings", "site", "config", "configuration", "preferences", "singleton"],
+  "document-trash": ["trash", "deleted", "restore", "bin", "purge"],
   "media-library": ["images", "files", "uploads", "assets", "library"],
 }
 

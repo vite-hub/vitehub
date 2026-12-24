@@ -654,11 +654,11 @@ it("reports thread actions independently of writing, including ownership and roo
   installCommentsRuntime({ definition: defineComments({ authorize: ({ action, thread }) => Boolean(thread) && (action === "read" || action === "resolve") }).options, store })
   expect(await call("comments.session", { threadId: thread.id })).toMatchObject({ ok: true, output: {
     canWrite: false,
-    capabilities: { reply: false, resolve: true, deleteThread: false, edit: [thread.messages[0]!.id, "own-reply"], delete: [] },
+    capabilities: { reply: false, resolve: true, deleteThread: false, edit: [], delete: [] },
   } })
   expect(await call("comments.resolve", { threadId: thread.id })).toMatchObject({ ok: true })
   expect(await call("comments.reply", { body: "Denied", threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
-  expect(await call("comments.edit", { body: "Allowed", messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ ok: true })
+  expect(await call("comments.edit", { body: "Denied", messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(await call("comments.delete", { messageId: "own-reply", threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(await call("comments.delete", { messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect((await store.getById(mixed.id))?.messages).toHaveLength(3)

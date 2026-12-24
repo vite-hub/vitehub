@@ -82,9 +82,9 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function parseOrUndefined(source: string) {
+function parseOrUndefined(source: string, typescript = true) {
   try {
-    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+    return parse(source, { plugins: typescript ? ["typescript"] : [], sourceType: "module" }).program
   }
   catch {
     return undefined
@@ -141,9 +141,28 @@ export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
   return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
 }
 
+function hasNamedExportsOnly(file: string): boolean {
+  const program = parseOrUndefined(readFileSync(file, "utf8"), /\.(?:c|m)?ts$/i.test(file))
+  if (!program) return false
+  let named = false
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") return false
+    if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue
+    const declaration = statement.declaration
+    if (declaration && declaration.type !== "TSInterfaceDeclaration" && declaration.type !== "TSTypeAliasDeclaration") named = true
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ExportSpecifier" && specifier.exportKind === "type") continue
+      const name = specifier.exported
+      if ((name.type === "Identifier" ? name.name : name.value) === "default") return false
+      named = true
+    }
+  }
+  return named
+}
+
 export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
   const location = setupDefinitionLocation(project, id)
-  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
+  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs, hasNamedExportsOnly)
 }
 
 function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {

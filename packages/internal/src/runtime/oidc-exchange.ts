@@ -159,7 +159,7 @@ export function googleWorkloadIdentityToken(options: GoogleWorkloadIdentityOptio
         audience: `//iam.googleapis.com/${options.workloadIdentityProvider}`,
         grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
         requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
-        scope: scopes.join(" "),
+        scope: options.serviceAccount ? CLOUD_PLATFORM : scopes.join(" "),
         subjectToken: await options.token(),
         subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
       }),
