@@ -391,6 +391,7 @@ exit 7
     "contract-tests",
     "package-tests",
     "typecheck",
+    "agent-frameworks",
     "dev-start",
     "docs",
     "docs-snippets",

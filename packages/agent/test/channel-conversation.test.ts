@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
 import { mcp } from "../src/capabilities/mcp.ts"
+import { agentPlugins } from "../src/capabilities/plugins.ts"
 import { transcribe } from "../src/capabilities/transcribe.ts"
 import { webChat } from "../src/channels.ts"
 import { telegram } from "@vite-hub/channels/adapters"
@@ -327,6 +328,25 @@ describe("Channel conversation operations", () => {
     expect(await answered.invocationStore.get(delivery!.invocationId!)).toMatchObject({ status: "completed" })
     await expect(operation("channels.deliveries", { conversations: "participant" }, "agent")({ agent: "support", channel: "telegram" }))
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+  })
+
+  it("refuses Chat before discovering Connection-backed plugin servers without access({ chat })", async () => {
+    const source = await tempDir("vitehub-chat-plugin-")
+    const mcpOptions = { issues: { connection: "github" } }
+    const capability = agentPlugins({ plugins: { tracker: { source, mcp: mcpOptions } } })
+    const resolve = vi.spyOn(capability, "resolve")
+    const run = vi.fn(async () => ({ text: "owner data" }))
+    const chat = await fixture({ baseCapabilities: [capability], run })
+    await chat.say(1, "list private issues")
+    expect(resolve).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+    expect(deliveries).toEqual([expect.objectContaining({ reason: "no-chat-access", status: "rejected" })])
+  })
+
+  it("leaves skills-only plugins and disabled MCP servers without Connection requirements", () => {
+    const tracker = { source: ".", components: { mcp: false }, mcp: { issues: { connection: "github" } } }
+    expect(agentPlugins({ plugins: { skills: ".", tracker } }).requires).toBeUndefined()
   })
 
   it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
