@@ -432,6 +432,11 @@ describe("hubRealtime", () => {
     expect(await readFile(handlerFile, "utf8")).toContain(`useRealtimeBus("auto", { namespace: "my-app" }) })`)
 
     dialect = "postgresql"
+    driver = "supabase"
+    await (plugin.buildStart as unknown as () => Promise<void>)()
+    expect(await readFile(handlerFile, "utf8")).toContain(`useRealtimeBus("auto", { databases: () => import("@vite-hub/database/runtime/registry").then(module => module.databases), namespace: "my-app" })`)
+
+    driver = undefined
     await (plugin.buildStart as unknown as () => Promise<void>)()
     expect(await readFile(handlerFile, "utf8")).toContain(`useRealtimeBus("auto", { databases: () => import("@vite-hub/database/runtime/registry").then(module => module.databases), namespace: "my-app" })`)
     expect(await readFile(busFile, "utf8")).toContain(`logRealtimeNodeDriver("auto", { database: true, namespace: "my-app" })`)

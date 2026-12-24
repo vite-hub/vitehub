@@ -1,4 +1,4 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, webPushPluginOptions, withWebPush } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
@@ -18,7 +18,7 @@ import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
 import { collectDeploymentEnv, collectDeploymentWriteTargets, describeDeploymentPlanOutput, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
@@ -32,7 +32,7 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
+import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
@@ -75,6 +75,7 @@ import { consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, 
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
 import { writeDockerfile, type DockerfileBuild } from "./dockerfile.ts"
 import { resolveSystemdUnit, systemdUnitName, writeSystemdUnit, type SystemdOptions } from "./systemd.ts"
+import { applyCloudflareCompatibilityDate, applyCloudflareNodeCompatOptOut, type NitroCompatibilityDateOptions } from "./cloudflare-compatibility.ts"
 import { cloudflareCustomDomainConfig, readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertCloudflareResources } from "./cloudflare-resources.ts"
 import { addCloudflareVars, cloudflareServerEnvVars } from "./cloudflare-vars.ts"
@@ -107,6 +108,7 @@ import type { KVVitePluginAPI } from "@vite-hub/kv/vite"
 import type { McpOptions } from "@vite-hub/mcp"
 import { resolveViteHubBundleDefines, type ViteAlias } from "@vite-hub/internal/build/bundle-options"
 import { cloneRecord } from "@vite-hub/internal/object"
+import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import type { DeploymentPlan, DeploymentService } from "@vite-hub/internal/deployment"
 import type { RateLimitOptions } from "@vite-hub/rate-limit"
@@ -200,6 +202,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/email": true,
   "@vite-hub/env": true,
   "@vite-hub/forge": true,
+  "@vite-hub/flags": true,
   "@vite-hub/forms": true,
   "@vite-hub/gateways": true,
   "@vite-hub/i18n": true,
@@ -207,6 +210,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
   "@vite-hub/presets": true,
+  "@vite-hub/web-push": true,
   "@vite-hub/queue": true,
   "@vite-hub/rate-limit": true,
   "@vite-hub/realtime": true,
@@ -600,7 +604,7 @@ export interface ViteHubOptions {
   /**
    * Page views and the events that `analytics.track()` and `track()` of `vite-hub/analytics/client` record. `true` keeps
    * them in the default Database and enables `database` when it is unset. `{ driver: "kv" }` keeps them in KV, and
-   * `{ driver: "posthog" }` sends them to PostHog.
+   * `{ driver: "posthog" }`, `"cloudflare"`, `"plausible"`, and `"umami"` send them to that platform.
    */
   analytics?: boolean | AnalyticsOptions
   /** `false` turns Auth off. `server/auth.ts` turns it on, and `defineAuth()` in that file holds every Auth option. */
@@ -691,6 +695,11 @@ export interface ViteHubOptions {
    * Request logs through Evlog, and, with `service`, Agent telemetry and papercut reports through `useObservability()`.
    */
   observability?: boolean | ObservabilityOptions
+  /**
+   * Notifications to the browsers and native apps of a user, which `webPush.send()` of `vite-hub/web-push` sends. It keeps its
+   * data in the default Database and enables `database` when it is unset. The browser client needs `auth`.
+   */
+  webPush?: boolean
   /**
    * Queue Definitions in `server/queues/`. On Node, `true` uses Postgres with a Postgres Default Database, else local
    * files. An object sets Queue options, such as `cache`, or selects the Node driver with `driver`.
@@ -952,31 +961,6 @@ type ResolvedBuildConfig = {
 }
 
 interface BundlerConfig { plugins?: unknown }
-
-interface NitroCompatibilityDateOptions {
-  _c12?: { layers?: ReadonlyArray<{ config?: { compatibilityDate?: unknown } | null }> }
-  _config?: { compatibilityDate?: unknown }
-  compatibilityDate: Record<string, string>
-}
-
-function applyCloudflareCompatibilityDate(options: NitroCompatibilityDateOptions): void {
-  if (options._config?.compatibilityDate !== undefined
-    || options._c12?.layers?.some(layer => layer.config?.compatibilityDate !== undefined)) return
-  const value = process.env.NITRO_COMPATIBILITY_DATE || process.env.SERVER_COMPATIBILITY_DATE || process.env.COMPATIBILITY_DATE
-  const date = value === "latest" ? new Date() : new Date(value ?? "")
-  const cloudflare = process.env.COMPATIBILITY_DATE_CLOUDFLARE && options.compatibilityDate.cloudflare
-  options.compatibilityDate = {
-    default: Number.isNaN(date.getTime()) ? defaultCloudflareCompatibilityDate : date.toISOString().slice(0, 10),
-    ...(cloudflare ? { cloudflare } : {}),
-  }
-}
-
-export function applyCloudflareNodeCompatOptOut(cloudflare: Record<string, unknown>, rootDir: string): void {
-  if (cloudflare.nodeCompat === false) return
-  const inline = isRecordOrFunction(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
-  const project = readProjectWranglerConfig(rootDir)?.compatibility_flags
-  if ([inline, project].some(flags => Array.isArray(flags) && flags.includes("no_nodejs_compat"))) cloudflare.nodeCompat = false
-}
 
 function deploymentNitroModule(
   plan: DeploymentPlan,
@@ -1399,6 +1383,8 @@ function deploymentPlugins(
             const cacheStorage = resolveCacheStorage(options.cache, plan.host, options.kv ? requireOptionalOwner(ownerModules.kvVite, "kv").kvStorageDriver : undefined)
             nitro = applyCacheStorage(nitro, cacheStorage)
           }
+          if (building) nitro = { ...nitro, rollupConfig: { ...cloneRecord(nitro.rollupConfig), external: mergeNitroExternal(cloneRecord(nitro.rollupConfig).external, "cloudflare:workers") } }
+          // SAFETY: Nitro reads its options from this extra field on the mutable Vite config.
           ;(config as { nitro?: unknown }).nitro = nitro
         },
       },
@@ -1657,6 +1643,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["email", options.email],
     ["i18n", options.i18n],
     ["kv", options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")],
+    ["webPush", options.webPush],
     ["queue", queueEnabled && plan.services.queue.supported],
     ["rateLimit", options.rateLimit],
     ["mcp", options.mcp],
@@ -2075,6 +2062,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     const contentOptions = { importBase: "vite-hub/content", kvImport: "vite-hub/kv" }
     plugins.push(ownerModules.contentVite.hubContent(contentOptions))
   }
+  if (ownerModules.flagsVite) plugins.push(ownerModules.flagsVite.hubFlags({
+    database: Boolean(options.database),
+    auth: Boolean(options.auth),
+    imports: flagsImports,
+  }))
   if (options.analytics) {
     plugins.push(requireOptionalOwner(ownerModules.analyticsVite, "analytics").hubAnalytics({
       ...options.analytics === true ? {} : options.analytics,
@@ -2090,6 +2082,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       },
     }))
   }
+  if (options.webPush) plugins.push(requireOptionalOwner(ownerModules.webPushVite, "webPush").hubWebPush(webPushPluginOptions(options)))
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2143,7 +2136,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())
@@ -2174,7 +2167,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withAnalytics(withComments(resolved)), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withWebPush(withAnalytics(withComments(resolved))), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

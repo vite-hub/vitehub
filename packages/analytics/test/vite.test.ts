@@ -8,10 +8,10 @@ import { hubAnalytics } from "../src/vite.ts"
 
 import type { HubAnalyticsOptions } from "../src/vite.ts"
 
-async function configure(options: HubAnalyticsOptions, command: "build" | "serve") {
+async function configure(options: HubAnalyticsOptions, command: "build" | "serve", app: object = {}) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-analytics-"))
   const plugin = hubAnalytics(options)
-  const config = { base: "/docs/", root }
+  const config = { base: "/docs/", root, ...app }
   const hook = Object(plugin.config)
   await hook.handler.call({}, config, { command, mode: "test" })
   const read = (name: string) => readFile(join(root, ".vitehub/nitro/analytics", name), "utf8")
@@ -49,4 +49,12 @@ it("refuses an unknown driver and a retention that is not a duration", () => {
   expect(() => hubAnalytics({ driver: "mixpanel" })).toThrow("mixpanel")
   // @ts-expect-error -- the test passes a retention that the types refuse.
   expect(() => hubAnalytics({ retention: "soon" })).toThrow("retention")
+})
+
+it("adds an Analytics Engine dataset with the name of the app, or uses the binding of the app", async () => {
+  const { config, nitroPlugin } = await configure({ driver: "cloudflare" }, "build")
+  expect(config).toMatchObject({ nitro: { cloudflare: { wrangler: { analytics_engine_datasets: [{ binding: "ANALYTICS", dataset: "app_analytics" }] } } } })
+  expect(nitroPlugin).toContain('createDriver(env, {"dataset":"app_analytics"})')
+  const own = { nitro: { cloudflare: { wrangler: { analytics_engine_datasets: [{ binding: "ANALYTICS", dataset: "mine" }] } } } }
+  expect((await configure({ driver: "cloudflare" }, "build", own)).nitroPlugin).toContain('{"dataset":"mine"}')
 })

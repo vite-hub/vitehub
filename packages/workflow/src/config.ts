@@ -12,6 +12,7 @@ interface WorkflowResolutionInput {
 }
 
 const knownDrivers = new Set(["cloudflare", "openworkflow", "vercel"])
+const cloudflareNamePrefixPattern = /^(?:[a-z0-9][a-z0-9-]*)?$/i
 
 function readOptionalNonEmptyString(value: unknown, label: string): string | undefined {
   if (typeof value === "undefined") {
@@ -167,7 +168,11 @@ function resolveDriver(options: Record<string, unknown>, hosting: string, inline
   const resolved = inferDriver(options, hosting, inline)
 
   if (resolved === "cloudflare") {
-    return defu(shared, { driver: "cloudflare" as const })
+    const namePrefix = options.namePrefix
+    if (namePrefix !== undefined && (typeof namePrefix !== "string" || !cloudflareNamePrefixPattern.test(namePrefix))) {
+      throw workflowErrorDiagnostics.WORKFLOW_NAME_PREFIX_INVALID({ namePrefix: JSON.stringify(namePrefix) })
+    }
+    return defu(namePrefix ? { namePrefix } : {}, shared, { driver: "cloudflare" as const })
   }
 
   if (resolved === "openworkflow") {

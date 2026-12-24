@@ -210,6 +210,57 @@ describe("workflow config", () => {
     expect(getCloudflareWorkflowName(first)).not.toBe(getCloudflareWorkflowName(second))
   })
 
+  it("keeps every Cloudflare workflow name unchanged without a name prefix", () => {
+    const recovery = "vitehub-agent-invocation-recovery-welcome"
+    expect(createCloudflareWorkflowBindings(
+      [
+        { handler: "/tmp/welcome.ts", name: "welcome", source: "agent-workflow" },
+        { handler: "/tmp/welcome.ts", name: recovery, source: "agent-workflow-recovery" },
+        { handler: "/tmp/send.ts", name: "notifications/onboarding/send-welcome-email" },
+      ],
+      normalizeWorkflowOptions({}, { hosting: "cloudflare-module" }),
+    )?.map(workflow => workflow.name)).toEqual([
+      "workflow--77656c636f6d65",
+      "workflow--766974656875622d6167656e742d696e766f6-d74dea7ac00b7928",
+      "workflow--6e6f74696669636174696f6e732f6f6e626f6-7cc679f056d08260",
+    ])
+  })
+
+  it("puts the name prefix on every generated Cloudflare workflow name", () => {
+    const recovery = "vitehub-agent-invocation-recovery-welcome"
+    const definitions = [
+      { handler: "/tmp/welcome.ts", name: "welcome", source: "agent-workflow" as const },
+      { handler: "/tmp/welcome.ts", name: recovery, source: "agent-workflow-recovery" as const },
+      { handler: "/tmp/send.ts", name: "notifications/onboarding/send-welcome-email" },
+    ]
+    const prefixed = createCloudflareWorkflowBindings(definitions, normalizeWorkflowOptions({ namePrefix: "shop-" }, { hosting: "cloudflare-module" }))!
+    const plain = createCloudflareWorkflowBindings(definitions, {})!
+
+    expect(prefixed.map(workflow => workflow.name)).toEqual([
+      "shop-workflow--77656c636f6d65",
+      "shop-workflow--766974656875622d6167656e742d696e-f3f2b9e18b38d409",
+      "shop-workflow--6e6f74696669636174696f6e732f6f6e-929239ac4cb40171",
+    ])
+    expect(prefixed.every(workflow => workflow.name.length <= 64)).toBe(true)
+    expect(prefixed.map(({ binding, class_name }) => ({ binding, class_name }))).toEqual(plain.map(({ binding, class_name }) => ({ binding, class_name })))
+  })
+
+  it("gives two apps different names for a long workflow name", () => {
+    const name = "notifications/onboarding/send-welcome-email"
+    const long = "a-very-long-application-name-for-the-staging-environment-of-shop-"
+    expect(getCloudflareWorkflowName(name, "shop-")).not.toBe(getCloudflareWorkflowName(name, "blog-"))
+    expect(getCloudflareWorkflowName("welcome", long)).toHaveLength(64)
+    expect(getCloudflareWorkflowName("welcome", long)).not.toBe(getCloudflareWorkflowName("receipt", long))
+  })
+
+  it("rejects a name prefix that Cloudflare does not accept", () => {
+    expect(normalizeWorkflowOptions({ namePrefix: "" }, { hosting: "cloudflare-module" })).toEqual({ driver: "cloudflare" })
+    for (const namePrefix of ["shop staging-", "-shop-", "shop/"]) {
+      expect(() => normalizeWorkflowOptions({ namePrefix }, { hosting: "cloudflare-module" })).toThrow(expect.objectContaining({ code: "WORKFLOW_NAME_PREFIX_INVALID" }))
+    }
+    expect(normalizeWorkflowOptions({ namePrefix: "shop staging-" }, { hosting: "vercel" })).toEqual({ driver: "vercel" })
+  })
+
   it("creates collision-resistant Cloudflare workflow class names", () => {
     expect(getCloudflareWorkflowClassName("email/welcome")).not.toBe(getCloudflareWorkflowClassName("email-welcome"))
   })

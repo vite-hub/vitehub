@@ -22,6 +22,7 @@ export const featureConfigKeys = [
   "kv",
   "mcp",
   "observability",
+  "webPush",
   "queue",
   "rateLimit",
   "realtime",
@@ -37,6 +38,7 @@ const unkeyedFeatures = [
   "cms",
   "content",
   "device",
+  "flags",
   "forge",
   "forms",
   "gateways",
@@ -219,6 +221,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
+const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]
+
 const definitions: { [K in FeatureId]: FeatureInput<K> } = {
   agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
@@ -240,11 +244,11 @@ export default defineAgent({
   },
   analytics: {
     docs: "/docs/analytics",
-    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV or PostHog instead."),
+    hosts: everywhere("database", "Database", "Keeps events in the Database of the app. `analytics.driver` selects KV, Cloudflare Analytics Engine, Plausible, PostHog, or Umami instead."),
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Analytics tables. The dev server applies it on start."],
     packages: ["@vite-hub/analytics"],
-    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog.",
+    summary: "Page views and your own events, kept in the Database or KV of the app or sent to PostHog, Umami, Plausible, or Cloudflare.",
     title: "Analytics",
   },
   auth: {
@@ -267,7 +271,7 @@ export default defineAgent({
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
     packages: ["@vite-hub/blob"],
-    providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
+    providerPackages: { driver: { s3: s3Packages, supabase: s3Packages } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
@@ -459,6 +463,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
     packages: ["@vite-hub/database", "drizzle-orm"],
+    providerPackages: { driver: { supabase: ["postgres"] } },
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   },
@@ -492,6 +497,33 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     hosts: everywhere("nitro", "Nitro"),
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
+  },
+  flags: {
+    definition: {
+      conflicts: () => sourceFiles("server/flags"),
+      dir: "server",
+      file: () => "server/flags.ts",
+      named: false,
+      template: () => `import { defineFlags } from "vite-hub/flags"
+
+export default defineFlags({
+  newEditor: {
+    description: "The new editor.",
+    default: false,
+    public: true,
+    userChoice: true,
+  },
+})
+`,
+    },
+    docs: "/docs/flags",
+    discovery: { entries: ["flags.ts", "flags.mts", "flags.js", "flags.mjs"] },
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Flags tables, then change a flag with `vitehub flags set newEditor true`."],
+    packages: ["@vite-hub/flags"],
+    summary: "Feature flags in `server/flags.ts` with rules and user choices that change with no deploy.",
+    title: "Flags",
   },
   forge: {
     docs: "/docs/forge",
@@ -571,6 +603,15 @@ export default defineForm({
     packages: ["evlog"],
     summary: "Request logs through Evlog, the logs that the Console reads, and Agent telemetry with a service name.",
     title: "Observability",
+  },
+  webPush: {
+    docs: "/docs/web-push",
+    hosts: everywhere("database", "Database", "Keeps the subscriptions and the VAPID keys in the Database of the app."),
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Web Push tables. The dev server applies it on start."],
+    packages: ["@vite-hub/web-push"],
+    summary: "Notifications to the browsers and native apps of a user with Web Push.",
+    title: "Web Push",
   },
   queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"

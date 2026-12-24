@@ -41,6 +41,8 @@ it.each([undefined, null, { collection: "posts" }])("preserves an optional docum
         search: unused,
         session: unused,
         sessions: unused,
+        purge: unused,
+        trash: unused,
         unschedule: unused,
       }),
     },

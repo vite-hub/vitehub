@@ -1,9 +1,10 @@
 import { parseDuration, toResultError } from "@vite-hub/runtime"
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { installedAnalyticsKey } from "@vite-hub/internal/runtime/primitive-analytics"
 
 import { fillSteps, steps } from "./aggregate.ts"
 import { analyticsErrors } from "./errors.ts"
-import { requestFields, requestOf, visitorKey } from "./request.ts"
+import { clientOf, requestFields, requestOf, visitorKey } from "./request.ts"
 import { analyticsColumns } from "./types.ts"
 
 import type { AnalyticsPage } from "./request.ts"
@@ -12,7 +13,6 @@ import type { Result } from "@vite-hub/runtime"
 
 export type * from "./types.ts"
 
-const installedKey = Symbol.for("vitehub.analytics.installed")
 const metrics = ["events", "visitors", "sessions", "users"]
 const intervals = ["hour", "day", "week", "month"]
 const propertyKey = /^[\w.$-]{1,64}$/
@@ -124,17 +124,18 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
     checkEvent(name, props)
     const time = Date.now()
     const secret = await saltOf(time)
+    const client = request && clientOf(request)
     const none = { path: null, referrer: null, country: null, device: null, browser: null, os: null, source: null, medium: null, campaign: null }
     const event: AnalyticsEvent = {
       ...request ? requestFields(request, page) : none,
       id: crypto.randomUUID(),
       name,
       time,
-      visitor: request ? await hash(secret, visitorKey(request)) : null,
+      visitor: client ? await hash(secret, visitorKey(client)) : null,
       user: user ?? null,
       props,
     }
-    await driver.write([event])
+    await driver.write([event], client)
   })
 
   const unsupported = (operation: string) => analyticsErrors.ANALYTICS_OPERATION_UNSUPPORTED({ driver: driver.name, operation })
@@ -147,12 +148,12 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
     },
     collect: ({ name, page, props, request, user }) => record(name, props, request, user, page),
     query: (query = {}) => run("run the query", async () => {
-      if (!driver.query) throw unsupported("query")
+      if (!driver.query) throw unsupported("read counts")
       const resolved = resolveQuery(query)
       return fillSteps(await driver.query(resolved), resolved)
     }),
     funnel: query => run("run the funnel", async () => {
-      if (!driver.funnel) throw unsupported("funnel")
+      if (!driver.funnel) throw unsupported("read funnels")
       const { steps: names } = query
       if (names.length < 2 || names.length > 10 || new Set(names).size !== names.length) throw invalidQuery("a funnel needs 2 to 10 different steps.")
       return await driver.funnel({ ...resolveRange(query), steps: names })
@@ -162,13 +163,13 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
 
 /** Puts the Analytics of the app in place. The generated Nitro plugin calls it. */
 export function installAnalytics(instance: AnalyticsInstance): void {
-  Reflect.set(globalThis, installedKey, instance)
+  Reflect.set(globalThis, installedAnalyticsKey, instance)
 }
 
 /** The Analytics that the generated Nitro plugin put in place. */
 export function installedAnalytics(): AnalyticsInstance | undefined {
   // SAFETY: Only installAnalytics() writes this process slot.
-  return Reflect.get(globalThis, installedKey) as AnalyticsInstance | undefined
+  return Reflect.get(globalThis, installedAnalyticsKey) as AnalyticsInstance | undefined
 }
 
 function withInstalled<T>(call: (instance: AnalyticsInstance) => Promise<Result<T, AnalyticsErrorCode>>): Promise<Result<T, AnalyticsErrorCode>> {

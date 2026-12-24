@@ -22,7 +22,7 @@ export interface ContentPublishOptions<TCollection extends string = string> {
   expect?: readonly ContentPublishExpectation[]
   /** Refuse to publish either side of a pending rename without the other in the same locale. */
   requireRenamePairs?: boolean
-  /** Expected `published` head revision id, or null before the first publish. A different head throws `WORKSPACE_CONFLICT`. */
+  /** The value of `head('published')` the caller reviewed, or null before the first publish. A different head throws `WORKSPACE_CONFLICT`. */
   ifHead?: string | null
   message?: string
   /** JSON-safe revision metadata, such as the author. The `content` key is reserved. */

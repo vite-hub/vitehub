@@ -80,7 +80,9 @@ describe("vitehub init", () => {
     const files = await snapshot(root)
     expect(Object.keys(files).sort()).toEqual([".gitignore", "package.json", ...(host === "cloudflare" ? ["pnpm-workspace.yaml"] : []), "server/api/health.get.ts", "tsconfig.json", "vite.config.ts"])
     if (host === "cloudflare") expect(files["pnpm-workspace.yaml"]).toBe("allowBuilds:\n  esbuild: false\n  workerd: false\n")
-    expect(JSON.parse(files["package.json"]!)).toEqual({ ...await readJson(installation, "package.fixture.json"), name: "my-app" })
+    const manifest = await readJson<{ scripts: Record<string, string> }>(installation, "package.fixture.json")
+    const { start, ...scripts } = manifest.scripts
+    expect(JSON.parse(files["package.json"]!)).toEqual({ ...manifest, name: "my-app", scripts: host === "node" ? { ...scripts, start } : scripts })
     expect(files["tsconfig.json"]).toBe(await readText(installation, "tsconfig.json"))
     expect(files["server/api/health.get.ts"]).toBe('import { defineEventHandler } from "vite-hub/server"\n\nexport default defineEventHandler(() => ({ ok: true }))\n')
     expect(files[".gitignore"]).toBe(`node_modules\n.output\n.vitehub\n${{ cloudflare: ".wrangler\n", netlify: ".netlify\n", vercel: ".vercel\n" }[host as string] ?? ""}.env*\n!.env.example\n`)
@@ -96,7 +98,7 @@ describe("vitehub init", () => {
     const status = await runSetup<StatusResult>(["status", "--json"], root)
     expect(status.json.host).toEqual({ name: host, source: "config" })
     for (const id of features) expect(status.json.features.find(item => item.id === id)?.enabled).toBe("on")
-    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",") || "''"} --framework vite --pm ${host === "cloudflare" ? "pnpm" : "npm"} --yes`, omits: [] })
+    expect(status.json.stack).toEqual({ command: `pnpm dlx vite-hub init my-app --host ${host} --features ${[...features].sort().join(",") || "''"} --framework vite${host === "cloudflare" ? " --pm pnpm" : ""} --yes`, omits: [] })
     expect(result.json.stack).toEqual(status.json.stack)
   })
 
@@ -143,7 +145,7 @@ describe("vitehub init", () => {
   it("reports the same stack as status without writing a README", async () => {
     const parent = await createProject()
     const result = await initOk(["shop", "--host", "vercel", "--features", "kv", "--option", "kv.driver=upstash", "--no-install", "--yes"], parent)
-    const command = "pnpm dlx vite-hub init shop --host vercel --features kv --option kv.driver=upstash --framework vite --pm npm --yes"
+    const command = "pnpm dlx vite-hub init shop --host vercel --features kv --option kv.driver=upstash --framework vite --yes"
     expect(result.json.stack).toEqual({ command, omits: [] })
     expect(existsSync(join(parent, "shop/README.md"))).toBe(false)
     const status = await runSetup<StatusResult>(["status", "--json"], join(parent, "shop"))
@@ -469,7 +471,7 @@ describe("vitehub init", () => {
     await rename(join(parent, "app"), join(movedParent, "app"))
     const status = await runSetup<StatusResult>(["status", "--json"], join(movedParent, "app"))
     expect(status.exitCode, status.stdout).toBe(0)
-    expect(status.json.stack).toEqual({ command: command.replace(`--pm ${pm}`, "--pm npm"), omits: [] })
+    expect(status.json.stack).toEqual({ command: command.replace(` --pm ${pm}`, ""), omits: [] })
     const replay = await runSetup<InitResult>([...command.split(" ").slice(3), "--dry-run", "--json"], await createProject(), { npm_config_user_agent: "pnpm/10.0.0" })
     expect(replay.exitCode, replay.stdout).toBe(0)
     expect(replay.json.packageManager).toBe(pm)
@@ -558,7 +560,9 @@ describe("vitehub init", () => {
     expect(calls.slice(1)).toEqual([[pm, "add", ...result.json.install.packages]])
     expect(result.json.install.packages).toEqual([nightly ? "vite-hub" : "vite-hub@>=0.5.1 <1", "valibot", ...(nightly ? [] : [nuxtNitroPackage]), "@vite-hub/kv", "@upstash/redis"])
     expect(result.json).toMatchObject({ framework: "nuxt", mode: "create", scaffold: { command: expect.stringContaining(nuxiPackage) }, status: "applied" })
-    expectHubConfig("nuxt.config.ts", await readText(parent, "site/nuxt.config.ts"), { host: "vercel", kv: true }, { form: "nuxt-module-tuple" })
+    expectHubConfig("nuxt.config.ts", await readText(parent, "site/nuxt.config.ts"), { host: "vercel", kv: true }, { form: "nuxt-config-key" })
+    expect(await readText(parent, "site/server/api/health.get.ts")).toContain("defineEventHandler(() => ({ ok: true }))")
+    expect(result.json.nextSteps).toContain("Open http://localhost:3000/api/health. It answers {\"ok\":true}.")
     expect(result.json.stack.command).toBe(`pnpm dlx vite-hub init site --host vercel --features kv --framework nuxt${nightly ? " --nuxt-nightly" : ""} --pm ${pm} --yes`)
     expect(await readText(parent, "site/README.md")).toBe("# Nuxt starter\n")
     expect(workspaceAtInstall).toBe(pm === "pnpm" && !nightly ? "allowBuilds:\n  esbuild: false\n" : undefined)
@@ -680,6 +684,7 @@ describe("vitehub init", () => {
     { dependencies: { nitro: "3.0.261103-rc", nuxt: "^4.7.0" } },
     { dependencies: { nitro: "3.0.261211-rc", nuxt: "^4.7.0" } },
     { dependencies: { nitro: "^3.0.261211-rc", nuxt: "^4.7.0" } },
+    { dependencies: { nitro: "3.0.261221-rc", nuxt: "^4.7.0" } },
     { dependencies: { nuxt: "^4.7.0" }, devDependencies: { nitro: "^3.0.261103-rc" } },
   ])("adopts a Nuxt 4.7 app that declares nitro without installing nitro again (%j)", async (dependencies) => {
     const pkg = { ...dependencies, type: "module" }
