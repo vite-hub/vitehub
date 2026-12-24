@@ -12,6 +12,7 @@ import { tempDirSync } from "./utils/temp-dir.ts"
 const repoRoot = resolve(import.meta.dirname, "..")
 const workflow = readFileSync(resolve(repoRoot, ".github/workflows/release.yml"), "utf8")
 const consoleImage = readFileSync(resolve(repoRoot, ".github/workflows/console-image.yml"), "utf8")
+const appImage = readFileSync(resolve(repoRoot, ".github/workflows/app-image.yml"), "utf8")
 const verifier = readFileSync(resolve(repoRoot, ".github/actions/verify-release/action.yml"), "utf8")
 const ciWorkflow = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8")
 const previewWorkflow = ciWorkflow.slice(ciWorkflow.indexOf("  publish-preview:\n"))
@@ -123,8 +124,14 @@ describe("release workflow authority", () => {
     expect(publishConsole).toContain("startsWith(github.ref, 'refs/tags/v')")
     expect(publishConsole).toContain("uses: ./.github/workflows/console-image.yml")
     expect(consoleImage).toContain("  workflow_call:\n")
-    expect(consoleImage).toContain("  push:\n    branches: [main]\n")
-    expect(consoleImage).not.toContain('    tags: ["v*"]')
+    expect(consoleImage).not.toContain("  push:\n")
+    expect(consoleImage).not.toContain("  workflow_dispatch:")
+  })
+
+  it("publishes the main Console image on a schedule", () => {
+    expect(consoleImage).toMatch(/^  schedule:\n    - cron: /m)
+    const publishEvents = [...appImage.matchAll(/fromJSON\('(\[[^']*\])'\), github\.event_name/g)].map(match => match[1])
+    expect(publishEvents).toEqual(Array.from({ length: 2 }, () => '["push", "schedule", "workflow_dispatch"]'))
   })
 })
 

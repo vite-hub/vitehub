@@ -1,3 +1,5 @@
+import { isLocalHostname, isLoopbackHostname } from "../loopback.ts"
+
 function firstHeaderValue(headers: Headers, name: string): string | undefined {
   return headers.get(name)?.split(",", 1)[0]?.trim() || undefined
 }
@@ -46,10 +48,6 @@ export function matchesPublicOrigin(request: Pick<Request, "headers" | "url">, o
   return isLoopbackHostname(hostname) || origins.some(origin => new URL(origin).host === host)
 }
 
-function isLoopbackHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname)
-}
-
 /**
  * Whether a browser treats `origin` as secure: `https:`, or `http:` on a loopback host (`localhost`, `*.localhost`,
  * `127.0.0.0/8`, or `[::1]`). A route that answers with a secret, or builds a URL that carries one, needs this.
@@ -59,5 +57,5 @@ export function isSecureOrigin(origin: string): boolean {
   const { protocol, hostname } = new URL(origin)
   if (protocol === "https:") return true
   if (protocol !== "http:") return false
-  return isLoopbackHostname(hostname) || hostname.endsWith(".localhost")
+  return isLocalHostname(hostname)
 }
