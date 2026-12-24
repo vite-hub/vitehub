@@ -1,5 +1,5 @@
 import "../../kit/src/styles/tokens.css";
-import { hydrate, mount } from "svelte";
+import { hydrate, mount, unmount } from "svelte";
 import type { Component } from "svelte";
 import { componentName } from "./entries.ts";
 import type { FrameworkEntry } from "./entries.ts";
@@ -13,6 +13,7 @@ export const entry: FrameworkEntry = {
     return render(await load(example)).body;
   },
   async mount(example, target, isHydration) {
-    (isHydration ? hydrate : mount)(await load(example), { target });
+    const component = (isHydration ? hydrate : mount)(await load(example), { target });
+    return () => void unmount(component);
   },
 };

@@ -102,12 +102,19 @@ function createFetchTool(name: string, options: FetchCapabilityToolOptions): Age
     async execute(input, context) {
       const parsedInput = await parseInput(input)
       const request = await resolveFetchToolRequest(options, parsedInput)
+      let failedResponse = false
       const result = await executeHttpRequest(request, {
+        async fetch(url, init) {
+          failedResponse = false
+          const response = await globalThis.fetch(url, init)
+          failedResponse = !response.ok
+          return response
+        },
         responseType: normalizeFetchResponseType(options.responseType),
         schema: options.schema,
         signal: context?.abortSignal,
       }).catch((error: unknown) => {
-        if (context) recordPluginFetchFailure(context, error)
+        if (context && failedResponse) recordPluginFetchFailure(context, error)
         throw error
       })
       if (context) responseStatusByCall.set(context, result.status)
