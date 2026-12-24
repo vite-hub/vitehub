@@ -433,7 +433,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, true)].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -505,7 +505,7 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, includeOptionalPeers = false) {
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -520,12 +520,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        includeOptionalPeers || !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        includeOptionalPeers || !packedManifest.peerDependenciesMeta?.[name]?.optional,
       ),
     ]
     for (const dependency of dependencies) {
@@ -805,6 +805,18 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("uses packed optional workspace peers in mixed fixtures only", async () => {
+    const specs = {
+      "@vite-hub/agent": "file:agent.tgz",
+      "@vite-hub/workspace": "file:workspace.tgz",
+      "@vite-hub/shell": "file:shell.tgz",
+    }
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
+    expect(mixed).toContain("@vite-hub/shell")
+    expect(absent).not.toContain("@vite-hub/shell")
+  })
+
   it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
     const config = await workspaceConfig({})
     const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
