@@ -152,8 +152,8 @@
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "vp run --cache -t @vite-hub/database#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
-    "test": "vp run --cache -t @vite-hub/database#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/database#build && vp run --cache -t @vite-hub/blob#build && vp run --cache -t @vite-hub/source#build && vp run --cache -t @vite-hub/workflow#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/database#build && vp run --cache -t @vite-hub/blob#build && vp run --cache -t @vite-hub/source#build && vp run --cache -t @vite-hub/workflow#build && vp test"
   },
   "dependencies": {
     "@libsql/client": "catalog:database",
