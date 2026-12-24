@@ -3,9 +3,12 @@
  *
  * The log holds each finished model call and each tool call of the main loop under a key, so that a
  * retry of an interrupted turn gives the loop the recorded results and continues after them.
- * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
+ * `put` adds a step only while this attempt holds the Invocation and the key is new. It resolves to
+ * `undefined` when the write timed out or its result is unknown. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
- * could run a second time. A streamed model call is one step, recorded when its stream ends, in the shape
+ * could run a second time. When the store did not answer the write of the first step, the turn fails
+ * before the model runs, because a late first step makes an attempt that ran without a log look like
+ * one that a retry can continue. A streamed model call is one step, recorded when its stream ends, in the shape
  * of a generate result, so a retry can replay it as a stream or as a generate result. The AI SDK starts
  * the tools of a streamed call after the last part of its stream, so that step is in the log first. An
  * error part in a stream ends the log, because a replay cannot give that error back. The
@@ -46,7 +49,8 @@ export interface AgentStepToolCall {
 
 export interface AgentStepLog {
   /**
-   * Starts the log before the main loop. Returns false when the turn runs without a log.
+   * Starts the log before the main loop. Returns false when the store is not open or refused the first step, and the turn runs without a log.
+   * Throws `AGENT_INVOCATION_STORE_UNCONFIRMED` when the result of the first write is unknown.
    * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
    */
   begin(definition: string): Promise<boolean>
@@ -132,7 +136,7 @@ function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
 
 type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "missing"
 
-export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
+export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean | undefined>): AgentStepLog {
   let recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
@@ -146,7 +150,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
     const maxUtf8Bytes = 3 * text.length
-    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text)
+    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text) === true
     report("oversized")
     console.warn(`[vitehub] Invocation ${id} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
     return await stop()
@@ -156,7 +160,9 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
       const begin = `${formatVersion}:${definition}`
       const interrupted = recorded.get("begin")
       if (interrupted !== undefined && interrupted !== formatVersion && interrupted !== begin) throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id }), { isRetryable: false as const })
-      active = interrupted !== undefined || await put("begin", begin)
+      const confirmed = interrupted !== undefined || await put("begin", begin)
+      if (confirmed === undefined) throw unconfirmed()
+      active = confirmed
       if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this turn, so the turn runs without a step log, and a retry cannot continue it.")
       return active
     },

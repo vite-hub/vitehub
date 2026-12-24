@@ -227,18 +227,23 @@ export async function serializeResponse(response: Response): Promise<SerializedR
 
 /** Reconstruct a native Response from a durable response record. */
 export function deserializeResponse(value: SerializedResponse): Response {
-  if (!isSerializedResponse(value)) throw runtimeErrorDiagnostics.RUNTIME_SERIALIZED_RESPONSE_INVALID()
+  const response = tryDeserializeResponse(value)
+  if (!response) throw runtimeErrorDiagnostics.RUNTIME_SERIALIZED_RESPONSE_INVALID()
+  return response
+}
+
+export function tryDeserializeResponse(value: unknown): Response | undefined {
+  if (!hasSerializedResponseShape(value)) return undefined
   if (value.type !== undefined) return createStatusZeroResponse(value.type, value.url)
-  const bytes = base64ToBytes(value.body.data)
-  const body = value.body.isNull === true || ([204, 205, 304].includes(value.status) && bytes.length === 0) ? null : bytes
-  return new Response(body, {
-    headers: value.headers.map(([name, headerValue]): [string, string] => [name, headerValue]),
-    status: value.status,
-    statusText: value.statusText,
-  })
+  const body = value.body.isNull || [204, 205, 304].includes(value.status) ? null : base64ToBytes(value.body.data)
+  return restoreResponse(value, body)
 }
 
 export function isSerializedResponse(value: unknown): value is SerializedResponse {
+  return hasSerializedResponseShape(value) && (value.type !== undefined || restoreResponse(value, null) !== undefined)
+}
+
+function hasSerializedResponseShape(value: unknown): value is SerializedResponse {
   if (!isRuntimeObject(value)) return false
   // SAFETY: isRuntimeObject establishes an object record for property inspection.
   const record = value as Record<string, unknown>
@@ -259,19 +264,20 @@ export function isSerializedResponse(value: unknown): value is SerializedRespons
   if (typeof record.status !== "number" || !Number.isInteger(record.status) || record.status < 200 || record.status > 599) return false
   if (typeof record.statusText !== "string" || !isSerializedHeaderEntries(record.headers)) return false
   if ([204, 205, 304].includes(record.status) && (/[^\t\n\f\r ]/.test(body.data) || body.isNull === false)) return false
-  const headers = record.headers
-  if (!isBase64(body.data)) return false
+  return isBase64(body.data)
+}
+
+function restoreResponse(value: SerializedResponse, body: Uint8Array<ArrayBuffer> | null): Response | undefined {
   try {
-    new Response(null, {
-      headers: headers.map(([name, headerValue]): [string, string] => [name, headerValue]),
-      status: record.status,
-      statusText: record.statusText,
+    return new Response(body, {
+      headers: value.headers.map(([name, headerValue]): [string, string] => [name, headerValue]),
+      status: value.status,
+      statusText: value.statusText,
     })
   }
   catch {
-    return false
+    return undefined
   }
-  return true
 }
 
 function isSerializedHeaderEntry(value: unknown): value is readonly [string, string] {

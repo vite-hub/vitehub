@@ -1,0 +1,24 @@
+import "../../kit/src/styles/tokens.css";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { componentName } from "./entries.ts";
+import type { FrameworkEntry } from "./entries.ts";
+
+const modules = import.meta.glob<Record<string, ComponentType>>(["./.generated/react/components/vitehub/example-*/*.tsx", "./fixtures/*/*.tsx"]);
+const load = async (example: string) => (await (modules[`./.generated/react/components/vitehub/example-${example}/${componentName(example)}.tsx`] ?? modules[`./fixtures/${example}/${componentName(example)}.tsx`])!())[componentName(example)]!;
+
+export const entry: FrameworkEntry = {
+  async render(example) {
+    const { renderToString } = await import("react-dom/server");
+    return renderToString(createElement(await load(example)));
+  },
+  async mount(example, target, hydrate) {
+    const { createRoot, hydrateRoot } = await import("react-dom/client");
+    const { flushSync } = await import("react-dom");
+    const element = createElement(await load(example));
+    flushSync(() => {
+      if (hydrate) hydrateRoot(target, element);
+      else createRoot(target).render(element);
+    });
+  },
+};

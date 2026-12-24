@@ -1,4 +1,5 @@
 import { test, type TestContext } from "vitest";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,6 +48,26 @@ test('a confirmed merge has a Merged notice before a close webhook', async t => 
   const [delivery] = await restored.pendingStatusDeliveries()
   assert.equal(snapshot.pr?.state, 'open')
   assert.equal(babysitterActivity(delivery!, snapshot).notice.title, 'Merged')
+})
+
+for (const current of [true, false]) test(`restart ${current ? 'publishes a current' : 'discards a stale'} legacy merge result`, async t => {
+  const { inbox, claim, open } = await fixture(t)
+  await inbox.finish(claim, { text: 'Merged directly.', terminal: true, mergedHead: head })
+  const [delivery] = await inbox.pendingStatusDeliveries()
+  assert.ok(delivery)
+  const generation = current ? delivery.generation : delivery.generation - 1
+  const contentKey = createHash('sha256').update(JSON.stringify([head, generation, 'terminal', delivery.text, null, null, null, head])).digest('hex')
+  const target = `${repository}#${pr.number}`
+  await inbox.setMeta(`status-outbox:v1:${target}`, {
+    ...delivery, generation, contentKey, activity: { ...delivery.activity, runId: `saved:${target}:${contentKey}` },
+  })
+  await inbox.close()
+  const restored = open()
+  t.onTestFinished(() => restored.close())
+  const published: string[] = []
+  await createBabysitterStatusRecovery({ inbox: restored, revision: 'release-2', publish: async pending => { published.push(pending.text) } }).flush()
+  assert.deepEqual(published, current ? [delivery.text] : [])
+  assert.deepEqual(await restored.pendingStatusDeliveries(), [])
 })
 
 test('status retries after restart and reconciles a comment accepted before a connection failure', async t => {
@@ -802,6 +823,11 @@ test('acknowledging an unchanged wait preserves its pending publication', async 
   const current = (await inbox.get(repository, pr.number))!
   assert.ok(current.generation > current.handled)
   assert.equal(await inbox.acknowledgeWait(current), true)
+  await recovery.flush()
+  assert.deepEqual(published, ['Waiting for remaining checks'])
+  await inbox.ingest('another-check', 'check_run', { repository: { full_name: repository }, action: 'completed',
+    check_run: { id: 2, name: 'another', head_sha: head, status: 'completed', conclusion: 'success', pull_requests: [{ number: pr.number }] } })
+  assert.equal(await inbox.acknowledgeWait((await inbox.get(repository, pr.number))!), true)
   await recovery.flush()
   assert.deepEqual(published, ['Waiting for remaining checks'])
 })

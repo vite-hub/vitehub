@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
@@ -348,10 +353,20 @@
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
     },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
+    },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",
       "import": "./dist/runtime/random.js",
       "default": "./dist/runtime/random.js"
+    },
+    "./runtime/bounded-body": {
+      "types": "./dist/runtime/bounded-body.d.ts",
+      "import": "./dist/runtime/bounded-body.js",
+      "default": "./dist/runtime/bounded-body.js"
     },
     "./runtime/cache-bypass": {
       "types": "./dist/runtime/cache-bypass.d.ts",
@@ -402,6 +417,11 @@
       "types": "./dist/runtime/client-rate-limit.d.ts",
       "import": "./dist/runtime/client-rate-limit.js",
       "default": "./dist/runtime/client-rate-limit.js"
+    },
+    "./runtime/primitive-analytics": {
+      "types": "./dist/runtime/primitive-analytics.d.ts",
+      "import": "./dist/runtime/primitive-analytics.js",
+      "default": "./dist/runtime/primitive-analytics.js"
     },
     "./runtime/request-log": {
       "types": "./dist/runtime/request-log.d.ts",

@@ -8,86 +8,107 @@ import { array, boolean, object, optional, parse, pipe, record, string, transfor
 import { describe, expect, it } from "vitest"
 import { parse as parseYaml } from "yaml"
 
-import { packedWorkspacePackages } from "../packages/internal/test-utils/published-types.ts"
-import { agents } from "./consumer/nuxt-primitives/agents.ts"
-import { access } from "./consumer/nuxt-primitives/access.ts"
-import { content } from "./consumer/nuxt-primitives/content.ts"
-import { jobs } from "./consumer/nuxt-primitives/jobs.ts"
-import { ops } from "./consumer/nuxt-primitives/ops.ts"
-import { storage } from "./consumer/nuxt-primitives/storage.ts"
+import { selectJobs } from "../.github/scripts/select-ci-jobs.mjs"
+import { tempDirSync } from "./utils/temp-dir.ts"
 
 const workflowSchema = object({ permissions: record(string(), string()), jobs: record(string(), object({
   name: optional(string()),
+  outputs: optional(record(string(), string())),
   permissions: optional(record(string(), string())),
   needs: optional(pipe(union([string(), array(string())]), transform(value => typeof value === "string" ? [value] : value))),
   if: optional(string()),
   steps: array(object({ "name": optional(string()), "if": optional(string()), "run": optional(string()), "env": optional(record(string(), string())), "continue-on-error": optional(boolean()) })),
 })) })
 const workflow = parse(workflowSchema, parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")))
-const jobNames = Object.entries(workflow.jobs).filter(([name, job]) => name !== "ci" && !job.needs?.includes("ci")).map(([name]) => name)
+const jobNames = Object.entries(workflow.jobs).filter(([name]) => name !== "ci" && name !== "publish-preview").map(([name]) => name)
 const gate = workflow.jobs.ci!
 
-function runGate(results: Record<string, { result: string, outputs?: Record<string, string> }>, event = "pull_request", fullSuite = event !== "pull_request", stacked = false) {
+type Attempt = [name: string, attempt: number, conclusion: string | null]
+
+function runGate(
+  results: Record<string, { result: string, outputs?: Record<string, string> }>,
+  event = "pull_request",
+  fullSuite = event !== "pull_request",
+  stacked = false,
+  attempts: Attempt[] = [["fast checks", 1, "success"], ["ci", 1, null]],
+  apiStatus = 0,
+) {
   const command = gate.steps.find(step => step.env?.CI_RESULTS)?.run
   if (!command) throw new Error("The ci check must inspect dependency job results")
-  return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+  const script = `gh() { printf '%s\\n' "$GH_JOBS"; return "$GH_STATUS"; }\n${command}`
+  return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
     encoding: "utf8",
-    env: { ...process.env, CI_RESULTS: JSON.stringify(results), GITHUB_EVENT_NAME: event, FULL_SUITE: String(fullSuite), STACKED: String(stacked) },
+    env: {
+      ...process.env,
+      CI_RESULTS: JSON.stringify(results),
+      GITHUB_EVENT_NAME: event,
+      FULL_SUITE: String(fullSuite),
+      STACKED: String(stacked),
+      GH_JOBS: attempts.map(attempt => JSON.stringify(attempt)).join("\n"),
+      GH_STATUS: String(apiStatus),
+    },
   })
 }
 
 const successfulJobs = Object.fromEntries(jobNames.map(name => [name, { result: "success" }]))
 
 describe("CI merge gate", () => {
-  it("selects ui-sdk browser checks for a lockfile-only version bump under pipefail", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-ui-sdk-selection-"))
-    const command = workflow.jobs["ui-sdk"]?.steps.find(step => step.name === "Select the checks")?.run
-    if (!command) throw new Error("The ui-sdk job must select its browser checks")
-    try {
-      const lockfile = readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8")
-      const before = join(directory, "before.yaml")
-      const after = join(directory, "after.yaml")
-      writeFileSync(before, lockfile)
-      const version = lockfile.match(/^ {2}'@ui-sdk\/core@([^(':]+)':$/m)?.[1]
-      if (!version) throw new Error("pnpm-lock.yaml must resolve @ui-sdk/core")
-      writeFileSync(after, lockfile.replaceAll(version, `${version}-next`))
-      const diff = spawnSync("git", ["diff", "--no-index", "--exit-code", "--unified=1000", before, after], { encoding: "utf8" })
-      expect(diff.status, diff.stderr).toBe(1)
-      expect(diff.stdout.length).toBeGreaterThan(65_536)
-      writeFileSync(join(directory, "diff"), diff.stdout)
-      writeFileSync(join(directory, "git"), `#!/bin/sh
-if [ "$2" = "--name-only" ]; then
-  echo pnpm-lock.yaml
-else
-  cat "$SELECTION_DIFF"
-fi
-`, { mode: 0o755 })
-      const output = join(directory, "output")
-      const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
-        encoding: "utf8",
-        env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, FULL_SUITE: "false", BASE_REF: "origin/main", GITHUB_OUTPUT: output, SELECTION_DIFF: join(directory, "diff") },
-      })
-      expect(result.status, result.stderr).toBe(0)
-      expect(readFileSync(output, "utf8")).toBe("run=true\n")
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
+  const selectedJobs = Object.keys(selectJobs({ event: "push", fullSuite: true }))
 
   it("waits for every verification job and runs even when a dependency fails", () => {
     expect(gate.needs?.toSorted()).toEqual(jobNames.toSorted())
     expect(gate.if).toBe("${{ always() }}")
   })
 
-  it("publishes previews only after the gate passes, under the required check name", () => {
+  it("publishes previews without waiting for the gate, under the required check name", () => {
     const publish = workflow.jobs["publish-preview"]
     expect(publish?.name).toBe("publish preview packages")
-    expect(publish?.needs).toEqual(["ci"])
+    expect(publish?.needs).toBeUndefined()
     expect(publish?.if).toBe([
-      "${{ !cancelled() && needs.ci.result == 'success' && !inputs.stacked &&",
+      "${{ !inputs.stacked &&",
       "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}",
     ].join(" "))
+  })
+
+  it.each([
+    ["publish preview packages", "success", true],
+    ["publish preview packages", "failure", false],
+    ["publish preview packages", "skipped", false],
+    ["ci", "success", false],
+  ] as const)("reuses a release preview only after a successful upload (%s, %s)", (name, conclusion, reuse) => {
+    const output = join(tempDirSync("vitehub-release-preview-"), "output")
+    writeFileSync(output, "")
+    const steps = workflow.jobs["publish-preview"]!.steps
+    const lookup = steps.find(step => step.name === "Find a successful release preview")
+    expect(lookup?.if).toBe("startsWith(github.head_ref || github.ref_name, 'release/v')")
+    expect(steps.find(step => step.name === "Publish preview packages")?.if).toBe("steps.preview.outputs.published != 'true'")
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `
+      gh() {
+        case "$3" in
+          */workflows/ci.yml/runs?head_sha=candidate'&'*) echo "$RUNS" ;;
+          */runs/42/jobs?filter=all'&'*) echo "$JOBS" ;;
+          *) return 1 ;;
+        esac
+      }
+      ${lookup?.run}
+    `], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "vite-hub/vitehub",
+        RELEASE_BRANCH: "release/v0.5.0",
+        PREVIEW_SHA: "candidate",
+        RUNS: JSON.stringify({ workflow_runs: [
+          { id: 40, head_repository: { full_name: "fork/vitehub" }, head_branch: "release/v0.5.0" },
+          { id: 41, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "main" },
+          { id: 42, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "release/v0.5.0" },
+        ] }),
+        JOBS: JSON.stringify({ jobs: [{ name, conclusion, html_url: "preview-url" }] }),
+      },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(readFileSync(output, "utf8")).toBe(reuse ? "published=true\n" : "")
   })
 
   it.each(["pull_request", "push", "workflow_dispatch"])("accepts successful checks on %s", (event) => {
@@ -95,24 +116,31 @@ fi
     expect(result.status, result.stderr).toBe(0)
   })
 
-  const stackedWorkflow = (name: string) => parseYaml(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"))
+  const readWorkflow = (name: string) => parseYaml(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"))
   const protectedBases = ["main", "release/**"]
   const skippedOnStacked = [
-    "ui-sdk", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7",
-    "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "schedule-os-select", "schedule-os", "schedule-os-success",
-    "formal-select", "formal", "contracts-examples", "node-floor", "prepublish-contracts", "verify-providers", "docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy",
+    "ui-sdk", "ui-frameworks", "registry", "service-tests", "agent-codex-emulator", "consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7",
+    "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "package-exports", "schedule-os", "schedule-os-success",
+    "workflow-lint", "formal", "contracts-examples", "node-floor", "prepublish-contracts", "verify-providers", "docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy",
   ]
-  const stackedJobs = { ...successfulJobs, ...Object.fromEntries(skippedOnStacked.map(name => [name, { result: "skipped" }])) }
+  const stackedJobs = {
+    ...successfulJobs,
+    ...Object.fromEntries(skippedOnStacked.map(name => [name, { result: "skipped" }])),
+    select: { result: "success", outputs: Object.fromEntries(Object.entries(selectJobs({ event: "pull_request", stacked: true })).map(([name, selected]) => [name, String(selected)])) },
+  }
 
   it("runs the shorter suite only through the stacked workflow, whose check names main does not require", () => {
     const ci = parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"))
     expect(ci.on.pull_request.branches).toEqual(protectedBases)
     expect(ci.on.workflow_call.inputs.stacked).toMatchObject({ type: "boolean", default: false })
-    const stacked = stackedWorkflow("ci-stacked")
+    const stacked = readWorkflow("ci-stacked")
     expect(stacked.on.pull_request).toEqual({ "branches-ignore": protectedBases })
     expect(stacked.jobs).toEqual({ stacked: expect.objectContaining({ name: "stacked", uses: "./.github/workflows/ci.yml", with: { stacked: true } }) })
     expect(Object.keys(stacked.jobs.stacked)).not.toContain("secrets")
-    for (const name of ["ui-sdk", "registry", "service-tests", "agent-codex-emulator", "consumer-select", "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "schedule-os-select", "formal-select"]) {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      expect(stacked.jobs.stacked.permissions, `GitHub rejects the called workflow unless its caller grants the permissions of ${name}`).toMatchObject(job.permissions ?? {})
+    }
+    for (const name of ["dev-start", "docs", "docs-snippets"]) {
       expect(workflow.jobs[name]?.if, name).toBe("${{ !inputs.stacked }}")
     }
   })
@@ -123,7 +151,7 @@ fi
     const normal = runGate(stackedJobs)
     expect(normal.status).not.toBe(0)
     expect(normal.stderr).toContain("docs: skipped")
-    for (const name of ["checks", "workflow-lint", "doctor", "contract-tests", "package-tests", "package-tests-success", "typecheck"]) {
+    for (const name of ["select", "checks", "doctor", "contract-tests", "package-tests", "typecheck"]) {
       for (const result of ["failure", "cancelled", "skipped"]) {
         const run = runGate({ ...stackedJobs, [name]: { result } }, "pull_request", false, true)
         expect(run.status, `${name}: ${result}`).not.toBe(0)
@@ -132,16 +160,23 @@ fi
     expect(runGate(stackedJobs, "push", true, true).status).not.toBe(0)
   })
 
-  it("requires the default success condition across all consumer matrix shards", () => {
-    const marker = workflow.jobs["consumer-contracts-success"]
-    expect(marker?.needs).toEqual(["consumer-contracts"])
-    expect(marker?.if).toBeUndefined()
+  it.each(["package-tests", "consumer-contracts", "schedule-os"])("requires every %s shard through a marker on pushes, where the deploys need it", (name) => {
+    const marker = workflow.jobs[`${name}-success`]
+    expect(marker?.needs).toContain(name)
+    expect(marker?.if).toContain("github.event_name != 'pull_request'")
+    expect(marker?.if, "A status function would replace the default success() condition on the shards").not.toMatch(/always|cancelled|failure/)
   })
 
-  it("requires the default success condition across all package test shards", () => {
-    const marker = workflow.jobs["package-tests-success"]
-    expect(marker?.needs).toEqual(["package-tests"])
-    expect(marker?.if).toBeUndefined()
+  it("rejects a partial rerun that leaves a failed shard of an earlier attempt", () => {
+    const run = (attempts: Attempt[], apiStatus = 0) => runGate(successfulJobs, "pull_request", false, false, attempts, apiStatus)
+    const failed = run([["package tests (a)", 1, "failure"], ["package tests (b)", 1, "failure"], ["package tests (b)", 2, "success"]])
+    expect(failed.status).not.toBe(0)
+    expect(failed.stderr.trim()).toBe("package tests (a): failure")
+    const recovered = run([["package tests (a)", 2, "success"], ["package tests (a)", 1, "failure"], ["ci", 1, "failure"], ["ci", 2, null], ["publish preview packages", 2, "failure"]])
+    expect(recovered.status, recovered.stderr).toBe(0)
+    for (const conclusion of ["cancelled", "timed_out"]) expect(run([["docs", 1, conclusion]]).status, conclusion).not.toBe(0)
+    expect(run([]).status, "An empty job list must not pass").not.toBe(0)
+    expect(run([["docs", 1, "success"]], 1).status, "An API failure must not pass").not.toBe(0)
   })
 
   it("runs docs verification on pull requests before changes can reach production", () => {
@@ -149,7 +184,7 @@ fi
     expect(docs?.if).toBe("${{ !inputs.stacked }}")
     expect(docs?.["continue-on-error"]).not.toBe(true)
     expect(docs?.steps.some(step => step.run === "vp run --filter vitehub-docs test")).toBe(true)
-    expect(docs?.steps.some(step => step.run === "vp run --filter vitehub-docs typecheck")).toBe(true)
+    expect(workflow.jobs.typecheck?.steps.some(step => step.run?.includes("vitehub-docs"))).toBe(true)
   })
 
   const sites = { docs: "docs-deploy", "docs-demo": "docs-demo-deploy", console: "console-deploy" }
@@ -351,78 +386,47 @@ exit 7
 
   const pullRequestJobs = [
     "checks",
-    "consumer-select",
-    "schedule-os-select",
-    "formal-select",
-    "workflow-lint",
+    "select",
     "doctor",
     "contract-tests",
     "package-tests",
-    "package-tests-success",
     "typecheck",
-    "ui-sdk",
-    "registry",
-    "service-tests",
-    "agent-codex-emulator",
-    "codemods-node-22",
     "dev-start",
     "docs",
     "docs-snippets",
-    "docs-demo",
-    "console",
-    "console-pixels",
   ]
+  const nothingSelected = { result: "success", outputs: Object.fromEntries(selectedJobs.map(name => [name, "false"])) }
 
   it("accepts the checks intentionally skipped on pull requests", () => {
     const results = Object.fromEntries(jobNames.map(name => [name, {
       result: [...pullRequestJobs, "contracts-examples"].includes(name) ? "success" : "skipped",
     }]))
+    results.select = nothingSelected
     const skipped = runGate(results)
     expect(skipped.status, skipped.stderr || skipped.stdout).toBe(0)
     expect(runGate(results, "push").status).not.toBe(0)
   })
 
-  it("requires formal verification when formal-select selects specs", () => {
-    const result = runGate({
+  it.each(selectedJobs)("lets %s skip only when the selection says that the change does not need it", (name) => {
+    const job = workflow.jobs[name]
+    expect(job?.needs).toContain("select")
+    expect(job?.if).toMatch(new RegExp(`^\\$\\{\\{ needs\\.select\\.outputs\\.${name} (== 'true'|!= 'false') \\}\\}$`))
+    expect(workflow.jobs.select?.outputs?.[name]).toBe(`\${{ steps.jobs.outputs.${name} }}`)
+    const run = (output?: string) => runGate({
       ...successfulJobs,
-      "formal-select": { result: "success", outputs: { run: "true" } },
-      formal: { result: "skipped" },
+      select: { result: "success", outputs: output ? { [name]: output } : {} },
+      [name]: { result: "skipped" },
     })
-    expect(result.status).not.toBe(0)
-    expect(result.stderr).toContain("formal: skipped")
+    expect(run("false").status).toBe(0)
+    for (const output of ["true", undefined]) expect(run(output).stderr).toContain(`${name}: skipped`)
   })
 
-  it("fails formal selection when the base ref is missing", () => {
-    const command = workflow.jobs["formal-select"]?.steps.find(step => step.name === "Select the specs")?.run
-    if (!command) throw new Error("formal-select must select the specs")
-    const output = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
-      encoding: "utf8",
-      env: { ...process.env, FULL_SUITE: "false", BASE_REF: "refs/heads/vitehub-formal-missing-test", GITHUB_OUTPUT: "/dev/stdout" },
-    })
-    expect(output.status).toBe(1)
-    expect(output.stderr).toContain("git merge-base")
-    expect(output.stdout).not.toContain("run=false")
-  })
-
-  it.each(["consumer-nuxt-4-7", "node-floor", "prepublish-contracts"])("requires %s on pushes, manual dispatches and repair-main pull requests", (name) => {
+  it.each(["node-floor", "prepublish-contracts", "agent-codex-emulator", "consumer-contracts", "consumer-nuxt-4-7", "codemods-node-22", "docs-demo", "console"])("requires %s on pushes, manual dispatches and repair-main pull requests", (name) => {
     const results = { ...successfulJobs, [name]: { result: "skipped" } }
     expect(runGate(results, "pull_request").status).toBe(0)
     expect(runGate(results, "push").status).not.toBe(0)
     expect(runGate(results, "workflow_dispatch").status).not.toBe(0)
     expect(runGate(results, "pull_request", true).status).not.toBe(0)
-  })
-
-  it.each(["consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7"])("requires %s on pull requests that consumer-select selects", (name) => {
-    const results = { ...successfulJobs, [name]: { result: "skipped" } }
-    expect(runGate({ ...results, "consumer-select": { result: "success", outputs: { run: "false" } } }).status).toBe(0)
-    const selected = runGate({ ...results, "consumer-select": { result: "success", outputs: { run: "true" } } })
-    expect(selected.status).not.toBe(0)
-    expect(selected.stderr).toContain(`${name}: skipped`)
-  })
-
-  it.each(["consumer-contracts", "consumer-nuxt-4-7"])("runs %s when consumer-select selects it", (name) => {
-    expect(workflow.jobs[name]?.needs).toEqual(["consumer-select"])
-    expect(workflow.jobs[name]?.if).toBe("${{ needs.consumer-select.outputs.run == 'true' }}")
   })
 
   it.each([
@@ -456,24 +460,18 @@ exit 7
     }
   })
 
-  it("selects consumer contracts for harness files, shared build inputs, and every packed package", async () => {
-    const command = workflow.jobs["consumer-select"]?.steps.find(step => step.name === "Select the check")?.run
-    if (!command) throw new Error("consumer-select must select the consumer contracts")
-    const paths = new Set(command.split(/\s+/))
-    const repoRoot = fileURLToPath(new URL("..", import.meta.url))
-    const rows = [...storage, ...jobs, ...agents, ...content, ...access, ...ops]
-    const packed = await packedWorkspacePackages(repoRoot, ["vite-hub", ...rows.flatMap(row => row.packages.map(name => name.slice("@vite-hub/".length)))])
-    const harness = [
-      "test/consumer/nuxt-primitives",
-      "test/consumer/nuxt-primitives.test.ts",
-      "test/consumer/packed-app.ts",
-      "test/consumer/vitest.config.ts",
-      "test/layers.ts",
-      "test/utils/release-artifacts.ts",
-    ]
-    const buildInputs = ["packages/internal", "packages/ui/src"]
-    expect([...harness, ...buildInputs, ...packed.map(name => `packages/${name}`)].filter(path => !paths.has(path))).toEqual([])
-    expect(command).toContain('if [ "$FULL_SUITE" = "true" ]; then')
+  it.each(["docs", "docs-snippets"])("skips every later step of %s when it does not select itself", (name) => {
+    const steps = workflow.jobs[name]?.steps ?? []
+    const select = steps.findIndex(step => step.run?.includes("run=false"))
+    expect(select).toBeGreaterThanOrEqual(0)
+    const selectedOrPushOnly = /steps\.changed\.outputs\.run == 'true'|github\.event_name == 'push'/
+    for (const step of steps.slice(select + 1)) expect(step.if, step.name ?? step.run).toMatch(selectedOrPushOnly)
+  })
+
+  it("gives the Doctor scan of main the name of the pull request check", () => {
+    const main = readWorkflow("doctor")
+    expect(main.on).toEqual({ push: { branches: ["main"] } })
+    expect(main.jobs.doctor.name).toBe(workflow.jobs.doctor?.name ?? "doctor")
   })
 
   it.each(["push", "workflow_dispatch"])("accepts the Doctor job skipped on %s", (event) => {

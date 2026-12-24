@@ -315,7 +315,8 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     throw agentDiagnostics.AGENT_R0970({ message: "[vitehub] defineAgent({ driver.requirements }) requires a launch resolver when driver.launch is set." })
   }
   validateProviderToolchain(value.toolchain)
-  const codexOptions = ["credentialProfile", "credentials", "isolated", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined)
+  const codexOptions = ["credentialProfile", "credentials", "isolated", "reasoningEffort", "reasoningSummary", "workspaceWrite"]
+    .filter(key => (key !== "reasoningEffort" || !profile.reasoningEfforts) && Object.hasOwn(value, key) && value[key] !== undefined)
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
@@ -360,6 +361,9 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     && (typeof value.reasoningEffort !== "string" || !value.reasoningEffort.trim())) {
     throw agentDiagnostics.AGENT_R0484({ message: "[vitehub] defineAgent({ driver.reasoningEffort }) must be a non-empty model-advertised value." })
   }
+  if (typeof value.reasoningEffort === "string" && Array.isArray(profile.reasoningEfforts) && !profile.reasoningEfforts.includes(value.reasoningEffort.trim())) {
+    throw agentDiagnostics.AGENT_R0484({ message: `[vitehub] defineAgent({ driver.reasoningEffort }) for ${profile.displayName} must be one of: ${profile.reasoningEfforts.join(", ")}.` })
+  }
   if (value.reasoningSummary !== undefined
     && (typeof value.reasoningSummary !== "string" || !["auto", "concise", "detailed", "none"].includes(value.reasoningSummary))) {
     throw agentDiagnostics.AGENT_R0485({ message: '[vitehub] defineAgent({ driver.reasoningSummary }) must be "auto", "concise", "detailed", or "none".' })
@@ -368,7 +372,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     || !Object.entries(value.workspaceWrite).every(([key, enabled]) => (key === "network" || key === "packageCaches") && (enabled === undefined || typeof enabled === "boolean")))) {
     throw agentDiagnostics.AGENT_R1038({ message: "[vitehub] defineAgent({ driver.workspaceWrite }) must be an object with boolean network or packageCaches, such as { network: true, packageCaches: true }." })
   }
-  if ((value.reasoningEffort !== undefined || value.reasoningSummary !== undefined) && value.model === undefined) {
+  if (provider === "codex" && (value.reasoningEffort !== undefined || value.reasoningSummary !== undefined) && value.model === undefined) {
     throw agentDiagnostics.AGENT_R0486({ message: "[vitehub] defineAgent({ driver.reasoningEffort, driver.reasoningSummary }) requires driver.model." })
   }
   if (credentials !== undefined && isPlainRecord(value.providerSettings) && value.providerSettings.shadowHomePath !== undefined) {
@@ -377,7 +381,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   if (credentials !== undefined && isPlainRecord(value.env) && value.env.CODEX_HOME !== undefined) {
     throw agentDiagnostics.AGENT_R0488({ message: "[vitehub] defineAgent({ driver.credentials }) owns CODEX_HOME and cannot be combined with driver.env.CODEX_HOME." })
   }
-  if ((value.reasoningEffort !== undefined || value.reasoningSummary !== undefined)
+  if (provider === "codex" && (value.reasoningEffort !== undefined || value.reasoningSummary !== undefined)
     && isPlainRecord(value.env)
     && value.env[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0489({ message: "[vitehub] Codex reasoning options cannot be combined with driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })

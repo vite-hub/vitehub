@@ -18,6 +18,7 @@ export const consoleFeatureOperations = {
       search: ["query"],
       skills: ["inspect", "select"],
       status: ["get"],
+      traces: ["get", "import", "list", "spans"],
     },
   },
   authConsoleOperations: {
@@ -27,6 +28,10 @@ export const consoleFeatureOperations = {
   blobOperations: {
     fix: setFeature("blob"),
     operations: { blob: ["delete", "get", "head", "list", "media", "put", "variants"] },
+  },
+  analyticsOperations: {
+    fix: setFeature("analytics"),
+    operations: { analytics: ["funnel", "query"] },
   },
   bundleOperations: {
     fix: setFeature("bundle"),
@@ -42,7 +47,7 @@ export const consoleFeatureOperations = {
   },
   contentOperations: {
     fix: "Add a Content Definition in `server/content.ts`.",
-    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "rename", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "snapshot", "status", "unpin", "unschedule"] },
+    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "rebase", "remove", "rename", "render", "resolve", "restore", "revert", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "snapshot", "status", "unpin", "unschedule"] },
   },
   databaseConsoleOperations: {
     fix: setFeature("database"),

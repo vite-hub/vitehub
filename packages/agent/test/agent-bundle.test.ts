@@ -15,7 +15,6 @@ async function bundleAgent({ initialOnly, dev }: { initialOnly?: boolean, dev?: 
     define: dev === undefined ? undefined : { "import.meta.dev": String(dev) },
     external: ["#vitehub/*"],
     format: "esm",
-    minifySyntax: true,
     packages: "external",
     platform: "node",
     plugins: initialOnly ? [{
