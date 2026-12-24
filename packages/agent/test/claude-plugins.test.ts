@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { agentPlugins } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
-import { claudeCodeDriver, codexDriver } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, fallbackDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { claudeBuiltinPlugins, stageClaudePlugins } from "../src/internal/claude-plugin.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
@@ -172,6 +172,13 @@ describe("claudeCodeDriver({ plugins })", () => {
     expect(normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["release"], reasoningEffort: "high" }) } as never)).toMatchObject({ plugins: ["release"], reasoningEffort: "high", provider: "claude-code" })
     expect(() => normalizeAgentDriver({ driver: claudeCodeDriver({ plugins: ["../up"] }) } as never)).toThrow(expect.objectContaining({ code: "AGENT_R0454" }))
     expect(() => normalizeAgentDriver({ driver: { ...claudeCodeDriver(), kind: "provider", provider: "gemini", plugins: ["release"] } } as never)).toThrow()
+  })
+
+  it("requires compatible native Claude plugins across fallback Drivers", () => {
+    const claude = claudeCodeDriver({ plugins: ["release"] })
+    for (const driver of [fallbackDriver([claude, codexDriver()]), fallbackDriver([codexDriver(), claude])]) {
+      expect(() => normalizeAgentDriver({ driver } as never)).toThrow(/same set of native Claude Code plugins/)
+    }
   })
 
   it("rejects native Claude plugins with an MCP Connection before launch", async () => {

@@ -411,9 +411,21 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   }
   // SAFETY: Only fallbackDriver() sets this symbol, and it sets it to the Drivers that run next.
   const fallback = Reflect.get(value, providerDriverFallbacks) as ProviderDriverFallbacks | undefined
+  // SAFETY: plugins is either absent or validated as a list of plugin keys above.
+  const plugins = Array.isArray(value.plugins) && value.plugins.length ? [...value.plugins as string[]] : undefined
+  const fallbacks = fallback?.drivers.map(normalizeFallbackDriver)
+  if (fallbacks?.length) {
+    const native = new Set(provider === "claude-code" ? plugins : [])
+    for (const driver of fallbacks) {
+      const next = new Set(driver.provider === "claude-code" ? driver.plugins : [])
+      if (native.size !== next.size || [...next].some(key => !native.has(key))) {
+        throw agentDiagnostics.AGENT_R0454({ message: "[vitehub] fallbackDriver() requires all Drivers to use the same set of native Claude Code plugins. Remove plugins from claudeCodeDriver() to let ViteHub load them for all Drivers." })
+      }
+    }
+  }
   return {
     ...(typeof value.agentId === "string" ? { agentId: value.agentId } : {}),
-    ...(fallback?.drivers.length ? { fallbacks: fallback.drivers.map(normalizeFallbackDriver), onFallback: fallback.onFallback } : {}),
+    ...(fallback && fallbacks?.length ? { fallbacks, onFallback: fallback.onFallback } : {}),
     capacity: normalizeAgentDriverCapacity(value.capacity),
     // SAFETY: credentialProfile is either absent or validated as a non-empty string above.
     credentialProfile: credentialProfile as string | undefined,
@@ -433,8 +445,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     // SAFETY: The typed AgentSettings boundary establishes the provider output definition; provider-owned fields are validated here.
     output: value.output as AgentOutputDefinition | undefined,
     permissions: normalizeProviderPermissions(value.permissions),
-    // SAFETY: plugins is either absent or validated as a list of plugin keys above.
-    plugins: Array.isArray(value.plugins) && value.plugins.length ? [...value.plugins as string[]] : undefined,
+    plugins,
     provider,
     providerSettings: value.providerSettings ? { ...value.providerSettings } : undefined,
     reasoningEffort: typeof value.reasoningEffort === "string" ? value.reasoningEffort.trim() : undefined,

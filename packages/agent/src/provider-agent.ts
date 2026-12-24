@@ -2488,7 +2488,8 @@ async function* runProvider<
   const sessionKey = providerSessionKey(context)
   const threadId = context.runtime.run?.threadId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
-  const preservesProviderSession = keepsSession && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
+  const privateClaudeConfig = options.provider === "claude-code" && Boolean(options.plugins?.length)
+  const preservesProviderSession = keepsSession && !privateClaudeConfig && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
     || Boolean(options.credentialProfile?.trim()))
   const releaseSessionLock = sessionKey && !auxiliary
