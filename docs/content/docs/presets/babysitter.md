@@ -83,6 +83,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `noProgressBudget` | `3` | Passes on one head that can end without a push or a recorded wait. Then the PR waits for a new head or a person's comment. `false` turns it off. |
 | `dailyPassBudget` | `16` | Model passes per PR in a rolling 24 hours. Then the PR parks until its oldest pass is 24 hours old ([Limit passes per pull request](#limit-passes-per-pull-request)). `false` turns it off. |
 | `dailyPushBudget` | `false` | Repair pushes per PR in a rolling 24 hours ([Limit pushes per pull request](#limit-pushes-per-pull-request)). `false` turns it off. |
+| `repositoryPriorityMinutes` | `{}` | Give a repository a head start in whole minutes among otherwise equal PRs. Keys are case-insensitive `owner/name` pairs. All budgets still apply. |
 | `priorityLabels` | `[]` | Labels that put a PR first in the queue, after main repairs, and exempt it from `dailyPassBudget` and `dailyPushBudget`. Matched case-insensitively. |
 | `mainRepairBranchPrefix` | None | Head branch prefix of PRs that repair the base branch, such as `'repair-main-'`. These PRs go first in the queue, and `noProgressBudget` never stops them. |
 | `mainRepair` | `false` | Open a pull request that repairs the default branch when a watched workflow fails on it: `{ workflows, repositories, stuckJobMinutes }`. Needs `mainRepairBranchPrefix` ([Repair a red default branch](#repair-a-red-default-branch)). |
@@ -362,7 +363,9 @@ Two pull requests that change the same file can both pass checks and still break
 
 Failed checks from an older base get up to two retests every six hours, when the base recovered from one of them: the check failed on one of the last 50 base commits, passes on a newer one, and none of the failed checks still fails on the base. A check that is unfinished, cancelled, or never runs on the base proves nothing, so the pull request gets a model pass instead. Neither an update nor a retest starts a model pass.
 
-The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, pull requests that close issues when `issuePriorityOwner` is set, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+
+With `repositoryPriorityMinutes: { "org/core": 10 }`, the queue counts a PR from `org/core` as ten minutes older for that last comparison. A PR from another repository that has waited eleven minutes still comes before a new one from `org/core`. This setting does not add repositories to the filter or change when a retry becomes eligible.
 
 ### Stacked pull requests
 
@@ -517,7 +520,7 @@ When the process temporary directory is inside the service working directory, th
 
 ### Warm workspaces
 
-By default, every pass clones the repository, copies it into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
+By default, every pass clones the repository's default branch and the PR's base branch, copies the clone into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
 
 - A pass keeps the workspace when the previous pass finished without an error, it starts on the head that pass pushed or left, and the tracked tree is clean. `node_modules` and build caches stay, and the install is skipped while `.git/vitehub-install.json` matches the dependency inputs.
 - Any other pass empties the workspace and checks the head out again. The pnpm store in `.git/vitehub-install-home` stays, so the install links instead of downloading.
