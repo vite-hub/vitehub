@@ -14,6 +14,8 @@ export interface Payment {
   currency: string
   name: string
   email: string | null
+  /** The Auth user id that `checkout()` received. It is `null` after the account is deleted. */
+  user: string | null
   /** The Stripe Checkout Session of the current attempt. */
   session: string | null
   paymentIntent: string | null

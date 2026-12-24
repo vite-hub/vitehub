@@ -33,6 +33,8 @@ import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, C
 import type { CommentsApiError, CommentsSession, PageThreads } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
 
+declare const __VITEHUB_HOSTED_COMMENTS__: boolean
+
 interface Cursor {
   selector: string
   x: number
@@ -523,7 +525,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     if (resolving.value) paused.value = next === "comment" && canComment.value
     if (resolving.value && next !== "edit" && next !== "view") return
     if (next === "mark") {
-      if (!canAttach.value || marking.value) return
+      if (!markerAvailable || !canAttach.value || marking.value) return
       if (needsName.value) return askName(next)
       closeInlineEdit()
       state.exit()
@@ -614,6 +616,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   async function joinRoom(reconnect = false) {
+    if (typeof __VITEHUB_HOSTED_COMMENTS__ !== "undefined" && __VITEHUB_HOSTED_COMMENTS__) return
     if (!session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
     const join = ++joins
     const realtime = await import("@vite-hub/realtime/client").catch(() => undefined)
@@ -1067,7 +1070,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     return [
       comments,
       canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
-      canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
+      markerAvailable && canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
       session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
       canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
@@ -1294,7 +1297,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         return
       }
       if (pillFolded && !modified && /^[a-z]$/i.test(event.key)) return
-      if (marking.value && !(event.key === "b" && markTip.value === "marker")) {
+      if (markerAvailable && marking.value && !(event.key === "b" && markTip.value === "marker")) {
         const tip = tipOfKey(event)
         if (tip) pickTip(tip)
         else if (event.key === "Escape") setMode("view")
@@ -1309,7 +1312,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")
       }
-      if (event.key === "b" && canAttach.value) {
+      if (markerAvailable && event.key === "b" && canAttach.value) {
         keepFromPage(event)
         setMode(mode.value === "mark" ? "view" : "mark")
       }

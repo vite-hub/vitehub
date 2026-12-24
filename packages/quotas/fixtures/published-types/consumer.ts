@@ -11,6 +11,7 @@ import type { LibSQLDatabase } from "drizzle-orm/libsql"
 declare module "@vite-hub/quotas" {
   interface QuotasRegister {
     dialect: "sqlite"
+    definition: typeof definition
   }
 }
 
@@ -34,6 +35,14 @@ export async function run(db: LibSQLDatabase): Promise<QuotaState | undefined> {
   await db.batch([db.insert(reports).values({ id: "1" }), ...statements])
   const [commitError] = await hold.commit({ runs: 1 })
   if (commitError) return undefined
+  // @ts-expect-error No meter is named `run`.
+  await quotas.reserve("user-1", { run: 1 })
+  // @ts-expect-error `record()` counts only `per` meters.
+  await quotas.record("user-1", { bytes: 1 })
+  // @ts-expect-error `reset()` takes only `per` meters.
+  await quotas.reset("user-1", "bytes")
+  await quotas.record("user-1", { runs: 1 })
+  await quotas.reset("user-1", "runs")
   const [, state] = await quotas.read("user-1")
   return state
 }

@@ -27,6 +27,7 @@ import type { RetentionSizeLimit } from "../internal/retention-policy.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isSqliteBusy, retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
 import { startWalCheckpointer } from "../internal/sqlite-wal-checkpointer.ts"
 
 export interface LibsqlAgentInvocationStoreOptions extends AgentRetentionPolicy {
@@ -316,23 +317,6 @@ function hasSqliteCode(error: unknown, code: string): boolean {
   return false
 }
 
-function isSqliteBusy(error: unknown): boolean {
-  return hasSqliteCode(error, "SQLITE_BUSY")
-}
-
-async function retrySqliteBusy<T>(operation: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await operation()
-    }
-    catch (error) {
-      if (!isSqliteBusy(error) || attempt >= 12) throw error
-      const maximumDelayMs = Math.min(100, 2 ** attempt)
-      await new Promise(resolve => setTimeout(resolve, 1 + Math.floor(Math.random() * maximumDelayMs)))
-    }
-  }
-}
-
 interface PendingUpdate {
   input: AgentInvocationStoreUpdateInput
   reject: (error: unknown) => void
@@ -362,7 +346,7 @@ export function markOwnedLibsqlClient(client: Client): Client {
 /** Lazily loads `@libsql/client` and creates an owned libSQL client. */
 export async function createOwnedLibsqlClientAsync(config: Config): Promise<Client> {
   const { createClient } = await import("@libsql/client")
-  return markOwnedLibsqlClient(createClient(config))
+  return markOwnedLibsqlClient(createClient(withSqliteBusyTimeout(config)))
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {

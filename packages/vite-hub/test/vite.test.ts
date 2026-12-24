@@ -697,6 +697,7 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
       "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -768,6 +769,7 @@ describe("vitehub", () => {
       workspace: true,
     }))).toEqual([
       "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
       "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",

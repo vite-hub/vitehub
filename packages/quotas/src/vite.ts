@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
-import { quotasDiagnostics } from "./errors.ts"
+import { quotasErrors } from "./errors.ts"
 import { quotasTableNames } from "./table-names.ts"
 
 import type { DatabaseContributionContext } from "@vite-hub/database/vite"
@@ -20,7 +21,7 @@ const extensions = ["ts", "mts", "js", "mjs", "cts", "cjs"]
 /** The Quotas Definition file of the app: `<serverDir>/quotas.ts`. Two of them fail the build. */
 export function findQuotasFile(projectRoot: string, serverDirs: readonly string[] = ["server"]): string | undefined {
   const found = serverDirs.flatMap(dir => extensions.map(extension => resolve(projectRoot, dir, `quotas.${extension}`))).filter(file => existsSync(file))
-  if (found.length > 1) throw quotasDiagnostics.QUOTAS_FILE_INVALID({ message: `[vitehub] Two files define the quotas: ${found.map(file => relative(projectRoot, file)).join(" and ")}. Keep one.` })
+  if (found.length > 1) throw quotasErrors.QUOTAS_FILE_INVALID({ message: `[vitehub] Two files define the quotas: ${found.map(file => relative(projectRoot, file)).join(" and ")}. Keep one.` })
   return found[0]
 }
 
@@ -62,13 +63,15 @@ export function renderQuotasPlugin(file: string, imports: QuotasImports): string
   ].join("\n")
 }
 
-/** The declaration that types `hold.statements()` with the dialect of the app's Database. */
-export function renderQuotasTypes(dialect: "postgresql" | "sqlite", typesImport: string): string {
+/** The declaration that types `hold.statements()` with the dialect of the app's Database, and meters with `file`. */
+export function renderQuotasTypes(typesFile: string, file: string, dialect: "postgresql" | "sqlite", typesImport: string): string {
+  const path = relative(dirname(typesFile), file).replaceAll("\\", "/").replace(/\.[cm]?[jt]s$/, "")
   return [
     `import ${JSON.stringify(typesImport)}`,
     `declare module ${JSON.stringify(typesImport)} {`,
     "  interface QuotasRegister {",
     `    dialect: ${JSON.stringify(dialect === "postgresql" ? "pg" : "sqlite")}`,
+    `    definition: typeof import(${JSON.stringify(path.startsWith(".") ? path : `./${path}`)}).default`,
     "  }",
     "}",
     "",
@@ -82,17 +85,6 @@ interface QuotasDatabaseContext {
   root?: string
   rootDir?: string
   serverDirs?: readonly string[]
-}
-
-async function readDefaultDialect(context: QuotasDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const dirs = (context.serverDirs ?? serverDirs)?.slice()
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: dirs })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
 }
 
 /**
@@ -113,11 +105,12 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
         : [],
       async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        if (!options.database || !findQuotasFile(root, context.serverDirs ?? serverDirs)) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const file = options.database ? findQuotasFile(root, context.serverDirs ?? serverDirs) : undefined
+        if (!file) return []
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         const typesFile = resolve(root, ".vitehub/quotas.d.ts")
-        await mkdir(dirname(typesFile), { recursive: true })
-        await writeFile(typesFile, renderQuotasTypes(dialect, imports.types))
+        await writeFileIfChanged(typesFile, renderQuotasTypes(typesFile, file, dialect, imports.types))
         return [{
           definition: { export: dialect === "postgresql" ? "quotasPostgresSchema" : "quotasSchema", module: imports.database },
           dialect,
@@ -140,10 +133,9 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
           await rm(resolve(projectRoot, ".vitehub/quotas.d.ts"), { force: true })
           return
         }
-        if (!options.database) throw quotasDiagnostics.QUOTAS_DATABASE_MISSING()
-        await mkdir(directory, { recursive: true })
+        if (!options.database) throw quotasErrors.QUOTAS_DATABASE_MISSING()
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(plugin, renderQuotasPlugin(file, imports))
+        await writeFileIfChanged(plugin, renderQuotasPlugin(file, imports))
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)

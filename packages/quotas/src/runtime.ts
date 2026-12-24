@@ -6,7 +6,7 @@
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { isQuotasDefinition } from "./define.ts"
-import { quotasDiagnostics } from "./errors.ts"
+import { quotasErrors } from "./errors.ts"
 import { abortedBy, createQuotas, deleteQuotaSubject } from "./quotas.ts"
 import { quotasTableNames } from "./table-names.ts"
 
@@ -36,13 +36,13 @@ export function installedQuotas(): InstalledQuotas | undefined {
 }
 
 export function installQuotas(definition: unknown, options: InstallQuotasOptions): { registerUserData: (app: unknown) => void } {
-  if (!isQuotasDefinition(definition)) throw quotasDiagnostics.QUOTAS_FILE_INVALID({ message: "[vitehub] server/quotas.ts must default-export defineQuotas({ meters, plans, plan })." })
+  if (!isQuotasDefinition(definition)) throw quotasErrors.QUOTAS_FILE_INVALID({ message: "[vitehub] server/quotas.ts must default-export defineQuotas({ meters, plans, plan })." })
   const db = () => {
     try {
       return options.useDatabase().db
     }
     catch (cause) {
-      throw quotasDiagnostics.QUOTAS_DATABASE_MISSING({ cause })
+      throw quotasErrors.QUOTAS_DATABASE_MISSING({ cause })
     }
   }
   const engine = createQuotas(definition, { db, ...(options.afterBatchCommit ? { afterBatchCommit: options.afterBatchCommit } : {}) })
@@ -56,7 +56,7 @@ export function installQuotas(definition: unknown, options: InstallQuotasOptions
 
 function engine(): Quotas {
   const installed = installedQuotas()
-  if (!installed) throw quotasDiagnostics.QUOTAS_NOT_INSTALLED()
+  if (!installed) throw quotasErrors.QUOTAS_NOT_INSTALLED()
   return installed.quotas
 }
 
