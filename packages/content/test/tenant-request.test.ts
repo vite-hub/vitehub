@@ -1,4 +1,4 @@
-import { memory } from "comark-content"
+import { defineContentPlugin, memory } from "comark-content"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -23,7 +23,7 @@ const at = (tenant: string | null, path = "/api/content/get/posts/hello", cookie
   headers: { ...(tenant === null ? {} : { "x-site": tenant }), ...(cookie ? { cookie } : {}) },
 })
 
-type SetupOptions = Partial<Pick<NonNullable<Parameters<typeof defineContent>[0]>, "cache" | "seo">> & { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean }
+type SetupOptions = Partial<Pick<NonNullable<Parameters<typeof defineContent>[0]>, "cache" | "plugins" | "seo">> & { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean }
 
 async function setup(options: SetupOptions = {}) {
   const workspace = await historyWorkspace(cleanup)
@@ -146,6 +146,22 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await contentRefGrant(request("", `${foreign}; vitehub-content-token=${own}`), "docs", "main", "b")).toBe("token")
     expect(await contentRefGrant(request("", `vitehub-content-token=${other}`), "docs", "main", "b")).toBeUndefined()
     await expect(contentRefGrant(request(`?vitehub-content-token=${other}`, `vitehub-content-token=${own}`), "docs", "main", "b")).rejects.toMatchObject({ code: "CONTENT_TENANT_MISMATCH" })
+  })
+
+  it("runs plugin methods and hub methods on the collections of the bound tenant", async () => {
+    const titles = defineContentPlugin(() => ({ name: "titles", setup: instance => ({ titles: async () => (await instance.snapshot()).items.map(item => item.data.title) }) }))
+    const content = await setup({ plugins: [titles()] })
+    await content.tenant("b").collection("posts").save("hello", { data: { title: "Draft in b" } })
+    const read = async (runtime: typeof content.base) => {
+      const method: unknown = Reflect.get(runtime, "titles")
+      const pinned: unknown = Reflect.get(runtime, "withRefs")
+      if (!(method instanceof Function) || !(pinned instanceof Function)) throw new Error("The bound runtime lacks a method.")
+      return [await method(), (await pinned({ posts: "draft" }).from("posts").list()).map((file: { data: { title: string } }) => file.data.title)]
+    }
+
+    expect(await read(content.tenant("b"))).toEqual([["In b"], ["Draft in b"]])
+    expect(await read(content.tenant("a"))).toEqual([["In a"], ["In a"]])
+    expect(await read(content.base)).toEqual([["Base"], ["Base"]])
   })
 
   it("has no reads on content: each read names its tenant, in a request and outside one", async () => {

@@ -128,7 +128,6 @@ export type { ContentSourcePull, ContentSourceRef, ContentSourceRefKind } from "
 export type { ContentSourceAccess, ContentSourceAllowReason, ContentSourceDenyReason } from "./source-access.ts"
 export type { ContentStoreOptions } from "./store-options.ts"
 export type { ContentTenants } from "./tenants.ts"
-export { contentRequestRuntime } from "./tenant-request.ts"
 export type { ContentHost, ContentTenantsOptions } from "./tenant-request.ts"
 export { contentSessionTimeouts } from "./defaults.ts"
 export type {
@@ -1260,8 +1259,10 @@ export function defineContent<
       return previewResponse(response, current, access.reason, request.url, gated)
     },
   }
+  // SAFETY: Each hub method, also one that a plugin adds, forwards to the same method of the hub in scope.
+  const scopedHub = Object.fromEntries(Object.entries(hub).map(([key, value]: [string, unknown]) => [key, value instanceof Function ? (...args: unknown[]) => Reflect.apply(Reflect.get(previewHub(), key), previewHub(), args) : value])) as unknown as typeof hub
   const ambient: ContentRuntime & ContentDocumentsRuntime<TCollections> = {
-    ...hub,
+    ...scopedHub,
     ...documentsApi,
     get instances() { return previewHub().instances },
     sources: Object.assign(heads.api, previewRoutes),
@@ -1356,14 +1357,8 @@ export function defineContent<
   if (hub.media) Object.defineProperty(ambient, "media", { enumerable: true, get: () => previewHub().media })
   setContentSnapshotTargets(ambient, snapshotTargets)
   for (const instance of instances) {
-    for (const [key, value] of Object.entries(instance)) {
-      if (!Object.hasOwn(ambient, key)) Object.defineProperty(ambient, key, {
-        enumerable: true,
-        get: () => {
-          const view = refScope.getStore()?.view
-          return view?.name === instance.name ? Reflect.get(view, key) : value
-        },
-      })
+    for (const key of Object.keys(instance)) {
+      if (!Object.hasOwn(ambient, key)) Object.defineProperty(ambient, key, { enumerable: true, get: () => Reflect.get(from(instance.name, previewHub().instances), key) })
     }
   }
   if (documentsRuntime) registerContentCollectionsRuntime(ambient, documentsRuntime)
