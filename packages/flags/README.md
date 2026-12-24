@@ -1,6 +1,6 @@
 # @vite-hub/flags
 
-`@vite-hub/flags` reads feature flags from one Definition file and stored rules, for each signed-in user. See the [Flags docs](https://vitehub.dev/docs/flags) for ViteHub app setup and guides.
+`@vite-hub/flags` reads feature flags from one Definition file and stored rules, for each signed-in user. In a ViteHub app, run `vitehub add flags` to install the packages and create `server/flags.ts`. See the [Flags docs](https://vitehub.dev/docs/flags) for app setup and guides.
 
 ## Exports
 

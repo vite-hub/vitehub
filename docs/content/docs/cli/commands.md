@@ -36,11 +36,13 @@ pnpm vitehub --help
 ```txt [Output]
 Usage: vitehub <namespace> <feature> [args...]
        vitehub <command> [args...]
+Put --team <id|slug> before the command to select a Console team.
+Run `vitehub <command> --help` for the details of a command.
 
 Project:
-  catalog     List every ViteHub feature and how each host supports it. Needs no project.
-  status      Show the host, the enabled features, and what each one still needs. Reads the config without running it.
-  drain       Drain a running Node server before it stops, for systemd ExecStop. Needs no project.
+  catalog     List every ViteHub feature and how each host supports it.
+  status      Show the host, the features, and the live deployment of this project.
+  drain       Drain a running Node server before it stops, for systemd ExecStop.
 
 Available namespaces:
   workspace   Workspace development workflows and retained history.
@@ -71,12 +73,19 @@ Available namespaces:
   types       Generate ViteHub TypeScript declarations.
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
-  choices     List the Choices of the app and run one with a text. Does not load the project config.
-  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox. Does not load the project config.
-  inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
+  choices     List the Choices of the app and run one with a text.
+  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox.
+  inspect     Inspect what ViteHub resolves for this app.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
+
+Console account:
+  login       Sign in to a ViteHub Console and save an API key for this machine.
+  whoami      Show the person, the key, and the team that Console calls act as.
+  apps        Manage the apps of your team in the ViteHub Console.
 ```
+
+Root help shows the first sentence of each description. `vitehub <command> --help` shows all of it. The commands of a ViteHub Console account come last. A mistyped command or feature names the closest one, such as `deploy` for `vitehub deplyo`.
 
 ## Commands
 
@@ -138,6 +147,8 @@ Available namespaces:
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content revert` | Available | Content Package | In a tenant, drop the tenant's change to a base document from the draft, pinned to the draft digest that it read. |
+| `vitehub content rebase` | Available | Content Package | In a tenant, merge the base changes into the tenant's change to a base document. Prints the clashes and saves nothing when both changed the same part. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content export` | Available | Content Package | Save published documents and the Blob files selected with `--media` to an archive. |
 | `vitehub content load` | Available | Content Package | Check a [Content archive](/docs/content/cli#move-published-content) against the destination. Add `--yes` to copy missing files and publish documents. |
@@ -212,6 +223,7 @@ Available namespaces:
 | `vitehub task list` | Available | ViteHub Framework | List the Nitro tasks that the app registers. |
 | `vitehub task run` | Available | ViteHub Framework | Run one Nitro task, such as a seed or a backfill, with the app's bindings. |
 | `vitehub durability list` | Available | ViteHub Framework | Show where each primitive of a Node server keeps its state (`shared`, `host`, or `process`), and the instance count. See [Durability and instances](/docs/hosts/node-self-hosted#durability-and-instances). |
+| `vitehub agent traces` | Available | Agent Package | List runs and imported OTLP traces with one summary line each, read their spans, or import an OTLP/JSON file. Supports `--json` and `--url`. |
 | `vitehub agent usage` | Available | ViteHub Framework | Read token use and cost of Agent Invocations over a time window. |
 | `vitehub sandbox check` | Available | Sandbox Package | Start the provider Driver through the SSH runner and report readiness. |
 | `vitehub sandbox serve` | Available | Sandbox Package | Serve authenticated SSH commands from this machine. With `--drain-timeout <ms>` or `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS`, SIGTERM and SIGINT stop new connections and wait up to that time for open ones to close. |
