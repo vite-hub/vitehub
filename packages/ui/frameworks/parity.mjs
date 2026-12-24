@@ -69,7 +69,7 @@ const base = server.resolvedUrls.local[0]
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
   const steps = existsSync(file) ? await import(file) : { default: tabs }
-  return [{ ready: steps.ready, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
+  return [{ ready: steps.ready, served: steps.served, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, served: steps.served, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
 }
 
 function trackResources() {
@@ -78,12 +78,12 @@ function trackResources() {
   const pointers = new Set()
   const { addEventListener, removeEventListener } = EventTarget.prototype
   EventTarget.prototype.addEventListener = function (type, listener, options) {
-    if (this === window && type === "pointermove") pointers.add(`${type}:${listener}`)
+    if (this === window && type === "pointermove") pointers.add(listener)
     if (this instanceof MediaQueryList) queries.set(this, (queries.get(this) ?? new Set()).add(listener))
     return addEventListener.call(this, type, listener, options)
   }
   EventTarget.prototype.removeEventListener = function (type, listener, options) {
-    if (this === window) pointers.delete(`${type}:${listener}`)
+    if (this === window && type === "pointermove") pointers.delete(listener)
     if (this instanceof MediaQueryList) queries.get(this)?.delete(listener)
     return removeEventListener.call(this, type, listener, options)
   }
@@ -171,7 +171,7 @@ function readPage() {
   return { focus, forms, resources: window.frameworkResources(), styles, tree: lines }
 }
 
-async function run(framework, example, mode, { ready, steps: script, viewport } = { steps: [], viewport: desktop }) {
+async function run(framework, example, mode, { ready, served = [], steps: script, viewport } = { steps: [], viewport: desktop }) {
   const context = await browser.newContext({ reducedMotion: "reduce", viewport })
   const page = await context.newPage()
   await page.addInitScript(trackResources)
@@ -179,7 +179,11 @@ async function run(framework, example, mode, { ready, steps: script, viewport } 
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") {
+    const html = await (await context.request.get(url, { timeout: 120_000 })).text()
+    assert.match(html, /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+    for (const text of served) assert.ok(html.includes(text), `${framework} sent no "${text}" in the server HTML for ${example}`)
+  }
   await page.goto(url)
   await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
