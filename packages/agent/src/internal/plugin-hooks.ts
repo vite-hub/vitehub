@@ -62,14 +62,23 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
-export function submittedPrompt(input: { prompt?: string, messages?: ModelMessage[] }) {
-  if (!input.messages) return input.prompt ?? ""
-  const lastAssistant = input.messages.findLastIndex(message => message.role === "assistant")
-  return input.messages.slice(lastAssistant + 1).flatMap(message => {
+function userTexts(messages: ModelMessage[]) {
+  return messages.flatMap(message => {
     if (message.role !== "user") return []
     if (typeof message.content === "string") return [message.content]
     return [message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")]
-  }).join("\n\n")
+  })
+}
+
+function changedUserTexts(previous: string[], current: string[]) {
+  const remaining = new Map<string, number>()
+  for (const text of previous) remaining.set(text, (remaining.get(text) ?? 0) + 1)
+  return current.filter((text) => {
+    const count = remaining.get(text) ?? 0
+    if (!count) return true
+    remaining.set(text, count - 1)
+    return false
+  })
 }
 
 export interface PluginHookTurnOptions {
@@ -167,6 +176,7 @@ export function pluginReminderMessages(transcript: object, messages: ModelMessag
 /** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
 export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>) {
   const reviewedInput: { messages?: ModelMessage[] } = {}
+  let reviewedTexts: string[] | undefined
   const executors = new Map(Object.entries(toolSet).map(([name, tool]) => [name, tool?.execute]))
   const preparePluginCall = async (input: Record<string, unknown>) => {
     // SAFETY: prepareCall returns the SDK call settings with its step callback and executable tools.
@@ -175,19 +185,18 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit">, prep
     }
     const continuation = reviewedInput.messages !== undefined
     const prepareStep: PrepareStepFunction<ToolSet> = async (step) => {
-      const original = submittedPrompt(step)
       const prepared = await call.prepareStep?.(step)
       const messages = prepared?.messages ?? step.messages
-      const prompt = submittedPrompt({ messages })
-      if (!reviewedInput.messages || prompt !== original) {
-        await plugins.submit(prompt)
-        if (!reviewedInput.messages) {
-          reviewedInput.messages = messages
-          reviewedHistory.set(context, messages)
-        }
-      }
+      const changed = reviewedTexts
+        ? changedUserTexts(reviewedTexts, userTexts(messages))
+        : userTexts(messages.slice(messages.findLastIndex(message => message.role === "assistant") + 1))
+      if (!reviewedTexts || changed.length) await plugins.submit(changed.join("\n\n"))
       const steered = await steer({ ...step, messages })
-      return { ...prepared, messages: steered?.messages ?? messages }
+      const effective = steered?.messages ?? messages
+      reviewedTexts = userTexts(effective)
+      reviewedInput.messages = effective
+      reviewedHistory.set(context, effective)
+      return { ...prepared, messages: effective }
     }
     const tools = call.tools
     const replacements = Object.fromEntries(Object.entries(tools ?? {}).filter(([name, tool]) =>

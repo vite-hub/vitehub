@@ -417,6 +417,7 @@ describe("agent output helpers", () => {
       name: "confirm",
       type: "tool-input-start",
     })
+    expect(toAgentStreamEvent({ preliminary: true, output: "progress", toolCallId: "call-1", type: "tool-result" }, toolNames)).toBeUndefined()
     expect(toAgentStreamEvent({ output: "accepted", toolCallId: "call-1", type: "tool-result" }, toolNames)).toEqual({
       error: undefined,
       id: "call-1",

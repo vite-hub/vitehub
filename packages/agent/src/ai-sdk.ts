@@ -636,7 +636,7 @@ function pushDefinedOutput(outputs: unknown[], output: unknown): void {
 
 function collectToolResultOutputs(value: unknown): unknown[] {
   const record = recordFrom(value)
-  if (!record) return []
+  if (!record || record.preliminary === true) return []
   const type = typeof record.type === "string" ? record.type : undefined
   const outputs: unknown[] = []
 
@@ -652,7 +652,7 @@ function collectToolResultOutputs(value: unknown): unknown[] {
     if (!Array.isArray(items)) continue
     for (const item of items) {
       const itemRecord = recordFrom(item)
-      if (!itemRecord) continue
+      if (!itemRecord || itemRecord.preliminary === true) continue
       if (key === "toolResults" || key === "tool_outputs" || key === "toolOutputs") {
         pushDefinedOutput(outputs, itemRecord.output ?? itemRecord.result ?? itemRecord.error ?? itemRecord.errorText)
         continue
@@ -1772,7 +1772,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
         originalGenerated = generated
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, { ...originalCallInput, prompt: undefined, messages: undefined, ...reviewedInput }, generated, async (input) => {
+        if (turn.plugins && reviewedInput) generated = await continueAfterStop(turn.plugins, originalCallInput, reviewedInput, generated, async (input) => {
           fallbackCapture?.startContinuation()
           const capture = createUsageCapture(context.executionBudget)
           const call = trackCall(capture)

@@ -13,19 +13,19 @@ type GenerateResult = GenerateTextResult<ToolSet, never, never>
 export async function continueAfterStop(
   plugins: Pick<PluginHookTurn, "stop">,
   callInput: Record<string, unknown>,
+  reviewedInput: { messages?: ModelMessage[] },
   first: GenerateResult,
   generate: (input: Record<string, unknown>) => Promise<GenerateResult>,
 ): Promise<GenerateResult> {
-  const { messages: initial, prompt, ...settings } = callInput
-  // SAFETY: getCallInput() gives either a string prompt or AI SDK model messages.
-  const history = typeof prompt === "string" ? [{ content: prompt, role: "user" } as ModelMessage] : initial as ModelMessage[]
+  const { messages: _messages, prompt: _prompt, ...settings } = callInput
   const steps: GenerateResult["steps"][number][] = []
   const messages: ModelMessage[] = []
   let result = first
   while (result.finishReason === "stop" && await plugins.stop()) {
     steps.push(...result.steps)
     messages.push(...result.responseMessages)
-    result = await generate({ ...settings, messages: [...history, ...messages] })
+    const lastResponse = result.steps.at(-1)?.response.messages ?? []
+    result = await generate({ ...settings, messages: [...(reviewedInput.messages ?? []), ...lastResponse] })
   }
   if (!steps.length) return result
   return new Proxy(result, {
