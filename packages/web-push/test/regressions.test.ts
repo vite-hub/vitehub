@@ -80,6 +80,30 @@ it("a device that saves itself again before a late 410 stays saved", async () =>
   expect(await count()).toBe(1)
 })
 
+it("a change of owner during session lookup stops the first delivery", async () => {
+  let change = async () => {}
+  const { webPush } = await start(async () => {
+    await change()
+    return ["open"]
+  })
+  await webPush.save(subscription("phone"), { user: "ada", session: "open" })
+  change = async () => void await webPush.save(subscription("phone"), { user: "bob" })
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 0, gone: 0, failed: 0 }])
+})
+
+it("a retry skips a session that ended after the first request", async () => {
+  let open = true
+  const { webPush, count } = await start(async () => open ? ["session"] : [])
+  await webPush.save(subscription("phone"), { user: "ada", session: "session" })
+  answer = () => {
+    const status = open ? 410 : 201
+    open = false
+    return new Response(null, { status })
+  }
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 0, gone: 1, failed: 0 }])
+  expect(await count()).toBe(0)
+})
+
 it("a queued delivery skips a device that changed owners", async () => {
   const { webPush } = await start()
   for (let i = 0; i < 51; i++) await webPush.save(subscription(`d${i}`), { user: "ada" })

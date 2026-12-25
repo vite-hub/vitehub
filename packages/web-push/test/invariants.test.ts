@@ -120,7 +120,7 @@ it("two servers that send with a migrated plain key both sign with it and leave 
     const { client, db, gated } = await sqlite()
     await client.execute({ sql: "insert into vitehub_web_push_keys values ('vapid', ?, ?)", args: [plain.publicKey, plain.privateKey] })
     await over(db).save(subscription("phone"), { user: "ada" })
-    const servers = [0, 1].map(server => over(gated(() => turn(server))).send(hi))
+    const servers = [0, 1].map(server => over(gated(sql => sql.includes("count(*)") ? undefined : turn(server))).send(hi))
     return { servers, async check() {
       expect(await Promise.all(servers)).toEqual(Array.from({ length: 2 }, () => [undefined, { sent: 1, gone: 0, failed: 0 }]))
       await over(db).send(hi)

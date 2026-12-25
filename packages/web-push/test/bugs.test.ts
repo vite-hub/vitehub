@@ -24,7 +24,8 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     requests.push({ url, init })
-    return new Response(null, { status: replies[idOf(url)]?.shift() ?? 201 })
+    const status = replies[idOf(url)]?.shift() ?? 201
+    return new Response(status >= 400 ? url : null, { status })
   })
 })
 

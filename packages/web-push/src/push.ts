@@ -122,13 +122,17 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
       if (!rows.length) return report
       const authorize = await createVapidSigner({ ...await vapidKeys(), subject: subject() })
       await mapWithLimit(rows, maxParallelSends, async (row, index) => {
+        const current = async (delayed: boolean) => {
+          if (delayed && row.session && !(await live([row], row.user, event)).length) return false
+          return store.unchanged(row)
+        }
         const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
         try {
-          if (index >= maxParallelSends && !await store.unchanged(row)) return
+          if (!await current(index >= maxParallelSends)) return
           let response = await post()
           if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
             await new Promise(resolve => setTimeout(resolve, 1000))
-            if (!await store.unchanged(row)) {
+            if (!await current(true)) {
               report.gone++
               return
             }
@@ -140,9 +144,8 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
             report.gone++
           }
           else {
-            const answer = (await response.text()).slice(0, 200)
             report.failed++
-            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}: ${answer}`)
+            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}`)
           }
         }
         catch {
