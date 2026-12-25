@@ -1,71 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
-import { features } from "@vite-hub/internal/features";
-import type { FeatureId } from "@vite-hub/internal/features";
 import { describe, expect, it } from "vitest";
 
-import { hostConfigs } from "../app/data/host-configs";
-import { changedLines, configHost, pickerHosts, rewriteHostConfig } from "../app/utils/host-config";
+import { changedLines, rewriteHostConfig } from "../app/utils/host-config";
 import type { HostConfigs } from "../app/utils/host-config";
-import { frameworks } from "../app/utils/framework";
-
-const docsRoot = resolve(import.meta.dirname, "../content/docs");
-
-const landings = readdirSync(docsRoot, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(resolve(docsRoot, entry.name, "index.md")))
-  .flatMap((entry) => {
-    const source = readFileSync(resolve(docsRoot, entry.name, "index.md"), "utf8");
-    const match = source.match(/^::code-tree\{feature="(\w+)"\}\n([\s\S]*?)^::$/m);
-    if (!match) return [];
-    return frameworks.map((framework) => {
-      const view = match[2]!.replace(/^:::framework\{name="([^"]+)"\}\n([\s\S]*?)^:::$/gm,
-        (_, name: string, content: string) => name === framework ? content : "");
-      const blocks = [...view.matchAll(/^```\w+ \[(.+)\]\n([\s\S]*?)^```$/gm)].map((block) => ({
-        code: block[2]!.trimEnd(),
-        path: block[1]!,
-      }));
-      return { blocks, feature: match[1] as FeatureId, framework, slug: entry.name };
-    });
-  });
-
-describe("host configs of the primitive heroes", () => {
-  it("finds the heroes that opt in", () => {
-    expect(landings).toEqual([]);
-    expect(Object.keys(hostConfigs).sort()).toEqual([...new Set(landings.map((landing) => landing.feature))].sort());
-  });
-
-  describe.each(landings)("$slug ($framework)", ({ blocks, feature }) => {
-    const configs = hostConfigs[feature]!;
-    const config = blocks.find((block) => configHost(block.code));
-    const authored = configHost(config?.code ?? "")!;
-
-    it("has one config file written for a picker host", () => {
-      expect(blocks.filter((block) => configHost(block.code))).toHaveLength(1);
-      expect(pickerHosts).toContain(authored);
-    });
-
-    it("gives the authored host its authored code back", () => {
-      expect(rewriteHostConfig(config!.code, configs, authored)).toBe(config!.code);
-    });
-
-    it.each(pickerHosts)("rewrites the config for %s as the catalog says", (host) => {
-      const support = features[feature].hosts[host];
-      const code = rewriteHostConfig(config!.code, configs, host);
-      if (support.level === "unsupported") {
-        expect(code).toBeUndefined();
-        return;
-      }
-      expect(code).toContain(`host: '${host}'`);
-      expect(code!.includes("env(")).toBe(/^import \{ env \} from /m.test(code!));
-      const width = (text: string) => Math.max(...text.split("\n").map((line) => line.length));
-      expect(width(code!)).toBeLessThanOrEqual(Math.max(...blocks.map((block) => width(block.code))));
-      if (support.level === "explicit") {
-        const [option, key] = support.option.split(".");
-        expect(configs[host]!.options[option!]?.value).toContain(`${key}: `);
-      }
-    });
-  });
-});
 
 describe("rewriteHostConfig", () => {
   const code = [

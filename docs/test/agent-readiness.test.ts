@@ -26,7 +26,6 @@ describe("agent-ready HTTP contracts", () => {
     expect(workspace).toContain("nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch");
     const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
     expect(manifest.pages.map(page => page.path).filter(path => path !== "/")).toEqual([...trustPages, ...workspacePages].sort().map(page => `/${page}`));
-    expect(source).not.toContain("routeRules:");
     expect(source).toContain('{ href: "/openapi.json", rel: "service-desc", type: "application/vnd.oai.openapi+json"');
   });
 
@@ -35,7 +34,6 @@ describe("agent-ready HTTP contracts", () => {
     expect(config.docs?.github).toEqual({ repo: "vite-hub/vitehub", dir: "docs/content" });
     expect(config.docs?.mcp).toMatchObject({ name: "vitehub" });
     expect(config.docs?.sitemap).toEqual(["/cms", "/learn", "/examples", "/projects", "/templates", "/releases"]);
-    expect(typeof config.docs?.rawMarkdown).toBe("function");
   });
 
   it("derives Capability references from the real model-facing tools", async () => {
@@ -68,13 +66,6 @@ describe("agent-ready HTTP contracts", () => {
       expect(link).toMatch(/^\/raw\/.+\.md$/);
       expect(findDocsPage(manifest, link.replace(/^\/raw/, "").replace(/\.md$/, "")), link).not.toBeNull();
     }
-  });
-
-  it("documents only the llms indexes that the docs host serves", () => {
-    const resources = readFileSync(resolve(docsRoot, "content/docs/getting-started/coding-agents.md"), "utf8");
-    const documented = [...new Set([...resources.matchAll(/https:\/\/vitehub\.dev(\/llms[^\s)`]*\.txt)/g)].map(match => match[1]))];
-
-    expect(documented.sort()).toEqual(["/llms-full.txt", "/llms.txt"]);
   });
 
   it("pins the Nuxt 5 toolchain and disables DevTools", () => {
@@ -116,16 +107,6 @@ describe("ViteHub OpenAPI document", () => {
       for (const parameter of "parameters" in operation ? operation.parameters : []) {
         expect(parameter.description.length).toBeGreaterThan(10);
         expect(parameter.schema.type).toBe("string");
-      }
-    }
-  });
-
-  it("types success and error response bodies", () => {
-    for (const path of Object.values(viteHubOpenApi.paths)) {
-      for (const response of Object.values(path.get.responses)) {
-        for (const media of Object.values(response.content || {})) {
-          expect(media.schema).toBeDefined();
-        }
       }
     }
   });

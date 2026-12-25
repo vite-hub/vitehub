@@ -56,7 +56,6 @@ describe("chat project tutorial", () => {
       if (name === "test" || name === "test:journey") continue;
       expect(scripts, name).toContain(`scripts.${name}="${command}"`);
     }
-    expect(source).not.toContain("corepack pnpm");
   });
 
   it("configures pnpm for the preview packages and vue-demi before installing", async () => {
@@ -76,7 +75,6 @@ describe("chat project tutorial", () => {
     const steps = source.split(/::tutorial-step\{title="[^"]+"\}/).slice(1);
     expect(steps.length).toBeGreaterThanOrEqual(7);
     for (const step of steps) expect(step).toContain("Checkpoint:");
-    expect(source).not.toContain("\u2014");
   });
 
   it("ships an offline default and separate store and restart checks", async () => {

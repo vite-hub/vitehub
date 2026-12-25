@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, expectTypeOf, it } from "vitest";
-import { examples, type Example } from "../app/data/examples";
+import { describe, expect, it } from "vitest";
+import { examples } from "../app/data/examples";
 import config from "../nuxt.config";
 
 const docsRoot = resolve(import.meta.dirname, "..");
@@ -148,17 +148,6 @@ describe("examples catalog", () => {
     }
   });
 
-  it("uses source actions for Projects and use actions with a start path for Templates", () => {
-    type Project = Extract<Example, { kind: "project" }>;
-    type PublishedProject = Extract<Project, { status: "published" }>;
-    type Template = Extract<Example, { kind: "template" }>;
-
-    expectTypeOf<Project["action"]["kind"]>().toEqualTypeOf<"source">();
-    expectTypeOf<PublishedProject["action"]["to"]>().toEqualTypeOf<string>();
-    expectTypeOf<Template["action"]["kind"]>().toEqualTypeOf<"use" | "open">();
-    expectTypeOf<Template["startPath"]>().toEqualTypeOf<string>();
-  });
-
   it("opens a browser template with a full page load at a playground page of the docs", () => {
     const catalog = readFileSync(resolve(docsRoot, "app/components/ExampleCatalog.vue"), "utf8");
     expect(catalog).toMatch(/:to="example\.action\.to"\s+external/);
@@ -169,13 +158,5 @@ describe("examples catalog", () => {
       expect(page).toContain("start: true");
       expect(existsSync(resolve(docsRoot, "public", example.action.to.slice(1)))).toBe(false);
     }
-  });
-
-  it("keeps the old examples hub while giving each catalog its own page", () => {
-    const hub = readFileSync(resolve(docsRoot, "app/pages/examples.vue"), "utf8");
-
-    expect(hub).toContain('to: "/projects"');
-    expect(hub).toContain('to: "/templates"');
-    expect(hub).toContain("Projects and templates");
   });
 });

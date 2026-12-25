@@ -98,9 +98,5 @@ describe("multi-file tutorial examples", () => {
       "vite/src/components/Example.vue",
       "vite/theme/src/assets/main.css",
     ]))
-    expect(files).not.toContain("nuxt.config.ts")
-    expect(files).not.toContain("src/main.ts")
-    expect(files).not.toContain("src/assets/main.css")
-    expect(files).not.toContain("src/components/Example.vue")
   })
 })

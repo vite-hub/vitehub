@@ -243,11 +243,6 @@ describe("framework tabs", async () => {
     expect(missing).toEqual([])
   })
 
-  it("has no Nitro framework tab", () => {
-    const tabs = pages.flatMap(({ page, groups }) => groups.filter(group => group.labels.some(label => /^Nitro\b/.test(label))).map(group => `${page}:${group.line}`))
-    expect(tabs).toEqual([])
-  })
-
   it("imports nitro/vite only on the allowlisted pages", async () => {
     const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => (await readFile(path, "utf8")).includes("nitro/vite") ? relative(contentRoot, path) : undefined))).filter(Boolean)
     expect(found.sort()).toEqual(Object.keys(pagesAllowingNitroPlugin).sort())

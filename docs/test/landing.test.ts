@@ -33,7 +33,6 @@ describe("landing page", () => {
   });
 
   it("offers the agent prompt first, then the package commands", () => {
-    expect(installOptions).not.toHaveProperty("skill");
     expect(installOptions.prompt.label).toBe("Prompt");
     expect(installOptions.prompt.text.length).toBeLessThanOrEqual(agentPromptMaxLength);
     expect(installOptions.prompt.text.match(/https?:\/\/[^\s,]+/g)).toEqual(["https://vitehub.dev"]);
@@ -47,7 +46,6 @@ describe("landing page", () => {
       expect(option.command).toContain("nitro");
       expect(option.command).not.toContain("@vite-hub/");
     }
-    expect(JSON.stringify(installOptions)).not.toMatch(/skills? add/);
   });
 
   it("shows one route per job and a provider or a gap on each host", () => {

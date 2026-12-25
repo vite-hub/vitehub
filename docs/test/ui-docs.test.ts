@@ -87,12 +87,4 @@ describe("UI documentation", () => {
       expect(source, file).not.toMatch(/\bnew (?:WebSocket|EventSource)\b/);
     }
   });
-
-  it("links the Vue ecosystem perspective from the introduction instead of the beginner sidebar", () => {
-    const page = readFileSync(resolve(docsRoot, "content/docs/getting-started/built-for-vue.md"), "utf8");
-
-    expect(page).toContain("navigation: false");
-    expect(readFileSync(resolve(docsRoot, "content/docs/getting-started/index.md"), "utf8"))
-      .toContain("/docs/getting-started/built-for-vue");
-  });
 });

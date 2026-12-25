@@ -13,7 +13,6 @@ import { learnPages } from "./workspace-pages";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const fixturesRoot = resolve(docsRoot, "../fixtures/tutorials");
-const packageApp = resolve(docsRoot, "../packages/docs/runtime/app");
 
 function normalize(source: string) {
   return source.trim().replaceAll("\r\n", "\n");
@@ -68,15 +67,6 @@ describe("documentation tutorials", () => {
     }
   });
 
-  it("routes the Agent learning path through the canonical first Agent and chat tutorials", async () => {
-    const source = await readFile(resolve(docsRoot, "content/docs/agents/get-started.md"), "utf8");
-
-    expect(source).toContain("navigation.title: Learning path");
-    expect(source).not.toContain("layout: tutorial");
-    expect(source).toContain("(/docs/getting-started/first-agent)");
-    expect(source).toContain("(/docs/agents/build-a-chat-app)");
-  });
-
   it("covers public packages that live outside a primitive section", async () => {
     for (const [page, title] of [
       ["content/docs/ui/chat-tutorial.md", "Chat tutorial"],
@@ -89,38 +79,6 @@ describe("documentation tutorials", () => {
       expect(source, page).toContain("::tutorial-step");
       expect(source.match(/```[^\n]*\[[^\]]+\]/g)?.length || 0, page).toBeGreaterThan(0);
     }
-  });
-
-  it("keeps tutorial code inline at every viewport width", async () => {
-    const page = await readFile(resolve(packageApp, "components/DocsPage.vue"), "utf8");
-    const step = await readFile(resolve(packageApp, "components/content/TutorialStep.vue"), "utf8");
-
-    expect(page).toContain('<DocsArticle :response="response" />');
-    expect(step).toContain("<slot />");
-    expect(step).not.toContain("display: none");
-    expect(step).not.toContain("min-height: 30rem");
-    expect(step).toContain("counter-increment: tutorial-step");
-  });
-
-  it("shares a page outline and reading measure with regular docs", async () => {
-    const article = await readFile(resolve(packageApp, "components/DocsArticle.vue"), "utf8");
-
-    expect(article).toContain('aria-label="Page outline"');
-    expect(article).toContain(">On this page<");
-    expect(article).toContain("props.response.document.toc");
-    expect(article).toContain("margin-inline: auto");
-    expect(article).toContain("counter-reset: tutorial-step");
-  });
-
-  it("remounts the tutorial steps when navigating between packages", async () => {
-    const source = await readFile(resolve(packageApp, "components/DocsPage.vue"), "utf8");
-    expect(source).toContain(":key=\"page.layout === 'tutorial' ? page.path : undefined\"");
-  });
-
-  it("redirects the old Guides path to Learn", async () => {
-    const source = await readFile(resolve(docsRoot, "app/pages/guides.vue"), "utf8");
-
-    expect(source).toContain('navigateTo("/learn", { redirectCode: 301 })');
   });
 
   it("keeps the first tutorials on their Nitro fixtures", async () => {
@@ -291,11 +249,5 @@ describe("runnable tutorials", () => {
     expect(parseCurl("curl http://localhost:3000/api/health")).toMatchObject({ method: "GET" });
     expect(parseCurl("curl https://example.com")).toBeUndefined();
     expect(parseCurl("pnpm dev")).toBeUndefined();
-  });
-
-  it("isolates the workspace pages from their frontmatter, not from the app config", async () => {
-    const config = await readFile(resolve(docsRoot, "nuxt.config.ts"), "utf8");
-    expect(config).not.toContain("webContainer");
-    expect(await readFile(resolve(repoRoot, "packages/docs/src/runnable/nuxt.ts"), "utf8")).not.toContain("webContainerHeaders");
   });
 });

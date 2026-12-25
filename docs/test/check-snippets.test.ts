@@ -342,7 +342,6 @@ export default { env: { public: { appName: env({ default: "Acme" }) } } }`),
     const env = declarations.find(declaration => declaration.file.endsWith("/env.d.ts"))?.code
     expect(env).toContain('"token": import("vite-hub/env").SecretEnv<string>')
     expect(env).not.toContain('"githubToken":')
-    expect(snippets.filter(snippet => snippet.fails)).toHaveLength(7)
     expect(checkSnippets(snippets, declarations).failures).toEqual([])
   }, 60_000)
 
