@@ -70,6 +70,19 @@ describe("Agent Invocation user data", () => {
     expect(orphans.rows[0]?.count).toBe(0)
   })
 
+  it("keeps ownership distinct when one user ID is the first 512 characters of another", async () => {
+    const { invocations } = await journal()
+    const { run } = agentFor(invocations)
+    const prefix = "a".repeat(512)
+    const owner = `${prefix}b`
+    await run({ id: prefix, kind: "authUser" })
+    await run({ id: "chat-1", kind: "chat", meta: { authUserId: owner } })
+
+    expect(await invocations.deleteUser(prefix)).toHaveLength(1)
+    expect(await remaining(invocations)).toEqual([owner])
+    expect(await invocations.deleteUser(owner)).toHaveLength(1)
+  })
+
   it("stops a running invocation of the user and does not write its record back", async () => {
     const { invocations } = await journal()
     let started!: () => void

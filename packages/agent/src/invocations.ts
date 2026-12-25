@@ -1761,7 +1761,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   for (const field of ["authUserId", "channelId", "origin", "threadId"] as const) {
     if (!Object.hasOwn(input, field)) continue
     const value = input[field]
-    if (value) updated[field] = boundedString(value)
+    if (value) updated[field] = field === "authUserId" ? value : boundedString(value)
     else delete updated[field]
   }
   if (Object.hasOwn(input, "annotations")) {
