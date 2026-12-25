@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { H3, HTTPError, HTTPResponse } from "h3"
+import { parseMarkdown } from "comark/parse"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
@@ -7,6 +8,7 @@ import { documents, singleton } from "../src/collections.ts"
 import { files } from "@vite-hub/source"
 
 import { acceptsMarkdown, contentSource, defineContent, defineContentLlmsHandler, defineContentMarkdownHandler, renderContentLlms, renderContentMarkdownNotFound, renderContentSitemapMarkdown, seo } from "../src/index.ts"
+import { markdownCopyCode } from "../src/sitemap.ts"
 import { createLlmsFullCache } from "../src/llms.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
@@ -86,6 +88,17 @@ describe("llms files", { timeout: 30_000 }, () => {
       "URL: https://example.com/es/guides/start\n\n# Empezar\n\nCuerpo.",
     ].join("\n\n---\n\n")}\n`)
     expect(await content.llms({ file: "llms-full.txt", locale: "fr" })).toBe(full)
+  })
+
+  it("rewrites links outside code without building Markdown nodes for the full text", async () => {
+    const content = await site()
+    const body = "[page](/page)\n\n~~~md\n[fenced](/page)\n~~~\n\n    [indented](/page)"
+    await content.collection("home").save({ data: { title: "Home" }, body })
+    await content.publish({ collection: "home" })
+    const parsed = await parseMarkdown(body, { autoClose: false, registerDefaultPlugins: false, plugins: [markdownCopyCode(new Set())] })
+    expect(parsed.nodes).toEqual([])
+    const full = await content.llms({ file: "llms-full.txt" })
+    expect(full).toContain(body.replace("(/page)", "(https://example.com/page)"))
   })
 
   it("builds llms-full.txt once for each published revision, site, and locale, without parsing a page into nodes", async () => {
