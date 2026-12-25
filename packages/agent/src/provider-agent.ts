@@ -2615,12 +2615,13 @@ async function* runProvider<
             if (!acceptingSteering || drainingSteering || !activeTurn || !session.capabilities.steer) return "unsupported"
             let finishSteering!: () => void
             const pending = new Promise<void>((resolve) => { finishSteering = resolve })
-            pendingSteering.add(pending)
+            const target = activeTurn
             try {
-              const reviewed = await plugins?.review(text) ?? { context: [] }
+              const reviewed = plugins ? await plugins.review(text) : { context: [] }
+              if (target !== activeTurn || !acceptingSteering || drainingSteering || effectiveSignal?.aborted) return "unavailable"
               if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
-              if (!acceptingSteering || drainingSteering || effectiveSignal?.aborted) return "unavailable"
-              const result = await activeTurn.steer([text, ...reviewed.context].join("\n\n"))
+              pendingSteering.add(pending)
+              const result = await target.steer([text, ...reviewed.context].join("\n\n"))
               if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
               const id = crypto.randomUUID()
